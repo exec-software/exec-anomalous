@@ -1,0 +1,123 @@
+# Initial threat model
+
+## Status and scope
+
+This is a living pre-alpha threat model, not a security claim. It covers the
+planned boot, kernel, vessel, control-plane, package, device, compatibility, and
+AI boundaries. Milestone 0 currently has no process isolation, verified boot,
+or persistent secrets and must not host sensitive workloads.
+
+## Assets
+
+- integrity of Threshold, the kernel, system policy, and active generation;
+- confidentiality and integrity of user data, credentials, model context, and
+  enterprise policy;
+- availability and recoverability of system and device control;
+- authenticity, provenance, and disclosure policy of Reliquary artifacts;
+- narrowness and attribution of sigil-granted authority; and
+- accuracy of previews, audit events, traces, and postmortem artifacts.
+
+## Principals and trust boundaries
+
+Principals include local people, local and remote agents, enterprise operators,
+vessels, device familiars, package publishers, compatibility guests, and remote
+services. Identity proves who initiated work; it does not itself grant power.
+
+Important boundaries are firmware to Threshold, Threshold to kernel, kernel to
+circle, vessel to vessel, familiar to device, client to semantic control plane,
+Covenant to archive, loader to Reliquary, host to compatibility veil, and
+exec-hag to untrusted model output or context.
+
+Firmware, hardware, foreign binaries, package archives, network peers,
+compatibility guests, embedded artifact context, AI output, and prompts are not
+trusted merely because they are well formed or signed.
+
+## Required invariants
+
+- Every privileged operation requires an explicit, suitably narrow sigil.
+- Delegation cannot increase authority, and revocation has defined semantics.
+- Human and machine clients traverse the same authorization and audit path.
+- A preview digest binds the effects that are later authorized and committed.
+- Rich untrusted formats are parsed outside the kernel with strict bounds.
+- Executable code and AI-facing context carry independent trust decisions.
+- Device DMA is confined to explicitly mapped memory.
+- Package activation is atomic; rollback never silently corrupts mutable data.
+- Compatibility veils cannot mint host identity, sigils, or trusted provenance.
+- Diagnostic data observes its own disclosure and retention policy.
+
+## Threats and intended controls
+
+### Boot and kernel
+
+Threats include malicious disk contents, forged handoff fields, integer and
+address overflow, unsupported CPU state, firmware compromise, rollback, and
+memory corruption. Planned controls include a small versioned `boot_omen`,
+bounded validation, signed and measured artifacts, anti-rollback policy,
+minimal assembly, documented unsafe invariants, emulator tests, and eventually
+hardware-rooted attestation where available.
+
+### Sigils, IPC, and vessels
+
+Threats include confused deputies, authority laundering, use-after-revocation,
+message forgery, denial of service, covert sharing, and supervisor loops.
+Controls include unforgeable references, attenuation, explicit transfer,
+generation-aware revocation, bounded messages and queues, quotas, principal and
+trace propagation, service-health policy, and inspectable authority graphs.
+
+### Covenant and Reliquary
+
+Threats include dependency confusion, compromised publishers or archives,
+signature parser bugs, malicious lifecycle work, hidden prompts, provenance
+loss, stale vulnerable generations, and storage exhaustion. Controls include
+content addressing, threshold signatures and transparency evidence where
+appropriate, constrained parsers, independent code/context trust, declared
+rites rather than ambient-root scripts, complete plan disclosure, SBOMs,
+pinning, quotas, atomic activation, and retained recovery generations.
+
+### AI and semantic control
+
+Threats include prompt injection, context poisoning or exfiltration, fabricated
+state, excessive agency, model substitution, unsafe tool composition, and a UI
+that conceals machine effects. Controls include treating model text as untrusted
+input, schema validation, least-authority sigils, policy gates independent of
+model confidence, plan digests, provenance, resource budgets, cancellation,
+human confirmation for policy-selected effects, and one audit model for every
+client.
+
+### Devices and accelerators
+
+Threats include malicious firmware, DMA outside assigned buffers, side channels,
+resource starvation, stale shared memory, and unsafe remote device control.
+Controls include IOMMU domains, bounded pinning and zero-copy leases, scheduler
+accounting, memory clearing, familiar isolation, schema/version negotiation,
+local policy enforcement, and authenticated encrypted transport when remote.
+
+### Compatibility veils
+
+Threats include hostile foreign binaries, syscall/API parser bugs, guest escape,
+license violations, provenance confusion, and host integration that weakens
+isolation. Controls include explicit compatibility tiers, separate circles or
+virtual machines, narrow semantic bridges, immutable base images, origin labels,
+fuzzing, and technical plus legal gates for each platform.
+
+### Human interface and observability
+
+Threats include deceptive depth or color cues, inaccessible consent,
+clickjacking, sensitive logs, forged audit records, and telemetry denial of
+service. Controls include redundant state cues, focus and
+assistive-technology semantics, trusted confirmation surfaces, tamper-evident
+event sequencing, disclosure labels, redaction, retention policy, backpressure,
+and separate emergency diagnostics.
+
+## Current milestone 0 gaps
+
+The image accepts unsigned code, trusts BIOS-provided platform data after basic
+bounds checks, identity-maps the first four GiB writable and executable, runs all
+Rust at ring 0, and has no allocator, interrupts, process isolation, IOMMU,
+persistent audit log, recovery image, or update mechanism. QEMU's debug-exit
+port is test-only and is not an integrity signal. NMI remains masked across and
+after the mode transition because no diagnostic IDT exists yet. These are
+explicit bring-up limitations, not deferred documentation.
+
+Security decisions that settle a boundary require an ADR and tests tied back to
+the invariants in this document.

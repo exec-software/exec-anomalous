@@ -1,0 +1,171 @@
+# Anomalous
+
+**A general-computing operating system for people and machines.**
+
+Anomalous is an experimental operating system built from first principles in
+Rust and narrowly scoped assembly. It aims to give human interfaces and AI
+systems one coherent, inspectable, permissioned control plane: beautiful to use,
+legible to automate, and possible to debug from the first instruction.
+
+Anomalous is not a Linux distribution. It learns from decades of operating
+system engineering while exploring a different substrate for execution,
+context, observability, package management, and interaction. The north star is
+deliberately ambitious: a seamless “last operating system” for a world in which
+AI is a normal participant in computing.
+
+> **Project status: milestone 0, pre-alpha research.** The repository currently
+> boots its own x86-64 loader and Rust kernel. It has no process isolation,
+> scheduler, filesystem, package manager, compatibility layer, or production
+> security. Do not use it for production or sensitive workloads.
+
+## What boots today
+
+The seed repository already produces a bootable 16 MiB disk image:
+
+- **Threshold**, the Anomalous boot loader, owns the path from a 512-byte BIOS
+  stage through its versioned disk manifest, independently loaded second stage,
+  VBE and E820 discovery, verified A20, protected mode, page tables, and x86-64
+  long mode. It does not use GRUB.
+- The Rust kernel is a separate, hashed image loaded in bounded BIOS chunks,
+  staged below conventional-memory limits, and copied to its linked 1 MiB
+  address before long-mode entry.
+- A versioned **boot_omen** record forms the contract between Threshold and the
+  Rust kernel.
+- The allocation-free Rust kernel emits newline-delimited JSON events over COM1
+  for machines and renders a high-contrast neumorphic boot surface for people.
+- QEMU provides a deterministic, 15-second-bounded boot smoke test; its
+  test-only exit device is absent from normal and VirtualBox kernel builds.
+  VirtualBox is the primary interactive bring-up environment.
+- The experimental **invocation** header begins the typed control-plane ABI.
+
+## The thesis
+
+Human-friendly and machine-native are not competing modes. They are two
+projections of the same typed system model.
+
+Every meaningful system action should become discoverable, permissioned,
+previewable, observable, and attributable whether it is initiated through a
+graphical surface, a shell, or an AI agent. The planned exec-hag interface sits
+above this model as the native AI execution API; it does not bypass kernel
+authority or user policy.
+
+The architecture is being shaped around:
+
+- a small capability-oriented kernel and restartable user-space **vessels**;
+- explicit **sigils** of authority instead of ambient privilege;
+- structured events, trace identity, crash artifacts, and inspectable state;
+- the **Covenant** package system with atomic transactions and rollback;
+- the metadata-rich **Reliquary** native artifact format;
+- accessible neumorphic interfaces backed by a semantic object tree; and
+- isolated compatibility **veils** for Linux, Windows, and macOS applications.
+
+These are design goals unless the current-status section says otherwise.
+
+## Build and boot
+
+The supported bring-up host is currently x86-64 Linux. Install:
+
+- rustup;
+- GNU Make and Bash;
+- GNU binutils (`as`, `ld`, `nm`, `objcopy`, and `addr2line`);
+- QEMU for the automated smoke test; and
+- VirtualBox 7 for the primary interactive workflow.
+
+The repository pins its nightly Rust snapshot and required components in
+[rust-toolchain.toml](rust-toolchain.toml).
+
+~~~sh
+make check       # format, unit tests, Clippy, and script syntax
+make image       # build build/anomalous.img
+make smoke       # boot headlessly and require the boot.ready event
+make run         # interactive QEMU boot
+make virtualbox  # create/update and launch the development VM
+~~~
+
+The VirtualBox target creates a dedicated VM named
+**Anomalous Dev [Threshold]** by default. Override it with
+`ANOMALOUS_VM_NAME` if needed, or set `ANOMALOUS_VM_FRONTEND` to `headless` for
+a non-graphical VM process. Serial output is written to
+`build/virtualbox.log`. Set `ANOMALOUS_VM_START=0` to refresh the VM and disk
+without starting it, which is useful when another hypervisor currently owns
+hardware virtualization.
+
+The image builder is a Rust xtask, so each step is inspectable:
+
+~~~sh
+cargo xtask --help
+~~~
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| [boot/threshold](boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
+| [kernel](kernel) | Allocation-free Rust kernel seed |
+| [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
+| [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
+| [docs/architecture](docs/architecture) | System, boot, and package architecture |
+| [docs/adr](docs/adr) | Architectural decision records |
+| [docs/nomenclature.md](docs/nomenclature.md) | Precise occult engineering vocabulary |
+| [docs/roadmap.md](docs/roadmap.md) | Capability-gated research roadmap |
+| [docs/threat-model.md](docs/threat-model.md) | Initial security boundaries and risks |
+
+## Compatibility objective
+
+Running Linux, Windows, and macOS applications is a long-term research
+objective, not a current capability or unconditional promise. The work will be
+tiered across source portability, ABI or API personalities, translation, and
+deeply integrated virtualization. Compatibility logic belongs in isolated
+user-space veils rather than the kernel.
+
+Linux is the most practical first personality. Windows will likely combine
+user-space API translation with virtualization. macOS is the hardest target
+technically and legally; any work must respect Apple licensing, signing, and
+intellectual-property constraints.
+
+## Native artifacts and packages
+
+Anomalous will define its own artifact format for code plus governed context and
+metadata. The first design step is the **Reliquary**: a versioned, signed native
+executable and package format capable of carrying execution entry records, code,
+semantic schemas, governed context, requested sigils, provenance, SBOM data,
+resource intent, and debug maps. Its first revision may embed conventional
+machine code, but the framing and execution contract are Anomalous-native and
+evolvable. Rich format parsing remains outside the kernel.
+
+**Covenant** is the planned package and environment manager. Its contract is
+declarative desired state, content-addressed storage, explicit capability
+review, atomic activation, and rollback. Human and AI clients will review the
+same transaction plan. See
+[package-management.md](docs/architecture/package-management.md).
+
+## Design and code style
+
+The project uses an occult naming scheme with formal, searchable definitions.
+For example, a daemon or long-running service is a **vessel**. Names must clarify
+architecture, not obscure it; first use in documentation includes the familiar
+technical term.
+
+Project-defined identifiers use snake_case, including Rust types and constants.
+Rust and C-family code use K&R brace placement with four-space indentation.
+External API identifiers retain their upstream spelling. Formatting is enforced
+by rustfmt.
+
+Neumorphism is a visual language, not an excuse to hide state. Depth and
+material cues must be paired with contrast, focus outlines, text or icon state,
+keyboard navigation, semantic accessibility, and reduced-motion behavior.
+
+## Contributing and security
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing architectural changes.
+Anomalous is pre-alpha; report security issues through the private process in
+[SECURITY.md](SECURITY.md).
+
+Created by **Nathan Young** and developed with contributors.
+
+## License
+
+The open-source core is available under the [MIT License](LICENSE), Copyright
+(c) 2026 Nathan Young. Separate enterprise agreements may provide support,
+certification, warranties, indemnity, managed distribution, and lifecycle
+commitments without reducing the rights granted by the MIT license.

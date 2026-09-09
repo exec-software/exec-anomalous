@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/anomalous-abi", "kernel", "tools/xtask"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/exec-software/exec-anomalous"
+rust-version = "1.88"
+
+[workspace.dependencies]
+anomalous-abi = { path = "crates/anomalous-abi" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = "none"

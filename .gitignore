@@ -1,0 +1,8 @@
+/build/
+/target/
+*.log
+*.pid
+*.swp
+.DS_Store
+.idea/
+.vscode/

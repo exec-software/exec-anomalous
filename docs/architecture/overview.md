@@ -1,0 +1,149 @@
+# Architecture overview
+
+## Status
+
+This document records the intended architecture. Only the milestone 0 boot path
+is operational; the control-plane ABI and development tooling are early
+scaffolding, and the remaining components are designs.
+
+```mermaid
+flowchart TB
+    person["Human surfaces"] --> control["Objects · rites · invocations"]
+    machine["AI · exec-hag · automation"] --> control
+    control --> policy["Identity · policy · sigils"]
+    policy --> vessels["Supervised vessels"]
+    vessels --> familiars["Device familiars"]
+    vessels --> covenant["Covenant · Reliquary"]
+    vessels --> veils["Compatibility veils"]
+    vessels <--> kernel["Capability-oriented kernel"]
+    kernel --> hardware["CPU · memory · devices · accelerators"]
+    oracle["Oracle"] -. traces and postmortems .-> control
+    oracle -. telemetry .-> vessels
+    oracle -. kernel diagnostics .-> kernel
+```
+
+## Shape of the system
+
+Anomalous is planned as a capability-oriented hybrid microkernel. The kernel
+keeps mechanisms that require supervisor privilege:
+
+- address spaces, memory protection, and low-level allocation;
+- threads, scheduling, interrupts, and time;
+- sigil validation and delegation primitives;
+- bounded IPC and shared-memory setup;
+- the minimum hardware bootstrap; and
+- telemetry required to diagnose kernel failure.
+
+Most policy and complexity belongs in restartable user-space vessels:
+
+- device familiars;
+- filesystems and storage;
+- networking;
+- identity and policy;
+- Covenant and Reliquary validation;
+- the compositor and semantic shell;
+- the oracle observability system; and
+- Linux, Windows, and macOS compatibility veils.
+
+The boundary is pragmatic rather than doctrinaire. A mechanism moves into the
+kernel only when measurements and invariants show that privilege or latency
+requires it.
+
+## Shared semantic control plane
+
+The control plane models discoverable objects and typed rites. A client submits
+an invocation containing principal identity, trace identity, requested rite,
+arguments, behavior flags, and a required sigil. The system returns a typed
+plan or result and emits attributable events.
+
+The desired sequence for a mutating operation is:
+
+1. discover the rite and its schema;
+2. submit an invocation for preview;
+3. evaluate policy and required sigils;
+4. expose effects, costs, uncertainty, and reversibility;
+5. commit with an idempotency identity;
+6. stream progress and permit cancellation where meaningful;
+7. return a typed result; and
+8. record audit and compensation information.
+
+The graphical shell, command environment, and exec-hag are clients of this same
+model. None receives an implicit authorization bypass.
+
+## Open device control
+
+Familiars publish versioned device objects and rites through the same semantic
+control plane. Local UI, automation, and authorized remote clients should see
+one discoverable model for device state and operations, including units,
+constraints, latency, locality, failure modes, and required sigils. Transport
+adapters may cross machines, but identity, policy, schema negotiation, and audit
+meaning cannot disappear at that boundary.
+
+The protocols and schemas of the open-source core are intended to remain open
+and implementable independently. Hardware-specific or enterprise integrations
+can extend them without creating a privileged private control plane.
+
+## AI execution data plane
+
+exec-hag is the intended semantic API for AI work, not a replacement for kernel
+mechanisms. Efficient accelerator access will be built from explicit primitives:
+memory placement and pinning, bounded zero-copy sharing, asynchronous work
+queues, scheduling and accounting, interruption, IOMMU-confined DMA, and
+accelerator familiars. Model weights, kernels, provenance, and context can be
+described by Reliquary artifacts and governed by sigils.
+
+This separation keeps high-level agent and model semantics evolvable while the
+kernel exposes small, measurable primitives. “Bare metal” means avoiding
+unnecessary copies and translation layers; it never means bypassing isolation,
+policy, attribution, or recovery.
+
+## Protection and identity
+
+A circle is the unit of memory and authority isolation. Sigils should be narrow,
+delegable with attenuation, revocable where practical, and visible in the
+service graph. Identity answers who initiated work; a sigil answers what the
+holder may do. These must never be conflated.
+
+## Native artifacts
+
+Reliquary is the versioned, chunked native executable and package artifact
+format. It keeps execution entry records and payloads beside governed semantic
+metadata, provenance, signatures, requested sigils, resource intent, and debug
+information. The first revision may embed conventional machine code while the
+native execution model evolves. The kernel consumes only a small validated
+launch description; rich parsing and policy live in dedicated vessels.
+
+## Package and environment state
+
+Covenant resolves desired state into an immutable content-addressed graph. A
+transaction is previewed, fetched, verified, staged, and atomically activated.
+System generations support rollback without treating mutable user data as part
+of a package snapshot.
+
+## Compatibility
+
+Each foreign platform lives behind a veil with an explicit compatibility tier:
+
+- source or SDK portability;
+- binary ABI or syscall personality;
+- API translation;
+- isolated virtual machine with semantic UI integration; or
+- remote execution.
+
+Linux is the initial research target. Windows and macOS proceed independently,
+and macOS work has an explicit legal-feasibility gate. No veil is allowed to
+expand the kernel into a monolithic collection of foreign policy.
+
+## Human interface
+
+The shell renders semantic objects and rites. Neumorphic depth is conveyed
+through design tokens and components, while contrast, focus, labels, shape, and
+the accessibility tree carry state independently of shadow or motion.
+
+## Observability
+
+The diagnostic contract begins in Threshold; machine-readable structured events
+currently begin at Rust kernel entry. Trace identity will cross invocations and
+vessel IPC. The oracle eventually assembles service graphs, metrics, logs,
+symbolized crashes, capability history, and replay inputs. Debuggability is part
+of each platform contract, not an optional build mode.

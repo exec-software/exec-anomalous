@@ -1,0 +1,34 @@
+# Repository guidance for coding agents
+
+Anomalous is pre-alpha operating-system research for people and machines. Read
+`VISION.md`, `docs/architecture`, and accepted records in `docs/adr` before an
+architectural change.
+
+## Non-negotiable project decisions
+
+- Threshold is the Anomalous-owned modular boot loader. Do not introduce GRUB.
+- Rust is primary; assembly and unsafe Rust stay narrow and document invariants.
+- Project-defined code identifiers use `snake_case`, including types, variants,
+  constants, labels, and test names.
+- Rust and C-family code use K&R brace placement and four-space indentation.
+- Occult terms use exactly the meanings in `docs/nomenclature.md`.
+- Human and machine clients use the same semantic control and policy model.
+- Neumorphic visual work must also meet accessibility and nonvisual-state needs.
+- Broad compatibility, security, and performance claims require measured proof.
+
+## Validation
+
+Run both commands before handing off a code change:
+
+```sh
+make check
+make smoke
+```
+
+Boot changes should additionally be exercised in VirtualBox when the environment
+supports it. Never commit generated files from `build/` or `target/`.
+
+New privilege boundaries, platform abstractions, stable formats, or reversals
+of accepted direction require an ADR. Make failures structured, attributable,
+and recoverable; do not hide important effects in either a GUI-only or an
+agent-only path.

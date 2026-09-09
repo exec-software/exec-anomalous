@@ -1,0 +1,16 @@
+# Architecture decisions
+
+Architecture decision records preserve the constraints and reasoning that shape
+Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
+
+| Record | Status | Decision |
+| --- | --- | --- |
+| [0001](0001-people-and-machines-are-coequal-clients.md) | Accepted | People and machines are coequal clients |
+| [0002](0002-threshold-owned-modular-boot.md) | Accepted | Own a modular boot path with Threshold |
+| [0003](0003-rust-assembly-and-code-style.md) | Accepted | Use Rust, contained assembly, and a uniform style |
+| [0004](0004-capability-oriented-hybrid-kernel.md) | Proposed | Start with a capability-oriented hybrid kernel |
+| [0005](0005-shared-semantic-control-plane.md) | Proposed | Use one typed semantic control plane |
+| [0006](0006-reliquary-and-covenant.md) | Proposed | Make artifacts and environments native concepts |
+| [0007](0007-occult-vocabulary-and-accessible-neumorphism.md) | Accepted | Pair precise vocabulary with accessible neumorphism |
+| [0008](0008-isolate-foreign-platform-compatibility.md) | Proposed | Isolate foreign-platform compatibility |
+| [0009](0009-separate-ai-semantics-from-hardware-mechanisms.md) | Proposed | Separate AI semantics from hardware mechanisms |
