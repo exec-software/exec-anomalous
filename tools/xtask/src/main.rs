@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
@@ -40,6 +41,34 @@ const bootstrap_shell_final_prompt_event: &str =
 const privacy_probe: &str = "privateprobe";
 const qemu_success_status: i32 = 33;
 const smoke_timeout: Duration = Duration::from_secs(15);
+const circle_event_prefix: &str = "kernel.circle_test.";
+const circle_failed_event: &str = "kernel.circle_test.failed";
+const circle_after_denial_event: &str = "kernel.circle_test.after_denial";
+const nested_exception_event: &str = "kernel.exception.nested";
+const circle_forbidden_symbols: &[&str] = &[
+    "circle_kernel_canary",
+    "x86_64_circle_generation_1_start",
+    "x86_64_circle_generation_2_start",
+    "x86_64_circle_generation_3_start",
+    "x86_64_circle_report_entry",
+    "x86_64_circle_stack_probe_start",
+    "x86_64_enter_circle",
+    "x86_64_resume_circle",
+];
+const circle_forbidden_binary_strings: &[&[u8]] =
+    &[b"kernel.circle_test.", &[0x16; 8], &[0x26; 8], &[0x36; 8]];
+const circle_page_size: u64 = 4096;
+const circle_user_code_address: u64 = 0x0000_4000_0000_1000;
+const circle_user_stack_address: u64 = 0x0000_4000_0000_5000;
+const circle_user_stack_top: u64 = 0x0000_4000_0000_6000;
+const circle_user_data_selector: u64 = 0x002b;
+const circle_user_code_selector: u64 = 0x0033;
+const circle_sanitized_flags: u64 = 0x0002;
+const circle_generation_markers: [u64; 3] = [
+    0x1616_1616_1616_1616,
+    0x2626_2626_2626_2626,
+    0x3636_3636_3636_3636,
+];
 
 #[derive(Clone, Copy)]
 struct image_extent {
@@ -121,6 +150,16 @@ fn run() -> Result<(), String> {
             let image = build_image(&["fault_test"])?;
             run_qemu_fault_smoke(&image)
         }
+        Some("circle-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["circle_test"])?;
+            run_qemu_circle_smoke(&image)
+        }
+        Some("normal-exclusion") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()
+        }
         Some("shell-smoke") => {
             reject_extra_arguments(arguments)?;
             let image = build_image(&[])?;
@@ -196,6 +235,21 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
     let image = build.join("anomalous.img");
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
     Ok(image)
+}
+
+fn build_and_inspect_normal_image() -> Result<(), String> {
+    let image = build_image(&[])?;
+    let root = repository_root()?;
+    inspect_normal_circle_exclusion(
+        &root,
+        &root.join("build/kernel.elf"),
+        &root.join("build/kernel.bin"),
+    )?;
+    println!(
+        "normal image excludes the circle prototype: {}",
+        image.display()
+    );
+    Ok(())
 }
 
 fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
@@ -386,6 +440,64 @@ fn symbol_u32(root: &Path, elf: &Path, name: &str) -> Result<u32, String> {
     Err(format!("symbol {name} is missing from {}", elf.display()))
 }
 
+fn inspect_normal_circle_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
+    let symbol_output = run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let symbol_listing = String::from_utf8(symbol_output)
+        .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
+    verify_circle_symbols_absent(&symbol_listing)?;
+
+    let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    verify_circle_bytes_absent(&bytes)
+}
+
+fn verify_circle_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("circle_test") || circle_forbidden_symbols.contains(&symbol) {
+            return Err(format!(
+                "normal kernel unexpectedly defines circle-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_circle_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in circle_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains circle-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn display_probe(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) if text.chars().all(|character| !character.is_control()) => text.into(),
+        _ => bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(""),
+    }
+}
+
 fn assemble_raw_disk(
     stage_1: &Path,
     manifest: &Path,
@@ -502,6 +614,18 @@ fn run_qemu_fault_smoke(image: &Path) -> Result<(), String> {
         smoke_timeout,
         &[ready_event, fault_path_ready_event, fault_test_passed_event],
     )
+}
+
+fn run_qemu_circle_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, verify_circle_smoke_output)
 }
 
 fn qemu_command(image: &Path) -> Result<Command, String> {
@@ -666,9 +790,19 @@ fn type_monitor_line(monitor: &mut ChildStdin, line: &str) -> Result<(), String>
 }
 
 fn run_qemu_smoke(
-    mut command: Command,
+    command: Command,
     timeout: Duration,
     required_events: &[&str],
+) -> Result<(), String> {
+    run_qemu_with_transcript(command, timeout, |status, transcript| {
+        verify_smoke_output(status, transcript, required_events)
+    })
+}
+
+fn run_qemu_with_transcript(
+    mut command: Command,
+    timeout: Duration,
+    verifier: impl FnOnce(ExitStatus, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     command
         .stdin(Stdio::null())
@@ -734,7 +868,7 @@ fn run_qemu_smoke(
             timeout.as_secs_f64()
         ));
     }
-    verify_smoke_output(status, &transcript, required_events)
+    verifier(status, &transcript)
 }
 
 fn verify_smoke_output(
@@ -756,6 +890,597 @@ fn verify_smoke_output(
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum json_scalar {
+    string(String),
+    number(String),
+    boolean(bool),
+    null,
+}
+
+type structured_record = BTreeMap<String, json_scalar>;
+
+struct json_parser<'a> {
+    bytes: &'a [u8],
+    cursor: usize,
+}
+
+impl<'a> json_parser<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            cursor: 0,
+        }
+    }
+
+    fn parse_record(mut self) -> Result<structured_record, String> {
+        self.skip_whitespace();
+        self.expect(b'{')?;
+        let mut record = structured_record::new();
+        self.skip_whitespace();
+        if self.consume(b'}') {
+            self.finish()?;
+            return Ok(record);
+        }
+
+        loop {
+            let key = self.parse_string()?;
+            self.skip_whitespace();
+            self.expect(b':')?;
+            self.skip_whitespace();
+            let value = self.parse_scalar()?;
+            if record.insert(key.clone(), value).is_some() {
+                return Err(format!("duplicate JSON field `{key}`"));
+            }
+            self.skip_whitespace();
+            if self.consume(b'}') {
+                self.finish()?;
+                return Ok(record);
+            }
+            self.expect(b',')?;
+            self.skip_whitespace();
+        }
+    }
+
+    fn parse_scalar(&mut self) -> Result<json_scalar, String> {
+        match self.peek() {
+            Some(b'"') => self.parse_string().map(json_scalar::string),
+            Some(b'-' | b'0'..=b'9') => self.parse_number().map(json_scalar::number),
+            Some(b't') => {
+                self.expect_keyword(b"true")?;
+                Ok(json_scalar::boolean(true))
+            }
+            Some(b'f') => {
+                self.expect_keyword(b"false")?;
+                Ok(json_scalar::boolean(false))
+            }
+            Some(b'n') => {
+                self.expect_keyword(b"null")?;
+                Ok(json_scalar::null)
+            }
+            Some(other) => Err(format!(
+                "unsupported JSON value beginning with byte {other:#04x}"
+            )),
+            None => Err("unexpected end of JSON value".into()),
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        self.expect(b'"')?;
+        let mut value = String::new();
+        loop {
+            let byte = self
+                .next()
+                .ok_or_else(|| "unterminated JSON string".to_string())?;
+            match byte {
+                b'"' => return Ok(value),
+                b'\\' => {
+                    let escaped = self
+                        .next()
+                        .ok_or_else(|| "unterminated JSON escape".to_string())?;
+                    match escaped {
+                        b'"' => value.push('"'),
+                        b'\\' => value.push('\\'),
+                        b'/' => value.push('/'),
+                        b'b' => value.push('\u{0008}'),
+                        b'f' => value.push('\u{000c}'),
+                        b'n' => value.push('\n'),
+                        b'r' => value.push('\r'),
+                        b't' => value.push('\t'),
+                        b'u' => value.push(self.parse_unicode_escape()?),
+                        _ => {
+                            return Err(format!("invalid JSON escape `\\{}`", char::from(escaped)));
+                        }
+                    }
+                }
+                0x00..=0x1f => return Err("control byte in JSON string".into()),
+                0x20..=0x7f => value.push(char::from(byte)),
+                _ => return Err("non-ASCII byte in serial JSON string".into()),
+            }
+        }
+    }
+
+    fn parse_unicode_escape(&mut self) -> Result<char, String> {
+        let mut value = 0u32;
+        for _ in 0..4 {
+            let byte = self
+                .next()
+                .ok_or_else(|| "truncated JSON Unicode escape".to_string())?;
+            value = (value << 4)
+                | char::from(byte)
+                    .to_digit(16)
+                    .ok_or_else(|| "invalid JSON Unicode escape".to_string())?;
+        }
+        char::from_u32(value).ok_or_else(|| "invalid JSON Unicode scalar".into())
+    }
+
+    fn parse_number(&mut self) -> Result<String, String> {
+        let start = self.cursor;
+        self.consume(b'-');
+        match self.peek() {
+            Some(b'0') => {
+                self.cursor += 1;
+            }
+            Some(b'1'..=b'9') => {
+                self.cursor += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.cursor += 1;
+                }
+            }
+            _ => return Err("invalid JSON number".into()),
+        }
+        if self.consume(b'.') {
+            self.consume_digits("JSON fraction requires a digit")?;
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.cursor += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.cursor += 1;
+            }
+            self.consume_digits("JSON exponent requires a digit")?;
+        }
+        String::from_utf8(self.bytes[start..self.cursor].to_vec())
+            .map_err(|error| format!("invalid JSON number encoding: {error}"))
+    }
+
+    fn consume_digits(&mut self, error: &str) -> Result<(), String> {
+        let start = self.cursor;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.cursor += 1;
+        }
+        if self.cursor == start {
+            Err(error.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn expect_keyword(&mut self, keyword: &[u8]) -> Result<(), String> {
+        if self.bytes.get(self.cursor..self.cursor + keyword.len()) == Some(keyword) {
+            self.cursor += keyword.len();
+            Ok(())
+        } else {
+            Err(format!("invalid JSON token at byte offset {}", self.cursor))
+        }
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.cursor += 1;
+        }
+    }
+
+    fn expect(&mut self, expected: u8) -> Result<(), String> {
+        if self.consume(expected) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected byte {expected:#04x} at JSON offset {}",
+                self.cursor
+            ))
+        }
+    }
+
+    fn consume(&mut self, expected: u8) -> bool {
+        if self.peek() == Some(expected) {
+            self.cursor += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn next(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.cursor += 1;
+        Some(byte)
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.cursor).copied()
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.skip_whitespace();
+        if self.cursor == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(format!("trailing content at JSON offset {}", self.cursor))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum circle_observation {
+    fault_path_ready,
+    protections_ready,
+    generation_mapped(u64),
+    generation_entered(u64),
+    page_fault(u64),
+    denial_contained(u64, &'static str),
+    generation_torn_down(u64),
+    passed,
+}
+
+const expected_circle_observations: &[circle_observation] = &[
+    circle_observation::fault_path_ready,
+    circle_observation::protections_ready,
+    circle_observation::generation_mapped(1),
+    circle_observation::generation_entered(1),
+    circle_observation::page_fault(0x05),
+    circle_observation::denial_contained(1, "supervisor_read"),
+    circle_observation::generation_torn_down(1),
+    circle_observation::generation_mapped(2),
+    circle_observation::generation_entered(2),
+    circle_observation::page_fault(0x15),
+    circle_observation::denial_contained(2, "nx_stack"),
+    circle_observation::generation_torn_down(2),
+    circle_observation::generation_mapped(3),
+    circle_observation::generation_entered(3),
+    circle_observation::generation_torn_down(3),
+    circle_observation::passed,
+];
+
+fn verify_circle_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report circle-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_circle_transcript(transcript)
+}
+
+fn verify_circle_transcript(transcript: &str) -> Result<(), String> {
+    let mut observations = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        if record_string(&record, "level") == Some("fatal") {
+            let event = record_string(&record, "event").unwrap_or("<missing>");
+            return Err(format!(
+                "circle smoke transcript contains fatal record `{event}`"
+            ));
+        }
+        let Some(event) = record_string(&record, "event") else {
+            continue;
+        };
+        if event == nested_exception_event
+            || event == circle_after_denial_event
+            || event == circle_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "circle smoke transcript contains forbidden event `{event}`"
+            ));
+        }
+        if let Some(observation) = classify_circle_record(&record)? {
+            observations.push(observation);
+        }
+    }
+
+    if observations != expected_circle_observations {
+        return Err(format!(
+            "circle lifecycle is missing, duplicated, or out of order\nexpected: {expected_circle_observations:?}\nobserved: {observations:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn classify_circle_record(
+    record: &structured_record,
+) -> Result<Option<circle_observation>, String> {
+    let Some(event) = record_string(record, "event") else {
+        return Ok(None);
+    };
+    let tracked = event == "kernel.fault_path.ready"
+        || event == "kernel.exception"
+        || event.starts_with(circle_event_prefix);
+    if !tracked {
+        return Ok(None);
+    }
+    if record_u64(record, "schema") != Some(1) {
+        return Err(format!("tracked event `{event}` does not declare schema 1"));
+    }
+    if record_string(record, "level") != Some("info") {
+        return Err(format!(
+            "tracked event `{event}` does not declare info level"
+        ));
+    }
+
+    match event {
+        "kernel.fault_path.ready" => {
+            require_u64(record, event, "vectors", 32)?;
+            require_bool(record, event, "tss", true)?;
+            require_u64(record, event, "double_fault_ist", 1)?;
+            require_u64(record, event, "nmi_ist", 2)?;
+            require_bool(record, event, "nmi_masked", true)?;
+            Ok(Some(circle_observation::fault_path_ready))
+        }
+        "kernel.circle_test.protections.ready" => {
+            require_bool(record, event, "nx", true)?;
+            require_bool(record, event, "write_protect", true)?;
+            require_bool(record, event, "private_root", true)?;
+            Ok(Some(circle_observation::protections_ready))
+        }
+        "kernel.circle_test.generation.mapped" => {
+            let generation = required_generation(record, event)?;
+            require_bool(record, event, "scratch_zero", true)?;
+            require_bool(record, event, "private_root", true)?;
+            require_bool(record, event, "replacement", generation != 1)?;
+            Ok(Some(circle_observation::generation_mapped(generation)))
+        }
+        "kernel.circle_test.generation.entered" => {
+            let generation = required_generation(record, event)?;
+            require_string(record, event, "origin", "user")?;
+            require_hex_or_u64(
+                record,
+                event,
+                "scratch_marker",
+                circle_generation_markers[generation as usize - 1],
+            )?;
+            Ok(Some(circle_observation::generation_entered(generation)))
+        }
+        "kernel.circle_test.generation.torn_down" => {
+            let generation = required_generation(record, event)?;
+            require_bool(record, event, "root_withdrawn", true)?;
+            require_bool(record, event, "storage_wiped", true)?;
+            require_bool(record, event, "transition_stack_wiped", true)?;
+            Ok(Some(circle_observation::generation_torn_down(generation)))
+        }
+        "kernel.circle_test.denial.contained" => {
+            let generation = required_generation(record, event)?;
+            let (kind, error_code) = match generation {
+                1 => ("supervisor_read", 0x05),
+                2 => ("nx_stack", 0x15),
+                _ => {
+                    return Err(format!(
+                        "event `{event}` cannot contain generation {generation}"
+                    ));
+                }
+            };
+            require_string(record, event, "kind", kind)?;
+            require_u64(record, event, "vector", 14)?;
+            require_hex_or_u64(record, event, "error_code", error_code)?;
+            require_bool(record, event, "contained", true)?;
+            Ok(Some(circle_observation::denial_contained(generation, kind)))
+        }
+        "kernel.exception" => {
+            let error_code = validate_circle_page_fault(record, event)?;
+            Ok(Some(circle_observation::page_fault(error_code)))
+        }
+        "kernel.circle_test.passed" => {
+            require_u64(record, event, "generations", 3)?;
+            require_u64(record, event, "denials", 2)?;
+            Ok(Some(circle_observation::passed))
+        }
+        _ => Err(format!(
+            "circle smoke transcript contains unexpected event `{event}`"
+        )),
+    }
+}
+
+fn validate_circle_page_fault(record: &structured_record, event: &str) -> Result<u64, String> {
+    require_u64(record, event, "vector", 14)?;
+    require_string(record, event, "kind", "page_fault")?;
+    require_string(record, event, "origin", "user")?;
+    require_string(record, event, "disposition", "contained_test")?;
+    require_hex_or_u64(record, event, "code_segment", circle_user_code_selector)?;
+    require_hex_or_u64(record, event, "stack_segment", circle_user_data_selector)?;
+    require_hex_or_u64(record, event, "flags", circle_sanitized_flags)?;
+    require_bool(record, event, "stack_switched", true)?;
+    require_bool(record, event, "protection_violation", true)?;
+    require_bool(record, event, "write", false)?;
+    require_bool(record, event, "user", true)?;
+    require_bool(record, event, "reserved_bit", false)?;
+    require_bool(record, event, "protection_key", false)?;
+    require_bool(record, event, "shadow_stack", false)?;
+    require_bool(record, event, "enclave", false)?;
+
+    let stack_pointer = required_hex_or_u64(record, event, "stack_pointer")?;
+    if stack_pointer <= circle_user_stack_address || stack_pointer > circle_user_stack_top {
+        return Err(format!(
+            "event `{event}` stack pointer {stack_pointer:#x} is outside the fixed user stack"
+        ));
+    }
+
+    let error_code = required_hex_or_u64(record, event, "error_code")?;
+    let instruction_pointer = required_hex_or_u64(record, event, "instruction_pointer")?;
+    let fault_address = required_hex_or_u64(record, event, "fault_address")?;
+    match error_code {
+        0x05 => {
+            require_bool(record, event, "instruction_fetch", false)?;
+            if !(circle_user_code_address..circle_user_code_address + circle_page_size)
+                .contains(&instruction_pointer)
+            {
+                return Err(format!(
+                    "supervisor-read fault RIP {instruction_pointer:#x} is outside the user code page"
+                ));
+            }
+            let kernel_start = u64::from(kernel_load_address);
+            let kernel_file_limit = kernel_start + u64::from(kernel_staging_capacity);
+            if !(kernel_start..kernel_file_limit).contains(&fault_address) {
+                return Err(format!(
+                    "supervisor-read CR2 {fault_address:#x} is outside the low kernel image"
+                ));
+            }
+        }
+        0x15 => {
+            require_bool(record, event, "instruction_fetch", true)?;
+            if instruction_pointer != circle_user_stack_address
+                || fault_address != circle_user_stack_address
+            {
+                return Err(format!(
+                    "NX fault did not identify the exact stack probe: RIP={instruction_pointer:#x}, CR2={fault_address:#x}"
+                ));
+            }
+        }
+        _ => {
+            return Err(format!(
+                "circle smoke observed unexpected page-fault error code {error_code:#x}"
+            ));
+        }
+    }
+    Ok(error_code)
+}
+
+fn record_string<'a>(record: &'a structured_record, field: &str) -> Option<&'a str> {
+    match record.get(field) {
+        Some(json_scalar::string(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn record_u64(record: &structured_record, field: &str) -> Option<u64> {
+    match record.get(field) {
+        Some(json_scalar::number(value)) => value.parse().ok(),
+        Some(json_scalar::string(value)) => value.parse().ok(),
+        _ => None,
+    }
+}
+
+fn record_bool(record: &structured_record, field: &str) -> Option<bool> {
+    match record.get(field) {
+        Some(json_scalar::boolean(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn required_u64(record: &structured_record, event: &str, field: &str) -> Result<u64, String> {
+    record_u64(record, field)
+        .ok_or_else(|| format!("event `{event}` has missing or invalid numeric field `{field}`"))
+}
+
+fn required_generation(record: &structured_record, event: &str) -> Result<u64, String> {
+    let generation = required_u64(record, event, "generation")?;
+    if (1..=3).contains(&generation) {
+        Ok(generation)
+    } else {
+        Err(format!(
+            "event `{event}` has invalid generation {generation}"
+        ))
+    }
+}
+
+fn required_hex_or_u64(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+) -> Result<u64, String> {
+    match record.get(field) {
+        Some(json_scalar::number(value)) => value
+            .parse()
+            .map_err(|_| format!("event `{event}` has invalid numeric field `{field}`")),
+        Some(json_scalar::string(value)) => value
+            .strip_prefix("0x")
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+            .ok_or_else(|| format!("event `{event}` has invalid hexadecimal field `{field}`")),
+        _ => Err(format!("event `{event}` is missing field `{field}`")),
+    }
+}
+
+fn required_string<'a>(
+    record: &'a structured_record,
+    event: &str,
+    field: &str,
+) -> Result<&'a str, String> {
+    record_string(record, field)
+        .ok_or_else(|| format!("event `{event}` has missing or invalid string field `{field}`"))
+}
+
+fn require_u64(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let actual = required_u64(record, event, field)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual}; expected {expected}"
+        ))
+    }
+}
+
+fn require_hex_or_u64(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let actual = required_hex_or_u64(record, event, field)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual:#x}; expected {expected:#x}"
+        ))
+    }
+}
+
+fn require_bool(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: bool,
+) -> Result<(), String> {
+    let actual = record_bool(record, field)
+        .ok_or_else(|| format!("event `{event}` has missing or invalid boolean field `{field}`"))?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual}; expected {expected}"
+        ))
+    }
+}
+
+fn require_string(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let actual = required_string(record, event, field)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is `{actual}`; expected `{expected}`"
+        ))
+    }
 }
 
 fn fnv_1a(bytes: &[u8]) -> u32 {
@@ -844,6 +1569,8 @@ Usage:\n\
   cargo xtask qemu         boot the normal image interactively in QEMU\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
   cargo xtask fault-smoke  trigger and require an attributed invalid opcode\n\
+  cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
+  cargo xtask normal-exclusion verify the normal image excludes circle probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
 }
@@ -851,6 +1578,29 @@ Usage:\n\
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn valid_circle_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.protections.ready","level":"info","nx":true,"write_protect":true,"private_root":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.mapped","level":"info","generation":1,"scratch_zero":true,"private_root":true,"replacement":false}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.entered","level":"info","generation":1,"origin":"user","scratch_marker":"0x1616161616161616"}"#,
+            r#"{"schema":1,"event":"kernel.exception","level":"info","vector":14,"kind":"page_fault","error_code":"0x0000000000000005","instruction_pointer":"0x0000400000001080","stack_pointer":"0x0000400000006000","stack_segment":"0x002b","stack_switched":true,"code_segment":"0x0033","flags":"0x0000000000000002","origin":"user","disposition":"contained_test","fault_address":"0x0000000000101000","protection_violation":true,"write":false,"user":true,"reserved_bit":false,"instruction_fetch":false,"protection_key":false,"shadow_stack":false,"enclave":false}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.denial.contained","level":"info","generation":1,"kind":"supervisor_read","vector":14,"error_code":"0x5","contained":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.torn_down","level":"info","generation":1,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.mapped","level":"info","generation":2,"scratch_zero":true,"private_root":true,"replacement":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.entered","level":"info","generation":2,"origin":"user","scratch_marker":"0x2626262626262626"}"#,
+            r#"{"schema":1,"event":"kernel.exception","level":"info","vector":14,"kind":"page_fault","error_code":"0x0000000000000015","instruction_pointer":"0x0000400000005000","stack_pointer":"0x0000400000006000","stack_segment":"0x002b","stack_switched":true,"code_segment":"0x0033","flags":"0x0000000000000002","origin":"user","disposition":"contained_test","fault_address":"0x0000400000005000","protection_violation":true,"write":false,"user":true,"reserved_bit":false,"instruction_fetch":true,"protection_key":false,"shadow_stack":false,"enclave":false}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.denial.contained","level":"info","generation":2,"kind":"nx_stack","vector":14,"error_code":"0x15","contained":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.torn_down","level":"info","generation":2,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.mapped","level":"info","generation":3,"scratch_zero":true,"private_root":true,"replacement":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.entered","level":"info","generation":3,"origin":"user","scratch_marker":"0x3636363636363636"}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.generation.torn_down","level":"info","generation":3,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.passed","level":"info","generations":3,"denials":2}"#,
+        ]
+        .join("\n")
+    }
 
     #[test]
     fn fnv_1a_matches_reference_vectors() {
@@ -898,5 +1648,203 @@ mod tests {
             .expect_err("sleep must exceed the smoke deadline");
         assert!(error.contains("deadline"));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn json_parser_requires_a_complete_flat_record() {
+        let record =
+            json_parser::new(r#" {"schema":1,"event":"test\u002eevent","ok":true,"empty":null} "#)
+                .parse_record()
+                .expect("valid record");
+        assert_eq!(record_u64(&record, "schema"), Some(1));
+        assert_eq!(record_string(&record, "event"), Some("test.event"));
+        assert_eq!(record.get("ok"), Some(&json_scalar::boolean(true)));
+        assert!(
+            json_parser::new(r#"{"schema":1} trailing"#)
+                .parse_record()
+                .is_err()
+        );
+        assert!(
+            json_parser::new(r#"{"schema":1,"schema":1}"#)
+                .parse_record()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn circle_transcript_accepts_only_the_exact_lifecycle() {
+        verify_circle_transcript(&valid_circle_transcript()).expect("valid circle lifecycle");
+
+        let transcript = valid_circle_transcript();
+        let mapped = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.circle_test.generation.mapped""#)
+                    && line.contains(r#""generation":1"#)
+            })
+            .expect("generation-1 mapping")
+            .to_string();
+        let duplicate = transcript.replacen(&mapped, &format!("{mapped}\n{mapped}"), 1);
+        assert!(verify_circle_transcript(&duplicate).is_err());
+
+        let missing = transcript.replacen(&mapped, "", 1);
+        assert!(verify_circle_transcript(&missing).is_err());
+
+        let entered = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.circle_test.generation.entered""#)
+                    && line.contains(r#""generation":1"#)
+            })
+            .expect("generation-1 entry")
+            .to_string();
+        let reordered = transcript
+            .replacen(&mapped, "__mapped__", 1)
+            .replacen(&entered, &mapped, 1)
+            .replacen("__mapped__", &entered, 1);
+        assert!(verify_circle_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn circle_transcript_rejects_bad_faults_and_failure_markers() {
+        let bad_fault =
+            valid_circle_transcript().replacen("0x0000000000000005", "0x0000000000000004", 1);
+        assert!(verify_circle_transcript(&bad_fault).is_err());
+
+        for forbidden in [
+            r#"{"schema":1,"event":"kernel.exception.nested","level":"fatal"}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.after_denial","level":"error"}"#,
+            r#"{"schema":1,"event":"kernel.circle_test.failed","level":"error"}"#,
+        ] {
+            let transcript = format!("{}\n{forbidden}", valid_circle_transcript());
+            assert!(verify_circle_transcript(&transcript).is_err());
+        }
+    }
+
+    #[test]
+    fn circle_transcript_rejects_mutated_evidence_fields() {
+        let mutations = [
+            (r#""vectors":32"#, r#""vectors":31"#),
+            (r#""tss":true"#, r#""tss":false"#),
+            (r#""nx":true"#, r#""nx":false"#),
+            (r#""write_protect":true"#, r#""write_protect":false"#),
+            (r#""private_root":true"#, r#""private_root":false"#),
+            (r#""scratch_zero":true"#, r#""scratch_zero":false"#),
+            (r#""replacement":false"#, r#""replacement":true"#),
+            (
+                r#""generation":1,"origin":"user""#,
+                r#""generation":1,"origin":"kernel""#,
+            ),
+            (
+                r#""scratch_marker":"0x1616161616161616""#,
+                r#""scratch_marker":"0x1616161616161617""#,
+            ),
+            (
+                r#""instruction_pointer":"0x0000400000001080""#,
+                r#""instruction_pointer":"0x0000400000002000""#,
+            ),
+            (
+                r#""fault_address":"0x0000000000101000""#,
+                r#""fault_address":"0x0000000100000000""#,
+            ),
+            (
+                r#""stack_pointer":"0x0000400000006000""#,
+                r#""stack_pointer":"0x0000400000005000""#,
+            ),
+            (r#""stack_segment":"0x002b""#, r#""stack_segment":"0x0010""#),
+            (r#""code_segment":"0x0033""#, r#""code_segment":"0x0008""#),
+            (
+                r#""flags":"0x0000000000000002""#,
+                r#""flags":"0x0000000000000003""#,
+            ),
+            (
+                r#""protection_violation":true"#,
+                r#""protection_violation":false"#,
+            ),
+            (r#""stack_switched":true"#, r#""stack_switched":false"#),
+            (r#""write":false"#, r#""write":true"#),
+            (r#""user":true"#, r#""user":false"#),
+            (r#""reserved_bit":false"#, r#""reserved_bit":true"#),
+            (
+                r#""instruction_fetch":false"#,
+                r#""instruction_fetch":true"#,
+            ),
+            (r#""protection_key":false"#, r#""protection_key":true"#),
+            (r#""shadow_stack":false"#, r#""shadow_stack":true"#),
+            (r#""enclave":false"#, r#""enclave":true"#),
+            (
+                r#""instruction_pointer":"0x0000400000005000""#,
+                r#""instruction_pointer":"0x0000400000005001""#,
+            ),
+            (
+                r#""fault_address":"0x0000400000005000""#,
+                r#""fault_address":"0x0000400000005001""#,
+            ),
+            (r#""contained":true"#, r#""contained":false"#),
+            (r#""root_withdrawn":true"#, r#""root_withdrawn":false"#),
+            (r#""storage_wiped":true"#, r#""storage_wiped":false"#),
+            (
+                r#""transition_stack_wiped":true"#,
+                r#""transition_stack_wiped":false"#,
+            ),
+            (r#""generations":3"#, r#""generations":2"#),
+            (r#""denials":2"#, r#""denials":1"#),
+        ];
+
+        for (original, replacement) in mutations {
+            let valid = valid_circle_transcript();
+            assert!(valid.contains(original), "missing fixture field {original}");
+            let mutated = valid.replacen(original, replacement, 1);
+            assert!(
+                verify_circle_transcript(&mutated).is_err(),
+                "accepted mutation {original} -> {replacement}"
+            );
+        }
+
+        let bad_level = valid_circle_transcript().replacen(
+            r#""event":"kernel.circle_test.protections.ready","level":"info""#,
+            r#""event":"kernel.circle_test.protections.ready","level":"warn""#,
+            1,
+        );
+        assert!(verify_circle_transcript(&bad_level).is_err());
+
+        let bad_schema = valid_circle_transcript().replacen(
+            r#""schema":1,"event":"kernel.fault_path.ready""#,
+            r#""schema":2,"event":"kernel.fault_path.ready""#,
+            1,
+        );
+        assert!(verify_circle_transcript(&bad_schema).is_err());
+
+        let bad_replacement = valid_circle_transcript().replacen(
+            r#""generation":2,"scratch_zero":true,"private_root":true,"replacement":true"#,
+            r#""generation":2,"scratch_zero":true,"private_root":true,"replacement":false"#,
+            1,
+        );
+        assert!(verify_circle_transcript(&bad_replacement).is_err());
+
+        let bad_denial = valid_circle_transcript().replacen(
+            r#""generation":1,"kind":"supervisor_read","vector":14,"error_code":"0x5""#,
+            r#""generation":1,"kind":"supervisor_read","vector":14,"error_code":"0x15""#,
+            1,
+        );
+        assert!(verify_circle_transcript(&bad_denial).is_err());
+    }
+
+    #[test]
+    fn circle_transcript_rejects_malformed_structured_lines() {
+        let transcript = format!("{}\n{{\"schema\":1", valid_circle_transcript());
+        assert!(verify_circle_transcript(&transcript).is_err());
+    }
+
+    #[test]
+    fn normal_image_exclusion_checks_symbols_strings_and_payload_markers() {
+        verify_circle_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
+        assert!(verify_circle_symbols_absent("x86_64_enter_circle T 100000 10\n").is_err());
+        verify_circle_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        assert!(verify_circle_bytes_absent(b"kernel.circle_test.passed").is_err());
+        assert!(
+            verify_circle_bytes_absent(&[0x00, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26])
+                .is_err()
+        );
     }
 }

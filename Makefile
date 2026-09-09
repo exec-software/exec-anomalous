@@ -1,4 +1,4 @@
-.PHONY: check clean fault-smoke image run shell-smoke smoke virtualbox
+.PHONY: check circle-smoke clean fault-smoke image normal-exclusion run shell-smoke smoke virtualbox
 
 image:
 	cargo xtask image
@@ -12,6 +12,12 @@ smoke:
 fault-smoke:
 	cargo xtask fault-smoke
 
+circle-smoke:
+	cargo xtask circle-smoke
+
+normal-exclusion:
+	cargo xtask normal-exclusion
+
 shell-smoke:
 	cargo xtask shell-smoke
 
@@ -22,6 +28,7 @@ check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
 	cargo test --package kernel --lib
+	cargo test --package kernel --lib --features circle_test
 	cargo test --package xtask
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy \

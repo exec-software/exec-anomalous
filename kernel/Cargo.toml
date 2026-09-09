@@ -18,6 +18,7 @@ bench = false
 default = []
 smoke_test = []
 fault_test = ["smoke_test"]
+circle_test = ["smoke_test"]
 
 [dependencies]
 anomalous-abi.workspace = true

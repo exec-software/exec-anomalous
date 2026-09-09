@@ -103,20 +103,16 @@ x86_64_exception_common:
     pushq %rcx
     pushq %rbx
     pushq %rax
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movw %ax, %fs
+    movw %ax, %gs
     movq %rsp, %rdi
     andq $-16, %rsp
     callq x86_64_exception_dispatch
     ud2
 .size x86_64_exception_common, . - x86_64_exception_common
-
-.global x86_64_fault_test_invalid_opcode
-.type x86_64_fault_test_invalid_opcode, @function
-# This symbol is reachable only through the feature-gated Rust test path. Its
-# exact address is armed before entry, and returning would be treated as test
-# failure rather than success.
-x86_64_fault_test_invalid_opcode:
-    ud2
-    retq
-.size x86_64_fault_test_invalid_opcode, . - x86_64_fault_test_invalid_opcode
 
 .section .note.GNU-stack,"",@progbits

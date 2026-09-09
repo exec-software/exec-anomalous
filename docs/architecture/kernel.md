@@ -4,8 +4,10 @@
 
 This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine is
-implemented. Memory ownership, external interrupts, scheduling, user address
-spaces, IPC, sigils, and supervision remain designs.
+implemented. ADR 0011 defines a fixed, feature-only circle experiment whose
+implementation is underway; it is not yet accepted architecture. General
+memory ownership, external interrupts, scheduling, user address spaces, IPC,
+sigils, and supervision remain designs.
 
 ## Diagnostic fault spine
 
@@ -37,9 +39,12 @@ saves every general-purpose register, aligns the stack for the System V ABI,
 and calls one non-returning Rust dispatcher.
 
 Double fault uses IST 1 and NMI uses IST 2. Other exceptions use the current
-kernel stack. The current dispatcher is fatal: it never attempts to resume the
-interrupted context. A nested entry emits a minimal fatal event and halts.
-Recovery belongs later with task, circle, and supervisor lifecycle semantics.
+kernel stack. The normal dispatcher is fatal: it never attempts to resume the
+interrupted context. A nested entry emits a minimal fatal event and halts. The
+proposed `circle_test` path adds only a feature-local, exact-match escape from
+two known user faults; it must not become implicit production recovery.
+General recovery belongs later with task, circle, and supervisor lifecycle
+semantics.
 
 The structured `kernel.exception` record contains:
 
@@ -74,9 +79,39 @@ deadline:
 The regular boot and shell smoke tests run separately, proving that test-only
 fault injection did not enter the normal image.
 
+## Fixed circle experiment
+
+[ADR 0011](../adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
+specifies the next bounded x86-64 proof. A `circle_test` image will build a
+separate page-table root, retain supervisor-only kernel identity mappings, and
+map one fixed ring-3 window with RX code, RW+NX scratch and stack pages, and
+absent guards. It also requires NX and supervisor write protection to be
+enabled and read back before user entry.
+
+The proof uses three clean generations:
+
+1. enter ring 3, report through one numeric test-only gate, and prove that a
+   present supervisor canary read fails with the exact user-read protection
+   fault;
+2. rebuild from cleared storage, enter ring 3 again, and prove that instruction
+   fetch from the present NX stack fails with the exact fetch fault; and
+3. rebuild once more, observe clean scratch, make a terminal report, and tear
+   the generation down.
+
+Containment is valid only when the lifecycle phase, faulting instruction,
+address, selectors, stack bounds, processor error code, and scratch marker all
+match. After each generation, the original CR3 must be restored before its
+private page tables and code, data, stack, and privilege-stack residue are
+cleared with volatile writes and verified as zero.
+
+This feature is experimental until its host checks, strict `make circle-smoke`
+trace, normal-image exclusion checks, regression suite, and VirtualBox run are
+recorded. Its fixed addresses, vector, reports, mappings, and recovery
+trampoline are removable test machinery, not ABI.
+
 ## Deliberate limits
 
-This slice does not:
+The kernel foundation, including the fixed experiment, does not:
 
 - add an allocator or validate ownership of physical pages;
 - replace Threshold's transition GDT or cover faults before Rust kernel entry;
@@ -84,9 +119,10 @@ This slice does not:
 - unmask NMI;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
-- recover from an exception; or
-- create an unprivileged execution or security boundary.
+- provide general exception recovery; or
+- create general unprivileged execution, circle, or vessel facilities.
 
-The next kernel slice can use this diagnostic base to construct a fixed,
-test-only ring-3 protection-domain probe. That work must define the first circle
-boundary in an ADR before it becomes architecture.
+The fixed experiment is not a task model, scheduler, syscall surface, IPC
+transport, loader, supervisor, or vessel. Passing it will establish narrow
+hardware-boundary evidence only; a later ADR must still define general circles
+and their ownership and lifecycle semantics.

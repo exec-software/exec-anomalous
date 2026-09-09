@@ -34,5 +34,8 @@ jobs:
       - name: Diagnostic fault smoke test
         run: make fault-smoke
 
+      - name: Fixed circle isolation smoke test
+        run: make circle-smoke
+
       - name: Bootstrap shell smoke test
         run: make shell-smoke

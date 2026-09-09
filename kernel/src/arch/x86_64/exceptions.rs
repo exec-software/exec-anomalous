@@ -8,8 +8,13 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console::serial_port;
 
-const exception_vector_count: usize = 32;
+const architectural_exception_count: usize = 32;
+const idt_entry_count: usize = 256;
 const interrupt_gate_attributes: u8 = 0x8e;
+#[cfg(feature = "circle_test")]
+const user_interrupt_gate_attributes: u8 = 0xee;
+#[cfg(feature = "circle_test")]
+pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(any(test, feature = "fault_test"))]
 const invalid_opcode_vector: u64 = 6;
 const double_fault_vector: usize = 8;
@@ -44,11 +49,20 @@ impl idt_gate {
     }
 
     fn new(handler: u64, selector: u16, interrupt_stack: u8) -> Self {
+        Self::with_attributes(
+            handler,
+            selector,
+            interrupt_stack,
+            interrupt_gate_attributes,
+        )
+    }
+
+    fn with_attributes(handler: u64, selector: u16, interrupt_stack: u8, attributes: u8) -> Self {
         Self {
             offset_low: handler as u16,
             selector,
             interrupt_stack: interrupt_stack & 0x07,
-            attributes: interrupt_gate_attributes,
+            attributes,
             offset_middle: (handler >> 16) as u16,
             offset_high: (handler >> 32) as u32,
             reserved: 0,
@@ -72,7 +86,7 @@ struct descriptor_table_pointer {
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct exception_frame {
+pub(super) struct exception_frame {
     accumulator: u64,
     base: u64,
     counter: u64,
@@ -123,14 +137,17 @@ impl page_fault_cause {
 }
 
 #[derive(Clone, Copy)]
-struct exception_snapshot {
-    vector: u64,
-    error_code: u64,
-    instruction_pointer: u64,
-    code_segment: u64,
-    flags: u64,
-    stack_pointer: u64,
-    fault_address: Option<u64>,
+pub(super) struct exception_snapshot {
+    #[cfg_attr(not(feature = "circle_test"), allow(dead_code))]
+    pub accumulator: u64,
+    pub vector: u64,
+    pub error_code: u64,
+    pub instruction_pointer: u64,
+    pub code_segment: u64,
+    pub flags: u64,
+    pub stack_pointer: u64,
+    pub stack_segment: Option<u64>,
+    pub fault_address: Option<u64>,
 }
 
 #[cfg(any(test, feature = "fault_test"))]
@@ -141,8 +158,7 @@ struct expected_fault {
     code_segment: u64,
 }
 
-static mut exception_idt: [idt_gate; exception_vector_count] =
-    [idt_gate::missing(); exception_vector_count];
+static mut exception_idt: [idt_gate; idt_entry_count] = [idt_gate::missing(); idt_entry_count];
 static exception_active: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "fault_test")]
 static expected_fault_vector: AtomicU64 = AtomicU64::new(no_expected_fault);
@@ -186,9 +202,11 @@ unsafe extern "C" {
     fn x86_64_exception_stub_31();
     #[cfg(feature = "fault_test")]
     fn x86_64_fault_test_invalid_opcode();
+    #[cfg(feature = "circle_test")]
+    fn x86_64_circle_report_entry();
 }
 
-const exception_stubs: [unsafe extern "C" fn(); exception_vector_count] = [
+const exception_stubs: [unsafe extern "C" fn(); architectural_exception_count] = [
     x86_64_exception_stub_0,
     x86_64_exception_stub_1,
     x86_64_exception_stub_2,
@@ -237,8 +255,21 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         unsafe { ptr::write(table.add(vector), gate) };
     }
 
+    #[cfg(feature = "circle_test")]
+    {
+        let gate = idt_gate::with_attributes(
+            x86_64_circle_report_entry as *const () as usize as u64,
+            code_selector,
+            0,
+            user_interrupt_gate_attributes,
+        );
+        // SAFETY: The feature-local vector lies within the fixed IDT and its
+        // assembly entry is linked only for the same feature.
+        unsafe { ptr::write(table.add(circle_report_vector), gate) };
+    }
+
     let pointer = descriptor_table_pointer {
-        limit: (mem::size_of::<[idt_gate; exception_vector_count]>() - 1) as u16,
+        limit: (mem::size_of::<[idt_gate; idt_entry_count]>() - 1) as u16,
         base: ptr::addr_of!(exception_idt) as usize as u64,
     };
     // SAFETY: Every entry in the described static table was initialized above
@@ -265,6 +296,30 @@ pub fn run_invalid_opcode_test(code_selector: u16) {
     super::halt_forever();
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum exception_disposition {
+    fatal,
+    fault_test,
+    circle_test,
+}
+
+impl exception_disposition {
+    const fn level(self) -> &'static str {
+        match self {
+            Self::fatal => "fatal",
+            Self::fault_test | Self::circle_test => "info",
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::fatal => "halted",
+            Self::fault_test => "expected_test",
+            Self::circle_test => "contained_test",
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) -> ! {
     if exception_active.swap(true, Ordering::SeqCst) {
@@ -275,15 +330,29 @@ unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) ->
 
     // SAFETY: All exception stubs save the same normalized prefix before
     // passing its address. The dispatcher never returns or outlives that frame.
-    let frame_address = frame;
-    let frame = unsafe { ptr::read(frame_address) };
-    let snapshot = snapshot(frame, frame_address);
-    let expected = consume_expected_fault(snapshot);
+    let snapshot = unsafe { snapshot_from_frame(frame) };
+    #[cfg(feature = "circle_test")]
+    let expected_circle_fault = super::circle_test::matches_expected_fault(snapshot);
+    #[cfg(not(feature = "circle_test"))]
+    let expected_circle_fault = false;
+    let expected_fault_test = consume_expected_fault(snapshot);
+    let disposition = if expected_circle_fault {
+        exception_disposition::circle_test
+    } else if expected_fault_test {
+        exception_disposition::fault_test
+    } else {
+        exception_disposition::fatal
+    };
     let mut serial = serial_port::com1();
     serial.initialize();
-    write_exception_record(&mut serial, snapshot, expected);
+    write_exception_record(&mut serial, snapshot, disposition);
 
-    if expected {
+    #[cfg(feature = "circle_test")]
+    if expected_circle_fault {
+        super::circle_test::contain_expected_fault(snapshot, &mut serial);
+    }
+
+    if expected_fault_test {
         let _ = writeln!(
             serial,
             r#"{{"schema":1,"event":"kernel.fault_test.passed","level":"info","vector":{},"kind":"{}"}}"#,
@@ -297,15 +366,33 @@ unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) ->
     super::halt_forever()
 }
 
-fn snapshot(frame: exception_frame, frame_address: *const exception_frame) -> exception_snapshot {
+/// Read the normalized prefix and any processor-pushed outer stack fields.
+///
+/// # Safety
+///
+/// `frame_address` must point to the live frame built by an Anomalous exception
+/// or feature-local interrupt entry. Its optional RSP and SS words must exist
+/// whenever the saved selector or vector indicates a stack switch.
+pub(super) unsafe fn snapshot_from_frame(
+    frame_address: *const exception_frame,
+) -> exception_snapshot {
+    // SAFETY: The caller provides the assembly-created frame described above.
+    let frame = unsafe { ptr::read(frame_address) };
     let uses_interrupt_stack = matches!(frame.vector as usize, nmi_vector | double_fault_vector);
     let changed_privilege = frame.code_segment & 0x03 != 0;
-    let stack_pointer = if uses_interrupt_stack || changed_privilege {
+    let stack_switched = uses_interrupt_stack || changed_privilege;
+    let (stack_pointer, stack_segment) = if stack_switched {
         // SAFETY: x86-64 pushes the interrupted RSP immediately after the
-        // normalized prefix whenever an IST or privilege stack switch occurs.
-        unsafe { ptr::read(frame_address.cast::<u64>().add(20)) }
+        // prefix and SS in the following word whenever a stack switch occurs.
+        (
+            unsafe { ptr::read(frame_address.cast::<u64>().add(20)) },
+            Some(unsafe { ptr::read(frame_address.cast::<u64>().add(21)) }),
+        )
     } else {
-        frame_address as usize as u64 + mem::size_of::<exception_frame>() as u64
+        (
+            frame_address as usize as u64 + mem::size_of::<exception_frame>() as u64,
+            None,
+        )
     };
     let fault_address = if frame.vector == page_fault_vector {
         Some(read_cr2())
@@ -314,14 +401,21 @@ fn snapshot(frame: exception_frame, frame_address: *const exception_frame) -> ex
     };
 
     exception_snapshot {
+        accumulator: frame.accumulator,
         vector: frame.vector,
         error_code: frame.error_code,
         instruction_pointer: frame.instruction_pointer,
         code_segment: frame.code_segment,
         flags: frame.flags,
         stack_pointer,
+        stack_segment,
         fault_address,
     }
+}
+
+#[cfg(feature = "circle_test")]
+pub(super) fn reset_after_contained_fault() {
+    exception_active.store(false, Ordering::Release);
 }
 
 #[cfg(feature = "fault_test")]
@@ -347,19 +441,25 @@ fn expected_fault_matches(snapshot: exception_snapshot, expected: expected_fault
         && snapshot.code_segment == expected.code_segment
 }
 
-fn write_exception_record(serial: &mut serial_port, snapshot: exception_snapshot, expected: bool) {
-    let level = if expected { "info" } else { "fatal" };
-    let disposition = if expected { "expected_test" } else { "halted" };
-    let origin = if snapshot.code_segment & 0x03 == 0 {
-        "kernel"
-    } else {
-        "user"
+fn write_exception_record(
+    serial: &mut serial_port,
+    snapshot: exception_snapshot,
+    disposition: exception_disposition,
+) {
+    let level = disposition.level();
+    let disposition = disposition.name();
+    let origin = match snapshot.code_segment & 0x03 {
+        0 => "kernel",
+        3 => "user",
+        _ => "other",
     };
+    let stack_segment = snapshot.stack_segment.unwrap_or(0);
+    let stack_switched = snapshot.stack_segment.is_some();
     if let Some(fault_address) = snapshot.fault_address {
         let cause = page_fault_cause::decode(snapshot.error_code);
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.exception","level":"{level}","vector":{},"kind":"{}","error_code":"0x{:016x}","instruction_pointer":"0x{:016x}","stack_pointer":"0x{:016x}","code_segment":"0x{:04x}","flags":"0x{:016x}","origin":"{origin}","disposition":"{disposition}","fault_address":"0x{fault_address:016x}","protection_violation":{},"write":{},"user":{},"reserved_bit":{},"instruction_fetch":{},"protection_key":{},"shadow_stack":{},"enclave":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.exception","level":"{level}","vector":{},"kind":"{}","error_code":"0x{:016x}","instruction_pointer":"0x{:016x}","stack_pointer":"0x{:016x}","stack_segment":"0x{stack_segment:04x}","stack_switched":{stack_switched},"code_segment":"0x{:04x}","flags":"0x{:016x}","origin":"{origin}","disposition":"{disposition}","fault_address":"0x{fault_address:016x}","protection_violation":{},"write":{},"user":{},"reserved_bit":{},"instruction_fetch":{},"protection_key":{},"shadow_stack":{},"enclave":{}}}"#,
             snapshot.vector,
             exception_name(snapshot.vector),
             snapshot.error_code,
@@ -379,7 +479,7 @@ fn write_exception_record(serial: &mut serial_port, snapshot: exception_snapshot
     } else {
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.exception","level":"{level}","vector":{},"kind":"{}","error_code":"0x{:016x}","instruction_pointer":"0x{:016x}","stack_pointer":"0x{:016x}","code_segment":"0x{:04x}","flags":"0x{:016x}","origin":"{origin}","disposition":"{disposition}","fault_address":null}}"#,
+            r#"{{"schema":1,"event":"kernel.exception","level":"{level}","vector":{},"kind":"{}","error_code":"0x{:016x}","instruction_pointer":"0x{:016x}","stack_pointer":"0x{:016x}","stack_segment":"0x{stack_segment:04x}","stack_switched":{stack_switched},"code_segment":"0x{:04x}","flags":"0x{:016x}","origin":"{origin}","disposition":"{disposition}","fault_address":null}}"#,
             snapshot.vector,
             exception_name(snapshot.vector),
             snapshot.error_code,
@@ -453,12 +553,14 @@ mod tests {
 
     fn test_snapshot(vector: u64, instruction_pointer: u64) -> exception_snapshot {
         exception_snapshot {
+            accumulator: 0,
             vector,
             error_code: 0,
             instruction_pointer,
             code_segment: 0x08,
             flags: 0x02,
             stack_pointer: 0x2000,
+            stack_segment: None,
             fault_address: None,
         }
     }
@@ -472,6 +574,15 @@ mod tests {
         assert_eq!(gate.selector, 0x08);
         assert_eq!(gate.interrupt_stack, 2);
         assert_eq!(gate.attributes, interrupt_gate_attributes);
+    }
+
+    #[test]
+    fn user_interrupt_gate_is_present_at_dpl_three() {
+        let gate = idt_gate::with_attributes(0x1234, 0x08, 0, 0xee);
+
+        assert_eq!(gate.attributes & 0x80, 0x80);
+        assert_eq!((gate.attributes >> 5) & 0x03, 3);
+        assert_eq!(gate.attributes & 0x0f, 0x0e);
     }
 
     #[test]

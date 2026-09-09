@@ -22,6 +22,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Foundation Log](Development/2026-09-08%20Foundation%20Log.md) | Chronological record of the seed milestone and current direction |
 | [Bootstrap Shell Log](Development/2026-09-08%20Bootstrap%20Shell%20Log.md) | Implementation and VM evidence for the first interactive vertical slice |
 | [Diagnostic Fault Spine Log](Development/2026-09-08%20Diagnostic%20Fault%20Spine%20Log.md) | GDT, TSS, exception-path, QEMU, and VirtualBox evidence |
+| [First Circle Log](Development/2026-09-09%20First%20Circle%20Log.md) | Scope, implementation trail, and pending evidence for the fixed ring-3 experiment |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -49,14 +50,15 @@ the notebook may contain incomplete ideas and must label them accordingly.
 ## Status at a glance
 
 > **Phase:** Milestone 0 is demonstrated; a bounded bootstrap shell now shortens
-> the kernel-foundation feedback loop while Canticle remains a proposed
-> user-space design.
+> the kernel-foundation feedback loop while the fixed first-circle experiment
+> is being implemented and Canticle remains a proposed user-space design.
 >
 > **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox and
 > emits `boot.ready`.
 >
-> **Open:** memory management, interrupt-driven input, execution isolation, and
-> conformance experiments for the proposed Canticle language model.
+> **Open:** acceptance evidence for ADR 0011, general memory ownership,
+> interrupt-driven input, task and vessel primitives, and conformance
+> experiments for the proposed Canticle language model.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

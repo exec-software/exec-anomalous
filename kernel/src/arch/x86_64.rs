@@ -1,10 +1,22 @@
 use core::arch::{asm, global_asm};
 
+#[cfg(feature = "circle_test")]
+mod circle_test;
 mod descriptors;
 mod exceptions;
 
 global_asm!(
     include_str!("x86_64/exception_entry.S"),
+    options(att_syntax)
+);
+#[cfg(feature = "fault_test")]
+global_asm!(
+    include_str!("x86_64/fault_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(feature = "circle_test")]
+global_asm!(
+    include_str!("x86_64/circle_test_entry.S"),
     options(att_syntax)
 );
 
@@ -58,6 +70,11 @@ pub fn initialize_fault_path() -> fault_path_state {
 #[cfg(feature = "fault_test")]
 pub fn run_fault_test() {
     exceptions::run_invalid_opcode_test(descriptors::kernel_code_selector)
+}
+
+#[cfg(feature = "circle_test")]
+pub fn run_circle_test() {
+    circle_test::run()
 }
 
 #[cfg(feature = "smoke_test")]

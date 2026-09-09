@@ -33,6 +33,15 @@ exception vectors, and emits structured fatal attribution. A test-only image
 proves exact invalid-opcode delivery through this path. NMI and maskable
 interrupts remain disabled pending their own deterministic tests.
 
+**Fixed isolation experiment underway:** ADR 0011 proposes a feature-only,
+three-generation x86-64 proof using a private CR3. The experiment enters ring
+3, requires exact faults for a present supervisor-only read and a present NX
+stack fetch, clears private state with verified volatile teardown, and launches
+a final clean generation. Acceptance requires a strict `circle-smoke` trace,
+normal-image exclusion, all existing regressions, and VirtualBox evidence. It
+does not satisfy the milestone-2 requirements for general circles, vessels,
+tasks, scheduling, syscalls, IPC, allocation, or supervision.
+
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,
   IDT, APIC timer, symbolized panic records, and deterministic test entry points;

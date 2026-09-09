@@ -2,12 +2,18 @@ use core::mem;
 use core::ptr;
 
 pub const kernel_code_selector: u16 = 0x08;
+#[cfg_attr(not(any(test, feature = "circle_test")), allow(dead_code))]
+pub const user_data_selector: u16 = 0x2b;
+#[cfg_attr(not(any(test, feature = "circle_test")), allow(dead_code))]
+pub const user_code_selector: u16 = 0x33;
 
 const kernel_data_selector: u16 = 0x10;
 const kernel_tss_selector: u16 = 0x18;
 const kernel_code_descriptor: u64 = 0x00af_9a00_0000_ffff;
 const kernel_data_descriptor: u64 = 0x00cf_9200_0000_ffff;
-const descriptor_count: usize = 5;
+const user_data_descriptor: u64 = 0x00cf_f200_0000_ffff;
+const user_code_descriptor: u64 = 0x00af_fa00_0000_ffff;
+const descriptor_count: usize = 7;
 const exception_stack_size: usize = 16 * 1024;
 
 #[derive(Clone, Copy)]
@@ -59,7 +65,7 @@ struct descriptor_table_pointer {
     base: u64,
 }
 
-#[repr(C, align(16))]
+#[repr(C, align(4096))]
 struct aligned_stack([u8; exception_stack_size]);
 
 pub struct descriptor_state {
@@ -102,6 +108,8 @@ pub fn initialize() -> descriptor_state {
         kernel_data_descriptor,
         tss_low,
         tss_high,
+        user_data_descriptor,
+        user_code_descriptor,
     ];
     // SAFETY: This is the same single-processor initialization window. The GDT
     // remains static and writable because the processor marks the TSS busy.
@@ -127,6 +135,23 @@ pub fn initialize() -> descriptor_state {
         double_fault_ist: 1,
         nmi_ist: 2,
     }
+}
+
+#[cfg(feature = "circle_test")]
+pub fn wipe_privilege_stack() -> bool {
+    let stack = ptr::addr_of_mut!(privilege_stack).cast::<u8>();
+    for offset in 0..exception_stack_size {
+        // SAFETY: The fixed prototype calls this only after it has abandoned
+        // the TSS RSP0 stack and restored the original kernel stack.
+        unsafe { ptr::write_volatile(stack.add(offset), 0) };
+    }
+    for offset in 0..exception_stack_size {
+        // SAFETY: The static backing remains allocated for the whole boot.
+        if unsafe { ptr::read_volatile(stack.add(offset)) } != 0 {
+            return false;
+        }
+    }
+    true
 }
 
 fn stack_top(stack: *const aligned_stack) -> u64 {
@@ -171,5 +196,15 @@ mod tests {
         assert_eq!(kernel_code_selector, 1 * 8);
         assert_eq!(kernel_data_selector, 2 * 8);
         assert_eq!(kernel_tss_selector, 3 * 8);
+        assert_eq!(user_data_selector, 5 * 8 | 3);
+        assert_eq!(user_code_selector, 6 * 8 | 3);
+    }
+
+    #[test]
+    fn user_descriptors_are_present_at_dpl_three() {
+        assert_eq!((user_data_descriptor >> 45) & 0x03, 3);
+        assert_eq!((user_code_descriptor >> 45) & 0x03, 3);
+        assert_eq!((user_data_descriptor >> 47) & 0x01, 1);
+        assert_eq!((user_code_descriptor >> 47) & 0x01, 1);
     }
 }

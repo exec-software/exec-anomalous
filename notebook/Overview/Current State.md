@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-08
-tags: [status, milestone, boot, kernel, shell]
+date: 2026-09-09
+tags: [status, milestone, boot, kernel, shell, circle, ring3]
 status: active
 domain: foundations
 ---
@@ -40,19 +40,35 @@ not roadmap claims:
   running.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`; and
-the diagnostic-fault checkpoint is `03b852a`. Generated images, logs,
-screenshots, and debug artifacts remain under the ignored `build/` directory.
+the diagnostic-fault checkpoint is `03b852a`. ADR 0011 was proposed at
+`603381e`. Generated images, logs, screenshots, and debug artifacts remain
+under the ignored `build/` directory.
+
+## Implementation in progress — fixed first circle
+
+ADR 0011 now bounds the first isolation experiment. The feature-only x86-64
+image is being built to use a private CR3 and one fixed ring-3 window across
+three generations: exact denial of a present supervisor-only read, exact denial
+of a present NX-stack fetch after a clean restart, and a terminal report from a
+second clean restart. Each generation must restore the original CR3, clear its
+private page tables and code, data, stack, and privilege-stack residue with
+volatile writes, and verify zero before replacement.
+
+This section records work in progress, not verified capability. ADR 0011 remains
+Proposed until host checks, the strict `make circle-smoke` event sequence,
+normal-image exclusion, existing QEMU regressions, and a VirtualBox run all
+succeed and are recorded.
 
 ## Not implemented
 
 The kernel does not yet have an allocator, external interrupt handling,
-interrupt-driven input, timer, scheduler, user address spaces, process
-isolation, IPC, filesystem, package manager, or secure user shell. All Rust code
-currently executes with kernel privilege. Exceptions are fatal rather than
-recoverable, NMI remains masked, and the fixed exception stacks have no guard
-pages. The polling keyboard path and bootstrap interpreter are bring-up aids,
-not a full input stack or Canticle implementation. The boot image is
-integrity-checked but not cryptographically verified.
+interrupt-driven input, timer, scheduler, general user address spaces, process
+isolation, IPC, filesystem, package manager, or secure user shell. Outside the
+fixed test feature, Rust code executes with kernel privilege and exceptions are
+fatal rather than recoverable. NMI remains masked, and the fixed exception
+stacks have no guard pages. The polling keyboard path and bootstrap interpreter
+are bring-up aids, not a full input stack or Canticle implementation. The boot
+image is integrity-checked but not cryptographically verified.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -69,11 +85,13 @@ A working dependency sketch, not yet an accepted plan:
 
 1. establish attributable faults and deterministic test entry points
    (**implemented for x86-64 CPU exceptions**);
-2. introduce physical and virtual memory ownership;
-3. add interrupts, time, and an input transport;
-4. define task, circle, IPC, and sigil primitives;
-5. expose semantic rites through one versioned invocation path;
-6. place a shell projection and machine client over that same path.
+2. prove one fixed private-CR3 ring-3 boundary and clean replacement
+   (**ADR 0011 proposed; implementation underway**);
+3. introduce general physical and virtual memory ownership;
+4. add interrupts, time, and an input transport;
+5. define task, circle, IPC, and sigil primitives;
+6. expose semantic rites through one versioned invocation path;
+7. place a shell projection and machine client over that same path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
@@ -100,4 +118,6 @@ isolated user-space vessel.
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
 - [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
 - [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented diagnostic fault path
+- [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — proposed fixed isolation proof
+- [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

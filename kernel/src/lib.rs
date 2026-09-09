@@ -117,6 +117,8 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
 
     #[cfg(feature = "fault_test")]
     arch::run_fault_test();
+    #[cfg(feature = "circle_test")]
+    arch::run_circle_test();
 
     // QEMU terminates here for smoke images. In normal images this is a no-op,
     // and the same built kernel continues into the interactive environment.
