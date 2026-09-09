@@ -16,3 +16,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0009](0009-separate-ai-semantics-from-hardware-mechanisms.md) | Proposed | Separate AI semantics from hardware mechanisms |
 | [0010](0010-canticle-secure-semantic-command-language.md) | Proposed | Make Canticle a typed, capability-explicit command language |
 | [0011](0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) | Accepted | Prove a fixed test-only x86-64 circle before generalizing isolation |
+| [0012](0012-prove-bounded-bootstrap-memory-ownership.md) | Proposed | Prove bounded bootstrap frame and address-space ownership |

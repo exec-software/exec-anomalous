@@ -10,8 +10,8 @@ domain: foundations
 
 ## Verified today
 
-The repository is at the milestone-0 seed. These are observed capabilities,
-not roadmap claims:
+Milestone 1 kernel foundations are in progress atop the demonstrated
+milestone-0 seed. These are observed capabilities, not roadmap claims:
 
 - Threshold owns the BIOS boot path; GRUB is not involved.
 - Its manifest independently describes and checks the second stage and kernel.
@@ -49,9 +49,15 @@ not roadmap claims:
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
-`603381e`; and the first-circle implementation checkpoint is `1d11e3b`.
+`603381e`; the first-circle implementation checkpoint is `1d11e3b`; and its
+accepted hardening checkpoint is `37fb0b7`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
+
+After a power interruption on 2026-09-09, `git fsck` was clean, local and
+remote `main` still matched `37fb0b7`, and the dedicated VirtualBox VM returned
+to its normal bootstrap-shell image. This is recovery evidence, not evidence
+for the proposed memory ownership slice.
 
 ## Fixed first-circle proof accepted
 
@@ -106,6 +112,12 @@ The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
 the proposed Canticle syntax or ABI.
 
+ADR 0012 now proposes the first bounded portion of step 3: reject incomplete
+firmware maps, normalize and reserve physical extents, grant generation-checked
+frame leases, and prove two owned non-W+X mappings at one virtual address can be
+withdrawn and cleared before reuse. It remains proposed and unimplemented until
+its host, QEMU, regression, exclusion, and VirtualBox evidence is recorded.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -129,4 +141,6 @@ isolated user-space vessel.
 - [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault and fixed isolation paths
 - [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — accepted fixed isolation proof
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
+- [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — proposed bounded frame and mapping ownership proof
+- [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery note and pending evidence plan
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants
