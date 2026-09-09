@@ -2,25 +2,27 @@
 title: "Task, Circle, IPC, and Sigil Log"
 date: 2026-09-09
 tags: [kernel, circle, task, ipc, sigil, ring3, authority]
-status: planned
+status: accepted
 domain: foundations
 ---
 
 # Task, Circle, IPC, and Sigil Log
 
-## Question and hypothesis
+## Question and result
 
 Can the current allocator and fixed ring-3 machinery support one genuinely
 kernel-attributed, task-local-authority message boundary without prematurely
 inventing a scheduler, process ABI, or semantic control plane?
 
-The hypothesis is that fixed-capacity state machines plus one feature-only x86-64
-gate can prove the core invariant: a one-shot task can use only authority
-installed in its own namespace, the kernel—not caller data—attributes its copied
-message, sender teardown cannot mutate that message, and a receiver can consume
-it exactly once before every resource is invalidated and cleared.
+**Observed and accepted:** fixed-capacity state machines plus one feature-only
+x86-64 gate prove the bounded core invariant. A one-shot task can use only
+authority installed in its own namespace; the kernel—not caller data—attributes
+its copied message; sender teardown cannot mutate that message; and a receiver
+can consume it exactly once before every resource is invalidated and cleared.
+The implementation checkpoint `7663420` was committed and pushed before this
+acceptance record.
 
-## Proposed boundary
+## Accepted boundary
 
 [ADR 0014](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md)
 defines the experiment. The intended runtime sequence is:
@@ -41,7 +43,7 @@ defines the experiment. The intended runtime sequence is:
 6. emit only aggregate structured evidence and exit through the feature-only
    QEMU path.
 
-## Security decisions before implementation
+## Security decisions
 
 - `anomalous_abi::invocation_header` remains caller-controlled layout
   scaffolding and is not used as identity or bearer authority in this proof.
@@ -58,27 +60,42 @@ defines the experiment. The intended runtime sequence is:
 - Synthetic human and machine roles prove equivalent mechanisms and distinct
   provenance only. They do not authenticate a person, model, or agent.
 
-## Evidence plan
+## Acceptance evidence
 
-- Exhaustive host tests for identity exhaustion, lifecycle ordering, local-handle
-  scope, transfer, attenuation, lineage revocation, FIFO/backpressure, and
-  fail-atomic capacity errors.
-- Exact multi-leaf address-space validation for RX code, RW+NX mailbox and stack,
-  absent guards, root withdrawal, and cleared lease return.
-- A closed-world `make control-smoke` transcript verifier that rejects every
-  missing, extra, reordered, malformed, private, error, or fatal record.
-- Normal-image inspection that rejects the test gate, payloads, fixture markers,
-  helper symbols, and event namespace.
-- All existing host and QEMU regressions, then the same lifecycle under the
-  dedicated VirtualBox VM and restoration of its normal interactive image.
+| Boundary | Observed evidence |
+| --- | --- |
+| Host and target checks | `make check` passed 3 `anomalous-abi` tests, 193 kernel tests, 22 `xtask` tests, and target Clippy with warnings denied |
+| QEMU regression | Boot, fault, circle, control, memory, interrupt, and shell smoke targets all passed; normal-image exclusion also passed |
+| QEMU control proof | The closed-world verifier accepted exactly 28 structured lifecycle records and exact restoration of 65,114 free frames |
+| VirtualBox control proof | `Anomalous Dev [Threshold]` reproduced the exact 28 records and restored its initial 130,667 free frames |
+| Normal restoration | The normal image was rebuilt, restored, and observed running at `bootstrap_shell.ready` with 130,683 free frames and no error or fatal record |
+
+The implementation connects fixed circle and task lifecycle records,
+allocator-backed RX and RW+NX mappings with absent guards, task-local sigil
+bindings, one receiver-owned copied-message queue, and real CPL-3 entry. The
+human and machine producer fixtures execute byte-identical code through the
+same composite authorized send path. The receiver's copied reference is denied,
+both immutable messages arrive FIFO with kernel-derived attribution, empty is
+reported exactly, revocation takes effect, and all owned state is withdrawn and
+cleared before allocator counts return to their starting value.
+
+Independent final audit closed a structural authorization gap by making raw
+queue operations module-private and exposing composite authorized operations.
+It also required validation of every occupied queue record, fail-closed sigil
+allocation, and verifier-derived receiver and final accounting instead of
+trusting self-reported summaries. QEMU and VirtualBox evidence was generated
+from the hardened tree.
 
 ## Explicit limits
 
-This plan does not claim scheduling, preemption, blocking, safe arbitrary user
+This accepted proof does not claim scheduling, preemption, blocking, safe arbitrary user
 buffers, stable syscall or IPC ABI, general processes or vessels, authenticated
 identity, semantic rites, policy, idempotency, Canticle, exec-hag, user-mode
 interrupts, arbitrary fault recovery, DMA isolation, or production security.
 
 ## Observations
 
-No implementation evidence is recorded yet. ADR 0014 remains Proposed.
+ADR 0014 is accepted only for this fixed feature. Synthetic human and machine
+roles establish equivalent mechanism and distinct kernel attribution; they do
+not authenticate a person, model, agent, or external client. No scheduler,
+stable ABI, or general vessel runtime follows from the result.

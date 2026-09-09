@@ -1,9 +1,9 @@
 # ADR 0014: Prove fixed attributable sigil-gated IPC
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
 
-This record proposes one deliberately fixed, feature-only task, circle, sigil,
+This record accepts one deliberately fixed, feature-only task, circle, sigil,
 and IPC experiment. Its table capacities, virtual addresses, gate vector,
 message shape, status values, role fixtures, and event names are removable
 pre-alpha evidence, not stable kernel or control-plane ABI.
@@ -294,6 +294,38 @@ and test-only force/drain/revoke helpers while retaining reusable core
 mechanisms. Acceptance additionally requires `make check`, every existing QEMU
 regression, the same exact feature lifecycle in the dedicated VirtualBox VM,
 and restoration of the normal interactive image afterward.
+
+## Acceptance record
+
+Accepted on 2026-09-09 after the implementation checkpoint `7663420` was
+committed and pushed. `make check` passed with 3 `anomalous-abi` tests, 193
+kernel tests, 22 `xtask` tests, and target Clippy with warnings denied. Every
+required QEMU target passed: boot, fault, circle, control, memory, interrupt,
+and shell smoke, followed by normal-image exclusion.
+
+The strict QEMU control run accepted exactly 28 structured records and restored
+its initial 65,114 free frames. The dedicated VirtualBox VM
+`Anomalous Dev [Threshold]` reproduced the exact 28-record lifecycle and
+restored its initial 130,667 free frames. Both control runs completed without an
+error or fatal record. The ordinary image was then rebuilt and restored to the
+same VM; it reported 130,683 free frames, reached `bootstrap_shell.ready`
+without an error or fatal record, and remains running.
+
+Independent final review found and closed four authority and evidence gaps
+before acceptance. Raw queue mutation is module-private, and callers use
+composite operations that join current-task authorization to send or receive so
+the structure cannot be bypassed accidentally. Validation covers every occupied
+queue record rather than only queue indexes and depth. Sigil allocators exhaust
+fail closed instead of exposing a partially allocated generation or lineage.
+Receiver and final accounting evidence is derived from the preceding lifecycle
+rather than accepted as an independent self-report. The final emulator evidence
+was generated from that hardened tree.
+
+This acceptance remains limited to the fixed feature-only proof. Synthetic
+human and machine fixtures establish distinct kernel attribution and equivalent
+mechanism, not authentication. The result defines neither a scheduler nor a
+stable task, sigil, IPC, syscall, or control-plane ABI, and it does not establish
+a general vessel runtime.
 
 ## Consequences
 
