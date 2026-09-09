@@ -8,11 +8,9 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console::serial_port;
 
+use super::idt;
+
 const architectural_exception_count: usize = 32;
-const idt_entry_count: usize = 256;
-const interrupt_gate_attributes: u8 = 0x8e;
-#[cfg(feature = "circle_test")]
-const user_interrupt_gate_attributes: u8 = 0xee;
 #[cfg(feature = "circle_test")]
 pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(any(test, feature = "fault_test"))]
@@ -22,67 +20,6 @@ const page_fault_vector: u64 = 14;
 const nmi_vector: usize = 2;
 #[cfg(any(test, feature = "fault_test"))]
 const no_expected_fault: u64 = u64::MAX;
-
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct idt_gate {
-    offset_low: u16,
-    selector: u16,
-    interrupt_stack: u8,
-    attributes: u8,
-    offset_middle: u16,
-    offset_high: u32,
-    reserved: u32,
-}
-
-impl idt_gate {
-    const fn missing() -> Self {
-        Self {
-            offset_low: 0,
-            selector: 0,
-            interrupt_stack: 0,
-            attributes: 0,
-            offset_middle: 0,
-            offset_high: 0,
-            reserved: 0,
-        }
-    }
-
-    fn new(handler: u64, selector: u16, interrupt_stack: u8) -> Self {
-        Self::with_attributes(
-            handler,
-            selector,
-            interrupt_stack,
-            interrupt_gate_attributes,
-        )
-    }
-
-    fn with_attributes(handler: u64, selector: u16, interrupt_stack: u8, attributes: u8) -> Self {
-        Self {
-            offset_low: handler as u16,
-            selector,
-            interrupt_stack: interrupt_stack & 0x07,
-            attributes,
-            offset_middle: (handler >> 16) as u16,
-            offset_high: (handler >> 32) as u32,
-            reserved: 0,
-        }
-    }
-
-    #[cfg(test)]
-    fn handler(&self) -> u64 {
-        u64::from(self.offset_low)
-            | (u64::from(self.offset_middle) << 16)
-            | (u64::from(self.offset_high) << 32)
-    }
-}
-
-#[derive(Clone, Copy)]
-#[repr(C, packed)]
-struct descriptor_table_pointer {
-    limit: u16,
-    base: u64,
-}
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -158,7 +95,6 @@ struct expected_fault {
     code_segment: u64,
 }
 
-static mut exception_idt: [idt_gate; idt_entry_count] = [idt_gate::missing(); idt_entry_count];
 static exception_active: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "fault_test")]
 static expected_fault_vector: AtomicU64 = AtomicU64::new(no_expected_fault);
@@ -242,45 +178,45 @@ const exception_stubs: [unsafe extern "C" fn(); architectural_exception_count] =
 ];
 
 pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
-    let table = ptr::addr_of_mut!(exception_idt).cast::<idt_gate>();
     for (vector, stub) in exception_stubs.iter().enumerate() {
         let interrupt_stack = match vector {
             double_fault_vector => double_fault_ist,
             nmi_vector => nmi_ist,
             _ => 0,
         };
-        let gate = idt_gate::new(*stub as usize as u64, code_selector, interrupt_stack);
         // SAFETY: Initialization is single-threaded with maskable interrupts
-        // disabled, and `vector` is bounded by the fixed IDT allocation.
-        unsafe { ptr::write(table.add(vector), gate) };
+        // disabled and NMI masked. Every stub is resident for the whole boot.
+        let installed = unsafe {
+            idt::install_gate(
+                vector,
+                *stub as usize as u64,
+                code_selector,
+                interrupt_stack,
+                idt::interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
     }
 
     #[cfg(feature = "circle_test")]
     {
-        let gate = idt_gate::with_attributes(
-            x86_64_circle_report_entry as *const () as usize as u64,
-            code_selector,
-            0,
-            user_interrupt_gate_attributes,
-        );
-        // SAFETY: The feature-local vector lies within the fixed IDT and its
-        // assembly entry is linked only for the same feature.
-        unsafe { ptr::write(table.add(circle_report_vector), gate) };
+        // SAFETY: The feature-local vector lies within the fixed IDT, its
+        // assembly entry is resident, and initialization still owns the table.
+        let installed = unsafe {
+            idt::install_gate(
+                circle_report_vector,
+                x86_64_circle_report_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
     }
 
-    let pointer = descriptor_table_pointer {
-        limit: (mem::size_of::<[idt_gate; idt_entry_count]>() - 1) as u16,
-        base: ptr::addr_of!(exception_idt) as usize as u64,
-    };
-    // SAFETY: Every entry in the described static table was initialized above
-    // and the table remains resident for the lifetime of the kernel.
-    unsafe {
-        asm!(
-            "lidt [{pointer}]",
-            pointer = in(reg) ptr::addr_of!(pointer),
-            options(readonly, nostack, preserves_flags)
-        );
-    }
+    // SAFETY: Every architecturally deliverable gate is initialized, maskable
+    // interrupts remain disabled, and NMI remains masked.
+    unsafe { idt::load() };
 }
 
 #[cfg(feature = "fault_test")]
@@ -563,26 +499,6 @@ mod tests {
             stack_segment: None,
             fault_address: None,
         }
-    }
-
-    #[test]
-    fn idt_gate_encodes_handler_selector_and_ist() {
-        let gate = idt_gate::new(0x1234_5678_9abc_def0, 0x08, 2);
-
-        assert_eq!(mem::size_of::<idt_gate>(), 16);
-        assert_eq!(gate.handler(), 0x1234_5678_9abc_def0);
-        assert_eq!(gate.selector, 0x08);
-        assert_eq!(gate.interrupt_stack, 2);
-        assert_eq!(gate.attributes, interrupt_gate_attributes);
-    }
-
-    #[test]
-    fn user_interrupt_gate_is_present_at_dpl_three() {
-        let gate = idt_gate::with_attributes(0x1234, 0x08, 0, 0xee);
-
-        assert_eq!(gate.attributes & 0x80, 0x80);
-        assert_eq!((gate.attributes >> 5) & 0x03, 3);
-        assert_eq!(gate.attributes & 0x0f, 0x0e);
     }
 
     #[test]

@@ -5,12 +5,27 @@ mod address_space;
 mod circle_test;
 mod descriptors;
 mod exceptions;
+mod idt;
+mod interrupts;
 #[cfg(all(feature = "memory_test", not(test)))]
 mod memory_test;
 mod paging;
 
+#[cfg(feature = "interrupt_test")]
+pub use interrupts::external_interrupt_health;
+pub use interrupts::{external_interrupt_error, external_interrupt_state};
+
 global_asm!(
     include_str!("x86_64/exception_entry.S"),
+    options(att_syntax)
+);
+global_asm!(
+    include_str!("x86_64/interrupt_entry.S"),
+    options(att_syntax)
+);
+#[cfg(feature = "interrupt_test")]
+global_asm!(
+    include_str!("x86_64/interrupt_test_entry.S"),
     options(att_syntax)
 );
 #[cfg(feature = "fault_test")]
@@ -32,10 +47,17 @@ const qemu_exit_success_value: u32 = 0x10;
 const qemu_exit_failure_value: u32 = 0x11;
 
 pub fn halt_forever() -> ! {
-    loop {
-        // SAFETY: `hlt` is valid at the kernel's current privilege level. The
-        // loop tolerates spurious interrupts by halting again.
-        unsafe { asm!("hlt", options(nomem, nostack)) };
+    // SAFETY: Every caller has reached a terminal kernel path. Clearing IF
+    // prevents initialized device IRQs from re-entering failed kernel state;
+    // NMI remains independently masked by Threshold during this milestone.
+    unsafe {
+        asm!(
+            "cli",
+            "2:",
+            "hlt",
+            "jmp 2b",
+            options(nomem, nostack, noreturn)
+        )
     }
 }
 
@@ -73,6 +95,52 @@ pub fn initialize_fault_path() -> fault_path_state {
 
 pub fn initialize_memory_protections() -> bool {
     paging::enable_and_verify_protections()
+}
+
+pub fn initialize_external_interrupts() -> Result<external_interrupt_state, external_interrupt_error>
+{
+    interrupts::initialize_external_interrupts()
+}
+
+pub fn enable_external_interrupts() -> bool {
+    interrupts::enable_external_interrupts()
+}
+
+pub fn disable_external_interrupts() {
+    interrupts::disable_external_interrupts()
+}
+
+pub fn with_external_interrupts_disabled<T>(operation: impl FnOnce() -> T) -> Option<T> {
+    interrupts::with_external_interrupts_disabled(operation)
+}
+
+pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
+    interrupts::rearm_keyboard_input_after_loss()
+}
+
+#[must_use]
+pub fn external_interrupts_enabled() -> bool {
+    interrupts::interrupts_enabled()
+}
+
+pub fn wait_for_interrupt_if_idle(work_ready_if_disabled: impl FnOnce() -> bool) -> bool {
+    interrupts::wait_for_interrupt_if_idle(work_ready_if_disabled)
+}
+
+#[must_use]
+#[cfg(feature = "interrupt_test")]
+pub fn read_external_interrupt_health() -> external_interrupt_health {
+    interrupts::read_external_interrupt_health()
+}
+
+#[cfg(feature = "interrupt_test")]
+pub fn run_interrupt_return_probe() -> bool {
+    interrupts::run_interrupt_return_probe()
+}
+
+#[cfg(feature = "interrupt_test")]
+pub fn interrupt_test_force_loss() -> bool {
+    interrupts::interrupt_test_force_loss()
 }
 
 #[cfg(feature = "fault_test")]

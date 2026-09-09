@@ -26,7 +26,11 @@ An architectural proposal should state:
 make check
 make smoke
 make fault-smoke
+make circle-smoke
+make memory-smoke
+make interrupt-smoke
 make shell-smoke
+make normal-exclusion
 ~~~
 
 Boot changes should also be exercised with make virtualbox and include the

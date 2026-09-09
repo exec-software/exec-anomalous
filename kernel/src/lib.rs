@@ -4,9 +4,13 @@
 mod arch;
 mod boot_omen;
 mod console;
+mod event;
 mod input;
+#[cfg(feature = "interrupt_test")]
+mod interrupt_test;
 mod memory;
 mod shell;
+mod time;
 
 use anomalous_abi::{abi_major, abi_minor};
 use boot_omen::boot_omen as boot_omen_record;
@@ -119,6 +123,11 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         memory.accounting.table_owned
     );
 
+    // SAFETY: Memory initialization accepted the optional diagnostic aperture,
+    // IF remains clear, NMI remains masked, and this is the only BSP. The
+    // retained value is inert metadata until a terminal interrupt failure.
+    unsafe { console::register_interrupt_failure_surface(diagnostic_framebuffer) };
+
     let framebuffer_available = if let Some(framebuffer) = framebuffer {
         // SAFETY: Threshold's VBE handoff describes a unique physical aperture,
         // and the bootstrap identity maps the first four GiB.
@@ -150,17 +159,73 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     #[cfg(all(feature = "memory_test", not(test)))]
     arch::run_memory_test();
 
+    let interrupts = match arch::initialize_external_interrupts() {
+        Ok(interrupts) => interrupts,
+        Err(error) => reject_interrupts(&mut serial, error.reason(), diagnostic_framebuffer),
+    };
+    if !arch::enable_external_interrupts() || !arch::external_interrupts_enabled() {
+        reject_interrupts(&mut serial, "enablement_failed", diagnostic_framebuffer);
+    }
+    let input_available = interrupts.input_status.available();
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":{},"vector_count":{},"pit_input_hz":{},"pit_divisor":{},"timebase_generation":{},"initial_master_mask":{},"initial_slave_mask":{},"master_mask":{},"slave_mask":{},"input_available":{input_available},"input_source_generation":{},"input_queue_capacity":{},"nmi_masked":{},"if_enabled":true}}"#,
+        interrupts.vector_base,
+        interrupts.vector_count,
+        interrupts.pit_input_hz,
+        interrupts.pit_divisor,
+        time::boot_timebase_generation,
+        interrupts.initial_master_mask,
+        interrupts.initial_slave_mask,
+        interrupts.master_mask,
+        interrupts.slave_mask,
+        input::ps2_source_generation,
+        interrupts.input_queue_capacity,
+        interrupts.nmi_masked
+    );
+    if !input_available {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.input.unavailable","level":"warn","source":"physical_keyboard","reason":"{}","timer_available":true}}"#,
+            interrupts.input_status.reason()
+        );
+    }
+
+    #[cfg(feature = "interrupt_test")]
+    interrupt_test::run(&mut serial);
+
     // QEMU terminates here for smoke images. In normal images this is a no-op,
     // and the same built kernel enters the interactive environment.
     arch::qemu_exit_success();
     let screen = if let Some(framebuffer) = framebuffer {
-        // SAFETY: Boot drawing has released its temporary canvas, leaving the
+        // SAFETY: Boot drawing released its temporary canvas, leaving the
         // validated framebuffer uniquely owned by this console.
         unsafe { console::screen_console::with_framebuffer(framebuffer) }
     } else {
         console::screen_console::with_vga_text()
     };
-    shell::run(screen, &mut serial)
+    shell::run(screen, &mut serial, input_available)
+}
+
+fn reject_interrupts(
+    serial: &mut console::serial_port,
+    reason: &str,
+    framebuffer: Option<boot_omen::framebuffer_info>,
+) -> ! {
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.interrupts.invalid","level":"fatal","reason":"{reason}"}}"#
+    );
+    arch::disable_external_interrupts();
+    if let Some(framebuffer) = framebuffer {
+        // SAFETY: Memory initialization accepted this complete framebuffer
+        // aperture, and no interactive screen owner has been constructed yet.
+        unsafe { console::draw_interrupt_failure_surface(framebuffer) };
+    } else {
+        console::draw_interrupt_failure();
+    }
+    arch::qemu_exit_failure();
+    arch::halt_forever()
 }
 
 fn reject_memory(

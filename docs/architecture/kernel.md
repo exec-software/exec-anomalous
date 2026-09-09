@@ -5,9 +5,9 @@
 This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine and
 the fixed, feature-only experiment accepted by ADR 0011 are implemented, as is
-the bounded bootstrap memory ownership slice accepted by ADR 0012. General user
-address spaces, external interrupts, scheduling, IPC, sigils, and supervision
-remain designs.
+the bounded bootstrap memory ownership slice accepted by ADR 0012 and the
+bounded interrupt/time/input slice accepted by ADR 0013. General user address
+spaces, scheduling, IPC, sigils, and supervision remain designs.
 
 ## Diagnostic fault spine
 
@@ -28,8 +28,10 @@ circle or vessel.
 
 NMI remains masked after the IDT is installed. Its gate and dedicated stack are
 prepared, but unmasking waits for deterministic NMI injection, nested-fault
-behavior, and VirtualBox evidence. Maskable external interrupts also remain
-disabled until controller ownership and acknowledgement exist.
+behavior, and VirtualBox evidence. Maskable external interrupts remain disabled
+until the later `legacy_pc` initialization has installed returning gates,
+established controller ownership and acknowledgement, and initialized every
+enabled source.
 
 ## Exception-entry contract
 
@@ -154,9 +156,10 @@ normal-image inspection rejects the test namespace, symbols, and markers.
 
 QEMU reported 24,162 free frames at 96 MiB and 81,506 at 320 MiB, an exact
 57,344-frame increase. The dedicated 512 MiB VirtualBox VM completed the same
-lifecycle with 130,675 free frames and no error or fatal record. The normal
-image was restored with 130,686 free frames and remains running after
-`boot.ready` and `bootstrap_shell.ready`. ADR 0012 is accepted on this evidence.
+lifecycle with 130,675 free frames and no error or fatal record. At that
+checkpoint, the normal image was restored with 130,686 free frames and observed
+running after `boot.ready` and `bootstrap_shell.ready`. ADR 0012 is accepted on
+this evidence.
 
 This manager is BSP-only, fixed-capacity, single-publication, and kernel-private.
 It is not a heap, stable allocator ABI, general mapper, user address-space
@@ -166,14 +169,94 @@ establishes bookkeeping and lifecycle correctness rather than isolation from
 compromised ring 0. Firmware remains trusted to describe physical memory
 truthfully after structural validation.
 
+## Bounded interrupt, time, and input delivery
+
+[ADR 0013](../adr/0013-prove-bounded-interrupt-time-and-input-delivery.md)
+specifies the accepted BSP-only proof. One x86-64 IDT owner installs returning
+assembly stubs for vectors `0x20` through `0x2f` without weakening the separate,
+normally non-returning exception path. The stubs preserve every general-purpose
+register, clear the direction flag for Rust, normalize and align the call frame,
+and return with `iretq`. Interrupt gates keep nesting disabled during the first
+bounded handlers.
+
+A replaceable `legacy_pc` backend begins with both 8259 PICs masked, remaps them,
+programs PIT channel 0 with command `0x34` and divisor bytes `0x9c`, `0x2e`
+(11,932), initializes the 8042 under bounded poll limits, and then unmasks only
+IRQ0 and a healthy IRQ1. NMI remains masked.
+PIC handling distinguishes spurious IRQ7/IRQ15 and acknowledges real cascaded
+interrupts in slave-then-master order. Repeated empty keyboard IRQs degrade the
+input source and mask IRQ1 rather than spinning indefinitely. A successful
+initial setup or rearm resets that streak before IRQ1 is enabled again.
+
+PIT IRQs advance immutable boot timebase generation 1. Its ticks are monotonic
+and comparable within that identity; different timebase generations are not
+ordered by their numeric ticks. They do not broadcast periodic events or imply
+wall-clock time, and this slice does not reprogram or rotate the timebase.
+Keyboard IRQs publish into a fixed 64-entry, single-producer/single-consumer
+channel as typed physical observations carrying source generation, nonwrapping
+source-local sequence, and monotonic observation time. A full channel drops the
+newest attempted record but retains an exact loss latch; the consumer receives
+that loss before any later transition and must reset derived key state before
+explicitly rearming. Source generation, sequence, tick, and loss-count
+exhaustion are terminal rather than wrapping identities.
+
+The scan-set-1 decoder owns prefix, make/break, malformed-stream, and physical-
+key framing state. The surrounding input transport owns explicit loss and its
+controlled reset boundary; after loss, the architecture completes a bounded
+8042/device reinitialization before installing the next source generation at
+sequence zero. Steady-state bytes `00`, `ee`, `fa`, `fc`, `fd`, `fe`, and `ff`
+are transport/response failures that clear partial framing and force that loss
+and rearm path rather than becoming key transitions. Ambiguous `aa` retains its
+ordinary left-Shift-release meaning. A different adapter outside IRQ context
+maps physical transitions to the temporary shell's US ASCII editing input. IRQ context never
+allocates, formats, dispatches commands, follows user pointers, or publishes
+scan bytes, physical keys, or derived text. The shell uses an interrupt-safe
+readiness check plus `hlt`, so it neither polls the controller nor misses the
+check-to-sleep race. On typed loss it clears its unfinished line and layout
+state, records only aggregate identity/count metadata, and requests that
+transport reinitialization and rearm.
+
+The normal readiness record exposes controller configuration, masks, timebase
+and source generations, queue capacity, NMI state, and IF state without input
+content. A fatal IRQ record forces a fresh serial record boundary before its
+static JSON so an interrupt cannot splice it into foreground output. COM1
+remains output-only. Physical input confers no principal or
+authority, and AI clients have no synthetic-key entry; future machine control
+must arrive through authenticated IPC and versioned invocations above this
+mechanism.
+
+`make interrupt-smoke` injected 12 press/release pairs through QEMU and observed
+readiness with initial `0xff`/`0xff` and active `0xfc`/`0xff` masks, eight real
+PIT IRQs advancing tick 0 to 8, exact generation-1 sequences 0 through 23,
+return from both handlers with preserved register state, deterministic
+one-record loss at generation-1 sequence 88, IRQ1 containment at master mask
+`0xfe`, bounded 8042/device reinitialization, generation 1-to-2 rearm at master
+mask `0xfc`, and generation-2 sequences 0 through 1 before final `0xff`/`0xff`
+masks. The 512 MiB VirtualBox run reproduced that lifecycle with ticks 1 through
+9 and 130,674 free feature-image frames. Neither strict transcript contained
+private input, an error, or a fatal record. The verifier accepts only the exact
+ordered record schemas and rejects nonempty unstructured lines, malformed
+records, unexpected events, and unknown fields. Normal-image inspection rejected
+all named feature-only helpers, the event namespace, and the privacy probe before
+the ordinary image was restored with 130,683 free frames. That VM corrected
+`versiom` with Backspace plus `n`, dispatched `version` through IRQ1, emitted the
+next prompt, and remains running.
+
+This is not a scheduler, deadline service, stable time/input ABI, user-space
+driver model, or production platform abstraction. It trusts the emulated legacy
+devices, runs on one bootstrap processor, cannot prevent interrupt denial of
+service, has no APIC/ACPI topology or SMP routing, and provides neither secure
+attention nor user authentication.
+
 ## Deliberate limits
 
-The kernel foundation, including both feature proofs, does not:
+The kernel foundation, including its bounded feature proofs, does not:
 
 - add a heap or general allocator/mapping API;
 - replace Threshold's transition GDT or cover faults before Rust kernel entry;
-- install external interrupt vectors or enable maskable interrupts;
 - unmask NMI;
+- discover ACPI/MADT topology or support APIC, MSI, SMP interrupt routing,
+  calibrated clocks, deadlines, preemption, or general blocking waits;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
 - provide general exception recovery; or

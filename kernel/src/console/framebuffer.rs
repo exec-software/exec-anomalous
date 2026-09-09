@@ -1,4 +1,5 @@
 use crate::boot_omen::{color_channel, framebuffer_info};
+use core::cell::UnsafeCell;
 use core::fmt;
 use core::ptr;
 
@@ -29,6 +30,53 @@ const failure_background: color = color::rgb(48, 20, 29);
 const failure_surface: color = color::rgb(237, 222, 226);
 const failure_border: color = color::rgb(116, 37, 58);
 const failure_ink: color = color::rgb(73, 22, 36);
+
+struct interrupt_failure_surface {
+    framebuffer: UnsafeCell<Option<framebuffer_info>>,
+}
+
+// SAFETY: Registration occurs once on the BSP before IF is enabled. The only
+// later access is a terminal IF-clear failure path while NMI remains masked and
+// no application processor exists.
+unsafe impl Sync for interrupt_failure_surface {}
+
+static registered_interrupt_failure_surface: interrupt_failure_surface =
+    interrupt_failure_surface {
+        framebuffer: UnsafeCell::new(None),
+    };
+
+/// Retain only the validated aperture description needed by a later terminal
+/// interrupt failure. This does not create a live framebuffer writer.
+///
+/// # Safety
+///
+/// Call exactly once on the BSP before enabling maskable interrupts. A present
+/// framebuffer must already satisfy the complete diagnostic-surface bounds and
+/// ownership checks.
+pub unsafe fn register_interrupt_failure_surface(info: Option<framebuffer_info>) {
+    // SAFETY: The caller guarantees one-time exclusive initialization.
+    unsafe { *registered_interrupt_failure_surface.framebuffer.get() = info };
+}
+
+/// Replace any interrupted human surface with the terminal interrupt failure.
+///
+/// # Safety
+///
+/// IF must be clear, NMI must remain masked, and no other processor or writer
+/// may resume. This function takes terminal ownership of a registered aperture.
+pub unsafe fn draw_registered_interrupt_failure() {
+    // SAFETY: The caller provides terminal exclusion from registration and all
+    // live display writers. Reading the Copy metadata creates no aliasing
+    // reference to the aperture.
+    let framebuffer = unsafe { *registered_interrupt_failure_surface.framebuffer.get() };
+    if let Some(framebuffer) = framebuffer {
+        // SAFETY: Registration retained a validated aperture and the caller
+        // transferred terminal ownership of its display writes.
+        unsafe { draw_interrupt_failure_surface(framebuffer) };
+    } else {
+        draw_interrupt_failure();
+    }
+}
 
 /// Draw the first human-facing surface from the same boot milestone represented
 /// by the machine-readable serial events.
@@ -147,14 +195,12 @@ pub fn draw_text_fallback() {
 
 /// Present a fail-closed memory-handoff error without trusting a framebuffer.
 pub fn draw_memory_failure() {
-    const vga_text: *mut u16 = 0xb8000 as *mut u16;
-    for cell in 0..(80 * 25) {
-        // SAFETY: Threshold's low identity mapping includes the VGA aperture.
-        unsafe { ptr::write_volatile(vga_text.add(cell), 0x0720) };
-    }
-    write_vga_line(vga_text, 10, 31, b"ANOMALOUS", 0x0f);
-    write_vga_line(vga_text, 13, 27, b"MEMORY HANDOFF REJECTED", 0x4f);
-    write_vga_line(vga_text, 15, 24, b"SEE SERIAL DIAGNOSTICS", 0x07);
+    draw_vga_failure(b"MEMORY HANDOFF REJECTED", 27);
+}
+
+/// Present a fail-closed interrupt-path error without trusting graphics state.
+pub fn draw_interrupt_failure() {
+    draw_vga_failure(b"INTERRUPT PATH REJECTED", 28);
 }
 
 /// Present the same fail-closed diagnostic through a validated packed-pixel
@@ -165,6 +211,23 @@ pub fn draw_memory_failure() {
 /// `info` must name the unique writable framebuffer supplied by Threshold. Its
 /// complete pitch-by-height extent must be disjoint from low and kernel memory.
 pub unsafe fn draw_memory_failure_surface(info: framebuffer_info) {
+    // SAFETY: The caller provides the complete unique framebuffer contract.
+    unsafe { draw_failure_surface(info, "MEMORY HANDOFF REJECTED") };
+}
+
+/// Present a fail-closed interrupt-path error through a validated packed-pixel
+/// aperture.
+///
+/// # Safety
+///
+/// `info` must name the unique writable framebuffer supplied by Threshold. The
+/// caller must have terminally stopped any prior console owner before drawing.
+pub unsafe fn draw_interrupt_failure_surface(info: framebuffer_info) {
+    // SAFETY: The caller provides the complete terminal framebuffer contract.
+    unsafe { draw_failure_surface(info, "INTERRUPT PATH REJECTED") };
+}
+
+unsafe fn draw_failure_surface(info: framebuffer_info, status: &str) {
     let Some(byte_len) = info.pitch.checked_mul(info.height) else {
         return;
     };
@@ -208,7 +271,7 @@ pub unsafe fn draw_memory_failure_surface(info: framebuffer_info) {
         failure_ink,
     );
     canvas.draw_text_centered(
-        "MEMORY HANDOFF REJECTED",
+        status,
         panel_y + panel_height / 2,
         detail_scale,
         failure_border,
@@ -219,6 +282,17 @@ pub unsafe fn draw_memory_failure_surface(info: framebuffer_info) {
         detail_scale,
         failure_ink,
     );
+}
+
+fn draw_vga_failure(status: &[u8], column: usize) {
+    const vga_text: *mut u16 = 0xb8000 as *mut u16;
+    for cell in 0..(80 * 25) {
+        // SAFETY: Threshold's low identity mapping includes the VGA aperture.
+        unsafe { ptr::write_volatile(vga_text.add(cell), 0x0720) };
+    }
+    write_vga_line(vga_text, 10, 31, b"ANOMALOUS", 0x0f);
+    write_vga_line(vga_text, 13, column, status, 0x4f);
+    write_vga_line(vga_text, 15, 24, b"SEE SERIAL DIAGNOSTICS", 0x07);
 }
 
 /// Allocation-free text console for the milestone-zero shell.

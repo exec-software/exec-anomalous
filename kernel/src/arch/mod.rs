@@ -7,6 +7,12 @@ pub use x86_64::run_fault_test;
 #[cfg(all(feature = "memory_test", not(test)))]
 pub use x86_64::run_memory_test;
 pub use x86_64::{
-    halt_forever, initialize_fault_path, initialize_memory_protections, qemu_exit_failure,
-    qemu_exit_success,
+    disable_external_interrupts, enable_external_interrupts, external_interrupts_enabled,
+    halt_forever, initialize_external_interrupts, initialize_fault_path,
+    initialize_memory_protections, qemu_exit_failure, qemu_exit_success,
+    rearm_keyboard_input_after_loss, wait_for_interrupt_if_idle, with_external_interrupts_disabled,
+};
+#[cfg(feature = "interrupt_test")]
+pub use x86_64::{
+    interrupt_test_force_loss, read_external_interrupt_health, run_interrupt_return_probe,
 };

@@ -24,7 +24,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Diagnostic Fault Spine Log](Development/2026-09-08%20Diagnostic%20Fault%20Spine%20Log.md) | GDT, TSS, exception-path, QEMU, and VirtualBox evidence |
 | [First Circle Log](Development/2026-09-09%20First%20Circle%20Log.md) | QEMU, VirtualBox, teardown, exclusion, and acceptance evidence for the fixed ring-3 experiment |
 | [Memory Ownership Log](Development/2026-09-09%20Memory%20Ownership%20Log.md) | Recovery, authority review, QEMU/VirtualBox evidence, and acceptance of bounded frame/mapping ownership |
-| [Interrupt, Time, and Input Log](Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) | Proposed boundary, authority split, and evidence plan for returning IRQs, monotonic ticks, and private physical input |
+| [Interrupt, Time, and Input Log](Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) | Implementation, QEMU/VirtualBox evidence, and acceptance of returning IRQs, monotonic ticks, and private physical input |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -52,18 +52,19 @@ the notebook may contain incomplete ideas and must label them accordingly.
 ## Status at a glance
 
 > **Phase:** Milestone 1 kernel foundations are in progress; the fixed
-> first-circle experiment and bounded bootstrap memory ownership slice are
+> first-circle, bounded bootstrap memory, and interrupt/time/input slices are
 > accepted, while Canticle remains a proposed user-space design.
 >
 > **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox,
-> emits `boot.ready`, and the dedicated VM reproduced the accepted memory
-> lifecycle before its normal bootstrap-shell image was restored.
+> emits `boot.ready`, and both emulators reproduced returning PIT/keyboard IRQs,
+> generation-1 sequences 0 through 23, exact loss at sequence 88, bounded
+> generation-2 rearm with sequences 0 through 1, and final interrupt masking.
+> The dedicated VM's normal image corrected an edited `version` command through
+> IRQ1 and remains running at the next prompt.
 >
-> **Open:** general memory and process isolation, interrupt-driven input, task
-> and vessel primitives, and conformance experiments for the proposed Canticle
-> language model.
-> ADR 0013 now bounds interrupts, time, and input as the next proposed proof;
-> it does not claim those mechanisms are implemented.
+> **Open:** general memory and process isolation, task and vessel primitives,
+> authenticated IPC, user-space input, and conformance experiments for the
+> proposed Canticle language model.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

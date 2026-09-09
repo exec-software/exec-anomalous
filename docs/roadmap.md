@@ -20,18 +20,20 @@ Gate: a clean checkout can build a 16 MiB disk and report `boot.ready`.
 ## Milestone 1 — Kernel foundations
 
 **Bring-up instrument implemented:** normal images now enter a bounded,
-allocation-free bootstrap shell after `boot.ready`. It provides polling PS/2
-input, framebuffer and VGA-text consoles, five read-only local commands, safe
-command-class telemetry, host parser/editor tests, and an injected-keyboard
-QEMU smoke test. This ring-0 loop is neither Canticle nor a security boundary;
-it exists to shorten development feedback until an unprivileged shell vessel is
-possible.
+allocation-free bootstrap shell after `boot.ready`. It consumes interrupt-fed
+physical PS/2 transitions through a separate provisional US ASCII adapter,
+provides framebuffer and VGA-text consoles, five read-only local commands, safe
+command-class telemetry, host parser/editor tests, and injected-keyboard QEMU
+and VirtualBox evidence. This ring-0 loop is neither Canticle nor a security
+boundary; it exists to shorten development feedback until an unprivileged shell
+vessel is possible.
 
 **Diagnostic slice implemented:** the x86-64 kernel now owns its GDT and TSS,
 provides dedicated double-fault and NMI stacks, installs gates for all CPU
 exception vectors, and emits structured fatal attribution. A test-only image
 proves exact invalid-opcode delivery through this path. NMI and maskable
-interrupts remain disabled pending their own deterministic tests.
+interrupts initially remain disabled until their independently tested paths are
+ready.
 
 **Fixed isolation experiment implemented:** ADR 0011 accepts a feature-only,
 three-generation x86-64 proof using a private CR3. QEMU and VirtualBox enter
@@ -50,17 +52,22 @@ clearing. Feature-only QEMU proofs at 96 MiB and 320 MiB and a dedicated
 512 MiB VirtualBox run map distinct RW+NX frames at one virtual address across
 an A-to-B-to-A switch, reject overlap, duplicate binding, and active-root
 destruction, restore CR3, withdraw both mappings, and prove zeroed same-frame
-reuse with exact free-count restoration. The normal VirtualBox image was then
-restored and remains running at the bootstrap shell. This is still a BSP-only,
-fixed-capacity ownership proof below four GiB, not a heap or general process
-isolation.
+reuse with exact free-count restoration. At that checkpoint, the normal
+VirtualBox image was restored and observed running at the bootstrap shell. This
+is still a BSP-only, fixed-capacity ownership proof below four GiB, not a heap or
+general process isolation.
 
-**Next bounded slice proposed:** ADR 0013 proposes BSP-only returning IRQ entry,
-a replaceable legacy PC PIC/PIT/8042 backend, a generational monotonic tick
-source, fixed typed records with explicit loss, and physical key transitions
-separate from layout. It also reserves AI control for future authenticated IPC
-and invocations rather than synthetic keyboard or serial input. These mechanisms
-are not implemented yet.
+**Bounded interrupt, time, and input slice implemented and accepted:** ADR 0013
+adds BSP-only returning IRQ entry, a replaceable legacy PC PIC/PIT/8042 backend,
+an immutable boot-time generation with same-timebase monotonic ticks, fixed
+typed records with exact loss, and physical key transitions separate from
+layout. Loss contains IRQ1 until bounded 8042/device reinitialization advances
+the source generation and restarts its sequence. QEMU and VirtualBox both prove
+real timer and keyboard return, 24 ordered private transitions, deterministic
+loss and resynchronization, final masking, and privacy-safe diagnostics. The
+normal shell now idles with `hlt` and drains the interrupt-fed input channel.
+COM1 remains output-only, while AI control remains reserved for future
+authenticated IPC and versioned invocations rather than synthetic input.
 
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,

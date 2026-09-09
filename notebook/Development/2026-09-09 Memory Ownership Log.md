@@ -108,10 +108,11 @@ sequence and negative checks, full free-count restoration, and no error or fatal
 record. The captured evidence is preserved as the ignored local artifact
 `build/virtualbox-memory.log`.
 
-The normal image was then rebuilt and restored to the VM. It reported 130,686
-free frames, emitted `boot.ready` and `bootstrap_shell.ready`, and remains
-running. Normal-image exclusion also proved that the memory-test entry path,
-events, symbols, and marker residues are absent.
+The normal image was then rebuilt and restored to the VM. At that checkpoint it
+reported 130,686 free frames, emitted `boot.ready` and
+`bootstrap_shell.ready`, and was observed running. Normal-image exclusion also
+proved that the memory-test entry path, events, symbols, and marker residues were
+absent.
 
 ## Evidence boundary
 

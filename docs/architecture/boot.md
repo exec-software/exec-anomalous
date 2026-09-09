@@ -42,8 +42,10 @@ The implemented x86-64 path is:
 Before validating addresses referenced by the omen, the Rust kernel replaces
 the loader descriptor state with its own GDT and TSS and installs a 32-vector
 diagnostic exception IDT. Double fault and NMI have dedicated interrupt stacks.
-NMI remains masked, and ordinary interrupts remain disabled, until their input
-and acknowledgement paths have deterministic tests.
+NMI remains masked. Ordinary interrupts remain disabled until the accepted
+`legacy_pc` backend has installed its returning gates, initialized source state,
+masked and configured its controllers, and established acknowledgement paths;
+only then does the normal kernel arm PIT and, when healthy, keyboard IRQs.
 
 The build fails if stage_1 is not exactly 512 bytes, lacks the 0x55aa signature,
 if an unexpected linker section appears, if any linked and flattened extent

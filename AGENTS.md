@@ -26,7 +26,11 @@ Run all commands before handing off a code change:
 make check
 make smoke
 make fault-smoke
+make circle-smoke
+make memory-smoke
+make interrupt-smoke
 make shell-smoke
+make normal-exclusion
 ```
 
 Boot changes should additionally be exercised in VirtualBox when the environment

@@ -1,21 +1,21 @@
 # ADR 0013: Prove bounded interrupt, time, and input delivery
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
 
-This record proposes a deliberately bounded bootstrap-processor experiment. Its
+This record accepts a deliberately bounded bootstrap-processor experiment. Its
 legacy controller programming, vectors, queue capacities, event records, and
 test hooks would remain replaceable pre-alpha mechanisms, not stable platform
 ABI.
 
 ## Context
 
-The kernel owns its exception IDT, dedicated fatal stacks, paging protections,
-and bounded bootstrap memory manager. Maskable external interrupts remain
-disabled, NMI remains masked, no clock source is established, and the temporary
-bootstrap shell polls the PS/2 controller for input. This prevents preemption,
-loses input while the kernel is not polling, and provides no trustworthy way to
-order externally triggered work in time.
+Before this decision, the kernel owned its exception IDT, dedicated fatal
+stacks, paging protections, and bounded bootstrap memory manager, but maskable
+external interrupts remained disabled. NMI remained masked, no clock source was
+established, and the temporary bootstrap shell polled the PS/2 controller for
+input. That prevented preemption, lost input while the kernel was not polling,
+and provided no trustworthy way to order externally triggered work in time.
 
 An interrupt path is not just another exception path. Current exception entry is
 deliberately non-returning except for two exact feature-test recoveries. A device
@@ -51,9 +51,12 @@ backends without granting any backend a private semantic-control interface.
 
 The kernel masks every PIC line before reconfiguration. It installs all entry
 state, initializes fixed source storage, drains or accounts for stale 8042
-output, programs a bounded periodic PIT timebase, and only then unmasks the
-timer and keyboard lines and executes `sti`. No other IRQ line is enabled. Any
-failure before that point leaves maskable interrupts disabled.
+output, and programs a bounded periodic PIT timebase before executing `sti`.
+Only the timer and a successfully initialized keyboard line are unmasked; no
+other IRQ line is enabled. Failure of shared gate, PIC, PIT, or source
+prerequisites leaves maskable interrupts disabled. A bounded 8042-specific
+failure is an explicit degraded state: IRQ1 remains masked and unavailable
+while the independently ready timer may run.
 
 This backend exists because the handoff does not yet carry ACPI/MADT discovery;
 it is not a claim that legacy PIC/PIT/8042 hardware is the Anomalous platform
@@ -75,18 +78,22 @@ IRQ for a processor error-code exception, and aligns the stack for the Rust ABI.
 An interrupt gate keeps maskable interrupts disabled while a handler is active;
 the first proof does not permit nested external IRQ handling.
 
-The dispatcher validates that the vector is installed, armed, and attributable
-to the configured source. It performs bounded, allocation-free source work,
-issues the required PIC end-of-interrupt exactly once and in controller order,
-restores the saved state, and returns with `iretq`. Spurious PIC behavior must be
-detected and acknowledged according to the controller contract without
-publishing a false device observation.
+Initialization proves that every returning vector names its intended live stub
+before delivery can be enabled. The dispatcher then validates the entry frame,
+vector range, live arming state, and attribution to the configured source. It
+performs bounded, allocation-free source work, issues the required PIC
+end-of-interrupt exactly once and in controller order, restores the saved state,
+and returns with `iretq`. Spurious PIC behavior must be detected and acknowledged
+according to the controller contract without publishing a false device
+observation.
 
 An impossible entry frame, unexpected armed-source mismatch, acknowledgement
 invariant failure, or exhausted nonwrapping identity enters the common early
 fatal disposition: execute `cli`, emit only static or privacy-safe diagnostics
 to COM1 and the available human boot surface, then remain in an `hlt` loop. A
-fatal interrupt path never returns.
+fatal interrupt record starts at a fresh COM1 record boundary so preemption
+cannot splice it into a foreground structured record. A fatal interrupt path
+never returns.
 
 ### Fixed typed source records
 
@@ -98,17 +105,21 @@ context. Every published record carries:
 
 - a nonzero, nonwrapping `source_generation` assigned when that source is
   initialized or explicitly reset;
-- a source-local, nonwrapping `sequence` that advances for every attempted
-  observation, including an observation lost because its queue was full; and
+- a source-local, nonwrapping `sequence` that advances for every completed
+  physical observation or explicit source discontinuity, including a completed
+  observation lost because its queue was full; valid scan-code framing bytes do
+  not invent physical-event identities; and
 - the current monotonic timebase identity and tick observation.
 
 The timer source advances a private monotonic observation with a nonwrapping
-`timebase_generation` and nonwrapping tick count. A timebase change creates a
-new generation rather than making ticks from different programming epochs look
-directly comparable. The ordered pair `(timebase_generation, tick)` is
-monotonic. Wall-clock meaning is not inferred from PIT ticks. Raw periodic ticks
-are not broadcast into a global event queue; future timers will expose
-owner-bound deadlines instead of making every consumer process clock traffic.
+`timebase_generation` and nonwrapping tick count. This slice creates immutable
+boot timebase generation 1 and does not reprogram or rotate it. Ticks are
+monotonic and directly comparable only within the same timebase identity. A
+future reset or replacement must allocate a fresh nonwrapping generation and
+must not order different generations by their numeric ticks. Wall-clock meaning
+is not inferred from PIT ticks. Raw periodic ticks are not broadcast into a
+global event queue; future timers will expose owner-bound deadlines instead of
+making every consumer process clock traffic.
 
 Each source has a fixed loss latch outside its ordinary queue. If the queue is
 full, the producer records the exact first and last missing sequence and a
@@ -125,11 +136,20 @@ source cannot monopolize the bootstrap processor.
 
 ### Physical input and layout separation
 
-The 8042 backend decodes bytes into typed physical key transitions: physical key
-identity, press or release state, source generation, sequence, and timebase
-observation. Prefix, make, break, malformed, reset, and loss state belong to the
-device decoder. Text, keyboard layout, modifiers with textual meaning, Unicode,
-composition, shortcuts, shell editing, and application actions do not.
+The 8042/input layer decodes bytes into typed physical key transitions: physical
+key identity, press or release state, source generation, sequence, and timebase
+observation. Its scan-set-1 decoder owns prefix, make/break, and malformed-stream
+framing. The surrounding input transport owns explicit loss and the controlled
+reset boundary; a bounded architecture-owned 8042/device reinitialization must
+complete before the decoder and source generation can restart, and successful
+initialization or rearm resets the empty-IRQ storm streak before IRQ1 is
+unmasked. Steady-state transport, response, and device-error bytes `0x00`,
+`0xee`, `0xfa`, `0xfc`, `0xfd`, `0xfe`, and `0xff` cannot become physical key
+transitions; they invalidate partial framing and require explicit loss and
+rearm. An unsolicited steady-state `0xaa` byte remains the valid left-Shift
+release it is indistinguishable from, not an inferred device-reset signal.
+Text, keyboard layout, modifiers with textual meaning, Unicode, composition,
+shortcuts, shell editing, and application actions remain outside this layer.
 
 The temporary bootstrap shell may use a separate, explicitly provisional US
 ASCII layout adapter to preserve the current bring-up workflow. That adapter
@@ -176,22 +196,35 @@ A feature-only interrupt test exercises real PIT interrupts and injected 8042
 make and break traffic. Its strict transcript must demonstrate:
 
 1. exceptions remain installed on their non-returning diagnostic path;
-2. all external lines begin masked and only configured timer and keyboard lines
+2. readiness reports the initial all-masked state and final masks, while host
+   port-write tests prove only configured timer and healthy keyboard lines
    become armed;
 3. PIT ticks advance under one identified monotonic timebase;
 4. exact physical press and release transitions arrive in source order with
    attributable generations, sequences, and tick observations;
 5. execution returns from both timer and keyboard IRQ contexts;
 6. deterministic test-only queue pressure produces an exact loss range before
-   later records, with keyboard state marked for resynchronization;
+   later records, contains IRQ1, and requires a bounded 8042/device
+   reinitialization before a fresh source generation restarts at sequence zero;
 7. no raw scan byte, physical key, or derived private text reaches COM1; and
 8. the feature reports success only after interrupt masking is restored for
    bounded test exit.
 
+For this fixed proof, readiness reports initial masks `0xff`/`0xff` and armed
+masks `0xfc`/`0xff`. The first 24 transitions occupy generation 1 sequences 0
+through 23; deterministic pressure then queues sequences 24 through 87 and
+records one exact capacity loss at sequence 88. The lifecycle must show IRQ1
+contained at master mask `0xfe`, perform successful bounded 8042/device
+reinitialization, and only then report source generation 1 advancing to 2 with
+master mask `0xfc` after the fresh source is installed. Injected post-rearm input
+must arrive as generation 2 sequences 0 through 1 before final masks return to
+`0xff`/`0xff`.
+
 The ordinary shell smoke test must demonstrate that the separate layout adapter
-still supports editing and dispatch without leaking input. A normal-image scan
-rejects test entry points, forced-loss configuration, terminal event names, and
-test control markers.
+still supports editing and dispatch without leaking input. Normal-image
+inspection rejects the named interrupt-test entry and forced-loss helpers, the
+`kernel.interrupt_test.` event namespace, and the injected privacy probe used by
+this feature proof.
 
 ## Required invariants
 
@@ -253,19 +286,27 @@ or a complete oracle retention policy.
 
 ## Acceptance evidence
 
-Host tests must cover PIC initialization, masks, spurious paths, EOI order, PIT
-programming and bounds, 8042 prefix/make/break/error transitions, separation of
-physical identity from layout, queue FIFO and wraparound indexes, deterministic
-full-queue loss, loss-before-later-record ordering, key-state invalidation,
-generation and counter exhaustion, and privacy-safe event formatting.
+Host tests must cover PIC initialization, masks, spurious paths, EOI order, the
+exact PIT port sequence (`0x43 <- 0x34`, `0x40 <- 0x9c`, `0x40 <- 0x2e`) and
+bounds, 8042 prefix/make/break/error transitions, empty-IRQ streak reset,
+separation of physical identity from layout, queue FIFO and wraparound indexes,
+deterministic full-queue loss, loss-before-later-record ordering, key-state
+invalidation, source-generation, sequence, tick, and loss-count exhaustion, and
+privacy-safe event formatting.
 Entry-frame tests and image inspection must distinguish returning IRQ stubs from
 exception and test-gate paths.
 
 A bounded QEMU gate must observe real periodic IRQ delivery, injected keyboard
 press and release traffic, continued execution after both handlers, exact typed
-records, deliberate feature-only loss, monotonic timebase pairs, correct final
-masking, and no error, fatal, reset, early exit, or private input in COM1. A
-normal-image exclusion gate must reject all feature-only hooks and markers.
+records, deliberate feature-only loss, same-timebase monotonic observations,
+bounded 8042/device reinitialization, a source-generation change with sequence
+restart, correct final masking, and no error, fatal, unexpected reset, early
+exit, or private input in COM1. A normal-image exclusion gate must reject the
+named feature-only entry, loss, timer-health, counter, and return-probe helpers,
+the event namespace, and the privacy probe. The feature-transcript verifier must
+reject every nonempty unstructured line, malformed record, unexpected event, or
+unknown field rather than merely searching accepted records for known private
+payload shapes.
 
 The dedicated VirtualBox machine must reproduce timer progress, injected
 physical transitions, returning execution, and privacy-safe diagnostics. After
@@ -274,9 +315,43 @@ working bootstrap-shell prompt.
 
 Acceptance additionally requires `make check`, the new bounded interrupt gate,
 normal-image exclusion, and all existing boot, fault, circle, memory, and shell
-regressions. This ADR remains Proposed until the implementation, independent
-review, QEMU evidence, VirtualBox evidence, and restored normal image satisfy
-those gates.
+regressions.
+
+## Acceptance record
+
+Accepted on 2026-09-09 after host tests, target Clippy, `make check`, all six
+QEMU gates, normal-image exclusion, independent review, and dedicated
+VirtualBox execution passed. The strict QEMU run reported initial PIC masks
+`0xff`/`0xff`, armed masks `0xfc`/`0xff`, and eight PIT interrupts advancing
+immutable timebase generation 1 from tick 0 to tick 8. It received 24 ordered
+physical transitions at source generation 1 sequences 0 through 23 and returned
+with register state preserved after timer and keyboard entry. Deterministic
+pressure then produced one exact capacity loss at generation-1 sequence 88,
+contained IRQ1 at master mask `0xfe`, completed bounded 8042/device
+reinitialization, and rearmed generation 2 at master mask `0xfc`. Injected input
+after rearm arrived at generation-2 sequences 0 through 1 before final PIC masks
+returned to `0xff`/`0xff`.
+
+The 512 MiB VirtualBox run reproduced that complete lifecycle, with eight PIT
+interrupts advancing tick 1 to tick 9 and 130,674 free frames in its feature
+image. Neither strict feature transcript contained the private probe or an error-
+or fatal-level record.
+
+The normal image was rebuilt after the feature proof. In the dedicated
+VirtualBox VM it reported 130,683 free frames, the production `legacy_pc`
+readiness state, and bootstrap-shell readiness. Keyboard injection corrected
+`versiom` with Backspace plus `n`; the shell accepted the resulting `version`
+command through IRQ1, emitted a successful static command classification and
+the next prompt, and remains running. The fresh QEMU shell gate reproduced the
+same edited command and also passed privacy-safe `echo` and unknown-command
+checks. Normal-image inspection rejected all named feature-only helpers, the
+`kernel.interrupt_test.` event namespace, and the injected privacy probe.
+
+Independent final review additionally drove and re-audited the forced fatal
+record boundary, strict complete transcript schema, fresh empty-IRQ streak after
+successful setup or rearm, protocol/error-byte loss handling, exact PIT write
+test, and complete normal-image helper exclusion before the final QEMU and
+VirtualBox evidence was regenerated from the resulting tree.
 
 ## Consequences
 

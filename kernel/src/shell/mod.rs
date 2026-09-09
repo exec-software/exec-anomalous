@@ -3,7 +3,7 @@ mod editing;
 mod language;
 
 use crate::console::{screen_console, serial_port};
-use crate::input::{key_event, ps2_keyboard};
+use crate::input::{bootstrap_input_decoder, bootstrap_input_delivery, key_event};
 use anomalous_abi::{abi_major, abi_minor};
 use core::fmt::Write;
 use editing::{line_capacity, line_editor};
@@ -16,25 +16,90 @@ const shell_version: &str = "0.1.0";
 /// This loop exists only to bring up input, rendering, parsing, and observable
 /// command dispatch. It is not the future user-space shell or a security
 /// boundary, and every milestone-zero built-in is a local display operation.
-pub fn run(mut screen: screen_console, serial: &mut serial_port) -> ! {
-    let mut keyboard = ps2_keyboard::new();
+pub fn run(mut screen: screen_console, serial: &mut serial_port, input_available: bool) -> ! {
+    let mut input = bootstrap_input_decoder::new();
     let mut editor = line_editor::new();
     let mut sequence = 0u64;
     let mut capacity_reported = false;
 
     screen.initialize();
     let _ = writeln!(screen, "Anomalous bootstrap shell {shell_version}");
+    if input_available {
+        let _ = writeln!(screen, "Input: interrupt-driven physical keyboard");
+    } else {
+        let _ = writeln!(screen, "Input unavailable; timer diagnostics remain active");
+    }
     let _ = writeln!(screen, "Type help for available commands.\n");
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"ps2_set_1","line_capacity":{line_capacity}}}"#
+        r#"{{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1","input_available":{input_available},"input_source_generation":{},"input_queue_capacity":{},"line_capacity":{line_capacity}}}"#,
+        crate::input::ps2_source_generation,
+        crate::input::ps2_queue_capacity
     );
     write_prompt(&mut screen, serial, sequence);
 
     loop {
-        let Some(event) = keyboard.poll() else {
-            core::hint::spin_loop();
+        let delivery = crate::arch::with_external_interrupts_disabled(|| {
+            // SAFETY: The architecture critical section holds IF clear on the
+            // BSP while NMI remains masked and no other CPU exists.
+            unsafe { crate::input::poll_physical_input_if_disabled() }
+        });
+        let Some(delivery) = delivery else {
+            input_failure(&mut screen, serial, "critical_section_unavailable");
+        };
+        let Some(delivery) = delivery else {
+            let waited = crate::arch::wait_for_interrupt_if_idle(|| {
+                // SAFETY: The architecture invokes this predicate with IF
+                // clear under the same single-BSP exclusion contract.
+                unsafe { crate::input::ps2_delivery_ready_if_disabled() }
+            });
+            if !waited {
+                input_failure(&mut screen, serial, "interrupt_wait_unavailable");
+            }
             continue;
+        };
+        let Some(delivery) = input.consume(delivery) else {
+            continue;
+        };
+        let event = match delivery {
+            bootstrap_input_delivery::key(record) => record.into_payload(),
+            bootstrap_input_delivery::loss(loss) => {
+                editor.clear();
+                capacity_reported = false;
+                if loss.terminal_reason().is_some() {
+                    input_failure(&mut screen, serial, "source_identity_exhausted");
+                }
+                let first_sequence = loss
+                    .first_sequence()
+                    .unwrap_or_else(|| input_failure(&mut screen, serial, "loss_identity_missing"))
+                    .get();
+                let last_sequence = loss
+                    .last_sequence()
+                    .unwrap_or_else(|| input_failure(&mut screen, serial, "loss_identity_missing"))
+                    .get();
+                let rearmed_generation = crate::arch::with_external_interrupts_disabled(|| {
+                    crate::arch::rearm_keyboard_input_after_loss()
+                })
+                .flatten();
+                let rearmed = rearmed_generation.is_some();
+                let _ = writeln!(screen);
+                let _ = writeln!(
+                    screen,
+                    "Keyboard delivery was interrupted; unfinished input was discarded."
+                );
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"bootstrap_shell.input.loss","level":"warn","source_generation":{},"first_sequence":{first_sequence},"last_sequence":{last_sequence},"lost_count":{},"rearmed":{rearmed},"new_source_generation":{}}}"#,
+                    loss.source().generation(),
+                    loss.lost_count(),
+                    rearmed_generation.unwrap_or(0)
+                );
+                if !rearmed {
+                    input_failure(&mut screen, serial, "source_rearm_failed");
+                }
+                write_prompt(&mut screen, serial, sequence);
+                continue;
+            }
         };
         match event {
             key_event::character(byte) => {
@@ -59,7 +124,9 @@ pub fn run(mut screen: screen_console, serial: &mut serial_port) -> ! {
             key_event::enter => {
                 let _ = writeln!(screen);
                 if let Some(line) = parse(editor.as_str()) {
-                    sequence = sequence.wrapping_add(1);
+                    sequence = sequence.checked_add(1).unwrap_or_else(|| {
+                        input_failure(&mut screen, serial, "sequence_exhausted")
+                    });
                     dispatch(line.command, line.arguments, sequence, &mut screen, serial);
                 }
                 editor.clear();
@@ -68,6 +135,18 @@ pub fn run(mut screen: screen_console, serial: &mut serial_port) -> ! {
             }
         }
     }
+}
+
+fn input_failure(screen: &mut screen_console, serial: &mut serial_port, reason: &str) -> ! {
+    let _ = writeln!(screen);
+    let _ = writeln!(screen, "Input path halted. See serial diagnostics.");
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"bootstrap_shell.input.failed","level":"fatal","reason":"{reason}"}}"#
+    );
+    crate::arch::disable_external_interrupts();
+    crate::arch::qemu_exit_failure();
+    crate::arch::halt_forever()
 }
 
 fn write_prompt(screen: &mut screen_console, serial: &mut serial_port, sequence: u64) {

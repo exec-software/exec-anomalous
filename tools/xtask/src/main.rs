@@ -90,6 +90,92 @@ const memory_test_forbidden_binary_strings: &[&[u8]] = &[
     &memory_test_marker_a.to_le_bytes(),
     &memory_test_marker_b.to_le_bytes(),
 ];
+const interrupt_event_prefix: &str = "kernel.interrupt_test.";
+const interrupt_ready_event: &str = r#""event":"kernel.interrupts.ready""#;
+const interrupt_timer_event: &str = r#""event":"kernel.interrupt_test.timer.verified""#;
+const interrupt_rearmed_event: &str = r#""event":"kernel.interrupt_test.loss.rearmed""#;
+const interrupt_passed_event: &str = r#""event":"kernel.interrupt_test.passed""#;
+const interrupt_forbidden_symbols: &[&str] = &[
+    "run_interrupt_test",
+    "interrupt_test_force_loss",
+    "interrupt_test_entry",
+    "force_ps2_capacity_loss_for_test",
+    "read_external_interrupt_health",
+    "run_interrupt_return_probe",
+    "x86_64_timer_interrupt_count",
+];
+const interrupt_forbidden_binary_strings: &[&[u8]] = &[b"kernel.interrupt_test.", b"privateprobe"];
+const interrupt_private_fields: &[&str] = &[
+    "scan",
+    "scan_byte",
+    "scan_code",
+    "key",
+    "physical_key",
+    "text",
+    "content",
+    "raw",
+    "payload",
+];
+const interrupt_minimum_ticks: u64 = 8;
+const interrupt_expected_transitions: u64 = 24;
+const interrupt_expected_queue_capacity: u64 = 64;
+const interrupt_expected_lost_count: u64 = 1;
+const interrupt_expected_rearmed_generation: u64 = 2;
+const interrupt_expected_post_rearm_transitions: u64 = 2;
+const interrupt_post_rearm_probe: &str = "x";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct interrupt_run_evidence {
+    timebase_generation: u64,
+    start_tick: u64,
+    end_tick: u64,
+    timer_interrupts: u64,
+    source_generation: u64,
+    first_sequence: u64,
+    last_sequence: u64,
+    transitions: u64,
+    lost_count: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum interrupt_observation {
+    ready,
+    timer_verified,
+    input_verified,
+    return_verified,
+    loss_rearmed,
+    loss_verified,
+    masked,
+    passed,
+}
+
+const expected_interrupt_observations: &[interrupt_observation] = &[
+    interrupt_observation::ready,
+    interrupt_observation::timer_verified,
+    interrupt_observation::input_verified,
+    interrupt_observation::return_verified,
+    interrupt_observation::loss_rearmed,
+    interrupt_observation::loss_verified,
+    interrupt_observation::masked,
+    interrupt_observation::passed,
+];
+const expected_interrupt_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.interrupt_test.timer.verified",
+    "kernel.interrupt_test.input.verified",
+    "kernel.interrupt_test.return.verified",
+    "kernel.interrupt_test.loss.rearmed",
+    "kernel.interrupt_test.loss.verified",
+    "kernel.interrupt_test.masked",
+    "kernel.interrupt_test.passed",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct memory_image_bounds {
@@ -215,6 +301,12 @@ fn run() -> Result<(), String> {
             };
             validate_memory_image_bounds(bounds)?;
             run_qemu_memory_smoke(&image, bounds)
+        }
+        Some("interrupt-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["interrupt_test"])?;
+            run_qemu_interrupt_smoke(&image)
         }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
@@ -559,10 +651,12 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
     verify_circle_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
+    verify_interrupt_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
-    verify_memory_bytes_absent(&bytes)
+    verify_memory_bytes_absent(&bytes)?;
+    verify_interrupt_bytes_absent(&bytes)
 }
 
 fn verify_circle_symbols_absent(listing: &str) -> Result<(), String> {
@@ -616,6 +710,39 @@ fn verify_memory_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains memory-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_interrupt_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("interrupt_test")
+            || interrupt_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines interrupt-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_interrupt_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in interrupt_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains interrupt-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -808,6 +935,170 @@ fn run_qemu_memory_size(
     evidence.ok_or_else(|| format!("memory smoke verifier produced no evidence for {memory_size}"))
 }
 
+fn run_qemu_interrupt_smoke(image: &Path) -> Result<(), String> {
+    let root = repository_root()?;
+    let serial_log = root.join("build/qemu_interrupt.log");
+    match fs::remove_file(&serial_log) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("remove {}: {error}", serial_log.display())),
+    }
+
+    let mut child = Command::new("qemu-system-x86_64")
+        .current_dir(&root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", serial_log.display()))
+        .arg("-monitor")
+        .arg("stdio")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("launch QEMU interrupt smoke test: {error}"))?;
+
+    let deadline = Instant::now() + smoke_timeout;
+    let exercise_result = exercise_interrupt_test(&mut child, &serial_log, deadline);
+    let status_result = if exercise_result.is_ok() {
+        wait_for_interrupt_exit(&mut child, deadline)
+    } else {
+        let _ = child.kill();
+        child
+            .wait()
+            .map_err(|error| format!("reap failed QEMU interrupt smoke test: {error}"))
+    };
+    if status_result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    let mut stderr = Vec::new();
+    if let Some(mut stream) = child.stderr.take() {
+        stream
+            .read_to_end(&mut stderr)
+            .map_err(|error| format!("read QEMU interrupt smoke stderr: {error}"))?;
+    }
+    let transcript = fs::read_to_string(&serial_log)
+        .map_err(|error| format!("read {}: {error}", serial_log.display()))?;
+    print!("{transcript}");
+
+    exercise_result?;
+    let status = status_result?;
+    verify_interrupt_smoke_output(status, &transcript).map(|evidence| {
+        println!(
+            "interrupt smoke proved {} PIT IRQs, {} private transitions, and {} explicit losses",
+            evidence.timer_interrupts, evidence.transitions, evidence.lost_count
+        );
+    }).map_err(|message| {
+        format!(
+            "{message} (QEMU status: {status}; stderr: {})",
+            String::from_utf8_lossy(&stderr).trim()
+        )
+    })
+}
+
+fn exercise_interrupt_test(
+    child: &mut Child,
+    serial_log: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    wait_for_interrupt_serial_event(child, serial_log, interrupt_ready_event, deadline)?;
+    wait_for_interrupt_serial_event(child, serial_log, interrupt_timer_event, deadline)?;
+    let mut monitor = child
+        .stdin
+        .take()
+        .ok_or_else(|| "capture QEMU interrupt-test monitor input".to_string())?;
+    type_interrupt_probe(&mut monitor, privacy_probe)?;
+    wait_for_interrupt_serial_event(child, serial_log, interrupt_rearmed_event, deadline)?;
+    type_interrupt_probe(&mut monitor, interrupt_post_rearm_probe)?;
+    wait_for_interrupt_serial_event(child, serial_log, interrupt_passed_event, deadline)?;
+    Ok(())
+}
+
+fn wait_for_interrupt_serial_event(
+    child: &mut Child,
+    serial_log: &Path,
+    event: &str,
+    deadline: Instant,
+) -> Result<String, String> {
+    loop {
+        let transcript = match fs::read_to_string(serial_log) {
+            Ok(transcript) => transcript,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("read {}: {error}", serial_log.display())),
+        };
+        if transcript.contains(event) {
+            return Ok(transcript);
+        }
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("poll QEMU interrupt smoke test: {error}"))?
+        {
+            return Err(format!(
+                "QEMU interrupt smoke test exited with {status} before `{event}`"
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "QEMU interrupt smoke test exceeded its {}-second deadline waiting for `{event}`",
+                smoke_timeout.as_secs_f64()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn type_interrupt_probe(monitor: &mut ChildStdin, probe: &str) -> Result<(), String> {
+    for byte in probe.bytes() {
+        let key = match byte {
+            b'a'..=b'z' => char::from(byte),
+            _ => {
+                return Err(format!(
+                    "unsupported interrupt-smoke input byte {byte:#04x}"
+                ));
+            }
+        };
+        writeln!(monitor, "sendkey {key} 5")
+            .and_then(|()| monitor.flush())
+            .map_err(|error| format!("write QEMU interrupt-test key: {error}"))?;
+        // The feature proof expects one complete make/break pair before the
+        // next key, so leave margin beyond QEMU's five-millisecond hold.
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+fn wait_for_interrupt_exit(child: &mut Child, deadline: Instant) -> Result<ExitStatus, String> {
+    loop {
+        match child
+            .try_wait()
+            .map_err(|error| format!("wait for QEMU interrupt smoke test: {error}"))?
+        {
+            Some(status) => return Ok(status),
+            None if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "QEMU interrupt smoke test exceeded its {}-second exit deadline",
+                    smoke_timeout.as_secs_f64()
+                ));
+            }
+        }
+    }
+}
+
 fn qemu_command(image: &Path) -> Result<Command, String> {
     qemu_command_with_memory(image, "256M")
 }
@@ -898,7 +1189,9 @@ fn exercise_bootstrap_shell(child: &mut Child, serial_log: &Path) -> Result<(), 
         .take()
         .ok_or_else(|| "capture QEMU monitor input".to_string())?;
 
-    type_monitor_line(&mut monitor, "version")?;
+    type_monitor_text(&mut monitor, "versiom")?;
+    type_monitor_named_key(&mut monitor, "backspace")?;
+    type_monitor_line(&mut monitor, "n")?;
     wait_for_serial_event(child, serial_log, bootstrap_shell_version_event, deadline)?;
     type_monitor_line(&mut monitor, &format!("echo {privacy_probe}"))?;
     wait_for_serial_event(child, serial_log, bootstrap_shell_echo_event, deadline)?;
@@ -955,7 +1248,12 @@ fn wait_for_serial_event(
 }
 
 fn type_monitor_line(monitor: &mut ChildStdin, line: &str) -> Result<(), String> {
-    for byte in line.bytes() {
+    type_monitor_text(monitor, line)?;
+    type_monitor_named_key(monitor, "ret")
+}
+
+fn type_monitor_text(monitor: &mut ChildStdin, text: &str) -> Result<(), String> {
+    for byte in text.bytes() {
         let key = match byte {
             b'a'..=b'z' | b'0'..=b'9' => char::from(byte).to_string(),
             b' ' => "spc".to_string(),
@@ -968,9 +1266,15 @@ fn type_monitor_line(monitor: &mut ChildStdin, line: &str) -> Result<(), String>
             .map_err(|error| format!("flush QEMU monitor key: {error}"))?;
         thread::sleep(Duration::from_millis(3));
     }
-    writeln!(monitor, "sendkey ret 1")
+    Ok(())
+}
+
+fn type_monitor_named_key(monitor: &mut ChildStdin, key: &str) -> Result<(), String> {
+    writeln!(monitor, "sendkey {key} 1")
         .and_then(|()| monitor.flush())
-        .map_err(|error| format!("submit QEMU monitor line: {error}"))
+        .map_err(|error| format!("send QEMU monitor key `{key}`: {error}"))?;
+    thread::sleep(Duration::from_millis(3));
+    Ok(())
 }
 
 fn run_qemu_smoke(
@@ -1368,6 +1672,482 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.released",
     "kernel.memory_test.passed",
 ];
+
+fn verify_interrupt_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+) -> Result<interrupt_run_evidence, String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report interrupt-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_interrupt_transcript(transcript)
+}
+
+fn verify_interrupt_transcript(transcript: &str) -> Result<interrupt_run_evidence, String> {
+    if transcript.contains(privacy_probe) {
+        return Err("interrupt smoke leaked the private input probe into COM1".into());
+    }
+
+    let mut fault_path_line = None;
+    let mut lifecycle_records = Vec::new();
+    let mut observed_serial_events = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "interrupt smoke transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        reject_interrupt_private_fields(&record, index + 1)?;
+        if let Some(level @ ("error" | "fatal")) = record_string(&record, "level") {
+            let event = record_string(&record, "event").unwrap_or("<missing>");
+            return Err(format!(
+                "interrupt smoke transcript contains {level} record `{event}`"
+            ));
+        }
+        let event = required_string(&record, "interrupt serial record", "event")?;
+        if event.ends_with(".failed") {
+            return Err(format!(
+                "interrupt smoke transcript contains forbidden event `{event}`"
+            ));
+        }
+        validate_interrupt_serial_record(&record, event)?;
+        observed_serial_events.push(event.to_string());
+        if event == "kernel.fault_path.ready" && fault_path_line.replace(index).is_some() {
+            return Err("interrupt smoke contains duplicate fault-path readiness".into());
+        }
+        if event == "kernel.interrupts.ready" || event.starts_with(interrupt_event_prefix) {
+            lifecycle_records.push((index, record));
+        }
+    }
+
+    let observed_serial_events = observed_serial_events
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if observed_serial_events != expected_interrupt_serial_events {
+        return Err(format!(
+            "interrupt serial lifecycle is missing, duplicated, unexpected, or out of order\nexpected: {expected_interrupt_serial_events:?}\nobserved: {observed_serial_events:?}"
+        ));
+    }
+
+    let observed = lifecycle_records
+        .iter()
+        .map(|(_, record)| classify_interrupt_observation(record))
+        .collect::<Result<Vec<_>, _>>()?;
+    if observed != expected_interrupt_observations {
+        return Err(format!(
+            "interrupt lifecycle is missing, duplicated, unexpected, or out of order\nexpected: {expected_interrupt_observations:?}\nobserved: {observed:?}"
+        ));
+    }
+    let fault_path_line = fault_path_line
+        .ok_or_else(|| "interrupt smoke is missing fault-path readiness".to_string())?;
+    if fault_path_line >= lifecycle_records[0].0 {
+        return Err("fault-path readiness did not precede external-interrupt readiness".into());
+    }
+
+    let ready = &lifecycle_records[0].1;
+    require_interrupt_header(
+        ready,
+        "kernel.interrupts.ready",
+        &[
+            "backend",
+            "vector_base",
+            "vector_count",
+            "pit_input_hz",
+            "pit_divisor",
+            "timebase_generation",
+            "initial_master_mask",
+            "initial_slave_mask",
+            "master_mask",
+            "slave_mask",
+            "input_available",
+            "input_source_generation",
+            "input_queue_capacity",
+            "nmi_masked",
+            "if_enabled",
+        ],
+    )?;
+    require_string(ready, "kernel.interrupts.ready", "backend", "legacy_pc")?;
+    require_number(ready, "kernel.interrupts.ready", "vector_base", 32)?;
+    require_number(ready, "kernel.interrupts.ready", "vector_count", 16)?;
+    require_number(ready, "kernel.interrupts.ready", "pit_input_hz", 1_193_182)?;
+    require_number(ready, "kernel.interrupts.ready", "pit_divisor", 11_932)?;
+    require_number(ready, "kernel.interrupts.ready", "timebase_generation", 1)?;
+    require_number(ready, "kernel.interrupts.ready", "initial_master_mask", 255)?;
+    require_number(ready, "kernel.interrupts.ready", "initial_slave_mask", 255)?;
+    require_number(ready, "kernel.interrupts.ready", "master_mask", 252)?;
+    require_number(ready, "kernel.interrupts.ready", "slave_mask", 255)?;
+    require_bool(ready, "kernel.interrupts.ready", "input_available", true)?;
+    require_number(
+        ready,
+        "kernel.interrupts.ready",
+        "input_source_generation",
+        1,
+    )?;
+    require_number(ready, "kernel.interrupts.ready", "input_queue_capacity", 64)?;
+    require_bool(ready, "kernel.interrupts.ready", "nmi_masked", true)?;
+    require_bool(ready, "kernel.interrupts.ready", "if_enabled", true)?;
+
+    let timer = &lifecycle_records[1].1;
+    let timer_event = "kernel.interrupt_test.timer.verified";
+    require_interrupt_header(
+        timer,
+        timer_event,
+        &[
+            "timebase_generation",
+            "start_tick",
+            "end_tick",
+            "interrupts",
+        ],
+    )?;
+    let timebase_generation = required_number(timer, timer_event, "timebase_generation")?;
+    let start_tick = required_number(timer, timer_event, "start_tick")?;
+    let end_tick = required_number(timer, timer_event, "end_tick")?;
+    let timer_interrupts = required_number(timer, timer_event, "interrupts")?;
+    if timebase_generation != 1
+        || timer_interrupts < interrupt_minimum_ticks
+        || end_tick.checked_sub(start_tick) != Some(timer_interrupts)
+    {
+        return Err(format!(
+            "event `{timer_event}` does not prove one-generation PIT progress: generation={timebase_generation}, ticks={start_tick}..{end_tick}, interrupts={timer_interrupts}"
+        ));
+    }
+
+    let input = &lifecycle_records[2].1;
+    let input_event = "kernel.interrupt_test.input.verified";
+    require_interrupt_header(
+        input,
+        input_event,
+        &[
+            "source_generation",
+            "first_sequence",
+            "last_sequence",
+            "transitions",
+            "ordered",
+            "monotonic",
+        ],
+    )?;
+    let source_generation = required_number(input, input_event, "source_generation")?;
+    let first_sequence = required_number(input, input_event, "first_sequence")?;
+    let last_sequence = required_number(input, input_event, "last_sequence")?;
+    let transitions = required_number(input, input_event, "transitions")?;
+    require_bool(input, input_event, "ordered", true)?;
+    require_bool(input, input_event, "monotonic", true)?;
+    if source_generation != 1
+        || first_sequence != 0
+        || last_sequence != interrupt_expected_transitions - 1
+        || transitions != interrupt_expected_transitions
+        || inclusive_sequence_count(first_sequence, last_sequence) != Some(transitions)
+    {
+        return Err(format!(
+            "event `{input_event}` has an invalid source-local span: generation={source_generation}, sequences={first_sequence}..{last_sequence}, transitions={transitions}"
+        ));
+    }
+
+    let returned = &lifecycle_records[3].1;
+    let return_event = "kernel.interrupt_test.return.verified";
+    require_interrupt_header(
+        returned,
+        return_event,
+        &["timer", "keyboard", "state_preserved"],
+    )?;
+    require_bool(returned, return_event, "timer", true)?;
+    require_bool(returned, return_event, "keyboard", true)?;
+    require_bool(returned, return_event, "state_preserved", true)?;
+
+    let rearmed = &lifecycle_records[4].1;
+    let rearmed_event = "kernel.interrupt_test.loss.rearmed";
+    require_interrupt_header(
+        rearmed,
+        rearmed_event,
+        &[
+            "old_source_generation",
+            "new_source_generation",
+            "contained_master_mask",
+            "rearmed_master_mask",
+            "input_available",
+        ],
+    )?;
+    require_number(
+        rearmed,
+        rearmed_event,
+        "old_source_generation",
+        source_generation,
+    )?;
+    require_number(
+        rearmed,
+        rearmed_event,
+        "new_source_generation",
+        interrupt_expected_rearmed_generation,
+    )?;
+    require_number(rearmed, rearmed_event, "contained_master_mask", 254)?;
+    require_number(rearmed, rearmed_event, "rearmed_master_mask", 252)?;
+    require_bool(rearmed, rearmed_event, "input_available", true)?;
+
+    let loss = &lifecycle_records[5].1;
+    let loss_event = "kernel.interrupt_test.loss.verified";
+    require_interrupt_header(
+        loss,
+        loss_event,
+        &[
+            "source_generation",
+            "first_sequence",
+            "last_sequence",
+            "lost_count",
+            "delivered_before",
+            "delivered_after",
+            "resynchronization_required",
+            "new_source_generation",
+            "post_rearm_first_sequence",
+            "post_rearm_last_sequence",
+            "post_rearm_transitions",
+        ],
+    )?;
+    require_number(loss, loss_event, "source_generation", source_generation)?;
+    let loss_first_sequence = required_number(loss, loss_event, "first_sequence")?;
+    let loss_last_sequence = required_number(loss, loss_event, "last_sequence")?;
+    let lost_count = required_number(loss, loss_event, "lost_count")?;
+    require_bool(loss, loss_event, "delivered_before", true)?;
+    require_bool(loss, loss_event, "delivered_after", true)?;
+    require_bool(loss, loss_event, "resynchronization_required", true)?;
+    require_number(
+        loss,
+        loss_event,
+        "new_source_generation",
+        interrupt_expected_rearmed_generation,
+    )?;
+    require_number(loss, loss_event, "post_rearm_first_sequence", 0)?;
+    require_number(loss, loss_event, "post_rearm_last_sequence", 1)?;
+    require_number(
+        loss,
+        loss_event,
+        "post_rearm_transitions",
+        interrupt_expected_post_rearm_transitions,
+    )?;
+    let expected_loss_sequence = last_sequence
+        .checked_add(interrupt_expected_queue_capacity)
+        .and_then(|sequence| sequence.checked_add(1));
+    if lost_count != interrupt_expected_lost_count
+        || Some(loss_first_sequence) != expected_loss_sequence
+        || loss_last_sequence != loss_first_sequence
+        || inclusive_sequence_count(loss_first_sequence, loss_last_sequence) != Some(lost_count)
+    {
+        return Err(format!(
+            "event `{loss_event}` does not prove an exact later loss range: input_last={last_sequence}, loss={loss_first_sequence}..{loss_last_sequence}, count={lost_count}"
+        ));
+    }
+
+    let masked = &lifecycle_records[6].1;
+    let masked_event = "kernel.interrupt_test.masked";
+    require_interrupt_header(
+        masked,
+        masked_event,
+        &["master_mask", "slave_mask", "if_enabled"],
+    )?;
+    require_number(masked, masked_event, "master_mask", 255)?;
+    require_number(masked, masked_event, "slave_mask", 255)?;
+    require_bool(masked, masked_event, "if_enabled", false)?;
+
+    let passed = &lifecycle_records[7].1;
+    let passed_event = "kernel.interrupt_test.passed";
+    require_interrupt_header(passed, passed_event, &["ticks", "transitions", "lost"])?;
+    require_number(passed, passed_event, "ticks", end_tick)?;
+    require_number(passed, passed_event, "transitions", transitions)?;
+    require_number(passed, passed_event, "lost", lost_count)?;
+
+    Ok(interrupt_run_evidence {
+        timebase_generation,
+        start_tick,
+        end_tick,
+        timer_interrupts,
+        source_generation,
+        first_sequence,
+        last_sequence,
+        transitions,
+        lost_count,
+    })
+}
+
+fn validate_interrupt_serial_record(record: &structured_record, event: &str) -> Result<(), String> {
+    match event {
+        "boot.kernel.enter" => {
+            require_interrupt_header(record, event, &["arch"])?;
+            require_string(record, event, "arch", "x86_64")
+        }
+        "kernel.fault_path.ready" => validate_interrupt_fault_path(record),
+        "boot.omen.accepted" => {
+            require_interrupt_header(record, event, &["version", "boot_drive"])?;
+            require_number(record, event, "version", memory_boot_omen_version)?;
+            require_number(record, event, "boot_drive", memory_boot_drive)
+        }
+        "boot.memory.map" => {
+            require_interrupt_header(record, event, &["regions", "usable_bytes"])?;
+            let regions = required_number(record, event, "regions")?;
+            let usable_bytes = required_number(record, event, "usable_bytes")?;
+            if !(1..=memory_maximum_regions).contains(&regions)
+                || usable_bytes == 0
+                || !usable_bytes.is_multiple_of(memory_frame_size)
+            {
+                return Err(format!(
+                    "event `{event}` does not describe bounded page-aligned usable memory"
+                ));
+            }
+            Ok(())
+        }
+        "kernel.memory.ready" => {
+            require_interrupt_header(
+                record,
+                event,
+                &[
+                    "frame_size",
+                    "address_limit",
+                    "total_frames",
+                    "free_frames",
+                    "unavailable_frames",
+                    "data_owned_frames",
+                    "table_owned_frames",
+                ],
+            )?;
+            require_number(record, event, "frame_size", memory_frame_size)?;
+            require_number(record, event, "address_limit", memory_address_limit)?;
+            require_number(record, event, "total_frames", memory_total_frames)?;
+            require_number(record, event, "data_owned_frames", 0)?;
+            require_number(record, event, "table_owned_frames", 0)?;
+            let free_frames = required_number(record, event, "free_frames")?;
+            let unavailable_frames = required_number(record, event, "unavailable_frames")?;
+            if free_frames == 0
+                || free_frames.checked_add(unavailable_frames) != Some(memory_total_frames)
+            {
+                return Err(format!(
+                    "event `{event}` accounting does not cover the exact frame ledger"
+                ));
+            }
+            Ok(())
+        }
+        "boot.display.ready" => {
+            require_interrupt_header(record, event, &["width", "height", "pitch", "bpp"])?;
+            require_number(record, event, "width", 1024)?;
+            require_number(record, event, "height", 768)?;
+            require_number(record, event, "pitch", 3072)?;
+            require_number(record, event, "bpp", 24)
+        }
+        "boot.ready" => {
+            require_interrupt_header(record, event, &["control_abi", "framebuffer"])?;
+            require_string(record, event, "control_abi", memory_control_abi)?;
+            require_bool(record, event, "framebuffer", true)
+        }
+        "kernel.interrupts.ready"
+        | "kernel.interrupt_test.timer.verified"
+        | "kernel.interrupt_test.input.verified"
+        | "kernel.interrupt_test.return.verified"
+        | "kernel.interrupt_test.loss.rearmed"
+        | "kernel.interrupt_test.loss.verified"
+        | "kernel.interrupt_test.masked"
+        | "kernel.interrupt_test.passed" => Ok(()),
+        _ => Err(format!(
+            "interrupt smoke transcript contains unexpected serial event `{event}`"
+        )),
+    }
+}
+
+fn classify_interrupt_observation(
+    record: &structured_record,
+) -> Result<interrupt_observation, String> {
+    let event = required_string(record, "interrupt lifecycle", "event")?;
+    match event {
+        "kernel.interrupts.ready" => Ok(interrupt_observation::ready),
+        "kernel.interrupt_test.timer.verified" => Ok(interrupt_observation::timer_verified),
+        "kernel.interrupt_test.input.verified" => Ok(interrupt_observation::input_verified),
+        "kernel.interrupt_test.return.verified" => Ok(interrupt_observation::return_verified),
+        "kernel.interrupt_test.loss.rearmed" => Ok(interrupt_observation::loss_rearmed),
+        "kernel.interrupt_test.loss.verified" => Ok(interrupt_observation::loss_verified),
+        "kernel.interrupt_test.masked" => Ok(interrupt_observation::masked),
+        "kernel.interrupt_test.passed" => Ok(interrupt_observation::passed),
+        _ => Err(format!(
+            "interrupt smoke transcript contains unexpected event `{event}`"
+        )),
+    }
+}
+
+fn validate_interrupt_fault_path(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.fault_path.ready";
+    require_interrupt_header(
+        record,
+        event,
+        &[
+            "vectors",
+            "tss",
+            "double_fault_ist",
+            "nmi_ist",
+            "nmi_masked",
+        ],
+    )?;
+    require_number(record, event, "vectors", 32)?;
+    require_bool(record, event, "tss", true)?;
+    require_number(record, event, "double_fault_ist", 1)?;
+    require_number(record, event, "nmi_ist", 2)?;
+    require_bool(record, event, "nmi_masked", true)
+}
+
+fn reject_interrupt_private_fields(
+    record: &structured_record,
+    line_number: usize,
+) -> Result<(), String> {
+    if let Some(field) = interrupt_private_fields
+        .iter()
+        .find(|field| record.contains_key(**field))
+    {
+        return Err(format!(
+            "structured serial line {line_number} exposes private input field `{field}`"
+        ));
+    }
+    Ok(())
+}
+
+fn require_interrupt_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    let expected_count = event_fields.len() + 3;
+    if record.len() != expected_count
+        || !record.contains_key("schema")
+        || !record.contains_key("event")
+        || !record.contains_key("level")
+        || event_fields
+            .iter()
+            .any(|field| !record.contains_key(*field))
+    {
+        let actual = record.keys().map(String::as_str).collect::<Vec<_>>();
+        let mut expected = vec!["schema", "event", "level"];
+        expected.extend_from_slice(event_fields);
+        expected.sort_unstable();
+        return Err(format!(
+            "event `{event}` has fields {actual:?}; expected exactly {expected:?}"
+        ));
+    }
+    require_number(record, event, "schema", 1)?;
+    require_string(record, event, "event", event)?;
+    require_string(record, event, "level", "info")
+}
+
+fn inclusive_sequence_count(first: u64, last: u64) -> Option<u64> {
+    last.checked_sub(first)?.checked_add(1)
+}
 
 fn verify_memory_transcript(
     transcript: &str,
@@ -2348,6 +3128,7 @@ Usage:\n\
   cargo xtask fault-smoke  trigger and require an attributed invalid opcode\n\
   cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
+  cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
@@ -2414,6 +3195,27 @@ mod tests {
         .join("\n")
     }
 
+    fn valid_interrupt_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.timer.verified","level":"info","timebase_generation":1,"start_tick":2,"end_tick":10,"interrupts":8}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.input.verified","level":"info","source_generation":1,"first_sequence":0,"last_sequence":23,"transitions":24,"ordered":true,"monotonic":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.return.verified","level":"info","timer":true,"keyboard":true,"state_preserved":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.loss.rearmed","level":"info","old_source_generation":1,"new_source_generation":2,"contained_master_mask":254,"rearmed_master_mask":252,"input_available":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.loss.verified","level":"info","source_generation":1,"first_sequence":88,"last_sequence":88,"lost_count":1,"delivered_before":true,"delivered_after":true,"resynchronization_required":true,"new_source_generation":2,"post_rearm_first_sequence":0,"post_rearm_last_sequence":1,"post_rearm_transitions":2}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.masked","level":"info","master_mask":255,"slave_mask":255,"if_enabled":false}"#,
+            r#"{"schema":1,"event":"kernel.interrupt_test.passed","level":"info","ticks":10,"transitions":24,"lost":1}"#,
+        ]
+        .join("\n")
+    }
+
     #[test]
     fn fnv_1a_matches_reference_vectors() {
         assert_eq!(fnv_1a(b""), 0x811c_9dc5);
@@ -2460,6 +3262,20 @@ mod tests {
             .expect_err("sleep must exceed the smoke deadline");
         assert!(error.contains("deadline"));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn interrupt_exit_wait_reaps_a_stalled_process() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("10")
+            .spawn()
+            .expect("launch sleeper");
+        let started = Instant::now();
+        let error = wait_for_interrupt_exit(&mut child, Instant::now() + Duration::from_millis(25))
+            .expect_err("sleep must exceed the interrupt deadline");
+        assert!(error.contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(child.try_wait().expect("poll reaped child").is_some());
     }
 
     #[test]
@@ -2653,6 +3469,185 @@ mod tests {
     fn circle_transcript_rejects_malformed_structured_lines() {
         let transcript = format!("{}\n{{\"schema\":1", valid_circle_transcript());
         assert!(verify_test_circle_transcript(&transcript).is_err());
+    }
+
+    #[test]
+    fn interrupt_transcript_accepts_only_the_exact_private_lifecycle() {
+        assert_eq!(
+            verify_interrupt_transcript(&valid_interrupt_transcript())
+                .expect("valid interrupt lifecycle"),
+            interrupt_run_evidence {
+                timebase_generation: 1,
+                start_tick: 2,
+                end_tick: 10,
+                timer_interrupts: 8,
+                source_generation: 1,
+                first_sequence: 0,
+                last_sequence: 23,
+                transitions: 24,
+                lost_count: 1,
+            }
+        );
+
+        let valid = valid_interrupt_transcript();
+        let input = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.interrupt_test.input.verified""#))
+            .expect("input proof");
+        let duplicate = valid.replacen(input, &format!("{input}\n{input}"), 1);
+        assert!(verify_interrupt_transcript(&duplicate).is_err());
+        let missing = valid.replacen(input, "", 1);
+        assert!(verify_interrupt_transcript(&missing).is_err());
+
+        let timer = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.interrupt_test.timer.verified""#))
+            .expect("timer proof");
+        let reordered = valid
+            .replacen(timer, "__timer__", 1)
+            .replacen(input, timer, 1)
+            .replacen("__timer__", input, 1);
+        assert!(verify_interrupt_transcript(&reordered).is_err());
+
+        let unexpected = valid.replacen(
+            "kernel.interrupt_test.return.verified",
+            "kernel.interrupt_test.return.unexpected",
+            1,
+        );
+        assert!(verify_interrupt_transcript(&unexpected).is_err());
+    }
+
+    #[test]
+    fn interrupt_transcript_rejects_mutated_proof_fields() {
+        let mutations = [
+            (r#""backend":"legacy_pc""#, r#""backend":"opaque""#),
+            (r#""vector_base":32"#, r#""vector_base":33"#),
+            (r#""vector_count":16"#, r#""vector_count":15"#),
+            (r#""pit_input_hz":1193182"#, r#""pit_input_hz":1193181"#),
+            (r#""pit_divisor":11932"#, r#""pit_divisor":11931"#),
+            (
+                r#""initial_master_mask":255"#,
+                r#""initial_master_mask":254"#,
+            ),
+            (r#""initial_slave_mask":255"#, r#""initial_slave_mask":254"#),
+            (r#""master_mask":252"#, r#""master_mask":254"#),
+            (r#""input_available":true"#, r#""input_available":false"#),
+            (
+                r#""input_queue_capacity":64"#,
+                r#""input_queue_capacity":63"#,
+            ),
+            (r#""start_tick":2"#, r#""start_tick":3"#),
+            (r#""interrupts":8"#, r#""interrupts":7"#),
+            (r#""last_sequence":23"#, r#""last_sequence":22"#),
+            (r#""transitions":24"#, r#""transitions":3"#),
+            (r#""ordered":true"#, r#""ordered":false"#),
+            (r#""monotonic":true"#, r#""monotonic":false"#),
+            (r#""timer":true"#, r#""timer":false"#),
+            (r#""keyboard":true"#, r#""keyboard":false"#),
+            (r#""state_preserved":true"#, r#""state_preserved":false"#),
+            (
+                r#""old_source_generation":1"#,
+                r#""old_source_generation":2"#,
+            ),
+            (
+                r#""new_source_generation":2"#,
+                r#""new_source_generation":3"#,
+            ),
+            (
+                r#""contained_master_mask":254"#,
+                r#""contained_master_mask":252"#,
+            ),
+            (
+                r#""rearmed_master_mask":252"#,
+                r#""rearmed_master_mask":254"#,
+            ),
+            (r#""first_sequence":88"#, r#""first_sequence":89"#),
+            (r#""last_sequence":88"#, r#""last_sequence":89"#),
+            (r#""lost_count":1"#, r#""lost_count":2"#),
+            (r#""delivered_before":true"#, r#""delivered_before":false"#),
+            (r#""delivered_after":true"#, r#""delivered_after":false"#),
+            (
+                r#""resynchronization_required":true"#,
+                r#""resynchronization_required":false"#,
+            ),
+            (
+                r#""post_rearm_first_sequence":0"#,
+                r#""post_rearm_first_sequence":1"#,
+            ),
+            (
+                r#""post_rearm_last_sequence":1"#,
+                r#""post_rearm_last_sequence":2"#,
+            ),
+            (
+                r#""post_rearm_transitions":2"#,
+                r#""post_rearm_transitions":3"#,
+            ),
+            (r#""master_mask":255"#, r#""master_mask":254"#),
+            (r#""slave_mask":255"#, r#""slave_mask":254"#),
+            (r#""if_enabled":false"#, r#""if_enabled":true"#),
+            (r#""ticks":10"#, r#""ticks":9"#),
+            (r#""lost":1"#, r#""lost":2"#),
+        ];
+
+        for (original, replacement) in mutations {
+            let valid = valid_interrupt_transcript();
+            assert!(valid.contains(original), "missing fixture field {original}");
+            let mutated = valid.replacen(original, replacement, 1);
+            assert!(
+                verify_interrupt_transcript(&mutated).is_err(),
+                "accepted mutation {original} -> {replacement}"
+            );
+        }
+
+        let wrong_generation = valid_interrupt_transcript().replacen(
+            r#""timebase_generation":1,"start_tick"#,
+            r#""timebase_generation":2,"start_tick"#,
+            1,
+        );
+        assert!(verify_interrupt_transcript(&wrong_generation).is_err());
+        let early_loss = valid_interrupt_transcript().replacen(
+            r#""first_sequence":88,"last_sequence":88"#,
+            r#""first_sequence":20,"last_sequence":20"#,
+            1,
+        );
+        assert!(verify_interrupt_transcript(&early_loss).is_err());
+    }
+
+    #[test]
+    fn interrupt_transcript_rejects_failure_and_private_disclosure() {
+        let valid = valid_interrupt_transcript();
+        for forbidden in [
+            r#"{"schema":1,"event":"kernel.interrupt_test.failed","level":"error"}"#,
+            r#"{"schema":1,"event":"unrelated.notice","level":"fatal"}"#,
+            r#"{"schema":1,"event":"unrelated.failed","level":"warn"}"#,
+        ] {
+            let transcript = format!("{valid}\n{forbidden}");
+            assert!(verify_interrupt_transcript(&transcript).is_err());
+        }
+
+        for field in interrupt_private_fields {
+            let disclosure = format!(
+                "{{\"schema\":1,\"event\":\"unrelated.notice\",\"level\":\"info\",\"{field}\":\"redacted\"}}"
+            );
+            let transcript = format!("{valid}\n{disclosure}");
+            assert!(
+                verify_interrupt_transcript(&transcript).is_err(),
+                "accepted private field {field}"
+            );
+        }
+        assert!(verify_interrupt_transcript(&format!("{valid}\n{privacy_probe}")).is_err());
+        assert!(verify_interrupt_transcript(&format!("{valid}\nscan=0x19")).is_err());
+        assert!(verify_interrupt_transcript(&format!(
+            "{valid}\n{{\"schema\":1,\"event\":\"unrelated.notice\",\"level\":\"info\",\"sample_value\":25}}"
+        ))
+        .is_err());
+        let extra_known_field = valid.replacen(
+            r#""arch":"x86_64""#,
+            r#""arch":"x86_64","sample_value":25"#,
+            1,
+        );
+        assert!(verify_interrupt_transcript(&extra_known_field).is_err());
+        assert!(verify_interrupt_transcript(&format!("{valid}\n{{\"schema\":1")).is_err());
     }
 
     #[test]
@@ -2920,6 +3915,38 @@ mod tests {
         assert!(verify_memory_bytes_absent(b"kernel.memory_test.passed").is_err());
         assert!(verify_memory_bytes_absent(&memory_test_marker_a.to_le_bytes()).is_err());
         assert!(verify_memory_bytes_absent(&memory_test_marker_b.to_le_bytes()).is_err());
+        verify_interrupt_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
+        assert!(verify_interrupt_symbols_absent("run_interrupt_test T 100000 10\n").is_err());
+        assert!(
+            verify_interrupt_symbols_absent(
+                "_ZN17anomalous_kernel14interrupt_test3run17h1234567890abcdefE t 100000 10\n"
+            )
+            .is_err()
+        );
+        assert!(
+            verify_interrupt_symbols_absent("x86_64_interrupt_test_register_probe T 100000 10\n")
+                .is_err()
+        );
+        assert!(
+            verify_interrupt_symbols_absent("interrupt_test_force_loss T 100000 10\n").is_err()
+        );
+        assert!(
+            verify_interrupt_symbols_absent("read_external_interrupt_health T 100000 10\n")
+                .is_err()
+        );
+        assert!(
+            verify_interrupt_symbols_absent("run_interrupt_return_probe T 100000 10\n").is_err()
+        );
+        assert!(
+            verify_interrupt_symbols_absent("x86_64_timer_interrupt_count B 100000 8\n").is_err()
+        );
+        assert!(verify_interrupt_symbols_absent(
+            "_ZN9anomalous5input32force_ps2_capacity_loss_for_test17h1234567890abcdefE t 100000 10\n"
+        )
+        .is_err());
+        verify_interrupt_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        assert!(verify_interrupt_bytes_absent(b"kernel.interrupt_test.passed").is_err());
+        assert!(verify_interrupt_bytes_absent(privacy_probe.as_bytes()).is_err());
     }
 
     #[test]

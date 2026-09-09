@@ -247,9 +247,9 @@ All gates passed on 2026-09-09:
   eight normalized regions, 130,675 free and 917,901 unavailable frames, the
   same selected extents and markers, and no error- or fatal-level record. Its
   evidence remains in the ignored `build/virtualbox-memory.log` artifact.
-- The normal image was then restored. It reported 130,686 free frames, emitted
-  `boot.ready` and `bootstrap_shell.ready`, and remains running in the dedicated
-  VM.
+- The normal image was then restored. At that checkpoint it reported 130,686
+  free frames, emitted `boot.ready` and `bootstrap_shell.ready`, and was observed
+  running in the dedicated VM.
 
 Independent review found and the accepted implementation corrected
 allocator-instance provenance, unsafe raw-clear authority, ownership transfer

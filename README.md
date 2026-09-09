@@ -16,6 +16,7 @@ AI is a normal participant in computing.
 > **Project status: post-milestone-0 bring-up, pre-alpha research.** The
 > repository boots its own x86-64 loader and Rust kernel into a bounded
 > bootstrap command environment. It now has a bounded bootstrap frame manager,
+> returning legacy-PC interrupt proof, and private interrupt-fed keyboard path,
 > but no general process isolation, scheduler, filesystem, package manager,
 > compatibility layer, or production security. Do not use it for production or
 > sensitive workloads.
@@ -56,14 +57,27 @@ The repository produces a bootable 16 MiB disk image:
   overlap, duplicate binding, and active-root destruction, and has been
   reproduced by the dedicated 512 MiB VirtualBox VM. ADR 0012 records the
   accepted evidence and bootstrap-only limitations.
+- The BSP-only `legacy_pc` backend owns returning IRQ vectors, dual 8259 PICs,
+  PIT channel 0, and the 8042 keyboard path. It exposes same-timebase monotonic
+  ticks and fixed typed physical-input delivery with exact loss, bounded device
+  reinitialization, and generational rearm. Fresh QEMU and VirtualBox proofs
+  each observed initial masks 255/255, active masks 252/255, eight timer IRQs,
+  generation-1 input sequences 0 through 23, exact loss at sequence 88,
+  containment at master mask 254, generation-2 rearm and sequences 0 through 1,
+  and final masks 255/255. NMI, APIC routing, scheduling, and general timers
+  remain outside this slice.
 - The experimental **invocation** header begins the typed control-plane ABI.
 - Normal images continue into an allocation-free framebuffer or VGA-text
-  bootstrap shell with polled PS/2 input and the read-only `help`, `version`,
+  bootstrap shell that drains interrupt-fed PS/2 transitions through a separate
+  provisional US ASCII adapter. It supports the read-only `help`, `version`,
   `about`, `clear`, and `echo` commands. Its fixed 128-byte editor and parser are
-  host-tested, while a QEMU integration test injects real keyboard input.
+  host-tested. Fresh QEMU and VirtualBox checks corrected `versiom` with
+  Backspace plus `n` and dispatched `version`; QEMU also verified privacy-safe
+  `echo` and unknown-command paths.
 - Bootstrap-shell telemetry records only static command classifications and
   outcomes. It does not copy raw commands or `echo` arguments into the serial
-  event stream.
+  event stream. Raw scan bytes and physical-key records remain kernel-private;
+  COM1 is output-only and is not an AI or human command surface.
 
 ## The thesis
 
@@ -108,7 +122,8 @@ make smoke       # boot headlessly and require the boot.ready event
 make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make circle-smoke # prove the fixed three-generation ring-3 boundary
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
-make normal-exclusion # prove feature-test machinery is absent normally
+make interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
+make normal-exclusion # reject enumerated feature-test symbols and payload markers
 make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
@@ -134,7 +149,7 @@ cargo xtask --help
 | --- | --- |
 | [boot/threshold](boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
-| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, fixed-circle, and bounded-memory proofs |
+| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |

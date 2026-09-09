@@ -4,8 +4,8 @@
 
 This is a living pre-alpha threat model, not a security claim. It covers the
 planned boot, kernel, vessel, control-plane, package, device, compatibility, and
-AI boundaries. Milestone 0 currently has no process isolation, verified boot,
-or persistent secrets and must not host sensitive workloads.
+AI boundaries. The current pre-alpha system has no general process isolation,
+verified boot, or persistent secrets and must not host sensitive workloads.
 
 ## Assets
 
@@ -129,17 +129,59 @@ and separate emergency diagnostics.
 The current bootstrap shell executes in ring 0 and therefore provides no
 containment against an implementation defect. It is limited to five local,
 read-only display commands, a fixed 128-byte printable-ASCII line buffer, and a
-polling keyboard decoder. It has no filesystem, network, process execution,
-scripts, variables, dynamic evaluation, persistence, secrets, or authority
-operations. Raw command text and `echo` arguments are excluded from structured
-serial telemetry; only static command classes, bounded sequence values, and
-outcomes are emitted.
+provisional US ASCII adapter over the private interrupt-fed physical-key
+channel. It has no filesystem, network, process execution, scripts, variables,
+dynamic evaluation, persistence, secrets, or authority operations. Raw scan
+bytes, physical keys, command text, and `echo` arguments are excluded from
+structured serial telemetry; only controller/source state, exact aggregate
+loss, static command classes, bounded sequence values, and outcomes are emitted.
 
 These constraints reduce exposure but do not make the loop a secure shell. The
 eventual Canticle parser and session environment must execute in an
 unprivileged vessel inside a circle, while the control plane independently
 validates policy and sigils. The bootstrap loop must not accumulate privileged
 convenience commands while that boundary is unavailable.
+
+### Interrupt, time, and physical input
+
+The accepted BSP-only `legacy_pc` proof owns the emulator's PIC, PIT, and 8042
+behind a replaceable backend. It arms only timer and healthy keyboard IRQs after
+returning gates, source state, bounded queues, acknowledgement routes, and fatal
+fallbacks are installed. IRQ work is allocation-free and bounded. Impossible
+state disables maskable interrupts and halts; its static fatal JSON begins on a
+fresh serial record boundary so preemption cannot corrupt attribution. Empty
+keyboard IRQ storms degrade the input source instead of spinning in interrupt
+context, and successful setup or rearm clears the old streak before IRQ1 is
+unmasked.
+
+Physical input records have nonwrapping source identity, sequence, and
+same-timebase monotonic observation time. A fixed loss latch makes overflow
+exact, contains IRQ1, and forces derived keyboard and unfinished shell state to
+reset. Rearm requires bounded 8042/device reinitialization before a fresh source
+generation restarts at sequence zero. Fixed queues bound memory consumption but
+do not prevent denial of service, timing leakage, or deliberate input loss.
+Legacy emulated hardware provides neither cryptographic device identity, secure
+attention, nor proof of a person.
+
+Steady-state transport, response, and device-error bytes `00`, `ee`, `fa`,
+`fc`, `fd`, `fe`, and `ff` invalidate partial decoder framing and force explicit
+loss and rearm instead of being published as physical transitions. Byte `aa`
+remains intentionally ambiguous with a legitimate left-Shift release; resolving
+that ambiguity requires a future device-state protocol rather than inventing
+certainty in the decoder.
+
+Scan bytes, physical-key identities, derived text, and shell content remain out
+of COM1. The serial port is output-only. Physical transitions are device
+observations, not semantic invocations or authorization, and no AI path can
+publish fabricated keyboard records. Future human, accessibility, remote, and
+AI clients require distinct attributable origins above authenticated IPC and
+policy; schema validity or model confidence cannot create authority.
+
+The feature verifier treats every nonempty serial line as protocol: it rejects
+unstructured content, malformed records, unexpected events, unknown fields,
+failure levels, and private markers. This closes the diagnostic-channel gap in
+which an otherwise valid lifecycle could conceal unattributed or newly shaped
+content between accepted records.
 
 ### Diagnostic exception path
 
@@ -219,17 +261,18 @@ workloads.
 
 The image accepts unsigned code, trusts BIOS-provided platform data after
 structural and ownership checks, identity-maps the first four GiB writable and
-executable, runs all Rust at ring 0, and has no heap or general allocator API,
-external interrupts, process isolation, IOMMU, persistent audit log, recovery
-image, or update mechanism. QEMU's
+executable, runs the normal Rust path at ring 0, and has no heap or general
+allocator API, scheduler, general process isolation, IOMMU, persistent audit
+log, recovery image, or update mechanism. Its external-interrupt implementation
+is a single-BSP legacy-emulator proof, not APIC/SMP production support. QEMU's
 debug-exit port is test-only and is not an integrity signal. NMI remains masked
 during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
-limitations, not deferred documentation. The polling PS/2 decoder and ring-0
-bootstrap shell are development aids rather than a complete input stack or user
-isolation boundary.
+limitations, not deferred documentation. The kernel-private PS/2 decoder,
+provisional layout adapter, and ring-0 bootstrap shell are development aids
+rather than a complete input stack or user-isolation boundary.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.
