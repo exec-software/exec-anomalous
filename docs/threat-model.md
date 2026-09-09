@@ -109,7 +109,24 @@ assistive-technology semantics, trusted confirmation surfaces, tamper-evident
 event sequencing, disclosure labels, redaction, retention policy, backpressure,
 and separate emergency diagnostics.
 
-## Current milestone 0 gaps
+### Bootstrap command environment
+
+The current bootstrap shell executes in ring 0 and therefore provides no
+containment against an implementation defect. It is limited to five local,
+read-only display commands, a fixed 128-byte printable-ASCII line buffer, and a
+polling keyboard decoder. It has no filesystem, network, process execution,
+scripts, variables, dynamic evaluation, persistence, secrets, or authority
+operations. Raw command text and `echo` arguments are excluded from structured
+serial telemetry; only static command classes, bounded sequence values, and
+outcomes are emitted.
+
+These constraints reduce exposure but do not make the loop a secure shell. The
+eventual Canticle parser and session environment must execute in an
+unprivileged vessel inside a circle, while the control plane independently
+validates policy and sigils. The bootstrap loop must not accumulate privileged
+convenience commands while that boundary is unavailable.
+
+## Current bring-up gaps
 
 The image accepts unsigned code, trusts BIOS-provided platform data after basic
 bounds checks, identity-maps the first four GiB writable and executable, runs all
@@ -117,7 +134,9 @@ Rust at ring 0, and has no allocator, interrupts, process isolation, IOMMU,
 persistent audit log, recovery image, or update mechanism. QEMU's debug-exit
 port is test-only and is not an integrity signal. NMI remains masked across and
 after the mode transition because no diagnostic IDT exists yet. These are
-explicit bring-up limitations, not deferred documentation.
+explicit bring-up limitations, not deferred documentation. The polling PS/2
+decoder and ring-0 bootstrap shell are development aids rather than a complete
+input stack or user isolation boundary.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

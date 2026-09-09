@@ -13,14 +13,15 @@ context, observability, package management, and interaction. The north star is
 deliberately ambitious: a seamless “last operating system” for a world in which
 AI is a normal participant in computing.
 
-> **Project status: milestone 0, pre-alpha research.** The repository currently
-> boots its own x86-64 loader and Rust kernel. It has no process isolation,
-> scheduler, filesystem, package manager, compatibility layer, or production
-> security. Do not use it for production or sensitive workloads.
+> **Project status: post-milestone-0 bring-up, pre-alpha research.** The
+> repository boots its own x86-64 loader and Rust kernel into a bounded
+> bootstrap command environment. It has no process isolation, scheduler,
+> filesystem, package manager, compatibility layer, or production security. Do
+> not use it for production or sensitive workloads.
 
 ## What boots today
 
-The seed repository already produces a bootable 16 MiB disk image:
+The repository produces a bootable 16 MiB disk image:
 
 - **Threshold**, the Anomalous boot loader, owns the path from a 512-byte BIOS
   stage through its versioned disk manifest, independently loaded second stage,
@@ -37,6 +38,13 @@ The seed repository already produces a bootable 16 MiB disk image:
   test-only exit device is absent from normal and VirtualBox kernel builds.
   VirtualBox is the primary interactive bring-up environment.
 - The experimental **invocation** header begins the typed control-plane ABI.
+- Normal images continue into an allocation-free framebuffer or VGA-text
+  bootstrap shell with polled PS/2 input and the read-only `help`, `version`,
+  `about`, `clear`, and `echo` commands. Its fixed 128-byte editor and parser are
+  host-tested, while a QEMU integration test injects real keyboard input.
+- Bootstrap-shell telemetry records only static command classifications and
+  outcomes. It does not copy raw commands or `echo` arguments into the serial
+  event stream.
 
 ## The thesis
 
@@ -78,6 +86,7 @@ The repository pins its nightly Rust snapshot and required components in
 make check       # format, unit tests, Clippy, and script syntax
 make image       # build build/anomalous.img
 make smoke       # boot headlessly and require the boot.ready event
+make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
 ~~~
@@ -109,6 +118,23 @@ cargo xtask --help
 | [docs/nomenclature.md](docs/nomenclature.md) | Precise occult engineering vocabulary |
 | [docs/roadmap.md](docs/roadmap.md) | Capability-gated research roadmap |
 | [docs/threat-model.md](docs/threat-model.md) | Initial security boundaries and risks |
+| [notebook](notebook) | Working state, evidence, experiments, and research notes |
+
+## Bootstrap shell and Canticle
+
+The current ring-0 command loop is intentionally a bring-up instrument, not a
+secure shell or stable language implementation. It has no files, network,
+scripts, variables, dynamic evaluation, or privileged commands and will move
+out of the normal kernel path once Anomalous can launch isolated vessels.
+
+**Canticle** is the proposed native command language for the eventual
+unprivileged shell vessel. Its human source and deterministic machine AST map
+to the same typed program, with structured pipelines, explicit sigils,
+preview-bound commits, typed errors, bounded evaluation, and governed secrets.
+The current proposal deliberately excludes implicit interpolation, word
+splitting, globbing, executable search, and general `eval`. See the
+[Canticle architecture](docs/architecture/canticle.md) and
+[ADR 0010](docs/adr/0010-canticle-secure-semantic-command-language.md).
 
 ## Compatibility objective
 

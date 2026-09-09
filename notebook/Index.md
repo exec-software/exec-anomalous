@@ -1,0 +1,62 @@
+---
+title: "Anomalous — Project Notebook"
+date: 2026-09-08
+tags: [index, anomalous, operating-system, rust]
+status: active
+domain: operating-system
+---
+
+# Anomalous — Project Notebook
+
+This is the working memory for Anomalous. It records what happened, what was
+observed, what remains uncertain, and why the next experiment is worth doing.
+Formal specifications and architecture decisions remain in [`docs/`](../docs/);
+the notebook may contain incomplete ideas and must label them accordingly.
+
+## Start here
+
+| Note | Purpose |
+| --- | --- |
+| [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the immediate foundation target |
+| [Decision Register](Decisions/Decision%20Register.md) | Accepted constraints and decisions that are still open |
+| [Foundation Log](Development/2026-09-08%20Foundation%20Log.md) | Chronological record of the seed milestone and current direction |
+| [Bootstrap Shell Log](Development/2026-09-08%20Bootstrap%20Shell%20Log.md) | Implementation and VM evidence for the first interactive vertical slice |
+| [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
+
+## Organization
+
+| Directory | Contents |
+| --- | --- |
+| `Overview/` | Current project state and near-term direction |
+| `Decisions/` | Working decision register; accepted platform decisions live in `docs/adr/` |
+| `Development/` | Dated engineering session logs and bring-up evidence |
+| `Research/` | Design spaces, hypotheses, comparisons, and open questions |
+| `Templates/` | Repeatable note formats for future work |
+
+## Notebook discipline
+
+- Date meaningful updates and preserve the chronological log.
+- Mark statements as **observed**, **decided**, **proposed**, or **unknown**.
+- Record the command, artifact, or trace behind an observed result.
+- Put privilege boundaries, stable formats, and platform abstractions through
+  the repository ADR process before treating them as settled.
+- Keep secrets, credentials, private user data, and unredacted model context out
+  of the notebook.
+- Prefer a falsifiable question and an explicit success condition over a vague
+  task description.
+
+## Status at a glance
+
+> **Phase:** Milestone 0 is demonstrated; a bounded bootstrap shell now shortens
+> the kernel-foundation feedback loop while Canticle remains a proposed
+> user-space design.
+>
+> **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox and
+> emits `boot.ready`.
+>
+> **Open:** exception handling, memory management, interrupt-driven input,
+> execution isolation, and conformance experiments for the proposed Canticle
+> language model.
+>
+> **Blocking:** no project blocker; many required kernel facilities are not yet
+> implemented.

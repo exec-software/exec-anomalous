@@ -1,4 +1,4 @@
-name: seed
+name: foundations
 
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install host tools
         run: |
@@ -30,3 +30,6 @@ jobs:
 
       - name: Boot smoke test
         run: make smoke
+
+      - name: Bootstrap shell smoke test
+        run: make shell-smoke

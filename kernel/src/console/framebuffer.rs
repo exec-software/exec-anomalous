@@ -1,4 +1,5 @@
 use crate::boot_omen::{color_channel, framebuffer_info};
+use core::fmt;
 use core::ptr;
 
 #[derive(Clone, Copy)]
@@ -22,6 +23,8 @@ const border: color = color::rgb(78, 91, 106);
 const ink: color = color::rgb(22, 31, 43);
 const muted_ink: color = color::rgb(61, 76, 92);
 const accent: color = color::rgb(91, 70, 246);
+const terminal_background: color = color::rgb(22, 31, 43);
+const terminal_ink: color = color::rgb(235, 241, 247);
 
 /// Draw the first human-facing surface from the same boot milestone represented
 /// by the machine-readable serial events.
@@ -137,6 +140,268 @@ pub fn draw_text_fallback() {
     write_vga_line(vga_text, 14, 35, b"BOOT READY", 0x0d);
 }
 
+/// Allocation-free text console for the milestone-zero shell.
+pub struct screen_console {
+    backend: screen_backend,
+    column: usize,
+    row: usize,
+    columns: usize,
+    rows: usize,
+}
+
+enum screen_backend {
+    framebuffer(framebuffer_terminal),
+    vga_text,
+}
+
+struct framebuffer_terminal {
+    canvas: canvas,
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+    scale: usize,
+}
+
+impl screen_console {
+    /// Create a console over the bootloader's packed-pixel framebuffer.
+    ///
+    /// # Safety
+    ///
+    /// `info` must describe the uniquely owned, writable framebuffer validated
+    /// from `boot_omen`. No other framebuffer writer may remain live.
+    #[must_use]
+    pub unsafe fn with_framebuffer(info: framebuffer_info) -> Self {
+        let byte_len = info.pitch.saturating_mul(info.height);
+        // SAFETY: The caller transfers unique ownership of the complete
+        // pitch-by-height framebuffer aperture to this console.
+        let canvas = unsafe { canvas::new(info.address as *mut u8, byte_len, info) };
+        let scale = (info.width.min(info.height) / 320).clamp(1, 3);
+        let cell_width = 6 * scale;
+        let cell_height = 8 * scale;
+        let horizontal_margin = (2 * cell_width).min(info.width / 4);
+        let top = (4 * cell_height).min(info.height / 3);
+        let bottom_margin = cell_height.min(info.height.saturating_sub(top));
+        let width = info.width.saturating_sub(2 * horizontal_margin);
+        let height = info
+            .height
+            .saturating_sub(top)
+            .saturating_sub(bottom_margin);
+        Self {
+            backend: screen_backend::framebuffer(framebuffer_terminal {
+                canvas,
+                left: horizontal_margin,
+                top,
+                width,
+                height,
+                scale,
+            }),
+            column: 0,
+            row: 0,
+            columns: (width / cell_width).max(1),
+            rows: (height / cell_height).max(1),
+        }
+    }
+
+    /// Create a console over the identity-mapped VGA text aperture.
+    #[must_use]
+    pub const fn with_vga_text() -> Self {
+        Self {
+            backend: screen_backend::vga_text,
+            column: 0,
+            row: 0,
+            columns: 80,
+            rows: 25,
+        }
+    }
+
+    pub fn initialize(&mut self) {
+        if let screen_backend::framebuffer(terminal) = &mut self.backend {
+            terminal.canvas.clear(background);
+            let title_scale = terminal.scale.max(1);
+            terminal.canvas.draw_text(
+                "ANOMALOUS // BOOTSTRAP SHELL",
+                terminal.left,
+                terminal.scale * 8,
+                title_scale,
+                ink,
+            );
+            let depth = terminal.scale * 3;
+            terminal.canvas.fill_rounded_rect(
+                terminal.left.saturating_sub(depth),
+                terminal.top.saturating_sub(depth),
+                terminal.width,
+                terminal.height,
+                terminal.scale * 4,
+                highlight,
+            );
+            terminal.canvas.fill_rounded_rect(
+                terminal.left + depth,
+                terminal.top + depth,
+                terminal.width,
+                terminal.height,
+                terminal.scale * 4,
+                shadow,
+            );
+        }
+        self.clear();
+    }
+
+    pub fn clear(&mut self) {
+        self.column = 0;
+        self.row = 0;
+        match &mut self.backend {
+            screen_backend::framebuffer(terminal) => terminal.canvas.fill_rect(
+                terminal.left,
+                terminal.top,
+                terminal.width,
+                terminal.height,
+                terminal_background,
+            ),
+            screen_backend::vga_text => {
+                for cell in 0..(80 * 25) {
+                    // SAFETY: VGA text memory contains exactly 80x25 u16 cells.
+                    unsafe { ptr::write_volatile((0xb8000 as *mut u16).add(cell), 0x0720) };
+                }
+            }
+        }
+    }
+
+    pub fn write_input(&mut self, byte: u8) {
+        if (b' '..=b'~').contains(&byte) {
+            self.write_byte(byte);
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.column > 0 {
+            self.column -= 1;
+        } else if self.row > 0 {
+            self.row -= 1;
+            self.column = self.columns.saturating_sub(1);
+        } else {
+            return;
+        }
+        self.clear_cell(self.column, self.row);
+    }
+
+    fn write_byte(&mut self, byte: u8) {
+        match byte {
+            b'\n' => {
+                self.newline();
+                return;
+            }
+            b'\r' => {
+                self.column = 0;
+                return;
+            }
+            b' '..=b'~' => {}
+            _ => return,
+        }
+
+        self.draw_cell(self.column, self.row, byte);
+        self.column += 1;
+        if self.column >= self.columns {
+            self.newline();
+        }
+    }
+
+    fn newline(&mut self) {
+        self.column = 0;
+        if self.row + 1 < self.rows {
+            self.row += 1;
+        } else {
+            self.scroll();
+            self.row = self.rows.saturating_sub(1);
+        }
+    }
+
+    fn draw_cell(&mut self, column: usize, row: usize, byte: u8) {
+        match &mut self.backend {
+            screen_backend::framebuffer(terminal) => {
+                let cell_width = terminal.scale * 6;
+                let cell_height = terminal.scale * 8;
+                let x = terminal.left + column * cell_width;
+                let y = terminal.top + row * cell_height;
+                terminal
+                    .canvas
+                    .fill_rect(x, y, cell_width, cell_height, terminal_background);
+                let character = char::from(byte);
+                terminal
+                    .canvas
+                    .draw_character(character, x, y, terminal.scale, terminal_ink);
+            }
+            screen_backend::vga_text => {
+                let offset = row * 80 + column;
+                let cell = u16::from(byte) | (u16::from(0x0f_u8) << 8);
+                // SAFETY: Row and column are bounded by the 80x25 console.
+                unsafe { ptr::write_volatile((0xb8000 as *mut u16).add(offset), cell) };
+            }
+        }
+    }
+
+    fn clear_cell(&mut self, column: usize, row: usize) {
+        match &mut self.backend {
+            screen_backend::framebuffer(terminal) => {
+                let cell_width = terminal.scale * 6;
+                let cell_height = terminal.scale * 8;
+                terminal.canvas.fill_rect(
+                    terminal.left + column * cell_width,
+                    terminal.top + row * cell_height,
+                    cell_width,
+                    cell_height,
+                    terminal_background,
+                );
+            }
+            screen_backend::vga_text => {
+                let offset = row * 80 + column;
+                // SAFETY: Row and column are bounded by the 80x25 console.
+                unsafe { ptr::write_volatile((0xb8000 as *mut u16).add(offset), 0x0720) };
+            }
+        }
+    }
+
+    fn scroll(&mut self) {
+        match &mut self.backend {
+            screen_backend::framebuffer(terminal) => {
+                let cell_height = terminal.scale * 8;
+                terminal.canvas.scroll_rect_up(
+                    terminal.left,
+                    terminal.top,
+                    terminal.width,
+                    terminal.height,
+                    cell_height,
+                    terminal_background,
+                );
+            }
+            screen_backend::vga_text => {
+                let target = 0xb8000 as *mut u16;
+                for row in 1..25 {
+                    for column in 0..80 {
+                        // SAFETY: Both addresses are distinct cells inside the
+                        // VGA aperture; top-to-bottom copying handles overlap.
+                        let cell = unsafe { ptr::read_volatile(target.add(row * 80 + column)) };
+                        unsafe { ptr::write_volatile(target.add((row - 1) * 80 + column), cell) };
+                    }
+                }
+                for column in 0..80 {
+                    // SAFETY: The final row lies inside the VGA aperture.
+                    unsafe { ptr::write_volatile(target.add(24 * 80 + column), 0x0720) };
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Write for screen_console {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        for byte in value.bytes() {
+            self.write_byte(byte);
+        }
+        Ok(())
+    }
+}
+
 fn write_vga_line(target: *mut u16, row: usize, column: usize, text: &[u8], attribute: u8) {
     for (offset, byte) in text.iter().copied().enumerate() {
         let cell = u16::from(byte) | (u16::from(attribute) << 8);
@@ -233,21 +498,25 @@ impl canvas {
 
     fn draw_text(&mut self, text: &str, mut x: usize, y: usize, scale: usize, color: color) {
         for character in text.chars() {
-            let rows = glyph(character);
-            for (row_index, row) in rows.into_iter().enumerate() {
-                for column in 0..5 {
-                    if row & (1 << (4 - column)) != 0 {
-                        self.fill_rect(
-                            x + column * scale,
-                            y + row_index * scale,
-                            scale,
-                            scale,
-                            color,
-                        );
-                    }
+            self.draw_character(character, x, y, scale, color);
+            x = x.saturating_add(6 * scale);
+        }
+    }
+
+    fn draw_character(&mut self, character: char, x: usize, y: usize, scale: usize, color: color) {
+        let rows = glyph(character);
+        for (row_index, row) in rows.into_iter().enumerate() {
+            for column in 0..5 {
+                if row & (1 << (4 - column)) != 0 {
+                    self.fill_rect(
+                        x + column * scale,
+                        y + row_index * scale,
+                        scale,
+                        scale,
+                        color,
+                    );
                 }
             }
-            x = x.saturating_add(6 * scale);
         }
     }
 
@@ -274,6 +543,51 @@ impl canvas {
             // writes until the VM subsystem establishes explicit cache policy.
             unsafe { ptr::write_volatile(self.buffer.add(index + offset), byte) };
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scroll_rect_up(
+        &mut self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        amount: usize,
+        clear_color: color,
+    ) {
+        let end_x = x.saturating_add(width).min(self.info.width);
+        let end_y = y.saturating_add(height).min(self.info.height);
+        let amount = amount.min(end_y.saturating_sub(y));
+        let source_y = y.saturating_add(amount).min(end_y);
+        let bytes_per_pixel = usize::from(self.info.bits_per_pixel).div_ceil(8);
+        for pixel_y in source_y..end_y {
+            for pixel_x in x..end_x {
+                let source = pixel_y
+                    .saturating_mul(self.info.pitch)
+                    .saturating_add(pixel_x.saturating_mul(bytes_per_pixel));
+                let destination = (pixel_y - amount)
+                    .saturating_mul(self.info.pitch)
+                    .saturating_add(pixel_x.saturating_mul(bytes_per_pixel));
+                if source.saturating_add(bytes_per_pixel) > self.buffer_len
+                    || destination.saturating_add(bytes_per_pixel) > self.buffer_len
+                {
+                    continue;
+                }
+                for offset in 0..bytes_per_pixel {
+                    // SAFETY: Both byte ranges were checked against the unique
+                    // framebuffer. Forward copying is valid for an upward move.
+                    let byte = unsafe { ptr::read_volatile(self.buffer.add(source + offset)) };
+                    unsafe { ptr::write_volatile(self.buffer.add(destination + offset), byte) };
+                }
+            }
+        }
+        self.fill_rect(
+            x,
+            end_y.saturating_sub(amount),
+            width,
+            amount.min(height),
+            clear_color,
+        );
     }
 }
 
@@ -311,11 +625,23 @@ fn glyph(character: char) -> [u8; 7] {
         'E' => [
             0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
         ],
+        'F' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'G' => [
+            0b01111, 0b10000, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111,
+        ],
         'H' => [
             0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
         ],
         'I' => [
             0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111,
+        ],
+        'J' => [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+        'K' => [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
         ],
         'L' => [
             0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
@@ -332,6 +658,9 @@ fn glyph(character: char) -> [u8; 7] {
         'P' => [
             0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
         ],
+        'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
         'R' => [
             0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
         ],
@@ -344,11 +673,224 @@ fn glyph(character: char) -> [u8; 7] {
         'U' => [
             0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
         ],
+        'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'W' => [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
+        ],
+        'X' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ],
         'Y' => [
             0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
         ],
+        'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        'a' => [
+            0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111,
+        ],
+        'b' => [
+            0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b11110,
+        ],
+        'c' => [
+            0b00000, 0b00000, 0b01111, 0b10000, 0b10000, 0b10000, 0b01111,
+        ],
+        'd' => [
+            0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10001, 0b01111,
+        ],
+        'e' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01111,
+        ],
+        'f' => [
+            0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000,
+        ],
+        'g' => [
+            0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+        ],
+        'h' => [
+            0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001,
+        ],
+        'i' => [
+            0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'j' => [
+            0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100,
+        ],
+        'k' => [
+            0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010,
+        ],
+        'l' => [
+            0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'm' => [
+            0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10101, 0b10101,
+        ],
+        'n' => [
+            0b00000, 0b00000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001,
+        ],
+        'o' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'p' => [
+            0b00000, 0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000,
+        ],
+        'q' => [
+            0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001,
+        ],
+        'r' => [
+            0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000,
+        ],
+        's' => [
+            0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110,
+        ],
+        't' => [
+            0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110,
+        ],
+        'u' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101,
+        ],
+        'v' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'w' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010,
+        ],
+        'x' => [
+            0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001,
+        ],
+        'y' => [
+            0b00000, 0b10001, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+        ],
+        'z' => [
+            0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        '6' => [
+            0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+        ],
+        '!' => [
+            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
+        '"' => [
+            0b01010, 0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '#' => [
+            0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000,
+        ],
+        '$' => [
+            0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100,
+        ],
+        '%' => [
+            0b11001, 0b11010, 0b00100, 0b01000, 0b10110, 0b00110, 0b00000,
+        ],
+        '&' => [
+            0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101,
+        ],
+        '\'' => [
+            0b00100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '(' => [
+            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
+        ],
+        ')' => [
+            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
+        ],
+        '*' => [
+            0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00000,
+        ],
         '+' => [
             0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
+        ],
+        ',' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00110, 0b00100, 0b01000,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+        '.' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+        ],
+        '/' => [
+            0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000,
+        ],
+        ':' => [
+            0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000,
+        ],
+        ';' => [
+            0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b00100, 0b01000,
+        ],
+        '<' => [
+            0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010,
+        ],
+        '=' => [
+            0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000,
+        ],
+        '>' => [
+            0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000,
+        ],
+        '?' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100,
+        ],
+        '@' => [
+            0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01111,
+        ],
+        '[' => [
+            0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110,
+        ],
+        '\\' => [
+            0b10000, 0b01000, 0b01000, 0b00100, 0b00010, 0b00010, 0b00001,
+        ],
+        ']' => [
+            0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110,
+        ],
+        '^' => [
+            0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '_' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111,
+        ],
+        '`' => [
+            0b01000, 0b00100, 0b00010, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '{' => [
+            0b00010, 0b00100, 0b00100, 0b01000, 0b00100, 0b00100, 0b00010,
+        ],
+        '|' => [
+            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        '}' => [
+            0b01000, 0b00100, 0b00100, 0b00010, 0b00100, 0b00100, 0b01000,
+        ],
+        '~' => [
+            0b00000, 0b00000, 0b01001, 0b10110, 0b00000, 0b00000, 0b00000,
         ],
         _ => [0; 7],
     }

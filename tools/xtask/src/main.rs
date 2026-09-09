@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,13 @@ const maximum_kernel_memory_size: u32 = 0x0400_0000;
 const fnv_offset_basis: u32 = 0x811c_9dc5;
 const fnv_prime: u32 = 0x0100_0193;
 const ready_event: &str = r#""event":"boot.ready""#;
+const bootstrap_shell_ready_event: &str = r#""event":"bootstrap_shell.ready""#;
+const bootstrap_shell_version_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":1,"kind":"version","status":"ok""#;
+const bootstrap_shell_echo_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":2,"kind":"echo","status":"ok""#;
+const bootstrap_shell_unknown_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":3,"kind":"unknown","status":"unknown_command""#;
+const bootstrap_shell_final_prompt_event: &str =
+    r#""event":"bootstrap_shell.prompt","level":"debug","after_sequence":3"#;
+const privacy_probe: &str = "privateprobe";
 const qemu_success_status: i32 = 33;
 const smoke_timeout: Duration = Duration::from_secs(15);
 
@@ -105,6 +112,11 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let image = build_image(true)?;
             run_qemu(&image, true)
+        }
+        Some("shell-smoke") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(false)?;
+            run_qemu_shell_smoke(&image)
         }
         Some("help" | "-h" | "--help") | None => {
             print_help();
@@ -481,6 +493,149 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
     }
 }
 
+fn run_qemu_shell_smoke(image: &Path) -> Result<(), String> {
+    let root = repository_root()?;
+    let serial_log = root.join("build/qemu_shell.log");
+    match fs::remove_file(&serial_log) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("remove {}: {error}", serial_log.display())),
+    }
+
+    let mut child = Command::new("qemu-system-x86_64")
+        .current_dir(&root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", serial_log.display()))
+        .arg("-monitor")
+        .arg("stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("launch QEMU shell smoke test: {error}"))?;
+    let result = exercise_bootstrap_shell(&mut child, &serial_log);
+    let _ = child.kill();
+    let status = child
+        .wait()
+        .map_err(|error| format!("reap QEMU shell smoke test: {error}"))?;
+    let mut stderr = Vec::new();
+    if let Some(mut stream) = child.stderr.take() {
+        stream
+            .read_to_end(&mut stderr)
+            .map_err(|error| format!("read QEMU shell smoke stderr: {error}"))?;
+    }
+    let transcript = fs::read_to_string(&serial_log)
+        .map_err(|error| format!("read {}: {error}", serial_log.display()))?;
+    print!("{transcript}");
+    let result = result.and_then(|()| {
+        if transcript.contains(privacy_probe) {
+            Err("bootstrap shell leaked command text into structured serial events".into())
+        } else {
+            Ok(())
+        }
+    });
+
+    result.map_err(|message| {
+        format!(
+            "{message} (QEMU status: {status}; stderr: {})",
+            String::from_utf8_lossy(&stderr).trim()
+        )
+    })
+}
+
+fn exercise_bootstrap_shell(child: &mut Child, serial_log: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + smoke_timeout;
+    wait_for_serial_event(child, serial_log, bootstrap_shell_ready_event, deadline)?;
+    let mut monitor = child
+        .stdin
+        .take()
+        .ok_or_else(|| "capture QEMU monitor input".to_string())?;
+
+    type_monitor_line(&mut monitor, "version")?;
+    wait_for_serial_event(child, serial_log, bootstrap_shell_version_event, deadline)?;
+    type_monitor_line(&mut monitor, &format!("echo {privacy_probe}"))?;
+    wait_for_serial_event(child, serial_log, bootstrap_shell_echo_event, deadline)?;
+    type_monitor_line(&mut monitor, privacy_probe)?;
+    wait_for_serial_event(child, serial_log, bootstrap_shell_unknown_event, deadline)?;
+    let transcript = wait_for_serial_event(
+        child,
+        serial_log,
+        bootstrap_shell_final_prompt_event,
+        deadline,
+    )?;
+    ensure_child_running(child)?;
+    if transcript.contains(privacy_probe) {
+        return Err("bootstrap shell leaked command text before the final prompt".into());
+    }
+    Ok(())
+}
+
+fn ensure_child_running(child: &mut Child) -> Result<(), String> {
+    if let Some(status) = child
+        .try_wait()
+        .map_err(|error| format!("poll QEMU shell smoke test: {error}"))?
+    {
+        Err(format!("QEMU exited unexpectedly with {status}"))
+    } else {
+        Ok(())
+    }
+}
+
+fn wait_for_serial_event(
+    child: &mut Child,
+    serial_log: &Path,
+    event: &str,
+    deadline: Instant,
+) -> Result<String, String> {
+    loop {
+        ensure_child_running(child)?;
+        let transcript = match fs::read_to_string(serial_log) {
+            Ok(transcript) => transcript,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("read {}: {error}", serial_log.display())),
+        };
+        if transcript.contains(event) {
+            return Ok(transcript);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "QEMU shell smoke test exceeded its {}-second deadline waiting for `{event}`",
+                smoke_timeout.as_secs_f64()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn type_monitor_line(monitor: &mut ChildStdin, line: &str) -> Result<(), String> {
+    for byte in line.bytes() {
+        let key = match byte {
+            b'a'..=b'z' | b'0'..=b'9' => char::from(byte).to_string(),
+            b' ' => "spc".to_string(),
+            _ => return Err(format!("unsupported shell-smoke input byte {byte:#04x}")),
+        };
+        writeln!(monitor, "sendkey {key} 1")
+            .map_err(|error| format!("write QEMU monitor key: {error}"))?;
+        monitor
+            .flush()
+            .map_err(|error| format!("flush QEMU monitor key: {error}"))?;
+        thread::sleep(Duration::from_millis(3));
+    }
+    writeln!(monitor, "sendkey ret 1")
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("submit QEMU monitor line: {error}"))
+}
+
 fn run_qemu_smoke(mut command: Command, timeout: Duration) -> Result<(), String> {
     command
         .stdin(Stdio::null())
@@ -643,10 +798,11 @@ fn reject_extra_arguments(mut arguments: impl Iterator<Item = OsString>) -> Resu
 fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
-         Usage:\n\
-           cargo xtask image   build a normal bootable raw disk\n\
-           cargo xtask qemu    boot the normal image interactively in QEMU\n\
-           cargo xtask smoke   build a test-only image and require boot.ready"
+Usage:\n\
+  cargo xtask image        build a normal bootable raw disk\n\
+  cargo xtask qemu         boot the normal image interactively in QEMU\n\
+  cargo xtask smoke        build a test-only image and require boot.ready\n\
+  cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
 }
 

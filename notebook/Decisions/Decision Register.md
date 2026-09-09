@@ -1,0 +1,53 @@
+---
+title: "Anomalous — Decision Register"
+date: 2026-09-08
+tags: [decisions, adr, architecture, shell]
+status: active
+domain: architecture
+---
+
+# Anomalous — Decision Register
+
+This note is an index and working queue. It does not replace the formal ADRs in
+[`docs/adr/`](../../docs/adr/). When a question settles a privilege boundary,
+stable format, platform abstraction, or accepted direction, record the result
+there and link it here.
+
+## Accepted constraints
+
+| ADR | Decision | Consequence for current work |
+| --- | --- | --- |
+| [0001](../../docs/adr/0001-people-and-machines-are-coequal-clients.md) | People and machines are coequal clients | The shell and AI clients must project the same operations, policy, and results. |
+| [0002](../../docs/adr/0002-threshold-owned-modular-boot.md) | Threshold is the owned modular boot path | Kernel work continues without adding GRUB as an architectural dependency. |
+| [0003](../../docs/adr/0003-rust-assembly-and-code-style.md) | Rust, contained assembly, K&R, and `snake_case` | New code keeps unsafe and assembly invariants narrow and documented. |
+| [0007](../../docs/adr/0007-occult-vocabulary-and-accessible-neumorphism.md) | Precise occult vocabulary and accessible neumorphism | A new shell term is not coined casually; interactive state cannot rely on pixels or depth alone. |
+
+## Proposed directions, not yet accepted
+
+ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
+[0005](../../docs/adr/0005-shared-semantic-control-plane.md),
+[0006](../../docs/adr/0006-reliquary-and-covenant.md),
+[0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md), and
+[0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
+and [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md)
+remain proposed. Experiments may explore them, but notes must not report them as
+implemented or irreversible commitments.
+
+## Open decisions for the shell path
+
+| Question | Why it matters | Evidence needed | Status |
+| --- | --- | --- | --- |
+| Where does the first interactive evaluator execute? | Running it in ring 0 is fast for bring-up but has no meaningful containment. | Keep the implemented five-command harness bounded; prove circles and vessel launch before a real evaluator. | proposed in ADR 0010 |
+| What is the canonical representation of a command? | Human syntax and machine requests must not acquire divergent semantics. | Prototype text-to-AST-to-invocation round trips and direct structured invocations. | proposed canonical AST in ADR 0010 |
+| Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
+| How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
+| Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |
+| How are secrets and governed context represented? | History, diagnostics, interpolation, and AI context can leak private data. | Threat-model redaction, lifetime, disclosure labels, and non-persistence defaults. | open |
+| What is the shell called? | A platform term creates a durable abstraction and vocabulary burden. | Evaluate **Canticle** alongside its proposed semantic boundary and conformance evidence. | proposed in ADR 0010 |
+
+## Decision capture rule
+
+For every candidate, record context, alternatives, predicted consequences, a
+reversal plan, and the evidence that would disprove it. Use the
+[Decision Note template](../Templates/Decision%20Note.md) while exploring; then
+promote platform-level decisions to a numbered ADR.

@@ -14,3 +14,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0007](0007-occult-vocabulary-and-accessible-neumorphism.md) | Accepted | Pair precise vocabulary with accessible neumorphism |
 | [0008](0008-isolate-foreign-platform-compatibility.md) | Proposed | Isolate foreign-platform compatibility |
 | [0009](0009-separate-ai-semantics-from-hardware-mechanisms.md) | Proposed | Separate AI semantics from hardware mechanisms |
+| [0010](0010-canticle-secure-semantic-command-language.md) | Proposed | Make Canticle a typed, capability-explicit command language |

@@ -4,10 +4,13 @@
 mod arch;
 mod boot_omen;
 mod console;
+mod input;
+mod shell;
 
 use anomalous_abi::{abi_major, abi_minor};
 use boot_omen::boot_omen as boot_omen_record;
 use core::fmt::Write;
+#[cfg(not(test))]
 use core::panic::PanicInfo;
 use core::ptr;
 
@@ -77,7 +80,8 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         memory.region_count, memory.usable_bytes
     );
 
-    let framebuffer_available = if let Some(framebuffer) = omen.framebuffer() {
+    let framebuffer = omen.framebuffer();
+    let framebuffer_available = if let Some(framebuffer) = framebuffer {
         // SAFETY: Threshold's VBE handoff describes a unique physical aperture,
         // and the bootstrap identity maps the first four GiB.
         unsafe { console::draw_boot_surface(framebuffer) };
@@ -101,13 +105,21 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
 
-    // This becomes a no-op in normal images. Only the smoke-test kernel is
-    // compiled with the QEMU isa-debug-exit transport.
+    // QEMU terminates here for smoke images. In normal images this is a no-op,
+    // and the same built kernel continues into the interactive environment.
     arch::qemu_exit_success();
-    arch::halt_forever()
+    let screen = if let Some(framebuffer) = framebuffer {
+        // SAFETY: Boot drawing has released its temporary canvas, leaving the
+        // validated framebuffer uniquely owned by this console.
+        unsafe { console::screen_console::with_framebuffer(framebuffer) }
+    } else {
+        console::screen_console::with_vga_text()
+    };
+    shell::run(screen, &mut serial)
 }
 
 #[panic_handler]
+#[cfg(not(test))]
 fn panic(info: &PanicInfo<'_>) -> ! {
     let mut serial = console::serial_port::com1();
     serial.initialize();

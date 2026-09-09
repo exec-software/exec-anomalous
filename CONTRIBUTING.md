@@ -25,6 +25,7 @@ An architectural proposal should state:
 ~~~sh
 make check
 make smoke
+make shell-smoke
 ~~~
 
 Boot changes should also be exercised with make virtualbox and include the
@@ -32,6 +33,11 @@ relevant COM1 event transcript in the pull request.
 
 Keep pull requests reviewable. Tests belong at component boundaries, and
 hardware-facing changes require a VM integration check whenever possible.
+
+Use [notebook](notebook) for dated observations, experiment evidence, research
+questions, and handoffs. Working notes may remain uncertain when clearly
+labeled; normative architecture and settled platform decisions belong under
+`docs/` and the ADR process.
 
 ## Style
 

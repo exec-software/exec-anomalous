@@ -1,4 +1,4 @@
-.PHONY: check clean image run smoke virtualbox
+.PHONY: check clean image run shell-smoke smoke virtualbox
 
 image:
 	cargo xtask image
@@ -9,12 +9,16 @@ run:
 smoke:
 	cargo xtask smoke
 
+shell-smoke:
+	cargo xtask shell-smoke
+
 virtualbox: image
 	./scripts/run-virtualbox.sh
 
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
+	cargo test --package kernel --lib
 	cargo test --package xtask
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy \

@@ -19,6 +19,14 @@ Gate: a clean checkout can build a 16 MiB disk and report `boot.ready`.
 
 ## Milestone 1 — Kernel foundations
 
+**Bring-up instrument implemented:** normal images now enter a bounded,
+allocation-free bootstrap shell after `boot.ready`. It provides polling PS/2
+input, framebuffer and VGA-text consoles, five read-only local commands, safe
+command-class telemetry, host parser/editor tests, and an injected-keyboard
+QEMU smoke test. This ring-0 loop is neither Canticle nor a security boundary;
+it exists to shorten development feedback until an unprivileged shell vessel is
+possible.
+
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,
   IDT, APIC timer, symbolized panic records, and deterministic test entry points;

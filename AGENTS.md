@@ -1,8 +1,8 @@
 # Repository guidance for coding agents
 
 Anomalous is pre-alpha operating-system research for people and machines. Read
-`VISION.md`, `docs/architecture`, and accepted records in `docs/adr` before an
-architectural change.
+`VISION.md`, `docs/architecture`, accepted records in `docs/adr`, and
+`notebook/Overview/Current State.md` before an architectural change.
 
 ## Non-negotiable project decisions
 
@@ -15,14 +15,17 @@ architectural change.
 - Human and machine clients use the same semantic control and policy model.
 - Neumorphic visual work must also meet accessibility and nonvisual-state needs.
 - Broad compatibility, security, and performance claims require measured proof.
+- Keep working observations, experiments, and open questions in `notebook/`;
+  keep normative architecture and accepted decisions in `docs/`.
 
 ## Validation
 
-Run both commands before handing off a code change:
+Run all commands before handing off a code change:
 
 ```sh
 make check
 make smoke
+make shell-smoke
 ```
 
 Boot changes should additionally be exercised in VirtualBox when the environment

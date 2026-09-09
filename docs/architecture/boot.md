@@ -24,6 +24,9 @@ The implemented x86-64 path is:
    mode, and calls the entry address declared by the manifest.
 7. It passes a pointer to boot_omen in the first System V argument register. The
    Rust kernel validates the omen before following any referenced address.
+8. The kernel emits `boot.ready`; normal images then enter the bounded bootstrap
+   command environment, while test-only smoke images report success through the
+   QEMU debug-exit device before any interactive loop.
 
 The build fails if stage_1 is not exactly 512 bytes, lacks the 0x55aa signature,
 if an unexpected linker section appears, if any linked and flattened extent

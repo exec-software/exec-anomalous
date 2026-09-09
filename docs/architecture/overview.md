@@ -2,9 +2,11 @@
 
 ## Status
 
-This document records the intended architecture. Only the milestone 0 boot path
-is operational; the control-plane ABI and development tooling are early
-scaffolding, and the remaining components are designs.
+This document records the intended architecture. The milestone-0 boot path and
+a bounded ring-0 bootstrap command environment are operational; the latter is a
+temporary development aid, not the proposed Canticle runtime. The control-plane
+ABI and development tooling are early scaffolding, and the remaining components
+are designs.
 
 ```mermaid
 flowchart TB
@@ -139,6 +141,11 @@ expand the kernel into a monolithic collection of foreign policy.
 The shell renders semantic objects and rites. Neumorphic depth is conveyed
 through design tokens and components, while contrast, focus, labels, shape, and
 the accessibility tree carry state independently of shadow or motion.
+
+[Canticle](canticle.md) is the proposed typed command language for the eventual
+unprivileged shell vessel and direct machine AST clients. The current
+five-command bootstrap interpreter has no authority model and does not implement
+that language.
 
 ## Observability
 
