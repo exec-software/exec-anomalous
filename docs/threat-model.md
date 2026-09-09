@@ -75,9 +75,36 @@ structurally safe; COM1 and VGA text remain attributable fallbacks.
 
 Threats include confused deputies, authority laundering, use-after-revocation,
 message forgery, denial of service, covert sharing, and supervisor loops.
-Controls include unforgeable references, attenuation, explicit transfer,
-generation-aware revocation, bounded messages and queues, quotas, principal and
-trace propagation, service-health policy, and inspectable authority graphs.
+Intended production controls include unforgeable references, attenuation,
+explicit transfer, generation-aware revocation, bounded messages and queues,
+quotas, principal and trace propagation, service-health policy, and inspectable
+authority graphs.
+
+The fixed proof accepted by ADR 0014 implements a narrower first boundary. It
+uses generational tables for 16 circles, 16 tasks, four endpoints, 16 sigil
+records, four task-local bindings per task, and four revocation lineages. Only
+one task may be running, and every authority lookup revalidates that kernel task
+record. A `SIG1`-tagged user reference names a local slot and binding generation
+in the current task; it is not a bearer secret or global object identity. The
+kernel then validates holder task, circle, fixture principal, sigil and endpoint
+generations, known rights, and live lineage. Copying bits from another task does
+not copy its binding. Transfer is an explicit failure-atomic move, attenuation
+cannot broaden rights, and serialized lineage revocation denies later lookups.
+
+Copied IPC exposes composite authorized operations rather than a crate-visible
+unguarded send or receive path. Accepted messages occupy a two-slot fixed FIFO,
+receive nonwrapping sequence values, and carry kernel-stamped task, circle,
+fixture-principal, and origin provenance from fresh task-table state. Full and
+empty queues apply typed backpressure without mutation. Receive preflights the
+fixed destination and commits the copy before clearing and consuming the queue
+head, so a failed copy retains the message. Kernel-owned slots retain neither a
+user pointer nor an alias into sender storage and are volatile-cleared on
+consumption or withdrawal.
+
+These mechanisms constrain the local confused-deputy, stale-reference,
+post-revocation, attribution-forgery, and partial-copy cases exercised by the
+proof. They do not authenticate a human or machine, provide a vessel, prevent a
+running task from denying service, or establish a stable IPC or control ABI.
 
 ### Covenant and Reliquary
 
@@ -224,6 +251,63 @@ addresses, no allocator, no task identity, no peer domain, no timer or
 preemption, no production entry ABI, and no denial-of-service containment. Its
 supervisor mappings remain present in the test CR3, and the experiment makes no
 claim about speculative leakage, DMA, SMEP, SMAP, or multiprocessor teardown.
+Those limits describe the earlier `circle_test` image itself; ADR 0014 adds a
+separate bounded control proof without turning either image into a general
+process boundary.
+
+### Fixed attributable control experiment
+
+The `control_test` image creates allocator-backed one-task circles with one
+private root and three distinct user leaves: RX code, an RW+NX fixed mailbox,
+and an RW+NX stack. Exact table walks validate effective permissions and absent
+guards before entry. The deterministic BSP sequencer permits only one running
+task, keeps maskable interrupts disabled and NMI masked, and never waits or
+schedules another context.
+
+Its feature-only DPL-3 gate accepts no user pointer. Each call must match the
+kernel-selected current task, lifecycle phase, exact post-`int` instruction
+address, selectors, sanitized `RFLAGS`, operation, code bounds, and stack
+bounds. The fixed mailbox is reached only through the allocator-authorized
+supervisor physical alias. Ring-3 entry clears unspecified registers and FS/GS,
+sets `CR0.TS` so the task cannot inherit x87/MMX/SIMD state, and enters with
+`IF=0` and `IOPL=0`. User register or mailbox claims cannot replace the kernel
+task, circle, principal, origin, endpoint, or sigil lookup.
+
+Nonterminal operations return through `iretq`; only an exact completion
+operation abandons the user frame through a single-use saved kernel
+continuation while restoring the pre-entry `CR0.TS` state and saved Rust stack.
+The kernel then restores its original CR3, clears the active task context, and
+wipes the TSS privilege stack before lifecycle withdrawal. That withdrawal
+invalidates sigil authority and endpoint state before task storage, removes the
+three mappings and address-space root before destroying the task and circle,
+and clears code, mailbox, user stack, queue slots, fixed table records, and
+saved continuation cells. This ordering limits use-after-revocation,
+active-root reclamation, stale queue content, and cross-generation residue; it
+does not protect against a malicious ring-0 implementation.
+
+The human and machine producer fixtures execute byte-identical code through the
+same gate, composite sigil authorization, FIFO, return, and teardown path. The
+kernel stamps distinct synthetic principal and origin values, and the receiver
+observes both messages in order after a copied producer-local reference is
+denied in its namespace. These labels are deterministic test metadata, not
+authentication of a person, model, agent, device, or remote peer.
+
+Acceptance on 2026-09-09 included `make check` with 193 kernel tests and every
+QEMU regression. The strict control verifier accepted exactly 28 records in
+QEMU with 65,114 free frames restored and the same 28 records in the exact
+VirtualBox VM `Anomalous Dev [Threshold]` with 130,667 free feature-image frames
+restored. It rejects omitted, reordered, duplicate, malformed, unknown,
+unstructured, private, error, and fatal content. `make normal-exclusion`
+rejected the feature gate, payload, fixtures, private marker, event namespace,
+and test-only paths in the ordinary image; that image was restored and observed
+running with 130,683 free frames.
+
+The kernel sequencer, fixed fixture selection, firmware, emulator, and all ring-0
+code remain trusted. Threshold's supervisor identity alias remains writable and
+executable, so a kernel compromise bypasses the proof. Execution is serialized
+on the BSP with NMI masked. There is no scheduler, preemption, general user-copy
+or IPC ABI, vessel or supervisor, authenticated identity, DMA isolation, IOMMU
+policy, denial-of-service containment, or microarchitectural isolation.
 
 ### Bootstrap memory ownership
 
@@ -270,9 +354,11 @@ during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
-limitations, not deferred documentation. The kernel-private PS/2 decoder,
-provisional layout adapter, and ring-0 bootstrap shell are development aids
-rather than a complete input stack or user-isolation boundary.
+limitations, not deferred documentation. ADR 0014's fixed tables and feature
+gate are not a scheduler, general ABI, vessel, authentication service, or DMA
+boundary. The kernel-private PS/2 decoder, provisional layout adapter, and
+ring-0 bootstrap shell are development aids rather than a complete input stack
+or user-isolation boundary.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

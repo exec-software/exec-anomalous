@@ -25,7 +25,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [First Circle Log](Development/2026-09-09%20First%20Circle%20Log.md) | QEMU, VirtualBox, teardown, exclusion, and acceptance evidence for the fixed ring-3 experiment |
 | [Memory Ownership Log](Development/2026-09-09%20Memory%20Ownership%20Log.md) | Recovery, authority review, QEMU/VirtualBox evidence, and acceptance of bounded frame/mapping ownership |
 | [Interrupt, Time, and Input Log](Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) | Implementation, QEMU/VirtualBox evidence, and acceptance of returning IRQs, monotonic ticks, and private physical input |
-| [Task, Circle, IPC, and Sigil Log](Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) | Proposed fixed ring-3 authority and copied-message proof, implementation work, and evidence |
+| [Task, Circle, IPC, and Sigil Log](Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) | Implementation, review, QEMU/VirtualBox evidence, and acceptance of the fixed ring-3 authority and copied-message proof |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -53,20 +53,21 @@ the notebook may contain incomplete ideas and must label them accordingly.
 ## Status at a glance
 
 > **Phase:** Milestone 1 kernel foundations are in progress; the fixed
-> first-circle, bounded bootstrap memory, and interrupt/time/input slices are
-> accepted, ADR 0014 proposes the first fixed task/circle/sigil/IPC binding, and
-> Canticle remains a proposed user-space design.
+> first-circle, bounded bootstrap memory, interrupt/time/input, and fixed
+> task/circle/sigil/IPC slices are accepted, while Canticle remains a proposed
+> user-space design.
 >
 > **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox,
-> emits `boot.ready`, and both emulators reproduced returning PIT/keyboard IRQs,
-> generation-1 sequences 0 through 23, exact loss at sequence 88, bounded
-> generation-2 rearm with sequences 0 through 1, and final interrupt masking.
-> The dedicated VM's normal image corrected an edited `version` command through
-> IRQ1 and remains running at the next prompt.
+> emits `boot.ready`, and both emulators reproduced returning PIT/keyboard IRQs
+> and the exact fixed authority and copied-IPC lifecycle. QEMU accepted 28
+> control records and restored 65,114 free frames; the dedicated VirtualBox VM
+> accepted the same 28 records and restored 130,667. Its normal image is restored
+> and running at `bootstrap_shell.ready` with 130,683 free frames and no error or
+> fatal record.
 >
-> **Open:** implementation and evidence for ADR 0014, then general scheduling,
-> process and vessel primitives, authenticated semantic IPC, user-space input,
-> and conformance experiments for the proposed Canticle language model.
+> **Open:** general scheduling, process and vessel primitives, authenticated
+> semantic IPC, user-space input, and conformance experiments for the proposed
+> Canticle language model.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

@@ -82,15 +82,45 @@ BIOS and UEFI frontends pass the same handoff conformance suite.
 
 ## Milestone 2 — Circles, sigils, and vessels
 
-**Next bounded slice proposed:** ADR 0014 specifies a feature-only,
-nonpreemptive proof that allocator-backed one-task circles can use task-local
-sigil bindings and a copied two-slot endpoint with kernel-authored provenance.
-Its synthetic human and machine fixtures exercise the same mechanism but are not
-authenticated principals. The proposal deliberately does not claim a scheduler,
-general process or vessel, stable syscall/IPC ABI, or semantic control plane.
+**Bounded attributable control slice implemented and accepted:** ADR 0014 adds
+architecture-neutral fixed tables for 16 circles, 16 tasks, four endpoints,
+16 sigil records, four task-local bindings per task, and four revocation
+lineages. Every live identity is generational and nonwrapping. The serialized
+BSP proof permits only one running task and gives each circle one
+allocator-backed root with exactly three user mappings: RX code, an RW+NX fixed
+mailbox, and an RW+NX stack, with adjacent guards verified absent.
 
-- Create user address spaces, threads, preemption, and bounded IPC.
-- Define unforgeable sigil creation, transfer, attenuation, and revocation.
+A feature-only DPL-3 gate binds exact ring-3 state to the kernel-selected task.
+Task-local `SIG1` references resolve through fresh task, holder, circle,
+endpoint, right, and lineage checks before composite authorized IPC can run.
+The two-slot kernel FIFO applies explicit backpressure, copies and stamps
+nonwrapping sequences plus kernel task/circle/principal/origin provenance, and
+commits receiver mailbox copy-out before consuming a message. Teardown restores
+the kernel CR3 and pre-entry `CR0.TS` state, clears saved transition context,
+withdraws mappings and frames in dependency order, and verifies user, queue,
+table, and privilege-stack storage clear before reuse.
+
+Byte-identical human and machine producer fixtures pass through the same gate,
+authorization, FIFO, return, and teardown path while retaining distinct
+kernel-selected synthetic provenance. They are not authenticated principals.
+Acceptance included `make check` with 193 kernel tests and every QEMU
+regression. The QEMU control proof accepted exactly 28 records and restored
+65,114 free frames; the exact VirtualBox VM `Anomalous Dev [Threshold]`
+accepted the same 28 records and restored 130,667. Strict normal-image exclusion
+passed before the ordinary image was restored, observed running, and reported
+130,683 free frames.
+
+This advances the milestone but does not complete it. The kernel, firmware, and
+emulator remain trusted, while the writable and executable supervisor identity
+alias remains a ring-0 bypass. NMI is masked and execution is single-task
+BSP-only. There is still no scheduler, preemption, general process or vessel,
+stable syscall/IPC ABI, authenticated identity, semantic control plane,
+supervision, DMA isolation, or IOMMU policy.
+
+- Generalize the fixed proof into arbitrary user address spaces, threads,
+  preemption, and bounded IPC.
+- Define production sigil issuance, transfer, attenuation, and revocation beyond
+  the fixed fixture tables.
 - Launch, supervise, crash, and restart an unprivileged vessel.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.

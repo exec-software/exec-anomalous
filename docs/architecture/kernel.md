@@ -251,6 +251,88 @@ devices, runs on one bootstrap processor, cannot prevent interrupt denial of
 service, has no APIC/ACPI topology or SMP routing, and provides neither secure
 attention nor user authentication.
 
+## Fixed attributable task, sigil, and IPC proof
+
+[ADR 0014](../adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) specifies
+the accepted `control_test` proof. Its architecture-neutral core owns fixed
+tables for 16 circles, 16 tasks, four endpoints, 16 sigil records, four local
+bindings per task, and four revocation lineages. The control endpoint has two
+fixed message slots. Live circle, task, endpoint, sigil, binding, and lineage
+identities carry nonzero generations that never wrap or silently become valid
+again. Fresh table validation, child accounting, dependency-ordered withdrawal,
+and complete volatile record clearing constrain stale identities and reuse.
+These capacities and representations are pre-alpha proof parameters, not ABI.
+
+Each proof circle owns at most one task, one allocator-backed address-space
+root, and exactly three user mappings: RX code, an RW+NX fixed mailbox, and an
+RW+NX stack. Runtime table walks verify their effective permissions and verify
+the surrounding fixed guard addresses are absent. The kernel sequencer permits
+only one globally running task and drives it to completion with maskable
+interrupts disabled and NMI masked. This is serialized one-shot BSP execution,
+not scheduling, preemption, blocking, or general process support.
+
+A user-visible sigil reference contains only the `SIG1` format tag, a local
+slot, and a binding generation. Resolution begins in the current task's binding
+row and then checks the fresh kernel task identity, holder circle and fixture
+principal, kernel-only sigil identity, exact endpoint, required known rights,
+and live lineage. Copying reference bits between tasks therefore cannot copy
+authority. Root issuance remains kernel-sequencer-only; explicit transfer is a
+failure-atomic move, attenuation cannot broaden rights, and serialized lineage
+revocation denies every later lookup. The IPC table exposes composite
+authorized send and receive operations, so crate users cannot bypass sigil
+validation through an unguarded transport call.
+
+An accepted send copies at most 32 payload bytes into a kernel-owned FIFO slot,
+assigns a nonwrapping sequence only after acceptance, and stamps task, circle,
+fixture principal, and origin from a fresh kernel task-table lookup. It retains
+no user pointer or shared sender alias. A full queue and an empty queue return
+typed `would_block` results without partial mutation. Receive revalidates the
+receiver and exact receive authority, preflights the fixed mailbox, commits the
+copy through its allocator-authorized supervisor physical alias, and only then
+clears and consumes the queue head. A failed copy leaves the message available;
+successful delivery preserves FIFO, and sender teardown cannot alter an already
+accepted message.
+
+The x86-64 harness binds those mechanisms to real CPL-3 execution through one
+feature-only DPL-3 interrupt gate. Every call must match the current task and
+lifecycle phase, exact post-`int` instruction address, selectors, sanitized
+flags, stack bounds, operation, and fixed mailbox. User state never chooses its
+task, circle, principal, origin, endpoint ownership, or physical address. User
+entry clears unspecified registers and FS/GS, sets `CR0.TS` to deny inherited
+x87/MMX/SIMD state, and uses `IF=0` and `IOPL=0`. Nonterminal calls return with
+`iretq`; the exact completion call abandons the user frame through a single-use
+kernel continuation.
+
+Exact completion restores the pre-entry `CR0.TS` state and saved Rust stack
+while abandoning the user frame. The kernel then selects its original CR3,
+clears the active task context, and wipes the TSS transition stack. Lifecycle
+teardown invalidates the task's sigil authority, withdraws any owned endpoint,
+removes and releases the three mappings and address-space root, and only then
+destroys the task and circle records. Code, mailbox, stack, queue slots, table
+records, and saved continuation cells are volatile-cleared and verified before
+reuse. The human and machine producer fixtures execute byte-identical ring-3
+code through the same gate, authorization, queue, return, and teardown path.
+Their kernel-selected synthetic principals and origins remain distinct in the
+two FIFO messages. Those fixture labels demonstrate equivalent mechanism and
+attribution; they do not authenticate a person, model, agent, or device.
+
+Acceptance on 2026-09-09 included `make check` with 193 kernel tests and every
+QEMU regression. The strict QEMU control run accepted exactly 28 records and
+restored 65,114 free frames. The exact VirtualBox VM
+`Anomalous Dev [Threshold]` accepted the same 28-record lifecycle and restored
+130,667 free feature-image frames. `make normal-exclusion` rejected the gate,
+payload, fixture, private marker, feature event namespace, and test-only control
+paths in the ordinary image. That normal image was then restored and observed
+running with 130,683 free frames.
+
+This proves a narrow composite authority and copying boundary, not production
+isolation. The sequencer, synthetic roles, firmware, emulator, and all kernel
+code remain trusted. Threshold's writable and executable supervisor identity
+alias remains present; NMI remains masked; only one BSP task can run; and there
+is no scheduler, general syscall or IPC ABI, vessel, authentication service,
+DMA isolation, IOMMU policy, denial-of-service containment, or
+microarchitectural isolation.
+
 ## Deliberate limits
 
 The kernel foundation, including its bounded feature proofs, does not:
@@ -262,10 +344,15 @@ The kernel foundation, including its bounded feature proofs, does not:
   calibrated clocks, deadlines, preemption, or general blocking waits;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
-- provide general exception recovery; or
-- create general unprivileged execution, circle, or vessel facilities.
+- provide general exception recovery;
+- create general unprivileged execution, multitask circle, or vessel
+  facilities; or
+- establish authenticated principals, a stable task/sigil/IPC ABI, or DMA
+  isolation.
 
-The fixed experiment is not a task model, scheduler, syscall surface, IPC
-transport, loader, supervisor, or vessel. It establishes narrow
-hardware-boundary evidence only; a later ADR must still define general circles
-and their ownership and lifecycle semantics.
+The fixed experiments are not a general task model, scheduler, syscall surface,
+IPC transport, loader, supervisor, or vessel. ADR 0014 establishes reusable
+bounded lifecycle, authority, and copied-message mechanisms plus narrow
+hardware-boundary evidence; later decisions must still define general circles,
+task contexts, scheduling, user-copy policy, supervision, and stable control
+semantics.

@@ -25,7 +25,7 @@ acceptance record.
 ## Accepted boundary
 
 [ADR 0014](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md)
-defines the experiment. The intended runtime sequence is:
+defines the accepted experiment. The observed runtime sequence is:
 
 1. prepare an allocator-backed receiver circle, task, two-slot endpoint, and
    receive-only local sigil binding;
@@ -82,16 +82,18 @@ cleared before allocator counts return to their starting value.
 Independent final audit closed a structural authorization gap by making raw
 queue operations module-private and exposing composite authorized operations.
 It also required validation of every occupied queue record, fail-closed sigil
-allocation, and verifier-derived receiver and final accounting instead of
-trusting self-reported summaries. QEMU and VirtualBox evidence was generated
-from the hardened tree.
+allocation, a canonical maximum next-sequence value for exhausted endpoints,
+and verifier-derived receiver and final accounting instead of trusting
+self-reported summaries. QEMU and VirtualBox evidence was generated from the
+hardened tree.
 
 ## Explicit limits
 
-This accepted proof does not claim scheduling, preemption, blocking, safe arbitrary user
-buffers, stable syscall or IPC ABI, general processes or vessels, authenticated
-identity, semantic rites, policy, idempotency, Canticle, exec-hag, user-mode
-interrupts, arbitrary fault recovery, DMA isolation, or production security.
+This accepted proof does not claim scheduling, preemption, blocking, safe
+arbitrary user buffers, stable syscall or IPC ABI, general processes or vessels,
+authenticated identity, semantic rites, policy, idempotency, Canticle, exec-hag,
+user-mode interrupts, arbitrary fault recovery, DMA isolation, or production
+security.
 
 ## Observations
 

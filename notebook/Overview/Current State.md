@@ -78,12 +78,30 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   reinitialization, rearmed generation 2 at master mask 252, delivered
   generation-2 sequences 0 through 1, restored final masks 255/255, and exposed
   no private probe, error, or fatal record in COM1.
+- ADR 0014's fixed feature-only proof binds allocator-backed, one-shot ring-3
+  tasks to kernel-owned circle, task, endpoint, sigil, local-binding, and
+  lineage records. Task-local references resolve through composite authorized
+  queue calls, accepted messages are copied and stamped from current kernel task
+  state, and the two synthetic producer roles use byte-identical code without
+  turning their labels into authentication.
+- The strict QEMU control proof accepted exactly 28 structured records and
+  restored its initial 65,114 free frames. The dedicated VirtualBox VM
+  `Anomalous Dev [Threshold]` reproduced the exact 28-record lifecycle and
+  restored its initial 130,667 free frames. Both runs completed without an
+  error or fatal record.
+- Independent final review made raw queue mutation module-private, required
+  composite authorized calls and complete occupied-record validation, made
+  sigil allocators fail closed, and derived receiver and final accounting from
+  the lifecycle before the final emulator evidence was generated.
 - The normal image passed feature exclusion, was restored to the dedicated VM
-  with 130,683 free frames, reported interrupt and shell readiness, corrected
-  `versiom` with Backspace plus `n`, accepted the resulting `version` through
-  IRQ1, emitted the next prompt, and remains running.
-- On 2026-09-09, the host checks and fresh smoke, fault, circle, memory,
-  interrupt, shell, and normal-exclusion gates all passed.
+  with 130,683 free frames, reported `bootstrap_shell.ready` without an error or
+  fatal record, and remains running. At the earlier interrupt acceptance
+  checkpoint, this image also corrected `versiom` with Backspace plus `n`,
+  accepted the resulting `version` through IRQ1, and emitted the next prompt.
+- On 2026-09-09, `make check` passed 3 `anomalous-abi` tests, 193 kernel tests,
+  22 `xtask` tests, and target Clippy with warnings denied. Fresh smoke, fault,
+  circle, control, memory, interrupt, shell, and normal-exclusion gates all
+  passed.
 - Independent final review closed fatal serial-boundary, strict transcript,
   empty-IRQ reset, protocol-byte handling, exact PIT-write coverage, and complete
   feature-helper exclusion gaps before the final QEMU and VirtualBox evidence
@@ -96,6 +114,8 @@ accepted hardening checkpoint is `37fb0b7`; ADR 0012 was proposed at `a7696ab`;
 the bounded-memory implementation checkpoint is `9d37fd0`; its authority
 hardening checkpoint is `1eb2a61`; and its acceptance checkpoint is `da3e639`.
 ADR 0013 was proposed and backed up at `1787d1b` before implementation.
+The accepted ADR 0014 implementation checkpoint is `7663420`; final
+sequence-state invariant hardening is in pushed checkpoint `ba5f513`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -147,15 +167,16 @@ its fail-closed handoff boundary.
 ## Not implemented
 
 The kernel does not yet have a heap or general-purpose allocator, scheduler,
-general user address spaces, process isolation, IPC, filesystem, package
-manager, or secure user shell. It has no ACPI/APIC topology, SMP interrupt
-routing, calibrated or wall-clock time, deadlines, preemption, or user-space
-device/input model. Outside fixed test features, Rust code executes with kernel
-privilege and exceptions are fatal rather than recoverable. NMI remains masked,
-and the fixed exception stacks have no guard pages. The legacy interrupt
-backend, provisional keyboard layout, and bootstrap interpreter are bring-up
-aids, not production platform support, a full input stack, or Canticle. The boot
-image is integrity-checked but not cryptographically verified.
+general user address spaces, process isolation, general IPC, filesystem,
+package manager, or secure user shell. It has no general task/circle runtime or
+vessel supervisor. It also has no ACPI/APIC topology, SMP interrupt routing,
+calibrated or wall-clock time, deadlines, preemption, or user-space device/input
+model. Outside fixed test features, Rust code executes with kernel privilege and
+exceptions are fatal rather than recoverable. NMI remains masked, and the fixed
+exception stacks have no guard pages. The legacy interrupt backend, provisional
+keyboard layout, and bootstrap interpreter are bring-up aids, not production
+platform support, a full input stack, or Canticle. The boot image is integrity-
+checked but not cryptographically verified.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -179,7 +200,8 @@ A working dependency sketch, not yet an accepted plan:
 4. add interrupts, time, and an input transport
    (**implemented and accepted in ADR 0013; general platform support remains open**);
 5. define task, circle, IPC, and sigil primitives
-   (**fixed allocator-backed ring-3 proof proposed in ADR 0014**);
+   (**fixed allocator-backed ring-3 proof implemented and accepted in ADR 0014;
+   general facilities remain open**);
 6. expose semantic rites through one versioned invocation path;
 7. place a shell projection and machine client over that same path.
 
@@ -210,20 +232,25 @@ output rather than a control channel. The accepted proof supplies only the
 hardware mechanism and metadata boundary—not IPC, authorization, exec-hag, or
 semantic AI control.
 
-## Fixed task, circle, IPC, and sigil proof proposed
+## Fixed task, circle, IPC, and sigil proof accepted
 
-ADR 0014 proposes the next bounded experiment: fixed-capacity kernel-owned
+ADR 0014 accepts the bounded experiment: fixed-capacity kernel-owned
 identity and authority tables bound to allocator-backed, one-shot ring-3 tasks.
 Task-local sigil references authorize copied messages to one two-slot endpoint,
 while the kernel stamps provenance that user state cannot replace. Sequential
 synthetic human and machine fixtures run byte-identical producer code before a
 receiver drains both records in order.
 
-The proposal is explicitly not a scheduler, stable syscall or IPC ABI, general
+`make check` passed 3 ABI, 193 kernel, and 22 verifier tests plus warning-denied
+target Clippy. All QEMU regressions and normal-image exclusion passed. The
+control proof produced exactly 28 records and restored 65,114 free frames under
+QEMU and 130,667 under VirtualBox. The normal image is restored and running at
+`bootstrap_shell.ready` with 130,683 free frames and no error or fatal record.
+
+This result is explicitly not a scheduler, stable syscall or IPC ABI, general
 circle or vessel runtime, authenticated identity system, semantic rite path,
-Canticle, or exec-hag. Acceptance still requires implementation, adversarial
-host tests, strict QEMU and VirtualBox evidence, normal-image exclusion, and
-exact allocator restoration.
+Canticle, or exec-hag. The role fixtures provide synthetic attribution, not
+authentication.
 
 ## Interactive proof implemented
 
@@ -252,6 +279,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery, implementation review, and acceptance evidence
 - [`docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md`](../../docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md) — accepted returning IRQ, monotonic timebase, and private physical-input proof
 - [`notebook/Development/2026-09-09 Interrupt Time and Input Log.md`](../Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) — implementation, human/AI authority split, and acceptance evidence
-- [`docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md`](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) — proposed fixed one-task-circle, local-sigil, and copied-IPC proof
-- [`notebook/Development/2026-09-09 Task Circle IPC and Sigil Log.md`](../Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) — implementation plan and evidence trail for ADR 0014
+- [`docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md`](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) — accepted fixed one-task-circle, local-sigil, and copied-IPC proof
+- [`notebook/Development/2026-09-09 Task Circle IPC and Sigil Log.md`](../Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) — implementation, review, and acceptance evidence for ADR 0014
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

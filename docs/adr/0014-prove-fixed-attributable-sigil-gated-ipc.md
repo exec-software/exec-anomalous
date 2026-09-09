@@ -297,11 +297,12 @@ and restoration of the normal interactive image afterward.
 
 ## Acceptance record
 
-Accepted on 2026-09-09 after the implementation checkpoint `7663420` was
-committed and pushed. `make check` passed with 3 `anomalous-abi` tests, 193
-kernel tests, 22 `xtask` tests, and target Clippy with warnings denied. Every
-required QEMU target passed: boot, fault, circle, control, memory, interrupt,
-and shell smoke, followed by normal-image exclusion.
+Accepted on 2026-09-09 after implementation checkpoint `7663420` and final
+invariant-hardening checkpoint `ba5f513` were committed and pushed. `make check`
+passed with 3 `anomalous-abi` tests, 193 kernel tests, 22 `xtask` tests, and
+target Clippy with warnings denied. Every required QEMU target passed: boot,
+fault, circle, control, memory, interrupt, and shell smoke, followed by
+normal-image exclusion.
 
 The strict QEMU control run accepted exactly 28 structured records and restored
 its initial 65,114 free frames. The dedicated VirtualBox VM
@@ -311,15 +312,18 @@ error or fatal record. The ordinary image was then rebuilt and restored to the
 same VM; it reported 130,683 free frames, reached `bootstrap_shell.ready`
 without an error or fatal record, and remains running.
 
-Independent final review found and closed four authority and evidence gaps
+Independent final review found and closed five authority, integrity, and
+evidence gaps
 before acceptance. Raw queue mutation is module-private, and callers use
 composite operations that join current-task authorization to send or receive so
 the structure cannot be bypassed accidentally. Validation covers every occupied
 queue record rather than only queue indexes and depth. Sigil allocators exhaust
 fail closed instead of exposing a partially allocated generation or lineage.
 Receiver and final accounting evidence is derived from the preceding lifecycle
-rather than accepted as an independent self-report. The final emulator evidence
-was generated from that hardened tree.
+rather than accepted as an independent self-report. An exhausted endpoint must
+also retain the canonical maximum next-sequence value, so consistently altered
+sequence state fails closed. The final emulator evidence was generated from
+that hardened tree.
 
 This acceptance remains limited to the fixed feature-only proof. Synthetic
 human and machine fixtures establish distinct kernel attribution and equivalent
