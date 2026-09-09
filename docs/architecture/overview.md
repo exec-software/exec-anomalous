@@ -3,10 +3,12 @@
 ## Status
 
 This document records the intended architecture. The milestone-0 boot path and
-a bounded ring-0 bootstrap command environment are operational; the latter is a
-temporary development aid, not the proposed Canticle runtime. The control-plane
-ABI and development tooling are early scaffolding, and the remaining components
-are designs.
+a bounded ring-0 bootstrap command environment are operational. The kernel also
+owns an x86-64 GDT, TSS, exception IDT, and fatal diagnostic path; these are
+mechanisms, not process isolation. The bootstrap shell remains a temporary
+development aid rather than the proposed Canticle runtime. The control-plane ABI
+and development tooling are early scaffolding, and the remaining components are
+designs.
 
 ```mermaid
 flowchart TB
@@ -50,6 +52,9 @@ Most policy and complexity belongs in restartable user-space vessels:
 The boundary is pragmatic rather than doctrinaire. A mechanism moves into the
 kernel only when measurements and invariants show that privilege or latency
 requires it.
+
+The implemented x86-64 descriptor and exception contracts are recorded in the
+[kernel foundation architecture](kernel.md).
 
 ## Shared semantic control plane
 

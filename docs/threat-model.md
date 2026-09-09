@@ -126,17 +126,39 @@ unprivileged vessel inside a circle, while the control plane independently
 validates policy and sigils. The bootstrap loop must not accumulate privileged
 convenience commands while that boundary is unavailable.
 
+### Diagnostic exception path
+
+The kernel now replaces the loader GDT, loads a TSS, and installs gates for all
+32 architectural CPU exception vectors before following rich `boot_omen`
+references. Double fault and NMI receive separate fixed interrupt stacks. The
+fatal dispatcher reports static exception identity and bounded processor state;
+page faults additionally report CR2 and decoded access bits. It never resumes a
+faulting context.
+
+The fault smoke image accepts success only after an invalid-opcode frame matches
+the exact vector, instruction address, and code selector armed immediately
+before the test instruction. This establishes attribution, not recovery or
+containment. Normal images do not contain the test exit behavior.
+
+Instruction and fault addresses can disclose layout. They are acceptable on the
+current local bring-up serial channel, which has no secrets or remote sink, but
+must become disclosure-governed oracle data before sensitive workloads, address
+randomization, persistence, or remote diagnostics exist.
+
 ## Current bring-up gaps
 
 The image accepts unsigned code, trusts BIOS-provided platform data after basic
 bounds checks, identity-maps the first four GiB writable and executable, runs all
-Rust at ring 0, and has no allocator, interrupts, process isolation, IOMMU,
-persistent audit log, recovery image, or update mechanism. QEMU's debug-exit
-port is test-only and is not an integrity signal. NMI remains masked across and
-after the mode transition because no diagnostic IDT exists yet. These are
-explicit bring-up limitations, not deferred documentation. The polling PS/2
-decoder and ring-0 bootstrap shell are development aids rather than a complete
-input stack or user isolation boundary.
+Rust at ring 0, and has no allocator, external interrupts, process isolation,
+IOMMU, persistent audit log, recovery image, or update mechanism. QEMU's
+debug-exit port is test-only and is not an integrity signal. NMI remains masked
+during the mode transition and after kernel entry; the installed NMI gate and
+stack have not yet passed deterministic injection and nested-fault tests.
+Threshold still has no exception path before the Rust entry point, and the
+kernel's fixed exception stacks lack guard pages. These are explicit bring-up
+limitations, not deferred documentation. The polling PS/2 decoder and ring-0
+bootstrap shell are development aids rather than a complete input stack or user
+isolation boundary.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

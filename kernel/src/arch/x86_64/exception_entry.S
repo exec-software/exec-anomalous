@@ -3,6 +3,10 @@
 
 .global x86_64_load_descriptor_tables
 .type x86_64_load_descriptor_tables, @function
+# System V inputs are RDI = packed GDTR pointer, RSI = code selector,
+# RDX = data selector, and RCX = TSS selector. The routine requires CPL 0,
+# temporarily uses RAX, reloads every visible segment selector, and balances
+# its far-return stack frame before returning to Rust.
 x86_64_load_descriptor_tables:
     lgdt (%rdi)
     pushq %rsi
@@ -31,6 +35,9 @@ x86_64_exception_stub_\vector:
 .size x86_64_exception_stub_\vector, . - x86_64_exception_stub_\vector
 .endm
 
+# The processor supplies an error code only for the vectors assigned to the
+# second macro. Every entry leaves vector,error,RIP,CS,RFLAGS at one stable
+# prefix; IST or privilege transitions may append old RSP and SS.
 .macro exception_with_error vector
 .global x86_64_exception_stub_\vector
 .type x86_64_exception_stub_\vector, @function
@@ -74,6 +81,11 @@ exception_with_error 30
 exception_without_error 31
 
 .type x86_64_exception_common, @function
+# The dispatcher is non-returning, so XMM state does not need restoration.
+# General registers are nevertheless captured for attribution. The push order
+# is mirrored by exception_frame, RDI receives its base, and RSP is aligned to
+# the System V call boundary. Interrupt gates already cleared IF; CLD restores
+# the ABI's direction-flag invariant.
 x86_64_exception_common:
     cld
     pushq %r15
@@ -99,6 +111,9 @@ x86_64_exception_common:
 
 .global x86_64_fault_test_invalid_opcode
 .type x86_64_fault_test_invalid_opcode, @function
+# This symbol is reachable only through the feature-gated Rust test path. Its
+# exact address is armed before entry, and returning would be treated as test
+# failure rather than success.
 x86_64_fault_test_invalid_opcode:
     ud2
     retq

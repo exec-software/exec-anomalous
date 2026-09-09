@@ -21,6 +21,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Decision Register](Decisions/Decision%20Register.md) | Accepted constraints and decisions that are still open |
 | [Foundation Log](Development/2026-09-08%20Foundation%20Log.md) | Chronological record of the seed milestone and current direction |
 | [Bootstrap Shell Log](Development/2026-09-08%20Bootstrap%20Shell%20Log.md) | Implementation and VM evidence for the first interactive vertical slice |
+| [Diagnostic Fault Spine Log](Development/2026-09-08%20Diagnostic%20Fault%20Spine%20Log.md) | GDT, TSS, exception-path, QEMU, and VirtualBox evidence |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -54,9 +55,8 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox and
 > emits `boot.ready`.
 >
-> **Open:** exception handling, memory management, interrupt-driven input,
-> execution isolation, and conformance experiments for the proposed Canticle
-> language model.
+> **Open:** memory management, interrupt-driven input, execution isolation, and
+> conformance experiments for the proposed Canticle language model.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

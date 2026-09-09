@@ -27,6 +27,12 @@ QEMU smoke test. This ring-0 loop is neither Canticle nor a security boundary;
 it exists to shorten development feedback until an unprivileged shell vessel is
 possible.
 
+**Diagnostic slice implemented:** the x86-64 kernel now owns its GDT and TSS,
+provides dedicated double-fault and NMI stacks, installs gates for all CPU
+exception vectors, and emits structured fatal attribution. A test-only image
+proves exact invalid-opcode delivery through this path. NMI and maskable
+interrupts remain disabled pending their own deterministic tests.
+
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,
   IDT, APIC timer, symbolized panic records, and deterministic test entry points;

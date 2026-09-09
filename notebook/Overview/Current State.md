@@ -19,6 +19,10 @@ not roadmap claims:
   allocation-free Rust kernel.
 - The kernel validates the handoff, reports memory and display state over COM1,
   and draws the initial neumorphic framebuffer surface.
+- The kernel loads its own GDT and TSS, provides fixed privilege, double-fault,
+  and NMI stacks, and installs a fatal handler for all 32 CPU exception vectors.
+- A bounded QEMU fault image proves that only the exact armed invalid-opcode
+  vector, address, and selector are accepted as test success.
 - The bounded QEMU smoke test reaches `boot.ready`.
 - The VirtualBox VM `Anomalous Dev [Threshold]` reached `boot.ready` with a
   1024 by 768, 24-bit framebuffer on 2026-09-08.
@@ -31,19 +35,24 @@ not roadmap claims:
 - The refreshed VirtualBox image accepted all five built-ins, an edited command,
   private `echo` content, and unknown input; it remained running at the next
   prompt while COM1 exposed only static command kinds and structured results.
+- The diagnostic-fault refresh of that VM emitted `kernel.fault_path.ready`,
+  accepted an injected `version` command, emitted the next prompt, and remained
+  running.
 
-The seed commit is `ad53279` (`Seed Anomalous with the Threshold boot path`).
-Generated images, logs, screenshots, and debug artifacts remain under the
-ignored `build/` directory.
+The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`; and
+the diagnostic-fault checkpoint is `03b852a`. Generated images, logs,
+screenshots, and debug artifacts remain under the ignored `build/` directory.
 
 ## Not implemented
 
-The kernel does not yet have an allocator, diagnostic IDT, interrupt-driven
-input, timer, scheduler, user address spaces, process isolation, IPC, filesystem,
-package manager, or secure user shell. All Rust code currently executes with
-kernel privilege. The polling keyboard path and bootstrap interpreter are
-bring-up aids, not a full input stack or Canticle implementation. The boot image
-is integrity-checked but not cryptographically verified.
+The kernel does not yet have an allocator, external interrupt handling,
+interrupt-driven input, timer, scheduler, user address spaces, process
+isolation, IPC, filesystem, package manager, or secure user shell. All Rust code
+currently executes with kernel privilege. Exceptions are fatal rather than
+recoverable, NMI remains masked, and the fixed exception stacks have no guard
+pages. The polling keyboard path and bootstrap interpreter are bring-up aids,
+not a full input stack or Canticle implementation. The boot image is
+integrity-checked but not cryptographically verified.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -58,7 +67,8 @@ exist before the real language and shell can move into an unprivileged vessel.
 
 A working dependency sketch, not yet an accepted plan:
 
-1. establish attributable faults and deterministic test entry points;
+1. establish attributable faults and deterministic test entry points
+   (**implemented for x86-64 CPU exceptions**);
 2. introduce physical and virtual memory ownership;
 3. add interrupts, time, and an input transport;
 4. define task, circle, IPC, and sigil primitives;
@@ -89,4 +99,5 @@ isolated user-space vessel.
 - [`README.md`](../../README.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
 - [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
+- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented diagnostic fault path
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

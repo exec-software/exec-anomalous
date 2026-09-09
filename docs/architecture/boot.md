@@ -28,6 +28,12 @@ The implemented x86-64 path is:
    command environment, while test-only smoke images report success through the
    QEMU debug-exit device before any interactive loop.
 
+Before validating addresses referenced by the omen, the Rust kernel replaces
+the loader descriptor state with its own GDT and TSS and installs a 32-vector
+diagnostic exception IDT. Double fault and NMI have dedicated interrupt stacks.
+NMI remains masked, and ordinary interrupts remain disabled, until their input
+and acknowledgement paths have deterministic tests.
+
 The build fails if stage_1 is not exactly 512 bytes, lacks the 0x55aa signature,
 if an unexpected linker section appears, if any linked and flattened extent
 disagrees, or if an address, size, entry point, or staging bound violates the
@@ -61,7 +67,9 @@ flat boot payload. `build/kernel.elf` is the linked kernel,
 `build/kernel.debug` is its debugger companion, and
 `build/threshold_stage_1.elf` plus `build/threshold_stage_2.elf` retain loader
 symbols and source lines. The runtime emits newline-delimited structured events
-over COM1 from the first Rust instruction.
+over COM1 from the first Rust instruction. Once the kernel fault path is ready,
+fatal CPU exceptions include the instruction address needed for offline
+symbolization.
 
 For example, a linked address can be resolved without the running VM:
 
@@ -109,6 +117,7 @@ The BIOS frontend still assumes enhanced-disk services and sufficient
 conventional memory for the staged kernel, uses a fixed preferred VBE mode, and
 maps only the first four GiB. Its integrity hashes are not signatures. The
 milestone-0 kernel staging ceiling is 384 KiB and its linked memory ceiling is
-64 MiB. NMI remains masked because the seed has no diagnostic IDT. UEFI,
-allocator-aware placement, an exception path, and verified boot are roadmap
-work.
+64 MiB. NMI remains masked even though its diagnostic gate and stack now exist;
+deterministic NMI injection and nested-fault evidence are still required before
+unmasking it. UEFI, allocator-aware placement, pre-kernel transition fault
+handling, and verified boot are roadmap work.

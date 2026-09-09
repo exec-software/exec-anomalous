@@ -32,6 +32,10 @@ The repository produces a bootable 16 MiB disk image:
   address before long-mode entry.
 - A versioned **boot_omen** record forms the contract between Threshold and the
   Rust kernel.
+- The kernel replaces the loader's descriptor state with a kernel-owned GDT and
+  TSS, installs all 32 x86-64 CPU exception gates, and reports fatal faults with
+  attributable machine state. Double fault and NMI have dedicated stacks; NMI
+  remains masked pending a separate injection test.
 - The allocation-free Rust kernel emits newline-delimited JSON events over COM1
   for machines and renders a high-contrast neumorphic boot surface for people.
 - QEMU provides a deterministic, 15-second-bounded boot smoke test; its
@@ -86,6 +90,7 @@ The repository pins its nightly Rust snapshot and required components in
 make check       # format, unit tests, Clippy, and script syntax
 make image       # build build/anomalous.img
 make smoke       # boot headlessly and require the boot.ready event
+make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
@@ -111,6 +116,7 @@ cargo xtask --help
 | --- | --- |
 | [boot/threshold](boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](kernel) | Allocation-free Rust kernel seed |
+| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault path and kernel-foundation limits |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
