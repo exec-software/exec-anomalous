@@ -29,9 +29,10 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0006](../../docs/adr/0006-reliquary-and-covenant.md),
 [0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md), and
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
-and [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md)
-remain proposed. Experiments may explore them, but notes must not report them as
-implemented or irreversible commitments.
+[0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md), and
+[0011](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
+remain proposed. Experiments may explore them, but notes must not report them
+as implemented or irreversible commitments.
 
 ## Open decisions for the shell path
 
@@ -39,7 +40,7 @@ implemented or irreversible commitments.
 | --- | --- | --- | --- |
 | Where does the first interactive evaluator execute? | Running it in ring 0 is fast for bring-up but has no meaningful containment. | Keep the implemented five-command harness bounded; prove circles and vessel launch before a real evaluator. | proposed in ADR 0010 |
 | What is the canonical representation of a command? | Human syntax and machine requests must not acquire divergent semantics. | Prototype text-to-AST-to-invocation round trips and direct structured invocations. | proposed canonical AST in ADR 0010 |
-| What is the minimum first circle proof? | A cosmetic ring-3 transition would not establish memory isolation or supervised failure. | Specify user-only mappings, guard pages, a narrow test trap, a forbidden kernel read, teardown, and limits in a new ADR before implementation. | open |
+| What is the minimum first circle proof? | A cosmetic ring-3 transition would not establish memory isolation or supervised failure. | Test exact supervisor-read and NX denials, clearing, and a clean third generation without defining general process machinery. | proposed in ADR 0011 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |
