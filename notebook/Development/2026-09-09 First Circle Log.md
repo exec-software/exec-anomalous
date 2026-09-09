@@ -2,7 +2,7 @@
 title: "First Circle Log — 2026-09-09"
 date: 2026-09-09
 tags: [development, kernel, circle, ring3, paging, isolation, qemu, virtualbox]
-status: in-progress
+status: verified
 domain: foundations
 ---
 
@@ -18,7 +18,7 @@ replacement.
 
 ## Decided scope
 
-**Proposed:** [ADR 0011](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
+**Accepted:** [ADR 0011](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
 defines a removable `circle_test` feature with fixed addresses and reports. It
 uses a private page-table root whose kernel hierarchy remains supervisor-only,
 plus one high lower-canonical user window containing RX code, RW+NX scratch and
@@ -48,24 +48,28 @@ every byte as zero, and only then construct the next generation. The denied
 user frame is discarded; execution after either forbidden operation is a test
 failure.
 
-## Current state
+## Recorded result
 
-**Observed:** ADR 0011 was added at checkpoint `603381e` and remains Proposed.
+**Observed:** ADR 0011 was added at checkpoint `603381e`. The implementation,
+strict QEMU harness, normal-image exclusion, and initial notebook scaffolding
+were pushed at checkpoint `1d11e3b`.
 
-**In progress:** descriptor, transition, private-paging, exact-predicate,
-teardown, and harness implementation is underway. No ring-3, denial, cleanup,
-replacement, QEMU, or VirtualBox result is recorded as evidence in this note
-yet.
+Both QEMU and VirtualBox completed the full lifecycle. QEMU saved page-fault
+RFLAGS as `0x2`; VirtualBox correctly added the architectural resume flag and
+saved `0x10002`. The predicate permits only that single difference. Both
+emulators produced error `0x5` at the exact copied supervisor-read instruction
+and canary address, error `0x15` at the exact NX stack target, three verified
+teardowns, and the terminal pass event.
 
 ## Required evidence
 
 | Check | Required observation | Status |
 | --- | --- | --- |
-| Host checks | Descriptor and gate privilege bits, paging permissions and guards, one-field fault-predicate mutations, report ordering, and volatile clear behavior | Pending |
-| Circle smoke | One strictly ordered trace for protection setup, three mappings and entries, two exact denials, three teardowns, terminal pass, and debug-exit status 33 | Pending |
-| Exclusion | Normal image contains no test gate, payload, report path, or terminal circle event | Pending |
-| Regressions | `make check`, `make smoke`, `make fault-smoke`, and `make shell-smoke` remain green | Pending |
-| VirtualBox | Feature image demonstrates the same bounded sequence on the local development VM | Pending |
+| Host checks | Descriptor and gate privilege bits, paging permissions and guards, one-field fault-predicate mutations, report ordering, and volatile clear behavior | Passed: 22 circle-feature kernel tests and 10 xtask tests |
+| Circle smoke | One strictly ordered trace for protection setup, three mappings and entries, two exact denials, three teardowns, terminal pass, and debug-exit status 33 | Passed in QEMU |
+| Exclusion | Normal image contains no test gate, payload, report path, or terminal circle event | Passed before every circle smoke run |
+| Regressions | `make check`, `make smoke`, `make fault-smoke`, and `make shell-smoke` remain green | Passed |
+| VirtualBox | Feature image demonstrates the same bounded sequence on the local development VM | Passed; normal shell image restored and running |
 
 Duplicate, reordered, missing, fatal, nested, after-denial, reset, signal,
 timeout, and early-exit observations all fail the experiment.
@@ -82,11 +86,10 @@ resistance, kernel page-table isolation, SMEP, SMAP, DMA confinement,
 multiprocessor teardown, or denial-of-service containment. With no timer, a
 looping user payload still cannot be preempted.
 
-## Next actions
+## Next foundation
 
-1. complete the feature-local implementation and host predicates;
-2. make the strict QEMU harness reject every false-positive path;
-3. prove the feature is absent from normal images and run all regressions;
-4. reproduce the bounded trace in VirtualBox; and
-5. only then review ADR 0011 for acceptance and choose the next foundational
-   slice.
+The experiment is complete and ADR 0011 is accepted. The next architectural
+slice should define general physical-frame and virtual-address-space ownership,
+including boot-memory normalization, reserved extents, allocation invariants,
+mapping ownership, and deterministic reclamation tests. It must not promote the
+fixed gate, addresses, static pages, or recovery trampoline into platform ABI.

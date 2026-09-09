@@ -145,6 +145,29 @@ current local bring-up serial channel, which has no secrets or remote sink, but
 must become disclosure-governed oracle data before sensitive workloads, address
 randomization, persistence, or remote diagnostics exist.
 
+### Fixed circle experiment
+
+The `circle_test` image owns a separate CR3 whose kernel branch is
+supervisor-only and whose fixed user branch exposes only distinct RX code and
+RW+NX scratch and stack pages. Runtime table walks verify the live effective
+permissions and absent guards, with pure permission helpers covered by host
+tests. Ring-3 probes are contained only after the
+complete lifecycle phase, instruction address, CR2, selectors, stack bounds,
+error code, and scratch residue match the expected supervisor-read or NX-fetch
+denial. The faulting user frame is discarded.
+
+Every generation restores the original CR3, volatile-clears and verifies its
+private mappings and backing pages, clears the TSS privilege stack, and then
+constructs a replacement. QEMU and VirtualBox both pass the fixed
+three-generation sequence. A normal-image scan rejects the diagnostic gate,
+payloads, event namespace, and marker residues.
+
+This is test evidence, not process isolation. It has static pages, fixed
+addresses, no allocator, no task identity, no peer domain, no timer or
+preemption, no production entry ABI, and no denial-of-service containment. Its
+supervisor mappings remain present in the test CR3, and the experiment makes no
+claim about speculative leakage, DMA, SMEP, SMAP, or multiprocessor teardown.
+
 ## Current bring-up gaps
 
 The image accepts unsigned code, trusts BIOS-provided platform data after basic

@@ -3,11 +3,10 @@
 ## Status
 
 This document separates mechanisms observed in the current x86-64 kernel from
-the intended circle and vessel architecture. The diagnostic fault spine is
-implemented. ADR 0011 defines a fixed, feature-only circle experiment whose
-implementation is underway; it is not yet accepted architecture. General
-memory ownership, external interrupts, scheduling, user address spaces, IPC,
-sigils, and supervision remain designs.
+the intended circle and vessel architecture. The diagnostic fault spine and
+the fixed, feature-only experiment accepted by ADR 0011 are implemented.
+General memory ownership, external interrupts, scheduling, user address
+spaces, IPC, sigils, and supervision remain designs.
 
 ## Diagnostic fault spine
 
@@ -21,9 +20,10 @@ initialized and before it follows addresses carried by `boot_omen`:
 4. install interrupt gates for all 32 architectural CPU exception vectors; and
 5. emit `kernel.fault_path.ready` with the installed-vector and stack state.
 
-The TSS also carries a separate fixed 16 KiB ring-transition stack. It is
-reserved scaffolding: no ring-3 transition exists yet, and its presence is not
-evidence of a circle or vessel.
+The TSS also carries a separate fixed 16 KiB ring-transition stack. Normal
+images do not enter ring 3. The `circle_test` image uses and clears this stack
+for its bounded transition proof; its presence is not evidence of a general
+circle or vessel.
 
 NMI remains masked after the IDT is installed. Its gate and dedicated stack are
 prepared, but unmasking waits for deterministic NMI injection, nested-fault
@@ -41,8 +41,8 @@ and calls one non-returning Rust dispatcher.
 Double fault uses IST 1 and NMI uses IST 2. Other exceptions use the current
 kernel stack. The normal dispatcher is fatal: it never attempts to resume the
 interrupted context. A nested entry emits a minimal fatal event and halts. The
-proposed `circle_test` path adds only a feature-local, exact-match escape from
-two known user faults; it must not become implicit production recovery.
+accepted `circle_test` experiment adds only a feature-local, exact-match escape
+from two known user faults; it must not become implicit production recovery.
 General recovery belongs later with task, circle, and supervisor lifecycle
 semantics.
 
@@ -82,11 +82,11 @@ fault injection did not enter the normal image.
 ## Fixed circle experiment
 
 [ADR 0011](../adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md)
-specifies the next bounded x86-64 proof. A `circle_test` image will build a
-separate page-table root, retain supervisor-only kernel identity mappings, and
-map one fixed ring-3 window with RX code, RW+NX scratch and stack pages, and
-absent guards. It also requires NX and supervisor write protection to be
-enabled and read back before user entry.
+specifies the implemented bounded x86-64 proof. A `circle_test` image builds a
+separate page-table root, retains supervisor-only kernel identity mappings, and
+maps one fixed ring-3 window with RX code, RW+NX scratch and stack pages, and
+absent guards. It enables and reads back NX and supervisor write protection
+before user entry.
 
 The proof uses three clean generations:
 
@@ -104,10 +104,12 @@ match. After each generation, the original CR3 must be restored before its
 private page tables and code, data, stack, and privilege-stack residue are
 cleared with volatile writes and verified as zero.
 
-This feature is experimental until its host checks, strict `make circle-smoke`
-trace, normal-image exclusion checks, regression suite, and VirtualBox run are
-recorded. Its fixed addresses, vector, reports, mappings, and recovery
-trampoline are removable test machinery, not ABI.
+Host checks, strict `make circle-smoke` validation, normal-image exclusion,
+regression boots, and a complete VirtualBox trace passed on 2026-09-09.
+VirtualBox saves the page-fault resume flag while QEMU does not, so the exact
+matcher permits only that single architectural difference. Its fixed
+addresses, vector, reports, mappings, and recovery trampoline remain removable
+test machinery, not ABI.
 
 ## Deliberate limits
 
@@ -123,6 +125,6 @@ The kernel foundation, including the fixed experiment, does not:
 - create general unprivileged execution, circle, or vessel facilities.
 
 The fixed experiment is not a task model, scheduler, syscall surface, IPC
-transport, loader, supervisor, or vessel. Passing it will establish narrow
+transport, loader, supervisor, or vessel. It establishes narrow
 hardware-boundary evidence only; a later ADR must still define general circles
 and their ownership and lifecycle semantics.

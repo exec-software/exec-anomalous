@@ -64,11 +64,18 @@ const circle_user_stack_top: u64 = 0x0000_4000_0000_6000;
 const circle_user_data_selector: u64 = 0x002b;
 const circle_user_code_selector: u64 = 0x0033;
 const circle_sanitized_flags: u64 = 0x0002;
+const circle_fault_resume_flag: u64 = 1 << 16;
 const circle_generation_markers: [u64; 3] = [
     0x1616_1616_1616_1616,
     0x2626_2626_2626_2626,
     0x3636_3636_3636_3636,
 ];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct circle_fault_addresses {
+    generation_1_instruction_pointer: u64,
+    generation_1_fault_address: u64,
+}
 
 #[derive(Clone, Copy)]
 struct image_extent {
@@ -154,7 +161,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()?;
             let image = build_image(&["circle_test"])?;
-            run_qemu_circle_smoke(&image)
+            let root = repository_root()?;
+            let fault_addresses =
+                resolve_circle_fault_addresses(&root, &root.join("build/kernel.elf"))?;
+            run_qemu_circle_smoke(&image, fault_addresses)
         }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
@@ -413,6 +423,11 @@ fn inspect_extent(path: &Path, maximum_size: u32, label: &str) -> Result<image_e
 }
 
 fn symbol_u32(root: &Path, elf: &Path, name: &str) -> Result<u32, String> {
+    let address = symbol_u64(root, elf, name)?;
+    u32::try_from(address).map_err(|_| format!("symbol {name} lies above the 32-bit bootstrap map"))
+}
+
+fn symbol_u64(root: &Path, elf: &Path, name: &str) -> Result<u64, String> {
     let output = run_output_checked(
         root,
         "nm",
@@ -424,6 +439,10 @@ fn symbol_u32(root: &Path, elf: &Path, name: &str) -> Result<u32, String> {
     )?;
     let listing = String::from_utf8(output)
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
+    symbol_u64_from_listing(&listing, name).map_err(|error| format!("{error} in {}", elf.display()))
+}
+
+fn symbol_u64_from_listing(listing: &str, name: &str) -> Result<u64, String> {
     for line in listing.lines() {
         let mut fields = line.split_whitespace();
         if fields.next() == Some(name) {
@@ -433,11 +452,47 @@ fn symbol_u32(root: &Path, elf: &Path, name: &str) -> Result<u32, String> {
                 .ok_or_else(|| format!("nm omitted the value for symbol {name}"))?;
             let address = u64::from_str_radix(value, 16)
                 .map_err(|error| format!("parse address of symbol {name}: {error}"))?;
-            return u32::try_from(address)
-                .map_err(|_| format!("symbol {name} lies above the 32-bit bootstrap map"));
+            return Ok(address);
         }
     }
-    Err(format!("symbol {name} is missing from {}", elf.display()))
+    Err(format!("symbol {name} is missing"))
+}
+
+fn resolve_circle_fault_addresses(
+    root: &Path,
+    elf: &Path,
+) -> Result<circle_fault_addresses, String> {
+    let template_start = symbol_u64(root, elf, "x86_64_circle_generation_1_start")?;
+    let denied_read = symbol_u64(root, elf, "x86_64_circle_generation_1_denied_read")?;
+    let canary = symbol_u64(root, elf, "circle_kernel_canary")?;
+    circle_fault_addresses_from_symbols(template_start, denied_read, canary)
+}
+
+fn circle_fault_addresses_from_symbols(
+    template_start: u64,
+    denied_read: u64,
+    canary: u64,
+) -> Result<circle_fault_addresses, String> {
+    let denied_offset = denied_read
+        .checked_sub(template_start)
+        .filter(|offset| *offset < circle_page_size)
+        .ok_or_else(|| {
+            "circle denied-read symbol is outside its one-page payload template".to_string()
+        })?;
+    let generation_1_instruction_pointer = circle_user_code_address
+        .checked_add(denied_offset)
+        .ok_or_else(|| "circle denied-read runtime address overflowed".to_string())?;
+    let kernel_start = u64::from(kernel_load_address);
+    let kernel_file_limit = kernel_start + u64::from(kernel_staging_capacity);
+    if !(kernel_start..kernel_file_limit).contains(&canary) {
+        return Err(format!(
+            "circle canary symbol {canary:#x} is outside the low kernel file extent"
+        ));
+    }
+    Ok(circle_fault_addresses {
+        generation_1_instruction_pointer,
+        generation_1_fault_address: canary,
+    })
 }
 
 fn inspect_normal_circle_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
@@ -616,7 +671,10 @@ fn run_qemu_fault_smoke(image: &Path) -> Result<(), String> {
     )
 }
 
-fn run_qemu_circle_smoke(image: &Path) -> Result<(), String> {
+fn run_qemu_circle_smoke(
+    image: &Path,
+    fault_addresses: circle_fault_addresses,
+) -> Result<(), String> {
     let mut command = qemu_command(image)?;
     command
         .arg("-display")
@@ -625,7 +683,9 @@ fn run_qemu_circle_smoke(image: &Path) -> Result<(), String> {
         .arg("none")
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
-    run_qemu_with_transcript(command, smoke_timeout, verify_circle_smoke_output)
+    run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
+        verify_circle_smoke_output(status, transcript, fault_addresses)
+    })
 }
 
 fn qemu_command(image: &Path) -> Result<Command, String> {
@@ -1143,17 +1203,24 @@ const expected_circle_observations: &[circle_observation] = &[
     circle_observation::passed,
 ];
 
-fn verify_circle_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+fn verify_circle_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+    fault_addresses: circle_fault_addresses,
+) -> Result<(), String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
             "QEMU did not report circle-test success (process status: {:?})",
             status.code()
         ));
     }
-    verify_circle_transcript(transcript)
+    verify_circle_transcript(transcript, fault_addresses)
 }
 
-fn verify_circle_transcript(transcript: &str) -> Result<(), String> {
+fn verify_circle_transcript(
+    transcript: &str,
+    fault_addresses: circle_fault_addresses,
+) -> Result<(), String> {
     let mut observations = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
@@ -1184,7 +1251,7 @@ fn verify_circle_transcript(transcript: &str) -> Result<(), String> {
                 "circle smoke transcript contains forbidden event `{event}`"
             ));
         }
-        if let Some(observation) = classify_circle_record(&record)? {
+        if let Some(observation) = classify_circle_record(&record, fault_addresses)? {
             observations.push(observation);
         }
     }
@@ -1199,6 +1266,7 @@ fn verify_circle_transcript(transcript: &str) -> Result<(), String> {
 
 fn classify_circle_record(
     record: &structured_record,
+    fault_addresses: circle_fault_addresses,
 ) -> Result<Option<circle_observation>, String> {
     let Some(event) = record_string(record, "event") else {
         return Ok(None);
@@ -1276,7 +1344,7 @@ fn classify_circle_record(
             Ok(Some(circle_observation::denial_contained(generation, kind)))
         }
         "kernel.exception" => {
-            let error_code = validate_circle_page_fault(record, event)?;
+            let error_code = validate_circle_page_fault(record, event, fault_addresses)?;
             Ok(Some(circle_observation::page_fault(error_code)))
         }
         "kernel.circle_test.passed" => {
@@ -1290,14 +1358,24 @@ fn classify_circle_record(
     }
 }
 
-fn validate_circle_page_fault(record: &structured_record, event: &str) -> Result<u64, String> {
+fn validate_circle_page_fault(
+    record: &structured_record,
+    event: &str,
+    fault_addresses: circle_fault_addresses,
+) -> Result<u64, String> {
     require_u64(record, event, "vector", 14)?;
     require_string(record, event, "kind", "page_fault")?;
     require_string(record, event, "origin", "user")?;
     require_string(record, event, "disposition", "contained_test")?;
     require_hex_or_u64(record, event, "code_segment", circle_user_code_selector)?;
     require_hex_or_u64(record, event, "stack_segment", circle_user_data_selector)?;
-    require_hex_or_u64(record, event, "flags", circle_sanitized_flags)?;
+    let flags = required_hex_or_u64(record, event, "flags")?;
+    if flags != circle_sanitized_flags && flags != circle_sanitized_flags | circle_fault_resume_flag
+    {
+        return Err(format!(
+            "event `{event}` field `flags` is {flags:#x}; expected sanitized flags with optional RF"
+        ));
+    }
     require_bool(record, event, "stack_switched", true)?;
     require_bool(record, event, "protection_violation", true)?;
     require_bool(record, event, "write", false)?;
@@ -1320,18 +1398,16 @@ fn validate_circle_page_fault(record: &structured_record, event: &str) -> Result
     match error_code {
         0x05 => {
             require_bool(record, event, "instruction_fetch", false)?;
-            if !(circle_user_code_address..circle_user_code_address + circle_page_size)
-                .contains(&instruction_pointer)
-            {
+            if instruction_pointer != fault_addresses.generation_1_instruction_pointer {
                 return Err(format!(
-                    "supervisor-read fault RIP {instruction_pointer:#x} is outside the user code page"
+                    "supervisor-read fault RIP {instruction_pointer:#x} does not match the linked probe {:#x}",
+                    fault_addresses.generation_1_instruction_pointer
                 ));
             }
-            let kernel_start = u64::from(kernel_load_address);
-            let kernel_file_limit = kernel_start + u64::from(kernel_staging_capacity);
-            if !(kernel_start..kernel_file_limit).contains(&fault_address) {
+            if fault_address != fault_addresses.generation_1_fault_address {
                 return Err(format!(
-                    "supervisor-read CR2 {fault_address:#x} is outside the low kernel image"
+                    "supervisor-read CR2 {fault_address:#x} does not match the linked canary {:#x}",
+                    fault_addresses.generation_1_fault_address
                 ));
             }
         }
@@ -1579,6 +1655,15 @@ Usage:\n\
 mod tests {
     use super::*;
 
+    const test_circle_fault_addresses: circle_fault_addresses = circle_fault_addresses {
+        generation_1_instruction_pointer: 0x0000_4000_0000_1080,
+        generation_1_fault_address: 0x0000_0000_0010_1000,
+    };
+
+    fn verify_test_circle_transcript(transcript: &str) -> Result<(), String> {
+        verify_circle_transcript(transcript, test_circle_fault_addresses)
+    }
+
     fn valid_circle_transcript() -> String {
         [
             r#"{"schema":1,"event":"boot.kernel.enter","level":"info"}"#,
@@ -1673,7 +1758,14 @@ mod tests {
 
     #[test]
     fn circle_transcript_accepts_only_the_exact_lifecycle() {
-        verify_circle_transcript(&valid_circle_transcript()).expect("valid circle lifecycle");
+        verify_test_circle_transcript(&valid_circle_transcript()).expect("valid circle lifecycle");
+
+        let resume_flag_transcript = valid_circle_transcript().replace(
+            r#""flags":"0x0000000000000002""#,
+            r#""flags":"0x0000000000010002""#,
+        );
+        verify_test_circle_transcript(&resume_flag_transcript)
+            .expect("RF is permitted on processor-pushed fault frames");
 
         let transcript = valid_circle_transcript();
         let mapped = transcript
@@ -1685,10 +1777,10 @@ mod tests {
             .expect("generation-1 mapping")
             .to_string();
         let duplicate = transcript.replacen(&mapped, &format!("{mapped}\n{mapped}"), 1);
-        assert!(verify_circle_transcript(&duplicate).is_err());
+        assert!(verify_test_circle_transcript(&duplicate).is_err());
 
         let missing = transcript.replacen(&mapped, "", 1);
-        assert!(verify_circle_transcript(&missing).is_err());
+        assert!(verify_test_circle_transcript(&missing).is_err());
 
         let entered = transcript
             .lines()
@@ -1702,14 +1794,14 @@ mod tests {
             .replacen(&mapped, "__mapped__", 1)
             .replacen(&entered, &mapped, 1)
             .replacen("__mapped__", &entered, 1);
-        assert!(verify_circle_transcript(&reordered).is_err());
+        assert!(verify_test_circle_transcript(&reordered).is_err());
     }
 
     #[test]
     fn circle_transcript_rejects_bad_faults_and_failure_markers() {
         let bad_fault =
             valid_circle_transcript().replacen("0x0000000000000005", "0x0000000000000004", 1);
-        assert!(verify_circle_transcript(&bad_fault).is_err());
+        assert!(verify_test_circle_transcript(&bad_fault).is_err());
 
         for forbidden in [
             r#"{"schema":1,"event":"kernel.exception.nested","level":"fatal"}"#,
@@ -1717,7 +1809,7 @@ mod tests {
             r#"{"schema":1,"event":"kernel.circle_test.failed","level":"error"}"#,
         ] {
             let transcript = format!("{}\n{forbidden}", valid_circle_transcript());
-            assert!(verify_circle_transcript(&transcript).is_err());
+            assert!(verify_test_circle_transcript(&transcript).is_err());
         }
     }
 
@@ -1796,7 +1888,7 @@ mod tests {
             assert!(valid.contains(original), "missing fixture field {original}");
             let mutated = valid.replacen(original, replacement, 1);
             assert!(
-                verify_circle_transcript(&mutated).is_err(),
+                verify_test_circle_transcript(&mutated).is_err(),
                 "accepted mutation {original} -> {replacement}"
             );
         }
@@ -1806,34 +1898,34 @@ mod tests {
             r#""event":"kernel.circle_test.protections.ready","level":"warn""#,
             1,
         );
-        assert!(verify_circle_transcript(&bad_level).is_err());
+        assert!(verify_test_circle_transcript(&bad_level).is_err());
 
         let bad_schema = valid_circle_transcript().replacen(
             r#""schema":1,"event":"kernel.fault_path.ready""#,
             r#""schema":2,"event":"kernel.fault_path.ready""#,
             1,
         );
-        assert!(verify_circle_transcript(&bad_schema).is_err());
+        assert!(verify_test_circle_transcript(&bad_schema).is_err());
 
         let bad_replacement = valid_circle_transcript().replacen(
             r#""generation":2,"scratch_zero":true,"private_root":true,"replacement":true"#,
             r#""generation":2,"scratch_zero":true,"private_root":true,"replacement":false"#,
             1,
         );
-        assert!(verify_circle_transcript(&bad_replacement).is_err());
+        assert!(verify_test_circle_transcript(&bad_replacement).is_err());
 
         let bad_denial = valid_circle_transcript().replacen(
             r#""generation":1,"kind":"supervisor_read","vector":14,"error_code":"0x5""#,
             r#""generation":1,"kind":"supervisor_read","vector":14,"error_code":"0x15""#,
             1,
         );
-        assert!(verify_circle_transcript(&bad_denial).is_err());
+        assert!(verify_test_circle_transcript(&bad_denial).is_err());
     }
 
     #[test]
     fn circle_transcript_rejects_malformed_structured_lines() {
         let transcript = format!("{}\n{{\"schema\":1", valid_circle_transcript());
-        assert!(verify_circle_transcript(&transcript).is_err());
+        assert!(verify_test_circle_transcript(&transcript).is_err());
     }
 
     #[test]
@@ -1846,5 +1938,34 @@ mod tests {
             verify_circle_bytes_absent(&[0x00, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn linked_circle_symbols_define_the_exact_runtime_fault_addresses() {
+        let listing = concat!(
+            "circle_kernel_canary R 101000 8\n",
+            "x86_64_circle_generation_1_denied_read R 102080 3\n",
+            "x86_64_circle_generation_1_start R 102000 40\n",
+        );
+        assert_eq!(
+            symbol_u64_from_listing(listing, "circle_kernel_canary").expect("canary symbol"),
+            0x101000
+        );
+        assert_eq!(
+            circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x101000)
+                .expect("bounded payload symbols"),
+            test_circle_fault_addresses
+        );
+        assert!(circle_fault_addresses_from_symbols(0x102000, 0x101fff, 0x101000).is_err());
+        assert!(circle_fault_addresses_from_symbols(0x102000, 0x103000, 0x101000).is_err());
+        assert!(circle_fault_addresses_from_symbols(0x102000, 0x102080, 0x200000).is_err());
+
+        let wrong_expectation = circle_fault_addresses {
+            generation_1_instruction_pointer: test_circle_fault_addresses
+                .generation_1_instruction_pointer
+                + 1,
+            ..test_circle_fault_addresses
+        };
+        assert!(verify_circle_transcript(&valid_circle_transcript(), wrong_expectation).is_err());
     }
 }

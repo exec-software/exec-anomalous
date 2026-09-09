@@ -38,26 +38,35 @@ not roadmap claims:
 - The diagnostic-fault refresh of that VM emitted `kernel.fault_path.ready`,
   accepted an injected `version` command, emitted the next prompt, and remained
   running.
+- The feature-only first-circle image completes three ring-3 generations under
+  both QEMU and VirtualBox: exact supervisor-read error `0x5`, exact NX-stack
+  fetch error `0x15`, verified teardown after each generation, and a clean
+  terminal generation.
+- The strict QEMU validator derives exact fault addresses from the built ELF,
+  checks the complete structured lifecycle, and proves the prototype is absent
+  from the normal image. The dedicated VirtualBox VM has been restored to the
+  normal bootstrap shell and remains running at its prompt.
 
-The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`; and
-the diagnostic-fault checkpoint is `03b852a`. ADR 0011 was proposed at
-`603381e`. Generated images, logs, screenshots, and debug artifacts remain
-under the ignored `build/` directory.
+The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
+the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
+`603381e`; and the first-circle implementation checkpoint is `1d11e3b`.
+Generated images, logs, screenshots, and debug artifacts remain under the
+ignored `build/` directory.
 
-## Implementation in progress — fixed first circle
+## Fixed first-circle proof accepted
 
-ADR 0011 now bounds the first isolation experiment. The feature-only x86-64
-image is being built to use a private CR3 and one fixed ring-3 window across
+ADR 0011 bounds the first isolation experiment. The feature-only x86-64 image
+uses a private CR3 and one fixed ring-3 window across
 three generations: exact denial of a present supervisor-only read, exact denial
 of a present NX-stack fetch after a clean restart, and a terminal report from a
 second clean restart. Each generation must restore the original CR3, clear its
 private page tables and code, data, stack, and privilege-stack residue with
 volatile writes, and verify zero before replacement.
 
-This section records work in progress, not verified capability. ADR 0011 remains
-Proposed until host checks, the strict `make circle-smoke` event sequence,
-normal-image exclusion, existing QEMU regressions, and a VirtualBox run all
-succeed and are recorded.
+Host checks, the strict `make circle-smoke` event sequence, normal-image
+exclusion, existing QEMU regressions, and the VirtualBox run all succeeded on
+2026-09-09. This is verified capability only for the fixed test image; it does
+not generalize the policy or lifecycle machinery named below.
 
 ## Not implemented
 
@@ -86,7 +95,7 @@ A working dependency sketch, not yet an accepted plan:
 1. establish attributable faults and deterministic test entry points
    (**implemented for x86-64 CPU exceptions**);
 2. prove one fixed private-CR3 ring-3 boundary and clean replacement
-   (**ADR 0011 proposed; implementation underway**);
+   (**implemented and accepted in ADR 0011**);
 3. introduce general physical and virtual memory ownership;
 4. add interrupts, time, and an input transport;
 5. define task, circle, IPC, and sigil primitives;
@@ -117,7 +126,7 @@ isolated user-space vessel.
 - [`README.md`](../../README.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
 - [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
-- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented diagnostic fault path
-- [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — proposed fixed isolation proof
+- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault and fixed isolation paths
+- [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — accepted fixed isolation proof
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

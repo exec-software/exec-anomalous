@@ -70,12 +70,16 @@ x86_64_enter_circle:
 
 .global x86_64_resume_circle
 .type x86_64_resume_circle, @function
-# RDI is the fixed containment status and RSI is the single-use saved kernel
-# stack. This abandons the TSS privilege stack and returns through the original
-# Rust call frame. It is valid only on the bootstrap processor with IF and NMI
-# masked and is intentionally incompatible with a future shadow-stack ABI.
+# RDI is the fixed containment status, RSI is the single-use saved kernel
+# stack, and RDX is the original CR0.TS bit. This abandons the TSS privilege
+# stack and returns through the original Rust call frame. It is valid only on
+# the bootstrap processor with IF and NMI masked and is intentionally
+# incompatible with a future shadow-stack ABI.
 x86_64_resume_circle:
+    testq %rdx, %rdx
+    jnz circle_task_switched_restored
     clts
+circle_task_switched_restored:
     movw $kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es

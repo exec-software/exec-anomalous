@@ -15,4 +15,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0008](0008-isolate-foreign-platform-compatibility.md) | Proposed | Isolate foreign-platform compatibility |
 | [0009](0009-separate-ai-semantics-from-hardware-mechanisms.md) | Proposed | Separate AI semantics from hardware mechanisms |
 | [0010](0010-canticle-secure-semantic-command-language.md) | Proposed | Make Canticle a typed, capability-explicit command language |
-| [0011](0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) | Proposed | Prove a fixed test-only x86-64 circle before generalizing isolation |
+| [0011](0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) | Accepted | Prove a fixed test-only x86-64 circle before generalizing isolation |

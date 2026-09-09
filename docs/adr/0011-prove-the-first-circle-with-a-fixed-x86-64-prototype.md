@@ -1,6 +1,6 @@
 # ADR 0011: Prove the first circle with a fixed x86-64 prototype
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
 
 This record defines a deliberately fixed, test-only prototype circle. Its
@@ -233,6 +233,32 @@ which increase privileged code and require exact invariants.
 The layout, static pages, gate vector, numeric reports, and payloads may be
 removed without compatibility support. A later ADR must define general circles,
 address-space ownership, tasks, scheduling, and production entry/exit semantics.
+
+## Acceptance evidence recorded
+
+The decision was accepted on 2026-09-09 after the implementation checkpoint
+`1d11e3b` and its follow-up review established the required evidence:
+
+- host checks cover DPL-3 descriptors and gate attributes, fixed page-table
+  indexes, effective permissions and absent guards, exact fault matching with
+  one-field mutations, NX error semantics, and observable volatile clearing;
+- `make circle-smoke` derives the copied generation-1 fault RIP and canary CR2
+  from the built ELF, requires every structured field and lifecycle event in
+  order, rejects false-positive paths, and observes QEMU debug-exit status 33;
+- QEMU produces exact page-fault errors `0x5` and `0x15`, then a clean terminal
+  third generation, with all three teardowns verified;
+- the normal-image scan finds none of the test gate, payload symbols, event
+  namespace, or generation residue markers;
+- the ordinary boot, diagnostic-fault, and bootstrap-shell tests remain green;
+  and
+- the dedicated VirtualBox VM produces the same complete lifecycle before the
+  normal interactive image is restored.
+
+VirtualBox sets the architectural resume flag in saved page-fault RFLAGS while
+QEMU leaves it clear. Containment therefore accepts only sanitized flags with
+that single optional bit (`0x2` or `0x10002`); every field named by the exact
+fault contract remains identical. The recovery trampoline also restores the
+incoming CR0 task-switched state.
 
 ## Alternatives considered
 

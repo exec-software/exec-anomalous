@@ -38,9 +38,13 @@ The repository produces a bootable 16 MiB disk image:
   remains masked pending a separate injection test.
 - The allocation-free Rust kernel emits newline-delimited JSON events over COM1
   for machines and renders a high-contrast neumorphic boot surface for people.
-- QEMU provides a deterministic, 15-second-bounded boot smoke test; its
-  test-only exit device is absent from normal and VirtualBox kernel builds.
-  VirtualBox is the primary interactive bring-up environment.
+- QEMU provides deterministic, 15-second-bounded smoke tests. Normal images
+  contain no test-only exit request, and VirtualBox is the primary interactive
+  bring-up environment.
+- A separate `circle_test` image proves one fixed ring-3 boundary under QEMU
+  and VirtualBox: exact supervisor-read and NX-stack denials, destructive
+  teardown, and a clean third generation. The gate, payload, and recovery path
+  are absent from normal images and are not a general process model.
 - The experimental **invocation** header begins the typed control-plane ABI.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell with polled PS/2 input and the read-only `help`, `version`,
@@ -91,6 +95,8 @@ make check       # format, unit tests, Clippy, and script syntax
 make image       # build build/anomalous.img
 make smoke       # boot headlessly and require the boot.ready event
 make fault-smoke # trigger and verify an exactly attributed invalid opcode
+make circle-smoke # prove the fixed three-generation ring-3 boundary
+make normal-exclusion # prove circle-test machinery is absent normally
 make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
@@ -116,7 +122,7 @@ cargo xtask --help
 | --- | --- |
 | [boot/threshold](boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
 | [kernel](kernel) | Allocation-free Rust kernel seed |
-| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault path and kernel-foundation limits |
+| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault path, fixed circle proof, and kernel-foundation limits |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |

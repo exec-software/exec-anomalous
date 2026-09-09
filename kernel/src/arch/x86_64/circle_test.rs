@@ -38,6 +38,7 @@ const page_address_mask: u64 = 0x000f_ffff_ffff_f000;
 
 const efer_msr: u32 = 0xc000_0080;
 const efer_nxe: u64 = 1 << 11;
+const cr0_task_switched: u64 = 1 << 3;
 const cr0_write_protect: u64 = 1 << 16;
 const nx_cpuid_leaf: u32 = 0x8000_0001;
 const nx_cpuid_bit: u32 = 1 << 20;
@@ -46,6 +47,7 @@ const page_fault_vector: u64 = 14;
 const user_read_protection_error: u64 = 0x5;
 const user_instruction_protection_error: u64 = 0x15;
 const sanitized_flags: u64 = 0x2;
+const resume_flag: u64 = 1 << 16;
 
 const generation_1_marker: u64 = 0x1616_1616_1616_1616;
 const generation_2_marker: u64 = 0x2626_2626_2626_2626;
@@ -93,6 +95,7 @@ static circle_kernel_canary: u64 = 0x9d31_b783_44f2_a6c5;
 
 static circle_phase: AtomicU8 = AtomicU8::new(phase_idle);
 static mut saved_kernel_stack: u64 = 0;
+static mut saved_task_switched: u64 = 0;
 
 unsafe extern "C" {
     fn x86_64_enter_circle(
@@ -102,7 +105,7 @@ unsafe extern "C" {
         code_selector: u64,
         saved_stack: *mut u64,
     ) -> u64;
-    fn x86_64_resume_circle(status: u64, saved_stack: u64) -> !;
+    fn x86_64_resume_circle(status: u64, saved_stack: u64, original_task_switched: u64) -> !;
 
     static x86_64_circle_generation_1_start: u8;
     static x86_64_circle_generation_1_report_return: u8;
@@ -232,6 +235,15 @@ fn run_generation(current: generation, original_cr3: u64) {
     }
 
     circle_phase.store(current.report_phase(), Ordering::Release);
+    let original_task_switched = read_cr0() & cr0_task_switched;
+    // SAFETY: The bootstrap processor is the only writer and no interrupt can
+    // enter the feature-local recovery path before the following IRETQ.
+    unsafe {
+        ptr::write_volatile(
+            ptr::addr_of_mut!(saved_task_switched),
+            original_task_switched,
+        )
+    };
     let mut serial = serial_port::com1();
     serial.initialize();
     let _ = writeln!(
@@ -258,6 +270,7 @@ fn run_generation(current: generation, original_cr3: u64) {
 
     // The nonlocal recovery path has restored the original kernel stack but
     // deliberately leaves the fixed private CR3 active until this instruction.
+    let task_switched_restored = read_cr0() & cr0_task_switched == original_task_switched;
     // SAFETY: This is the exact root captured before the experiment began.
     unsafe { write_cr3(original_cr3) };
     let reached_recovery = circle_phase.load(Ordering::Acquire) == phase_recovering;
@@ -268,10 +281,13 @@ fn run_generation(current: generation, original_cr3: u64) {
     // SAFETY: Recovery is now on the original stack and no code can use the
     // abandoned saved pointer again.
     unsafe { ptr::write_volatile(ptr::addr_of_mut!(saved_kernel_stack), 0) };
+    // SAFETY: Recovery consumed the value and restored the processor state.
+    unsafe { ptr::write_volatile(ptr::addr_of_mut!(saved_task_switched), 0) };
     compiler_fence(Ordering::SeqCst);
 
     if !reached_recovery
         || status != current.recovery_status()
+        || !task_switched_restored
         || !storage_wiped
         || !transition_stack_wiped
     {
@@ -463,6 +479,11 @@ fn validate_private_page_tables() -> bool {
             return false;
         }
     }
+    if read_entry(kernel_directory_first_table, 0)
+        != table_address(kernel_low_page_table) | present | writable
+    {
+        return false;
+    }
     let canary_address = ptr::addr_of!(circle_kernel_canary) as usize as u64;
     if canary_address >= two_mib {
         return false;
@@ -635,11 +656,15 @@ fn fault_matches(
         && snapshot.error_code == expectation.error_code
         && snapshot.instruction_pointer == expectation.instruction_pointer
         && snapshot.code_segment == u64::from(descriptors::user_code_selector)
-        && snapshot.flags == sanitized_flags
+        && fault_flags_are_sanitized(snapshot.flags)
         && user_stack_contains(snapshot.stack_pointer)
         && snapshot.stack_segment == Some(u64::from(descriptors::user_data_selector))
         && snapshot.fault_address == Some(expectation.fault_address)
         && scratch_marker == expectation.marker
+}
+
+const fn fault_flags_are_sanitized(flags: u64) -> bool {
+    flags & !resume_flag == sanitized_flags
 }
 
 fn user_stack_contains(stack_pointer: u64) -> bool {
@@ -676,7 +701,11 @@ pub(super) fn contain_expected_fault(snapshot: exception_snapshot, serial: &mut 
     }
     // SAFETY: Exact evidence consumed the only recoverable fault phase. This
     // abandons the TSS stack and returns through the saved kernel call frame.
-    unsafe { x86_64_resume_circle(status, saved_stack) }
+    let original_task_switched = unsafe { ptr::read_volatile(ptr::addr_of!(saved_task_switched)) };
+    if !matches!(original_task_switched, 0 | cr0_task_switched) {
+        fail_with_serial(serial, "saved_task_switched_invalid");
+    }
+    unsafe { x86_64_resume_circle(status, saved_stack, original_task_switched) }
 }
 
 #[unsafe(no_mangle)]
@@ -755,7 +784,18 @@ unsafe extern "C" fn x86_64_circle_report_dispatch(frame: *const exception_frame
         }
         // SAFETY: The exact terminal report is the only successful way out of
         // generation 3; its user frame is discarded like the denied frames.
-        unsafe { x86_64_resume_circle(status_generation_3_complete, saved_stack) }
+        let original_task_switched =
+            unsafe { ptr::read_volatile(ptr::addr_of!(saved_task_switched)) };
+        if !matches!(original_task_switched, 0 | cr0_task_switched) {
+            fail("terminal_task_switched_invalid");
+        }
+        unsafe {
+            x86_64_resume_circle(
+                status_generation_3_complete,
+                saved_stack,
+                original_task_switched,
+            )
+        }
     }
 }
 
@@ -985,6 +1025,22 @@ mod tests {
         let snapshot = expected_snapshot(expectation);
         assert!(fault_matches(
             snapshot,
+            expectation.phase,
+            expectation.marker,
+            expectation
+        ));
+
+        let mut resumed_fault = snapshot;
+        resumed_fault.flags |= resume_flag;
+        assert!(fault_matches(
+            resumed_fault,
+            expectation.phase,
+            expectation.marker,
+            expectation
+        ));
+        resumed_fault.flags |= 1 << 9;
+        assert!(!fault_matches(
+            resumed_fault,
             expectation.phase,
             expectation.marker,
             expectation
