@@ -149,7 +149,8 @@ A working dependency sketch, not yet an accepted plan:
    (**implemented and accepted in ADR 0011**);
 3. establish bounded bootstrap physical and virtual memory ownership
    (**implemented and accepted in ADR 0012; general ownership remains open**);
-4. add interrupts, time, and an input transport;
+4. add interrupts, time, and an input transport
+   (**bounded proof proposed in ADR 0013; not implemented**);
 5. define task, circle, IPC, and sigil primitives;
 6. expose semantic rites through one versioned invocation path;
 7. place a shell projection and machine client over that same path.
@@ -164,6 +165,20 @@ generation-checked frame leases, and prove two owned non-W+X mappings at one
 virtual address can be withdrawn and cleared before reuse. General physical and
 virtual memory management remains a later design rather than an implication of
 this bootstrap proof.
+
+## Interrupt, time, and input delivery proposed
+
+ADR 0013 proposes the next bounded slice: BSP-only returning IRQ entry over a
+replaceable `legacy_pc` PIC/PIT/8042 backend, fixed typed per-source records,
+nonwrapping source and timebase identity, monotonic ticks, explicit loss, and a
+private physical-key stream below layout interpretation. The legacy backend is
+proposed only because `boot_omen` does not yet carry ACPI/MADT topology.
+
+The proposal keeps physical human input and AI authority distinct. AI clients
+would later use authenticated IPC and versioned invocations; they would not
+fabricate keyboard transitions. COM1 remains diagnostic output rather than a
+control channel. No part of this proposed interrupt, time, input, IPC, or AI
+path is implemented yet.
 
 ## Interactive proof implemented
 
@@ -190,4 +205,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
 - [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — accepted bounded frame and mapping ownership proof
 - [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery, implementation review, and acceptance evidence
+- [`docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md`](../../docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md) — proposed returning IRQ, monotonic timebase, and private physical-input proof
+- [`notebook/Development/2026-09-09 Interrupt Time and Input Log.md`](../Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) — proposed design boundary, human/AI authority split, and evidence plan
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

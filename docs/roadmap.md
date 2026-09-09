@@ -55,6 +55,13 @@ restored and remains running at the bootstrap shell. This is still a BSP-only,
 fixed-capacity ownership proof below four GiB, not a heap or general process
 isolation.
 
+**Next bounded slice proposed:** ADR 0013 proposes BSP-only returning IRQ entry,
+a replaceable legacy PC PIC/PIT/8042 backend, a generational monotonic tick
+source, fixed typed records with explicit loss, and physical key transitions
+separate from layout. It also reserves AI control for future authenticated IPC
+and invocations rather than synthetic keyboard or serial input. These mechanisms
+are not implemented yet.
+
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,
   IDT, APIC timer, symbolized panic records, and deterministic test entry points;
