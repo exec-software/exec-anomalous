@@ -13,6 +13,8 @@ use super::idt;
 const architectural_exception_count: usize = 32;
 #[cfg(feature = "circle_test")]
 pub(super) const circle_report_vector: usize = 0xf0;
+#[cfg(all(feature = "control_test", not(test)))]
+pub(super) const control_gate_vector: usize = 0xf1;
 #[cfg(any(test, feature = "fault_test"))]
 const invalid_opcode_vector: u64 = 6;
 const double_fault_vector: usize = 8;
@@ -140,6 +142,8 @@ unsafe extern "C" {
     fn x86_64_fault_test_invalid_opcode();
     #[cfg(feature = "circle_test")]
     fn x86_64_circle_report_entry();
+    #[cfg(all(feature = "control_test", not(test)))]
+    fn x86_64_control_gate_entry();
 }
 
 const exception_stubs: [unsafe extern "C" fn(); architectural_exception_count] = [
@@ -206,6 +210,22 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
             idt::install_gate(
                 circle_report_vector,
                 x86_64_circle_report_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
+    #[cfg(all(feature = "control_test", not(test)))]
+    {
+        // SAFETY: The feature-local vector lies within the fixed IDT, its
+        // assembly entry is resident, and initialization still owns the table.
+        let installed = unsafe {
+            idt::install_gate(
+                control_gate_vector,
+                x86_64_control_gate_entry as *const () as usize as u64,
                 code_selector,
                 0,
                 idt::user_interrupt_gate_attributes,

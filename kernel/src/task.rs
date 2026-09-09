@@ -1,0 +1,798 @@
+#![cfg_attr(not(test), allow(dead_code))]
+
+//! Fixed-capacity task lifecycle records for the bounded control proof.
+//!
+//! These records do not schedule execution. They bind one finite execution
+//! attempt immutably to its circle, synthetic fixture metadata, and validated
+//! code and stack bounds.
+
+use core::mem::MaybeUninit;
+use core::ptr;
+use core::sync::atomic::{Ordering, compiler_fence};
+
+use crate::circle::{circle_child_kind, circle_error, circle_table};
+use crate::identity::{fixture_principal_id, next_generation, task_id};
+
+pub(crate) use crate::identity::task_identity;
+
+pub(crate) const task_capacity: usize = 16;
+
+/// Synthetic role metadata used to compare equivalent proof clients.
+///
+/// The value is assigned by the kernel test fixture. It does not authenticate a
+/// person, machine, service, or input source and grants no authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum synthetic_origin_metadata {
+    human_role_fixture,
+    machine_role_fixture,
+    receiver_role_fixture,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum task_state {
+    ready,
+    running,
+    exited,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum task_error {
+    invalid_identity,
+    stale_identity,
+    capacity_exhausted,
+    generation_exhausted,
+    invalid_state,
+    another_task_running,
+    children_live,
+    circle_accounting_mismatch,
+    record_clearing_failed,
+    circle(circle_error),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct task_bounds {
+    code_start: u64,
+    code_end: u64,
+    entry: u64,
+    stack_start: u64,
+    stack_end: u64,
+    initial_stack_pointer: u64,
+}
+
+impl task_bounds {
+    pub(crate) const fn new(
+        code_start: u64,
+        code_end: u64,
+        entry: u64,
+        stack_start: u64,
+        stack_end: u64,
+        initial_stack_pointer: u64,
+    ) -> Option<Self> {
+        if code_start >= code_end
+            || stack_start >= stack_end
+            || entry < code_start
+            || entry >= code_end
+            || initial_stack_pointer <= stack_start
+            || initial_stack_pointer > stack_end
+            || (code_start < stack_end && stack_start < code_end)
+        {
+            return None;
+        }
+        Some(Self {
+            code_start,
+            code_end,
+            entry,
+            stack_start,
+            stack_end,
+            initial_stack_pointer,
+        })
+    }
+
+    pub(crate) const fn code_start(self) -> u64 {
+        self.code_start
+    }
+
+    pub(crate) const fn code_end(self) -> u64 {
+        self.code_end
+    }
+
+    pub(crate) const fn entry(self) -> u64 {
+        self.entry
+    }
+
+    pub(crate) const fn stack_start(self) -> u64 {
+        self.stack_start
+    }
+
+    pub(crate) const fn stack_end(self) -> u64 {
+        self.stack_end
+    }
+
+    pub(crate) const fn initial_stack_pointer(self) -> u64 {
+        self.initial_stack_pointer
+    }
+
+    pub(crate) const fn contains_code(self, address: u64) -> bool {
+        address >= self.code_start && address < self.code_end
+    }
+
+    pub(crate) const fn contains_stack_pointer(self, address: u64) -> bool {
+        address > self.stack_start && address <= self.stack_end
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct task_binding {
+    circle: crate::identity::circle_id,
+    principal: fixture_principal_id,
+    origin: synthetic_origin_metadata,
+    bounds: task_bounds,
+}
+
+impl task_binding {
+    pub(crate) const fn new(
+        circle: crate::identity::circle_id,
+        principal: fixture_principal_id,
+        origin: synthetic_origin_metadata,
+        bounds: task_bounds,
+    ) -> Self {
+        Self {
+            circle,
+            principal,
+            origin,
+            bounds,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct task_snapshot {
+    identity: task_identity,
+    principal: fixture_principal_id,
+    origin: synthetic_origin_metadata,
+    bounds: task_bounds,
+    state: task_state,
+}
+
+impl task_snapshot {
+    pub(crate) const fn identity(self) -> task_identity {
+        self.identity
+    }
+
+    pub(crate) const fn task(self) -> task_id {
+        self.identity.task()
+    }
+
+    pub(crate) const fn circle(self) -> crate::identity::circle_id {
+        self.identity.circle()
+    }
+
+    pub(crate) const fn principal(self) -> fixture_principal_id {
+        self.principal
+    }
+
+    pub(crate) const fn origin(self) -> synthetic_origin_metadata {
+        self.origin
+    }
+
+    pub(crate) const fn bounds(self) -> task_bounds {
+        self.bounds
+    }
+
+    pub(crate) const fn state(self) -> task_state {
+        self.state
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct task_record {
+    generation: u64,
+    live: bool,
+    binding: MaybeUninit<task_binding>,
+    state: task_state,
+}
+
+impl task_record {
+    const fn empty() -> Self {
+        Self {
+            generation: 0,
+            live: false,
+            binding: MaybeUninit::zeroed(),
+            state: task_state::exited,
+        }
+    }
+
+    fn binding(&self) -> task_binding {
+        debug_assert!(self.live);
+        // SAFETY: Only `create` marks a record live, and it initializes the
+        // binding before publishing that state. Teardown clears `live` before
+        // the zeroed `MaybeUninit` storage can be observed through this path.
+        unsafe { self.binding.assume_init() }
+    }
+}
+
+pub(crate) struct task_table {
+    records: [task_record; task_capacity],
+}
+
+impl task_table {
+    pub(crate) const fn new() -> Self {
+        Self {
+            records: [task_record::empty(); task_capacity],
+        }
+    }
+
+    pub(crate) fn create(
+        &mut self,
+        circles: &mut circle_table,
+        binding: task_binding,
+    ) -> Result<task_identity, task_error> {
+        circles
+            .validate(binding.circle)
+            .map_err(task_error::circle)?;
+
+        let mut saw_inactive = false;
+        let mut candidate = None;
+        for (slot, record) in self.records.iter().enumerate() {
+            if record.live {
+                continue;
+            }
+            saw_inactive = true;
+            if let Some(generation) = next_generation(record.generation) {
+                candidate = Some((slot, generation));
+                break;
+            }
+        }
+        let Some((slot, generation)) = candidate else {
+            return Err(if saw_inactive {
+                task_error::generation_exhausted
+            } else {
+                task_error::capacity_exhausted
+            });
+        };
+
+        circles
+            .attach_child(binding.circle, circle_child_kind::task)
+            .map_err(task_error::circle)?;
+        self.records[slot] = task_record {
+            generation: generation.get(),
+            live: true,
+            binding: MaybeUninit::new(binding),
+            state: task_state::ready,
+        };
+        Ok(task_identity::new(
+            task_id::from_parts(slot, generation),
+            binding.circle,
+        ))
+    }
+
+    pub(crate) fn snapshot(&self, identity: task_identity) -> Result<task_snapshot, task_error> {
+        let record = self.record(identity)?;
+        let binding = record.binding();
+        Ok(task_snapshot {
+            identity,
+            principal: binding.principal,
+            origin: binding.origin,
+            bounds: binding.bounds,
+            state: record.state,
+        })
+    }
+
+    pub(crate) fn validate(&self, identity: task_identity) -> Result<(), task_error> {
+        self.record(identity).map(|_| ())
+    }
+
+    pub(crate) fn active_count(&self) -> usize {
+        self.records.iter().filter(|record| record.live).count()
+    }
+
+    pub(crate) fn start(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::ready {
+            return Err(task_error::invalid_state);
+        }
+        if self
+            .records
+            .iter()
+            .any(|record| record.live && record.state == task_state::running)
+        {
+            return Err(task_error::another_task_running);
+        }
+        self.records[slot].state = task_state::running;
+        Ok(())
+    }
+
+    pub(crate) fn exit(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        if record.state != task_state::running {
+            return Err(task_error::invalid_state);
+        }
+        record.state = task_state::exited;
+        Ok(())
+    }
+
+    pub(crate) fn destroy(
+        &mut self,
+        circles: &mut circle_table,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        // Privacy verification failure is terminal for this logical owner:
+        // authority has already been detached and the slot is a tombstone, so
+        // callers must contain the proof instead of attempting rollback.
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::exited {
+            return Err(task_error::invalid_state);
+        }
+        let binding = self.records[slot].binding();
+        let circle = circles
+            .snapshot(binding.circle)
+            .map_err(task_error::circle)?;
+        if circle.children().tasks() != 1 {
+            return Err(task_error::circle_accounting_mismatch);
+        }
+        if circle.children().total() != 1 {
+            return Err(task_error::children_live);
+        }
+        circles
+            .detach_child(binding.circle, circle_child_kind::task)
+            .map_err(task_error::circle)?;
+        if !clear_record_and_preserve_generation(&mut self.records[slot]) {
+            return Err(task_error::record_clearing_failed);
+        }
+        Ok(())
+    }
+
+    fn record(&self, identity: task_identity) -> Result<&task_record, task_error> {
+        let slot = self.record_index(identity)?;
+        Ok(&self.records[slot])
+    }
+
+    fn record_mut(&mut self, identity: task_identity) -> Result<&mut task_record, task_error> {
+        let slot = self.record_index(identity)?;
+        Ok(&mut self.records[slot])
+    }
+
+    fn record_index(&self, identity: task_identity) -> Result<usize, task_error> {
+        let task = identity.task();
+        let Some(record) = self.records.get(task.slot()) else {
+            return Err(task_error::invalid_identity);
+        };
+        if !record.live || record.generation != task.generation_value() {
+            return Err(task_error::stale_identity);
+        }
+        let binding = record.binding();
+        if binding.circle != identity.circle() {
+            return Err(task_error::stale_identity);
+        }
+        Ok(task.slot())
+    }
+}
+
+fn clear_record_and_preserve_generation(record: &mut task_record) -> bool {
+    let generation = record.generation;
+    let generation_offset =
+        ptr::addr_of!(record.generation) as usize - ptr::from_ref(record) as usize;
+    let state_offset = ptr::addr_of!(record.state) as usize - ptr::from_ref(record) as usize;
+    let record_pointer = ptr::from_mut(record);
+    let byte_pointer = record_pointer.cast::<u8>();
+
+    // SAFETY: `record_pointer` names one uniquely borrowed, initialized,
+    // `Copy` record. No byte is observed while the record is being cleared,
+    // and the field-wise volatile stores restore a valid tombstone before the
+    // function returns.
+    unsafe {
+        for offset in 0..core::mem::size_of::<task_record>() {
+            ptr::write_volatile(byte_pointer.add(offset), 0);
+        }
+        ptr::write_volatile(ptr::addr_of_mut!((*record_pointer).generation), generation);
+        ptr::write_volatile(
+            ptr::addr_of_mut!((*record_pointer).state),
+            task_state::exited,
+        );
+    }
+    compiler_fence(Ordering::SeqCst);
+
+    let generation_bytes = generation.to_ne_bytes();
+    for offset in 0..core::mem::size_of::<task_record>() {
+        let expected =
+            if (generation_offset..generation_offset + generation_bytes.len()).contains(&offset) {
+                generation_bytes[offset - generation_offset]
+            } else if offset == state_offset {
+                task_state::exited as u8
+            } else {
+                0
+            };
+        // SAFETY: Every byte in the record was initialized by the volatile
+        // clear or one of the two field stores above. `binding` is
+        // `MaybeUninit`, so its cleared representation is always valid.
+        if unsafe { ptr::read_volatile(byte_pointer.add(offset)) } != expected {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds() -> task_bounds {
+        task_bounds::new(0x1000, 0x2000, 0x1000, 0x3000, 0x4000, 0x4000).expect("valid bounds")
+    }
+
+    fn principal(value: u64) -> fixture_principal_id {
+        fixture_principal_id::new(value).expect("fixture principal")
+    }
+
+    fn binding(circle: crate::identity::circle_id) -> task_binding {
+        task_binding::new(
+            circle,
+            principal(1),
+            synthetic_origin_metadata::human_role_fixture,
+            bounds(),
+        )
+    }
+
+    #[test]
+    fn bounds_require_distinct_nonempty_code_and_stack_ranges() {
+        assert!(task_bounds::new(1, 1, 1, 3, 4, 4).is_none());
+        assert!(task_bounds::new(1, 2, 2, 3, 4, 4).is_none());
+        assert!(task_bounds::new(1, 3, 1, 2, 4, 4).is_none());
+        assert!(task_bounds::new(1, 2, 1, 3, 3, 3).is_none());
+        assert!(task_bounds::new(1, 2, 1, 3, 4, 3).is_none());
+
+        let bounds = bounds();
+        assert!(bounds.contains_code(bounds.entry()));
+        assert!(bounds.contains_stack_pointer(bounds.initial_stack_pointer()));
+        assert!(!bounds.contains_code(bounds.code_end()));
+        assert!(!bounds.contains_stack_pointer(bounds.stack_start()));
+        assert_eq!(bounds.code_start(), 0x1000);
+        assert_eq!(bounds.stack_end(), 0x4000);
+    }
+
+    #[test]
+    fn lifecycle_is_exactly_ready_running_exited() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+
+        assert_eq!(
+            tasks.snapshot(identity).expect("task").state(),
+            task_state::ready
+        );
+        assert_eq!(tasks.exit(identity), Err(task_error::invalid_state));
+        tasks.start(identity).expect("start task");
+        assert_eq!(tasks.start(identity), Err(task_error::invalid_state));
+        tasks.exit(identity).expect("exit task");
+        assert_eq!(tasks.exit(identity), Err(task_error::invalid_state));
+        assert_eq!(tasks.start(identity), Err(task_error::invalid_state));
+        tasks
+            .destroy(&mut circles, identity)
+            .expect("destroy exited task");
+        circles.destroy(circle).expect("task child removed");
+    }
+
+    #[test]
+    fn binding_and_synthetic_metadata_never_change() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let binding = task_binding::new(
+            circle,
+            principal(77),
+            synthetic_origin_metadata::machine_role_fixture,
+            bounds(),
+        );
+        let identity = tasks.create(&mut circles, binding).expect("task");
+        let before = tasks.snapshot(identity).expect("snapshot");
+        tasks.start(identity).expect("start");
+        let running = tasks.snapshot(identity).expect("snapshot");
+        tasks.exit(identity).expect("exit");
+        let exited = tasks.snapshot(identity).expect("snapshot");
+
+        assert_eq!(before.identity(), identity);
+        assert_eq!(before.task(), identity.task());
+        assert_eq!(before.circle(), circle);
+        assert_eq!(before.principal(), principal(77));
+        assert_eq!(
+            before.origin(),
+            synthetic_origin_metadata::machine_role_fixture
+        );
+        assert_eq!(before.bounds(), running.bounds());
+        assert_eq!(running.bounds(), exited.bounds());
+        assert_eq!(running.principal(), exited.principal());
+        assert_eq!(running.origin(), exited.origin());
+    }
+
+    #[test]
+    fn live_task_prevents_circle_destruction_and_early_task_destruction() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+
+        assert_eq!(circles.destroy(circle), Err(circle_error::children_live));
+        assert_eq!(
+            tasks.destroy(&mut circles, identity),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            circles.snapshot(circle).expect("circle").children().tasks(),
+            1
+        );
+        assert_eq!(
+            tasks.create(&mut circles, binding(circle)),
+            Err(task_error::circle(circle_error::child_limit_exceeded))
+        );
+        assert_eq!(
+            circles.snapshot(circle).expect("circle").children().tasks(),
+            1
+        );
+    }
+
+    #[test]
+    fn replacement_invalidates_old_task_and_advances_generation() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(circle))
+            .expect("first task");
+        tasks.start(first).expect("start");
+        tasks.exit(first).expect("exit");
+        tasks.destroy(&mut circles, first).expect("destroy first");
+        let second = tasks
+            .create(&mut circles, binding(circle))
+            .expect("replacement task");
+
+        assert_eq!(first.task().slot(), second.task().slot());
+        assert_eq!(first.task().generation_value(), 1);
+        assert_eq!(second.task().generation_value(), 2);
+        assert_eq!(tasks.snapshot(first), Err(task_error::stale_identity));
+        assert!(tasks.snapshot(second).is_ok());
+    }
+
+    #[test]
+    fn forged_circle_component_makes_composite_identity_stale() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let identity = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("task");
+        let forged = task_identity::new(identity.task(), second_circle);
+
+        assert_eq!(tasks.snapshot(forged), Err(task_error::stale_identity));
+        assert_eq!(
+            tasks.snapshot(identity).expect("task").circle(),
+            first_circle
+        );
+    }
+
+    #[test]
+    fn invalid_circle_and_task_capacity_fail_without_child_mutation() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let invalid_circle =
+            crate::identity::circle_id::try_from_parts(crate::circle::circle_capacity, 1)
+                .expect("syntactically valid identity");
+        let mut tasks = task_table::new();
+        assert_eq!(
+            tasks.create(&mut circles, binding(invalid_circle)),
+            Err(task_error::circle(circle_error::invalid_identity))
+        );
+        assert_eq!(
+            circles.snapshot(circle).expect("circle").children().tasks(),
+            0
+        );
+
+        let mut task_circles = [circle; task_capacity];
+        for task_circle in task_circles.iter_mut().skip(1) {
+            *task_circle = circles.create().expect("circle within capacity");
+        }
+        for (index, task_circle) in task_circles.into_iter().enumerate() {
+            let origin = match index % 3 {
+                0 => synthetic_origin_metadata::human_role_fixture,
+                1 => synthetic_origin_metadata::machine_role_fixture,
+                _ => synthetic_origin_metadata::receiver_role_fixture,
+            };
+            tasks
+                .create(
+                    &mut circles,
+                    task_binding::new(task_circle, principal(index as u64 + 1), origin, bounds()),
+                )
+                .expect("task within capacity");
+        }
+        let before = circles.snapshot(circle).expect("snapshot");
+        assert_eq!(
+            tasks.create(&mut circles, binding(circle)),
+            Err(task_error::capacity_exhausted)
+        );
+        assert_eq!(circles.snapshot(circle), Ok(before));
+    }
+
+    #[test]
+    fn task_generation_exhaustion_is_failure_atomic() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        for record in &mut tasks.records {
+            record.generation = u64::MAX;
+        }
+        let before = circles.snapshot(circle).expect("snapshot");
+
+        assert_eq!(
+            tasks.create(&mut circles, binding(circle)),
+            Err(task_error::generation_exhausted)
+        );
+        assert_eq!(circles.snapshot(circle), Ok(before));
+    }
+
+    #[test]
+    fn exhausted_task_slot_is_skipped_when_another_slot_is_reusable() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        tasks.records[0].generation = u64::MAX;
+
+        let identity = tasks
+            .create(&mut circles, binding(circle))
+            .expect("second slot remains reusable");
+
+        assert_eq!(identity.task().slot(), 1);
+        assert!(tasks.validate(identity).is_ok());
+        assert_eq!(
+            circles.snapshot(circle).expect("circle").children().tasks(),
+            1
+        );
+    }
+
+    #[test]
+    fn stale_and_invalid_task_ids_do_not_mutate_state() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        let invalid_task = task_id::try_from_parts(task_capacity, 1).expect("identity");
+        let invalid = task_identity::new(invalid_task, circle);
+        let stale_task = task_id::try_from_parts(identity.task().slot(), 2).expect("identity");
+        let stale = task_identity::new(stale_task, circle);
+
+        assert_eq!(tasks.start(invalid), Err(task_error::invalid_identity));
+        assert_eq!(tasks.start(stale), Err(task_error::stale_identity));
+        assert_eq!(
+            tasks.snapshot(identity).expect("task").state(),
+            task_state::ready
+        );
+    }
+
+    #[test]
+    fn only_one_task_can_run_without_a_scheduler() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+
+        tasks.start(first).expect("start first");
+        assert_eq!(tasks.start(second), Err(task_error::another_task_running));
+        assert_eq!(
+            tasks.snapshot(second).expect("second task").state(),
+            task_state::ready
+        );
+        tasks.exit(first).expect("exit first");
+        tasks.start(second).expect("start second after first exits");
+    }
+
+    #[test]
+    fn active_count_tracks_task_creation_and_destruction() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let _second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        assert_eq!(tasks.active_count(), 2);
+
+        tasks.start(first).expect("start first");
+        tasks.exit(first).expect("exit first");
+        tasks.destroy(&mut circles, first).expect("destroy first");
+        assert_eq!(tasks.active_count(), 1);
+    }
+
+    #[test]
+    fn child_authority_must_withdraw_before_task_storage() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        tasks.start(identity).expect("start");
+        tasks.exit(identity).expect("exit");
+        circles
+            .attach_child(circle, circle_child_kind::sigil)
+            .expect("attach authority");
+
+        assert_eq!(
+            tasks.destroy(&mut circles, identity),
+            Err(task_error::children_live)
+        );
+        assert!(tasks.validate(identity).is_ok());
+        circles
+            .detach_child(circle, circle_child_kind::sigil)
+            .expect("withdraw authority");
+        tasks
+            .destroy(&mut circles, identity)
+            .expect("destroy after authority");
+    }
+
+    #[test]
+    fn duplicate_and_stale_destroy_do_not_change_circle_accounting() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        tasks.start(identity).expect("start");
+        tasks.exit(identity).expect("exit");
+        tasks.destroy(&mut circles, identity).expect("destroy");
+        let before = circles.snapshot(circle).expect("circle snapshot");
+        let invalid_task = task_id::try_from_parts(task_capacity, 1).expect("identity");
+        let invalid = task_identity::new(invalid_task, circle);
+
+        assert_eq!(
+            tasks.destroy(&mut circles, invalid),
+            Err(task_error::invalid_identity)
+        );
+        assert_eq!(circles.snapshot(circle), Ok(before));
+
+        assert_eq!(
+            tasks.destroy(&mut circles, identity),
+            Err(task_error::stale_identity)
+        );
+        assert_eq!(circles.snapshot(circle), Ok(before));
+    }
+
+    #[test]
+    fn destroyed_task_binding_storage_is_volatile_zeroed() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks
+            .create(
+                &mut circles,
+                task_binding::new(
+                    circle,
+                    principal(0xfeed_face),
+                    synthetic_origin_metadata::machine_role_fixture,
+                    bounds(),
+                ),
+            )
+            .expect("task");
+        tasks.start(identity).expect("start");
+        tasks.exit(identity).expect("exit");
+        tasks.destroy(&mut circles, identity).expect("destroy");
+
+        let record = &tasks.records[identity.task().slot()];
+        let binding_pointer = ptr::addr_of!(record.binding).cast::<u8>();
+        for offset in 0..core::mem::size_of::<MaybeUninit<task_binding>>() {
+            // SAFETY: Teardown initialized every byte in the `MaybeUninit`
+            // storage through volatile zero stores.
+            assert_eq!(
+                unsafe { ptr::read_volatile(binding_pointer.add(offset)) },
+                0
+            );
+        }
+    }
+}

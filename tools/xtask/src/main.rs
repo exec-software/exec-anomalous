@@ -70,6 +70,76 @@ const circle_generation_markers: [u64; 3] = [
     0x2626_2626_2626_2626,
     0x3636_3636_3636_3636,
 ];
+const control_event_prefix: &str = "kernel.control_test.";
+const control_failed_event: &str = "kernel.control_test.failed";
+const control_forbidden_symbols: &[&str] = &[
+    "x86_64_control_gate_entry",
+    "x86_64_control_producer_start",
+    "x86_64_control_producer_probe_return",
+    "x86_64_control_producer_send_return",
+    "x86_64_control_producer_complete_return",
+    "x86_64_control_receiver_start",
+    "x86_64_control_receiver_probe_return",
+    "x86_64_control_receiver_first_receive_return",
+    "x86_64_control_receiver_second_receive_return",
+    "x86_64_control_receiver_empty_return",
+    "x86_64_control_receiver_complete_return",
+    "x86_64_enter_control_task",
+    "x86_64_resume_control_task",
+];
+const control_private_payload: [u64; 2] = [0x9ad4_c1e7_6b20_8f35, 0x53b8_f02d_a691_4ce7];
+const control_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.control_test.",
+    &control_private_payload[0].to_le_bytes(),
+    &control_private_payload[1].to_le_bytes(),
+    b"human_fixture",
+    b"machine_fixture",
+    b"receiver_fixture",
+    b"human_role_fixture",
+    b"machine_role_fixture",
+    b"receiver_role_fixture",
+];
+const expected_control_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.control_test.ready",
+    "kernel.control_test.receiver.ready",
+    "kernel.control_test.producer.entered",
+    "kernel.control_test.authority.denied",
+    "kernel.control_test.message.sent",
+    "kernel.control_test.producer.exited",
+    "kernel.control_test.producer.withdrawn",
+    "kernel.control_test.producer.entered",
+    "kernel.control_test.authority.denied",
+    "kernel.control_test.message.sent",
+    "kernel.control_test.producer.exited",
+    "kernel.control_test.producer.withdrawn",
+    "kernel.control_test.receiver.entered",
+    "kernel.control_test.authority.denied",
+    "kernel.control_test.message.received",
+    "kernel.control_test.message.received",
+    "kernel.control_test.queue.empty",
+    "kernel.control_test.lineage.revoked",
+    "kernel.control_test.receiver.exited",
+    "kernel.control_test.released",
+    "kernel.control_test.passed",
+];
+const control_private_fields: &[&str] = &[
+    "address",
+    "buffer",
+    "content",
+    "handle",
+    "marker",
+    "payload",
+    "physical",
+    "register",
+    "sigil_ref",
+];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
 const memory_frame_size: u64 = 4096;
@@ -288,6 +358,27 @@ fn run() -> Result<(), String> {
             let fault_addresses =
                 resolve_circle_fault_addresses(&root, &root.join("build/kernel.elf"))?;
             run_qemu_circle_smoke(&image, fault_addresses)
+        }
+        Some("control-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["control_test"])?;
+            run_qemu_control_smoke(&image)
+        }
+        Some("verify-control-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-control-transcript requires one log path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            verify_control_transcript(&transcript)?;
+            println!(
+                "control transcript proves the exact attributable sigil-gated IPC lifecycle: {}",
+                path.display()
+            );
+            Ok(())
         }
         Some("memory-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -650,11 +741,13 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     let symbol_listing = String::from_utf8(symbol_output)
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
     verify_circle_symbols_absent(&symbol_listing)?;
+    verify_control_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
+    verify_control_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)
 }
@@ -681,6 +774,35 @@ fn verify_circle_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains circle-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_control_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("control_test") || control_forbidden_symbols.contains(&symbol) {
+            return Err(format!(
+                "normal kernel unexpectedly defines control-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_control_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in control_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains control-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -894,6 +1016,18 @@ fn run_qemu_circle_smoke(
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_circle_smoke_output(status, transcript, fault_addresses)
     })
+}
+
+fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, verify_control_smoke_output)
 }
 
 fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<(), String> {
@@ -2653,6 +2787,498 @@ fn ranges_overlap(first_start: u64, first_end: u64, second_start: u64, second_en
     first_start < second_end && second_start < first_end
 }
 
+fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report control-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_control_transcript(transcript)
+}
+
+fn verify_control_transcript(transcript: &str) -> Result<(), String> {
+    for private in ["9ad4c1e76b208f35", "53b8f02da6914ce7"] {
+        if transcript.to_ascii_lowercase().contains(private) {
+            return Err("control smoke transcript exposed the private payload marker".into());
+        }
+    }
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "control smoke transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == control_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "control smoke transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "control smoke transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(control_event_prefix) {
+            for field in record.keys() {
+                if control_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "control event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_control_serial_events {
+        return Err(format!(
+            "control lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_control_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_control_boot_records(&records[..7])?;
+    let controls = &records[7..];
+    validate_control_ready(&controls[0])?;
+    validate_control_receiver_ready(&controls[1])?;
+    validate_control_producer(&controls[2..7], "human_fixture", 1, 0, false)?;
+    validate_control_producer(&controls[7..12], "machine_fixture", 2, 1, true)?;
+
+    require_control_header(
+        &controls[12],
+        "kernel.control_test.receiver.entered",
+        &["circle_generation", "task_generation", "origin", "mappings"],
+    )?;
+    require_number(
+        &controls[12],
+        "kernel.control_test.receiver.entered",
+        "circle_generation",
+        1,
+    )?;
+    require_number(
+        &controls[12],
+        "kernel.control_test.receiver.entered",
+        "task_generation",
+        1,
+    )?;
+    require_string(
+        &controls[12],
+        "kernel.control_test.receiver.entered",
+        "origin",
+        "user",
+    )?;
+    require_number(
+        &controls[12],
+        "kernel.control_test.receiver.entered",
+        "mappings",
+        3,
+    )?;
+
+    validate_control_denial(&controls[13], "receiver_fixture", "cross_namespace")?;
+    validate_control_receive(&controls[14], "human_fixture", 0)?;
+    validate_control_receive(&controls[15], "machine_fixture", 1)?;
+
+    require_control_header(
+        &controls[16],
+        "kernel.control_test.queue.empty",
+        &["status", "depth", "state_unchanged"],
+    )?;
+    require_string(
+        &controls[16],
+        "kernel.control_test.queue.empty",
+        "status",
+        "would_block",
+    )?;
+    require_number(&controls[16], "kernel.control_test.queue.empty", "depth", 0)?;
+    require_bool(
+        &controls[16],
+        "kernel.control_test.queue.empty",
+        "state_unchanged",
+        true,
+    )?;
+
+    require_control_header(
+        &controls[17],
+        "kernel.control_test.lineage.revoked",
+        &["revoked", "next_lookup_denied", "repeated_result"],
+    )?;
+    require_bool(
+        &controls[17],
+        "kernel.control_test.lineage.revoked",
+        "revoked",
+        true,
+    )?;
+    require_bool(
+        &controls[17],
+        "kernel.control_test.lineage.revoked",
+        "next_lookup_denied",
+        true,
+    )?;
+    require_string(
+        &controls[17],
+        "kernel.control_test.lineage.revoked",
+        "repeated_result",
+        "already_revoked",
+    )?;
+
+    require_control_header(
+        &controls[18],
+        "kernel.control_test.receiver.exited",
+        &["state", "returned_from_user"],
+    )?;
+    require_string(
+        &controls[18],
+        "kernel.control_test.receiver.exited",
+        "state",
+        "exited",
+    )?;
+    require_bool(
+        &controls[18],
+        "kernel.control_test.receiver.exited",
+        "returned_from_user",
+        true,
+    )?;
+
+    require_control_header(
+        &controls[19],
+        "kernel.control_test.released",
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "active_bindings",
+            "active_sigils",
+            "active_lineages",
+            "active_endpoints",
+            "queue_cleared",
+            "transition_stack_wiped",
+        ],
+    )?;
+    let initial_free = required_number(
+        &controls[19],
+        "kernel.control_test.released",
+        "initial_free_frames",
+    )?;
+    if initial_free == 0 {
+        return Err("control proof reported zero initial free frames".into());
+    }
+    require_number(
+        &records[4],
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free,
+    )?;
+    require_number(
+        &controls[19],
+        "kernel.control_test.released",
+        "free_frames",
+        initial_free,
+    )?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_bindings",
+        "active_sigils",
+        "active_lineages",
+        "active_endpoints",
+    ] {
+        require_number(&controls[19], "kernel.control_test.released", field, 0)?;
+    }
+    require_bool(
+        &controls[19],
+        "kernel.control_test.released",
+        "queue_cleared",
+        true,
+    )?;
+    require_bool(
+        &controls[19],
+        "kernel.control_test.released",
+        "transition_stack_wiped",
+        true,
+    )?;
+
+    require_control_header(
+        &controls[20],
+        "kernel.control_test.passed",
+        &["producer_runs", "messages", "denials", "coequal"],
+    )?;
+    require_number(
+        &controls[20],
+        "kernel.control_test.passed",
+        "producer_runs",
+        2,
+    )?;
+    require_number(&controls[20], "kernel.control_test.passed", "messages", 2)?;
+    require_number(&controls[20], "kernel.control_test.passed", "denials", 3)?;
+    require_bool(&controls[20], "kernel.control_test.passed", "coequal", true)
+}
+
+fn validate_control_boot_records(records: &[structured_record]) -> Result<(), String> {
+    if records.len() != 7 {
+        return Err("control proof does not contain exactly seven boot prerequisites".into());
+    }
+    for record in records {
+        let event = required_string(record, "control boot prerequisite", "event")?;
+        validate_interrupt_serial_record(record, event)?;
+    }
+
+    let usable_bytes = required_number(&records[3], "boot.memory.map", "usable_bytes")?;
+    let free_frames = required_number(&records[4], "kernel.memory.ready", "free_frames")?;
+    if free_frames.checked_mul(memory_frame_size) != Some(usable_bytes) {
+        return Err(
+            "control boot memory map does not match the allocator's exact free-frame count".into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_control_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.control_test.ready";
+    require_control_header(
+        record,
+        event,
+        &[
+            "circle_capacity",
+            "task_capacity",
+            "endpoint_capacity",
+            "sigil_capacity",
+            "binding_capacity",
+            "lineage_capacity",
+            "queue_capacity",
+            "mappings_per_circle",
+            "scheduler",
+            "user_interrupts",
+            "nmi_masked",
+        ],
+    )?;
+    for (field, expected) in [
+        ("circle_capacity", 16),
+        ("task_capacity", 16),
+        ("endpoint_capacity", 4),
+        ("sigil_capacity", 16),
+        ("binding_capacity", 4),
+        ("lineage_capacity", 4),
+        ("queue_capacity", 2),
+        ("mappings_per_circle", 3),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "scheduler", false)?;
+    require_bool(record, event, "user_interrupts", false)?;
+    require_bool(record, event, "nmi_masked", true)
+}
+
+fn validate_control_receiver_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.control_test.receiver.ready";
+    require_control_header(
+        record,
+        event,
+        &[
+            "circle_generation",
+            "task_generation",
+            "endpoint_generation",
+            "mappings",
+            "rights",
+            "code_permissions",
+            "mailbox_permissions",
+            "stack_permissions",
+            "guards_absent",
+        ],
+    )?;
+    require_number(record, event, "circle_generation", 1)?;
+    require_number(record, event, "task_generation", 1)?;
+    require_number(record, event, "endpoint_generation", 1)?;
+    require_number(record, event, "mappings", 3)?;
+    require_string(record, event, "rights", "receive_revoke")?;
+    validate_control_mapping_evidence(record, event)
+}
+
+fn validate_control_producer(
+    records: &[structured_record],
+    role: &str,
+    generation: u64,
+    sequence: u64,
+    replacement: bool,
+) -> Result<(), String> {
+    let entered = "kernel.control_test.producer.entered";
+    require_control_header(
+        &records[0],
+        entered,
+        &[
+            "role",
+            "circle_generation",
+            "task_generation",
+            "origin",
+            "mappings",
+            "code_identical",
+            "storage_zero",
+            "replacement",
+            "code_permissions",
+            "mailbox_permissions",
+            "stack_permissions",
+            "guards_absent",
+        ],
+    )?;
+    require_string(&records[0], entered, "role", role)?;
+    require_number(&records[0], entered, "circle_generation", generation)?;
+    require_number(&records[0], entered, "task_generation", generation)?;
+    require_string(&records[0], entered, "origin", "user")?;
+    require_number(&records[0], entered, "mappings", 3)?;
+    require_bool(&records[0], entered, "code_identical", true)?;
+    require_bool(&records[0], entered, "storage_zero", true)?;
+    require_bool(&records[0], entered, "replacement", replacement)?;
+    validate_control_mapping_evidence(&records[0], entered)?;
+
+    validate_control_denial(&records[1], role, "invalid_reference")?;
+
+    let sent = "kernel.control_test.message.sent";
+    require_control_header(
+        &records[2],
+        sent,
+        &["role", "sequence", "attribution", "returned_to_user"],
+    )?;
+    require_string(&records[2], sent, "role", role)?;
+    require_number(&records[2], sent, "sequence", sequence)?;
+    require_string(&records[2], sent, "attribution", "kernel")?;
+    require_bool(&records[2], sent, "returned_to_user", true)?;
+
+    let exited = "kernel.control_test.producer.exited";
+    require_control_header(&records[3], exited, &["role", "state"])?;
+    require_string(&records[3], exited, "role", role)?;
+    require_string(&records[3], exited, "state", "exited")?;
+
+    let withdrawn = "kernel.control_test.producer.withdrawn";
+    require_control_header(
+        &records[4],
+        withdrawn,
+        &[
+            "role",
+            "authority_invalidated",
+            "root_withdrawn",
+            "storage_wiped",
+            "transition_stack_wiped",
+        ],
+    )?;
+    require_string(&records[4], withdrawn, "role", role)?;
+    for field in [
+        "authority_invalidated",
+        "root_withdrawn",
+        "storage_wiped",
+        "transition_stack_wiped",
+    ] {
+        require_bool(&records[4], withdrawn, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_control_mapping_evidence(
+    record: &structured_record,
+    event: &str,
+) -> Result<(), String> {
+    require_string(record, event, "code_permissions", "user_rx")?;
+    require_string(record, event, "mailbox_permissions", "user_rw_nx")?;
+    require_string(record, event, "stack_permissions", "user_rw_nx")?;
+    require_bool(record, event, "guards_absent", true)
+}
+
+fn validate_control_denial(
+    record: &structured_record,
+    role: &str,
+    reason: &str,
+) -> Result<(), String> {
+    let event = "kernel.control_test.authority.denied";
+    require_control_header(record, event, &["role", "reason", "state_unchanged"])?;
+    require_string(record, event, "role", role)?;
+    require_string(record, event, "reason", reason)?;
+    require_bool(record, event, "state_unchanged", true)
+}
+
+fn validate_control_receive(
+    record: &structured_record,
+    source_role: &str,
+    sequence: u64,
+) -> Result<(), String> {
+    let event = "kernel.control_test.message.received";
+    require_control_header(
+        record,
+        event,
+        &[
+            "source_role",
+            "sequence",
+            "fifo",
+            "body_equal",
+            "attribution_verified",
+        ],
+    )?;
+    require_string(record, event, "source_role", source_role)?;
+    require_number(record, event, "sequence", sequence)?;
+    require_bool(record, event, "fifo", true)?;
+    require_bool(record, event, "body_equal", true)?;
+    require_bool(record, event, "attribution_verified", true)
+}
+
+fn require_control_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    let expected_count = event_fields.len() + 3;
+    if record.len() != expected_count
+        || !record.contains_key("schema")
+        || !record.contains_key("event")
+        || !record.contains_key("level")
+        || event_fields
+            .iter()
+            .any(|field| !record.contains_key(*field))
+    {
+        let actual = record.keys().map(String::as_str).collect::<Vec<_>>();
+        let mut expected = vec!["schema", "event", "level"];
+        expected.extend_from_slice(event_fields);
+        expected.sort_unstable();
+        return Err(format!(
+            "event `{event}` has fields {actual:?}; expected exactly {expected:?}"
+        ));
+    }
+    require_number(record, event, "schema", 1)?;
+    require_string(record, event, "event", event)?;
+    require_string(record, event, "level", "info")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum circle_observation {
     fault_path_ready,
@@ -3127,6 +3753,8 @@ Usage:\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
   cargo xtask fault-smoke  trigger and require an attributed invalid opcode\n\
   cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
+  cargo xtask control-smoke prove attributable sigil-gated copied IPC\n\
+  cargo xtask verify-control-transcript LOG verify a captured control log\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -3166,6 +3794,40 @@ mod tests {
             r#"{"schema":1,"event":"kernel.circle_test.generation.entered","level":"info","generation":3,"origin":"user","scratch_marker":"0x3636363636363636"}"#,
             r#"{"schema":1,"event":"kernel.circle_test.generation.torn_down","level":"info","generation":3,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
             r#"{"schema":1,"event":"kernel.circle_test.passed","level":"info","generations":3,"denials":2}"#,
+        ]
+        .join("\n")
+    }
+
+    fn valid_control_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.ready","level":"info","circle_capacity":16,"task_capacity":16,"endpoint_capacity":4,"sigil_capacity":16,"binding_capacity":4,"lineage_capacity":4,"queue_capacity":2,"mappings_per_circle":3,"scheduler":false,"user_interrupts":false,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.receiver.ready","level":"info","circle_generation":1,"task_generation":1,"endpoint_generation":1,"mappings":3,"rights":"receive_revoke","code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.entered","level":"info","role":"human_fixture","circle_generation":1,"task_generation":1,"origin":"user","mappings":3,"code_identical":true,"storage_zero":true,"replacement":false,"code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.authority.denied","level":"info","role":"human_fixture","reason":"invalid_reference","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.message.sent","level":"info","role":"human_fixture","sequence":0,"attribution":"kernel","returned_to_user":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.exited","level":"info","role":"human_fixture","state":"exited"}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.withdrawn","level":"info","role":"human_fixture","authority_invalidated":true,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.entered","level":"info","role":"machine_fixture","circle_generation":2,"task_generation":2,"origin":"user","mappings":3,"code_identical":true,"storage_zero":true,"replacement":true,"code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.authority.denied","level":"info","role":"machine_fixture","reason":"invalid_reference","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.message.sent","level":"info","role":"machine_fixture","sequence":1,"attribution":"kernel","returned_to_user":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.exited","level":"info","role":"machine_fixture","state":"exited"}"#,
+            r#"{"schema":1,"event":"kernel.control_test.producer.withdrawn","level":"info","role":"machine_fixture","authority_invalidated":true,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.receiver.entered","level":"info","circle_generation":1,"task_generation":1,"origin":"user","mappings":3}"#,
+            r#"{"schema":1,"event":"kernel.control_test.authority.denied","level":"info","role":"receiver_fixture","reason":"cross_namespace","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.message.received","level":"info","source_role":"human_fixture","sequence":0,"fifo":true,"body_equal":true,"attribution_verified":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.message.received","level":"info","source_role":"machine_fixture","sequence":1,"fifo":true,"body_equal":true,"attribution_verified":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.queue.empty","level":"info","status":"would_block","depth":0,"state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.lineage.revoked","level":"info","revoked":true,"next_lookup_denied":true,"repeated_result":"already_revoked"}"#,
+            r#"{"schema":1,"event":"kernel.control_test.receiver.exited","level":"info","state":"exited","returned_from_user":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_bindings":0,"active_sigils":0,"active_lineages":0,"active_endpoints":0,"queue_cleared":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.control_test.passed","level":"info","producer_runs":2,"messages":2,"denials":3,"coequal":true}"#,
         ]
         .join("\n")
     }
@@ -3297,6 +3959,94 @@ mod tests {
                 .parse_record()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn control_transcript_accepts_only_the_closed_world_lifecycle() {
+        verify_control_transcript(&valid_control_transcript()).expect("valid control lifecycle");
+
+        let transcript = valid_control_transcript();
+        let human_send = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.control_test.message.sent""#)
+                    && line.contains(r#""role":"human_fixture""#)
+            })
+            .expect("human send")
+            .to_string();
+        let duplicate = transcript.replacen(&human_send, &format!("{human_send}\n{human_send}"), 1);
+        assert!(verify_control_transcript(&duplicate).is_err());
+        assert!(verify_control_transcript(&transcript.replacen(&human_send, "", 1)).is_err());
+
+        let machine_send = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.control_test.message.sent""#)
+                    && line.contains(r#""role":"machine_fixture""#)
+            })
+            .expect("machine send")
+            .to_string();
+        let reordered = transcript
+            .replacen(&human_send, "__human_send__", 1)
+            .replacen(&machine_send, &human_send, 1)
+            .replacen("__human_send__", &machine_send, 1);
+        assert!(verify_control_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn control_transcript_rejects_private_unknown_and_mutated_evidence() {
+        for (original, replacement) in [
+            (r#""sequence":0"#, r#""sequence":2"#),
+            (r#""code_identical":true"#, r#""code_identical":false"#),
+            (r#""state_unchanged":true"#, r#""state_unchanged":false"#),
+            (r#""coequal":true"#, r#""coequal":false"#),
+            (r#""scheduler":false"#, r#""scheduler":true"#),
+            (r#""endpoint_capacity":4"#, r#""endpoint_capacity":3"#),
+            (r#""nmi_masked":true"#, r#""nmi_masked":false"#),
+            (
+                r#""code_permissions":"user_rx""#,
+                r#""code_permissions":"user_rw""#,
+            ),
+            (r#""active_tasks":0"#, r#""active_tasks":1"#),
+        ] {
+            let transcript = valid_control_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_control_transcript(&transcript.replacen(original, replacement, 1)).is_err()
+            );
+        }
+
+        let private = valid_control_transcript().replace(
+            r#""state_unchanged":true"#,
+            r#""state_unchanged":true,"payload":"secret""#,
+        );
+        assert!(verify_control_transcript(&private).is_err());
+
+        let private_boot = valid_control_transcript().replace(
+            r#""arch":"x86_64""#,
+            r#""arch":"x86_64","payload":"secret""#,
+        );
+        assert!(verify_control_transcript(&private_boot).is_err());
+
+        let unknown = format!(
+            "{}\n{}",
+            valid_control_transcript(),
+            r#"{"schema":1,"event":"kernel.control_test.unknown","level":"info"}"#
+        );
+        assert!(verify_control_transcript(&unknown).is_err());
+        let unstructured = format!("{}\nleak", valid_control_transcript());
+        assert!(verify_control_transcript(&unstructured).is_err());
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_control_symbols_and_private_bytes() {
+        assert!(verify_control_symbols_absent("kernel_main T 1000").is_ok());
+        for symbol in control_forbidden_symbols {
+            assert!(verify_control_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        for bytes in control_forbidden_binary_strings {
+            assert!(verify_control_bytes_absent(bytes).is_err());
+        }
     }
 
     #[test]

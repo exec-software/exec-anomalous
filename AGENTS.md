@@ -27,6 +27,7 @@ make check
 make smoke
 make fault-smoke
 make circle-smoke
+make control-smoke
 make memory-smoke
 make interrupt-smoke
 make shell-smoke

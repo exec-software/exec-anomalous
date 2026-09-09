@@ -121,6 +121,7 @@ make image       # build build/anomalous.img
 make smoke       # boot headlessly and require the boot.ready event
 make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make circle-smoke # prove the fixed three-generation ring-3 boundary
+make control-smoke # prove task-local authority and attributable copied IPC
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
 make interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
 make normal-exclusion # reject enumerated feature-test symbols and payload markers
@@ -136,6 +137,11 @@ a non-graphical VM process. Serial output is written to
 `build/virtualbox.log`. Set `ANOMALOUS_VM_START=0` to refresh the VM and disk
 without starting it, which is useful when another hypervisor currently owns
 hardware virtualization.
+
+After `make control-smoke` leaves the feature image in `build/`, run
+`ANOMALOUS_VM_MODE=control ./scripts/run-virtualbox.sh` for a bounded headless
+run whose captured lifecycle is checked by the same strict transcript parser.
+Run `make image` afterward to restore the normal interactive disk image.
 
 The image builder is a Rust xtask, so each step is inspectable:
 

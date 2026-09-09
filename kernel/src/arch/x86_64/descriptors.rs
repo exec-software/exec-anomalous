@@ -2,9 +2,15 @@ use core::mem;
 use core::ptr;
 
 pub const kernel_code_selector: u16 = 0x08;
-#[cfg_attr(not(any(test, feature = "circle_test")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, feature = "circle_test", feature = "control_test")),
+    allow(dead_code)
+)]
 pub const user_data_selector: u16 = 0x2b;
-#[cfg_attr(not(any(test, feature = "circle_test")), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, feature = "circle_test", feature = "control_test")),
+    allow(dead_code)
+)]
 pub const user_code_selector: u16 = 0x33;
 
 const kernel_data_selector: u16 = 0x10;
@@ -137,7 +143,7 @@ pub fn initialize() -> descriptor_state {
     }
 }
 
-#[cfg(feature = "circle_test")]
+#[cfg(any(feature = "circle_test", feature = "control_test"))]
 pub fn wipe_privilege_stack() -> bool {
     let stack = ptr::addr_of_mut!(privilege_stack).cast::<u8>();
     for offset in 0..exception_stack_size {

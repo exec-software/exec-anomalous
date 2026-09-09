@@ -2,6 +2,8 @@ mod x86_64;
 
 #[cfg(feature = "circle_test")]
 pub use x86_64::run_circle_test;
+#[cfg(all(feature = "control_test", not(test)))]
+pub use x86_64::run_control_test;
 #[cfg(feature = "fault_test")]
 pub use x86_64::run_fault_test;
 #[cfg(all(feature = "memory_test", not(test)))]

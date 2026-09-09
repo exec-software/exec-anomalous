@@ -3,13 +3,18 @@
 
 mod arch;
 mod boot_omen;
+mod circle;
 mod console;
 mod event;
+mod identity;
 mod input;
 #[cfg(feature = "interrupt_test")]
 mod interrupt_test;
+mod ipc;
 mod memory;
 mod shell;
+mod sigil;
+mod task;
 mod time;
 
 use anomalous_abi::{abi_major, abi_minor};
@@ -156,6 +161,8 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     arch::run_fault_test();
     #[cfg(feature = "circle_test")]
     arch::run_circle_test();
+    #[cfg(all(feature = "control_test", not(test)))]
+    arch::run_control_test();
     #[cfg(all(feature = "memory_test", not(test)))]
     arch::run_memory_test();
 

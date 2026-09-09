@@ -14,14 +14,42 @@ fi
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image_path="$repository_root/build/anomalous.img"
 vdi_path="$repository_root/build/anomalous.vdi"
-serial_log="$repository_root/build/virtualbox.log"
-vm_name="${ANOMALOUS_VM_NAME:-Anomalous Dev [Threshold]}"
-vm_frontend="${ANOMALOUS_VM_FRONTEND:-gui}"
+default_vm_name="Anomalous Dev [Threshold]"
+vm_mode="${ANOMALOUS_VM_MODE:-normal}"
+vm_name="${ANOMALOUS_VM_NAME:-$default_vm_name}"
 vm_start="${ANOMALOUS_VM_START:-1}"
 controller="Anomalous SATA"
 
+case "$vm_mode" in
+    normal)
+        serial_log="$repository_root/build/virtualbox.log"
+        vm_frontend="${ANOMALOUS_VM_FRONTEND:-gui}"
+        ;;
+    control)
+        serial_log="$repository_root/build/virtualbox-control.log"
+        vm_frontend="${ANOMALOUS_VM_FRONTEND:-headless}"
+        ;;
+    *)
+        echo "ANOMALOUS_VM_MODE must be normal or control" >&2
+        exit 2
+        ;;
+esac
+
 if [[ "$vm_start" != "0" && "$vm_start" != "1" ]]; then
     echo "ANOMALOUS_VM_START must be 0 or 1" >&2
+    exit 2
+fi
+
+if [[ "$vm_mode" == "control" && "$vm_name" != "$default_vm_name" ]]; then
+    echo "control mode must use VirtualBox VM '$default_vm_name'" >&2
+    exit 2
+fi
+
+control_timeout_seconds="${ANOMALOUS_VM_TIMEOUT_SECONDS:-30}"
+if [[ "$vm_mode" == "control" ]] &&
+    { [[ ! "$control_timeout_seconds" =~ ^[1-9][0-9]*$ ]] ||
+        ((10#$control_timeout_seconds > 300)); }; then
+    echo "ANOMALOUS_VM_TIMEOUT_SECONDS must be an integer from 1 through 300" >&2
     exit 2
 fi
 
@@ -85,5 +113,98 @@ if [[ "$vm_start" == "0" ]]; then
     echo "VM configured and left powered off because ANOMALOUS_VM_START=0"
     exit 0
 fi
+
+if [[ "$vm_mode" == "control" ]]; then
+    # A stale pass record must never satisfy a later feature run.
+    rm -f -- "$serial_log"
+fi
+
 echo "Starting '$vm_name' through the Anomalous Threshold loader"
 VBoxManage startvm "$vm_name" --type "$vm_frontend"
+
+if [[ "$vm_mode" != "control" ]]; then
+    exit 0
+fi
+
+read_vm_state() {
+    VBoxManage showvminfo "$vm_name" --machinereadable |
+        sed -n 's/^VMState="\(.*\)"/\1/p'
+}
+
+power_off_control_vm() {
+    local attempt
+    local state
+    state="$(read_vm_state)"
+    if [[ "$state" == "poweroff" || "$state" == "aborted" ]]; then
+        return 0
+    fi
+
+    VBoxManage controlvm "$vm_name" poweroff >/dev/null
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        state="$(read_vm_state)"
+        if [[ "$state" == "poweroff" || "$state" == "aborted" ]]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+
+    echo "VirtualBox VM '$vm_name' did not reach poweroff after control mode" >&2
+    return 1
+}
+
+control_waiting=1
+stop_control_on_exit() {
+    local status=$?
+    trap - EXIT INT TERM
+    if [[ "$control_waiting" == "1" ]]; then
+        power_off_control_vm || true
+    fi
+    exit "$status"
+}
+stop_control_on_signal() {
+    exit 130
+}
+trap stop_control_on_exit EXIT
+trap stop_control_on_signal INT TERM
+
+deadline=$((SECONDS + control_timeout_seconds))
+terminal_seen=0
+while ((SECONDS < deadline)); do
+    if [[ -f "$serial_log" ]]; then
+        if grep -Fq '"event":"kernel.control_test.passed"' "$serial_log"; then
+            terminal_seen=1
+            break
+        fi
+        if grep -Eq '"event":"kernel\.control_test\.failed"|"level":"(error|fatal)"' "$serial_log"; then
+            terminal_seen=1
+            break
+        fi
+        boot_entries="$(grep -Fc '"event":"boot.kernel.enter"' "$serial_log" || true)"
+        stage_2_banners="$(grep -Fc 'Threshold stage 2' "$serial_log" || true)"
+        if ((boot_entries > 1 || stage_2_banners > 1)); then
+            terminal_seen=1
+            break
+        fi
+    fi
+
+    state="$(read_vm_state)"
+    if [[ "$state" != "running" && "$state" != "starting" ]]; then
+        break
+    fi
+    sleep 0.1
+done
+
+power_off_control_vm
+control_waiting=0
+trap - EXIT INT TERM
+
+if [[ "$terminal_seen" != "1" ]]; then
+    echo "control mode did not reach a terminal record within ${control_timeout_seconds}s; inspect $serial_log" >&2
+    exit 1
+fi
+
+(
+    cd "$repository_root"
+    cargo xtask verify-control-transcript build/virtualbox-control.log
+)
+echo "Control transcript passed strict validation: $serial_log"

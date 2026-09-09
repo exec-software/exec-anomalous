@@ -3,7 +3,7 @@ pub(crate) mod physical;
 #[cfg(not(test))]
 use crate::boot_omen::framebuffer_info;
 use crate::boot_omen::memory_region;
-#[cfg(all(not(test), feature = "memory_test"))]
+#[cfg(all(not(test), any(feature = "memory_test", feature = "control_test")))]
 use core::sync::atomic::compiler_fence;
 #[cfg(not(test))]
 use core::{
@@ -29,7 +29,7 @@ pub(crate) enum memory_error {
     framebuffer_conflict,
     no_free_frames,
     already_initialized,
-    #[cfg(all(not(test), feature = "memory_test"))]
+    #[cfg(all(not(test), any(feature = "memory_test", feature = "control_test")))]
     allocator_busy,
     frame(frame_error),
 }
@@ -43,7 +43,7 @@ impl memory_error {
             Self::framebuffer_conflict => "framebuffer_conflict",
             Self::no_free_frames => "no_free_frames",
             Self::already_initialized => "already_initialized",
-            #[cfg(all(not(test), feature = "memory_test"))]
+            #[cfg(all(not(test), any(feature = "memory_test", feature = "control_test")))]
             Self::allocator_busy => "allocator_busy",
             Self::frame(_) => "frame_normalization_failed",
         }
@@ -80,7 +80,7 @@ const allocator_initializing: u8 = 1;
 #[cfg(not(test))]
 const allocator_ready: u8 = 2;
 #[cfg(not(test))]
-#[cfg(feature = "memory_test")]
+#[cfg(any(feature = "memory_test", feature = "control_test"))]
 const allocator_borrowed: u8 = 3;
 
 #[cfg(not(test))]
@@ -294,8 +294,8 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
     left.length != 0 && right.length != 0 && left.base < right_end && right.base < left_end
 }
 
-/// Temporarily lend the published allocator to the feature-only proof.
-#[cfg(all(not(test), feature = "memory_test"))]
+/// Temporarily lend the published allocator to one feature-only proof.
+#[cfg(all(not(test), any(feature = "memory_test", feature = "control_test")))]
 pub(crate) fn with_frame_allocator<R>(
     operation: impl FnOnce(&mut frame_allocator<'static>) -> R,
 ) -> Result<R, memory_error> {
@@ -324,7 +324,7 @@ pub(crate) fn with_frame_allocator<R>(
 /// `range` must be an exclusive extent supplied synchronously by the published
 /// allocator's `allocate_with` or `release_with` callback. No hardware,
 /// mapping, or hidden caller may access it for the duration of this operation.
-#[cfg(all(not(test), feature = "memory_test"))]
+#[cfg(all(not(test), any(feature = "memory_test", feature = "control_test")))]
 pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
     let Some(end) = range.end() else {
         return false;

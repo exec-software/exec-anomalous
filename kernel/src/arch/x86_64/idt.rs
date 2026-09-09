@@ -4,7 +4,7 @@ use core::ptr;
 
 const idt_entry_count: usize = 256;
 pub(super) const interrupt_gate_attributes: u8 = 0x8e;
-#[cfg(any(test, feature = "circle_test"))]
+#[cfg(any(test, feature = "circle_test", feature = "control_test"))]
 pub(super) const user_interrupt_gate_attributes: u8 = 0xee;
 
 #[derive(Clone, Copy)]

@@ -131,10 +131,10 @@ fn run_with_allocator(
         )
         .map_err(|_| "mapping_b_failed")?;
     let evidence_a = space_a
-        .validate_mapping()
+        .validate_mapping(test_virtual_address)
         .map_err(|_| "mapping_a_walk_failed")?;
     let evidence_b = space_b
-        .validate_mapping()
+        .validate_mapping(test_virtual_address)
         .map_err(|_| "mapping_b_walk_failed")?;
     if !valid_mapping_evidence(evidence_a, data_a_range.base)
         || !valid_mapping_evidence(evidence_b, data_b_range.base)
@@ -170,10 +170,10 @@ fn run_with_allocator(
     );
 
     let mut data_a = space_a
-        .unmap_owned(allocator)
+        .unmap_owned(allocator, test_virtual_address)
         .map_err(|_| "mapping_a_withdrawal_failed")?;
     let mut data_b = space_b
-        .unmap_owned(allocator)
+        .unmap_owned(allocator, test_virtual_address)
         .map_err(|_| "mapping_b_withdrawal_failed")?;
     // SAFETY: Both roots are inactive, empty, and exclusively allocator-owned.
     unsafe { space_a.destroy(allocator, |range| memory::clear_and_verify(range)) }

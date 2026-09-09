@@ -19,6 +19,7 @@ default = []
 smoke_test = []
 fault_test = ["smoke_test"]
 circle_test = ["smoke_test"]
+control_test = ["smoke_test"]
 memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 

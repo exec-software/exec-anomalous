@@ -3,6 +3,8 @@ use core::arch::{asm, global_asm};
 mod address_space;
 #[cfg(feature = "circle_test")]
 mod circle_test;
+#[cfg(all(feature = "control_test", not(test)))]
+mod control_test;
 mod descriptors;
 mod exceptions;
 mod idt;
@@ -36,6 +38,11 @@ global_asm!(
 #[cfg(feature = "circle_test")]
 global_asm!(
     include_str!("x86_64/circle_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "control_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/control_test_entry.S"),
     options(att_syntax)
 );
 
@@ -151,6 +158,11 @@ pub fn run_fault_test() {
 #[cfg(feature = "circle_test")]
 pub fn run_circle_test() {
     circle_test::run()
+}
+
+#[cfg(all(feature = "control_test", not(test)))]
+pub fn run_control_test() {
+    control_test::run()
 }
 
 #[cfg(all(feature = "memory_test", not(test)))]
