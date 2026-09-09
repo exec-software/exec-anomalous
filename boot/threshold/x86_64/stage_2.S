@@ -35,9 +35,10 @@
 .set fnv_prime, 0x01000193
 .set boot_omen_magic_low, 0x4d4f4e41
 .set boot_omen_magic_high, 0x544f4f42
-.set boot_omen_version, 1
+.set boot_omen_version, 2
 .set boot_omen_size, 88
 .set boot_flag_framebuffer, 1
+.set boot_flag_memory_map_complete, 1 << 1
 .set vbe_mode, 0x118
 .set vbe_success, 0x004f
 .set smap_signature, 0x534d4150
@@ -335,10 +336,13 @@ discover_memory:
     movw %ax, %ds
     movw %ax, %es
     xorl %ebx, %ebx
+    # Version 2 publishes the table only after a valid result terminates the
+    # firmware enumeration with EBX=0. Errors and capacity exhaustion fail
+    # before the completeness flag or descriptor fields become visible.
 memory_map_next:
     movzwl memory_entry_count_work - threshold_entry, %eax
     cmpl $maximum_memory_entries, %eax
-    jae memory_map_done
+    jae fatal_memory
     imull $memory_entry_size, %eax
     addw $(memory_map - threshold_entry), %ax
     movw %ax, %di
@@ -347,11 +351,11 @@ memory_map_next:
     movl $smap_signature, %edx
     movl $memory_entry_size, %ecx
     int $0x15
-    jc memory_map_done
+    jc fatal_memory
     cmpl $smap_signature, %eax
-    jne memory_map_done
+    jne fatal_memory
     cmpw $20, %cx
-    jb memory_map_done
+    jb fatal_memory
     movw %cs, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -359,10 +363,11 @@ memory_map_next:
     testl %ebx, %ebx
     jne memory_map_next
 
-memory_map_done:
+memory_map_complete:
     movw %cs, %ax
     movw %ax, %ds
     movw %ax, %es
+    orl $boot_flag_memory_map_complete, boot_omen + 20 - threshold_entry
     movl $memory_map, boot_omen + 72 - threshold_entry
     movl $0, boot_omen + 76 - threshold_entry
     movzwl memory_entry_count_work - threshold_entry, %eax
@@ -512,6 +517,9 @@ fatal_cpu:
     jmp fatal_real
 fatal_a20:
     movw $(a20_error_message - threshold_entry), %si
+    jmp fatal_real
+fatal_memory:
+    movw $(memory_error_message - threshold_entry), %si
 fatal_real:
     movw %cs, %ax
     movw %ax, %ds
@@ -639,6 +647,8 @@ cpu_error_message:
     .asciz "Threshold: x86-64 CPU required\r\n"
 a20_error_message:
     .asciz "Threshold: A20 unavailable\r\n"
+memory_error_message:
+    .asciz "Threshold: memory discovery failed\r\n"
 
 .section .boot_workspace,"aw",@nobits
 .balign 16

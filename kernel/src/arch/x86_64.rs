@@ -1,9 +1,13 @@
 use core::arch::{asm, global_asm};
 
+mod address_space;
 #[cfg(feature = "circle_test")]
 mod circle_test;
 mod descriptors;
 mod exceptions;
+#[cfg(all(feature = "memory_test", not(test)))]
+mod memory_test;
+mod paging;
 
 global_asm!(
     include_str!("x86_64/exception_entry.S"),
@@ -67,6 +71,10 @@ pub fn initialize_fault_path() -> fault_path_state {
     }
 }
 
+pub fn initialize_memory_protections() -> bool {
+    paging::enable_and_verify_protections()
+}
+
 #[cfg(feature = "fault_test")]
 pub fn run_fault_test() {
     exceptions::run_invalid_opcode_test(descriptors::kernel_code_selector)
@@ -75,6 +83,11 @@ pub fn run_fault_test() {
 #[cfg(feature = "circle_test")]
 pub fn run_circle_test() {
     circle_test::run()
+}
+
+#[cfg(all(feature = "memory_test", not(test)))]
+pub fn run_memory_test() {
+    memory_test::run()
 }
 
 #[cfg(feature = "smoke_test")]

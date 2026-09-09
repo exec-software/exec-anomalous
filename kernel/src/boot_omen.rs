@@ -1,17 +1,12 @@
 use core::{mem, ptr};
 
 pub const boot_omen_magic: u64 = 0x544f_4f42_4d4f_4e41;
-pub const boot_omen_version: u32 = 1;
+pub const boot_omen_version: u32 = 2;
 
 const framebuffer_present: u32 = 1 << 0;
-const maximum_memory_entries: usize = 64;
+const memory_map_complete: u32 = 1 << 1;
+pub(crate) const maximum_memory_entries: usize = 64;
 const identity_map_limit: u64 = 4 * 1024 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct memory_summary {
-    pub region_count: usize,
-    pub usable_bytes: u64,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct color_channel {
@@ -58,58 +53,135 @@ pub struct boot_omen {
 
 const _: [(); 88] = [(); mem::size_of::<boot_omen>()];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(C)]
-struct memory_entry {
-    base: u64,
-    length: u64,
-    kind: u32,
-    attributes: u32,
+pub struct memory_region {
+    pub(crate) base: u64,
+    pub(crate) length: u64,
+    pub(crate) kind: u32,
+    pub(crate) attributes: u32,
 }
 
-const _: [(); 24] = [(); mem::size_of::<memory_entry>()];
+const _: [(); 24] = [(); mem::size_of::<memory_region>()];
+
+impl memory_region {
+    #[must_use]
+    pub const fn base(&self) -> u64 {
+        self.base
+    }
+
+    #[must_use]
+    pub const fn length(&self) -> u64 {
+        self.length
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn attributes(&self) -> u32 {
+        self.attributes
+    }
+
+    #[must_use]
+    pub const fn end(&self) -> Option<u64> {
+        self.base.checked_add(self.length)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum boot_memory_error {
+    invalid_omen,
+    incomplete_map,
+    invalid_entry_size,
+    invalid_entry_count,
+    invalid_table_address,
+    table_overflow,
+    region_overflow,
+}
+
+impl boot_memory_error {
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::invalid_omen => "invalid_omen",
+            Self::incomplete_map => "incomplete_map",
+            Self::invalid_entry_size => "invalid_entry_size",
+            Self::invalid_entry_count => "invalid_entry_count",
+            Self::invalid_table_address => "invalid_table_address",
+            Self::table_overflow => "table_overflow",
+            Self::region_overflow => "region_overflow",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct boot_memory_map {
+    regions: [memory_region; maximum_memory_entries],
+    region_count: usize,
+}
+
+impl boot_memory_map {
+    #[must_use]
+    pub fn regions(&self) -> &[memory_region] {
+        &self.regions[..self.region_count]
+    }
+}
 
 impl boot_omen {
     pub fn is_valid(&self) -> bool {
         self.magic == boot_omen_magic
             && self.version == boot_omen_version
             && self.size as usize >= mem::size_of::<Self>()
+            && self.flags & memory_map_complete != 0
     }
 
-    pub fn memory_summary(&self) -> memory_summary {
-        if self.memory_map_entry_size as usize != mem::size_of::<memory_entry>()
-            || self.memory_map_entry_count as usize > maximum_memory_entries
+    /// Copy Threshold's raw memory descriptors into kernel-owned storage.
+    ///
+    /// The returned slice preserves every descriptor. Each enabled,
+    /// non-zero-length descriptor has a non-wrapping `base + length` range;
+    /// later normalization decides which descriptors grant usable memory.
+    ///
+    /// # Safety
+    ///
+    /// `memory_map_address..memory_map_address + byte_len` must name initialized,
+    /// readable storage containing the complete descriptor array produced by
+    /// Threshold. That storage must remain live and must not be mutated for the
+    /// duration of this call. Integer bounds alone cannot establish this pointer
+    /// provenance; the caller must obtain it from the validated Threshold
+    /// handoff.
+    pub unsafe fn memory_map(&self) -> Result<boot_memory_map, boot_memory_error> {
+        if self.magic != boot_omen_magic
+            || self.version != boot_omen_version
+            || (self.size as usize) < mem::size_of::<Self>()
         {
-            return memory_summary::default();
+            return Err(boot_memory_error::invalid_omen);
+        }
+        if self.flags & memory_map_complete == 0 {
+            return Err(boot_memory_error::incomplete_map);
         }
 
-        let Some(byte_len) =
-            (self.memory_map_entry_count as usize).checked_mul(self.memory_map_entry_size as usize)
-        else {
-            return memory_summary::default();
-        };
-        let Some(end) = self.memory_map_address.checked_add(byte_len as u64) else {
-            return memory_summary::default();
-        };
-        if self.memory_map_address == 0 || end > identity_map_limit {
-            return memory_summary::default();
-        }
+        let (source, entry_count) = validate_memory_table(
+            self.memory_map_address,
+            self.memory_map_entry_count,
+            self.memory_map_entry_size,
+        )?;
 
-        let mut result = memory_summary::default();
-        for index in 0..self.memory_map_entry_count as usize {
-            let address = self.memory_map_address as usize + index * mem::size_of::<memory_entry>();
-            // SAFETY: Threshold bounds the count to its fixed table. Address and
-            // total length were checked against the bootstrap identity map.
-            let entry = unsafe { ptr::read_unaligned(address as *const memory_entry) };
-            if entry.length == 0 || entry.attributes & 1 == 0 {
-                continue;
-            }
-            result.region_count += 1;
-            if entry.kind == 1 {
-                result.usable_bytes = result.usable_bytes.saturating_add(entry.length);
-            }
+        let mut result = boot_memory_map {
+            regions: [memory_region::default(); maximum_memory_entries],
+            region_count: entry_count,
+        };
+        for index in 0..entry_count {
+            let address = source + index * mem::size_of::<memory_region>();
+            // SAFETY: The caller guarantees provenance, initialization, and a
+            // stable lifetime for the source table. `validate_memory_table`
+            // bounds every descriptor read to that table and the bootstrap
+            // identity map. Unaligned firmware descriptors are permitted.
+            let entry = unsafe { ptr::read_unaligned(address as *const memory_region) };
+            result.regions[index] = validate_memory_region(entry)?;
         }
-        result
+        Ok(result)
     }
 
     pub fn framebuffer(&self) -> Option<framebuffer_info> {
@@ -148,6 +220,46 @@ impl boot_omen {
     }
 }
 
+fn validate_memory_table(
+    address: u64,
+    entry_count: u32,
+    entry_size: u32,
+) -> Result<(usize, usize), boot_memory_error> {
+    if entry_size as usize != mem::size_of::<memory_region>() {
+        return Err(boot_memory_error::invalid_entry_size);
+    }
+    let entry_count = entry_count as usize;
+    if entry_count == 0 || entry_count > maximum_memory_entries {
+        return Err(boot_memory_error::invalid_entry_count);
+    }
+    if address == 0 || address >= identity_map_limit {
+        return Err(boot_memory_error::invalid_table_address);
+    }
+
+    let byte_len = entry_count
+        .checked_mul(mem::size_of::<memory_region>())
+        .ok_or(boot_memory_error::table_overflow)?;
+    let end = address
+        .checked_add(byte_len as u64)
+        .ok_or(boot_memory_error::table_overflow)?;
+    if end > identity_map_limit {
+        return Err(boot_memory_error::invalid_table_address);
+    }
+    let address = usize::try_from(address).map_err(|_| boot_memory_error::invalid_table_address)?;
+    Ok((address, entry_count))
+}
+
+fn validate_memory_region(region: memory_region) -> Result<memory_region, boot_memory_error> {
+    if region.length == 0 || region.attributes & 1 == 0 {
+        return Ok(region);
+    }
+    region
+        .base
+        .checked_add(region.length)
+        .ok_or(boot_memory_error::region_overflow)?;
+    Ok(region)
+}
+
 fn channel(position: u32, size: u32) -> Option<color_channel> {
     let position = u8::try_from(position).ok()?;
     let size = u8::try_from(size).ok()?;
@@ -155,4 +267,154 @@ fn channel(position: u32, size: u32) -> Option<color_channel> {
         return None;
     }
     Some(color_channel { position, size })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_omen() -> boot_omen {
+        boot_omen {
+            magic: boot_omen_magic,
+            version: boot_omen_version,
+            size: mem::size_of::<boot_omen>() as u32,
+            boot_drive: 0x80,
+            flags: memory_map_complete,
+            framebuffer_address: 0,
+            framebuffer_pitch: 0,
+            framebuffer_width: 0,
+            framebuffer_height: 0,
+            framebuffer_bits_per_pixel: 0,
+            red_position: 0,
+            red_size: 0,
+            green_position: 0,
+            green_size: 0,
+            blue_position: 0,
+            blue_size: 0,
+            memory_map_address: 0x1000,
+            memory_map_entry_count: 1,
+            memory_map_entry_size: mem::size_of::<memory_region>() as u32,
+        }
+    }
+
+    #[test]
+    fn boot_omen_layout_matches_threshold_version_2() {
+        assert_eq!(mem::size_of::<boot_omen>(), 88);
+        assert_eq!(mem::offset_of!(boot_omen, magic), 0);
+        assert_eq!(mem::offset_of!(boot_omen, version), 8);
+        assert_eq!(mem::offset_of!(boot_omen, size), 12);
+        assert_eq!(mem::offset_of!(boot_omen, boot_drive), 16);
+        assert_eq!(mem::offset_of!(boot_omen, flags), 20);
+        assert_eq!(mem::offset_of!(boot_omen, framebuffer_address), 24);
+        assert_eq!(mem::offset_of!(boot_omen, framebuffer_pitch), 32);
+        assert_eq!(mem::offset_of!(boot_omen, framebuffer_width), 36);
+        assert_eq!(mem::offset_of!(boot_omen, framebuffer_height), 40);
+        assert_eq!(mem::offset_of!(boot_omen, framebuffer_bits_per_pixel), 44);
+        assert_eq!(mem::offset_of!(boot_omen, red_position), 48);
+        assert_eq!(mem::offset_of!(boot_omen, red_size), 52);
+        assert_eq!(mem::offset_of!(boot_omen, green_position), 56);
+        assert_eq!(mem::offset_of!(boot_omen, green_size), 60);
+        assert_eq!(mem::offset_of!(boot_omen, blue_position), 64);
+        assert_eq!(mem::offset_of!(boot_omen, blue_size), 68);
+        assert_eq!(mem::offset_of!(boot_omen, memory_map_address), 72);
+        assert_eq!(mem::offset_of!(boot_omen, memory_map_entry_count), 80);
+        assert_eq!(mem::offset_of!(boot_omen, memory_map_entry_size), 84);
+    }
+
+    #[test]
+    fn memory_region_layout_matches_threshold_descriptors() {
+        assert_eq!(mem::size_of::<memory_region>(), 24);
+        assert_eq!(mem::offset_of!(memory_region, base), 0);
+        assert_eq!(mem::offset_of!(memory_region, length), 8);
+        assert_eq!(mem::offset_of!(memory_region, kind), 16);
+        assert_eq!(mem::offset_of!(memory_region, attributes), 20);
+    }
+
+    #[test]
+    fn boot_omen_requires_version_2_and_a_complete_map() {
+        assert_eq!(framebuffer_present, 1 << 0);
+        assert_eq!(memory_map_complete, 1 << 1);
+
+        let omen = valid_omen();
+        assert!(omen.is_valid());
+
+        let mut version_1 = omen;
+        version_1.version = 1;
+        assert!(!version_1.is_valid());
+
+        let mut incomplete = omen;
+        incomplete.flags &= !memory_map_complete;
+        assert!(!incomplete.is_valid());
+    }
+
+    #[test]
+    fn memory_table_validation_is_bounded_and_exact() {
+        assert_eq!(validate_memory_table(0x1000, 2, 24), Ok((0x1000, 2)));
+        assert_eq!(
+            validate_memory_table(0x1000, 0, 24),
+            Err(boot_memory_error::invalid_entry_count)
+        );
+        assert_eq!(
+            validate_memory_table(0x1000, 65, 24),
+            Err(boot_memory_error::invalid_entry_count)
+        );
+        assert_eq!(
+            validate_memory_table(0x1000, 1, 20),
+            Err(boot_memory_error::invalid_entry_size)
+        );
+        assert_eq!(
+            validate_memory_table(0, 1, 24),
+            Err(boot_memory_error::invalid_table_address)
+        );
+        assert_eq!(
+            validate_memory_table(identity_map_limit - 23, 1, 24),
+            Err(boot_memory_error::invalid_table_address)
+        );
+        assert_eq!(
+            validate_memory_table(identity_map_limit - 24, 1, 24),
+            Ok(((identity_map_limit - 24) as usize, 1))
+        );
+    }
+
+    #[test]
+    fn descriptor_validation_preserves_inactive_entries() {
+        let disabled = memory_region {
+            base: u64::MAX,
+            length: 2,
+            kind: 1,
+            attributes: 0,
+        };
+        let empty = memory_region {
+            base: u64::MAX,
+            length: 0,
+            kind: 1,
+            attributes: 1,
+        };
+
+        assert_eq!(validate_memory_region(disabled), Ok(disabled));
+        assert_eq!(validate_memory_region(empty), Ok(empty));
+    }
+
+    #[test]
+    fn descriptor_validation_rejects_enabled_range_overflow() {
+        let overflow = memory_region {
+            base: u64::MAX,
+            length: 2,
+            kind: 1,
+            attributes: 1,
+        };
+        assert_eq!(
+            validate_memory_region(overflow),
+            Err(boot_memory_error::region_overflow)
+        );
+
+        let valid = memory_region {
+            base: 0x1000,
+            length: 0x2000,
+            kind: 1,
+            attributes: 1,
+        };
+        assert_eq!(validate_memory_region(valid), Ok(valid));
+        assert_eq!(valid.end(), Some(0x3000));
+    }
 }

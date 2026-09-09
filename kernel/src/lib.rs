@@ -5,6 +5,7 @@ mod arch;
 mod boot_omen;
 mod console;
 mod input;
+mod memory;
 mod shell;
 
 use anomalous_abi::{abi_major, abi_minor};
@@ -53,6 +54,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             serial,
             r#"{{"schema":1,"event":"boot.omen.invalid","level":"fatal","reason":"null"}}"#
         );
+        console::draw_memory_failure();
         arch::qemu_exit_failure();
         arch::halt_forever();
     }
@@ -61,12 +63,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     // allocated handoff record and transfers read-only ownership to the kernel.
     let omen = unsafe { ptr::read(omen_address) };
     if !omen.is_valid() {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"boot.omen.invalid","level":"fatal","reason":"schema"}}"#
-        );
-        arch::qemu_exit_failure();
-        arch::halt_forever();
+        reject_memory(&mut serial, "handoff_schema");
     }
 
     let _ = writeln!(
@@ -75,22 +72,39 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         omen.version, omen.boot_drive
     );
 
-    let memory = omen.memory_summary();
-    if memory.region_count == 0 || memory.usable_bytes == 0 {
-        let _ = writeln!(
-            serial,
-            r#"{{"schema":1,"event":"boot.memory.invalid","level":"fatal","reason":"no_usable_regions"}}"#
-        );
-        arch::qemu_exit_failure();
-        arch::halt_forever();
+    // SAFETY: The validated Threshold handoff owns the bounded descriptor table
+    // until this one-time copy completes, and the bootstrap identity map keeps
+    // it readable throughout the copy.
+    let memory_map = match unsafe { omen.memory_map() } {
+        Ok(memory_map) => memory_map,
+        Err(error) => reject_memory(&mut serial, error.reason()),
+    };
+    let framebuffer = omen.framebuffer();
+    if !arch::initialize_memory_protections() {
+        reject_memory(&mut serial, "paging_protection_unavailable");
     }
+    let memory = match memory::initialize(memory_map.regions(), framebuffer) {
+        Ok(memory) => memory,
+        Err(error) => reject_memory(&mut serial, error.reason()),
+    };
+    let usable_bytes = memory.accounting.free as u64 * memory.frame_size;
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"boot.memory.map","level":"info","regions":{},"usable_bytes":{}}}"#,
-        memory.region_count, memory.usable_bytes
+        memory.region_count, usable_bytes
+    );
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":{},"address_limit":{},"total_frames":{},"free_frames":{},"unavailable_frames":{},"data_owned_frames":{},"table_owned_frames":{}}}"#,
+        memory.frame_size,
+        memory.address_limit,
+        memory.total_frames,
+        memory.accounting.free,
+        memory.accounting.unavailable,
+        memory.accounting.data_owned,
+        memory.accounting.table_owned
     );
 
-    let framebuffer = omen.framebuffer();
     let framebuffer_available = if let Some(framebuffer) = framebuffer {
         // SAFETY: Threshold's VBE handoff describes a unique physical aperture,
         // and the bootstrap identity maps the first four GiB.
@@ -119,9 +133,11 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     arch::run_fault_test();
     #[cfg(feature = "circle_test")]
     arch::run_circle_test();
+    #[cfg(all(feature = "memory_test", not(test)))]
+    arch::run_memory_test();
 
     // QEMU terminates here for smoke images. In normal images this is a no-op,
-    // and the same built kernel continues into the interactive environment.
+    // and the same built kernel enters the interactive environment.
     arch::qemu_exit_success();
     let screen = if let Some(framebuffer) = framebuffer {
         // SAFETY: Boot drawing has released its temporary canvas, leaving the
@@ -131,6 +147,16 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         console::screen_console::with_vga_text()
     };
     shell::run(screen, &mut serial)
+}
+
+fn reject_memory(serial: &mut console::serial_port, reason: &str) -> ! {
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"boot.memory.invalid","level":"fatal","reason":"{reason}"}}"#
+    );
+    console::draw_memory_failure();
+    arch::qemu_exit_failure();
+    arch::halt_forever()
 }
 
 #[panic_handler]

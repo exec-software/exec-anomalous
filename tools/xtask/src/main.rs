@@ -70,6 +70,39 @@ const circle_generation_markers: [u64; 3] = [
     0x2626_2626_2626_2626,
     0x3636_3636_3636_3636,
 ];
+const memory_event_prefix: &str = "kernel.memory_test.";
+const memory_failed_event: &str = "kernel.memory_test.failed";
+const memory_frame_size: u64 = 4096;
+const memory_address_limit: u64 = 4 * 1024 * 1024 * 1024;
+const memory_total_frames: u64 = memory_address_limit / memory_frame_size;
+const memory_test_virtual_address: u64 = 0x0000_5000_0000_0000;
+const memory_test_marker_a: u64 = 0xa11c_a11c_a11c_a11c;
+const memory_test_marker_b: u64 = 0xb22d_b22d_b22d_b22d;
+const memory_test_data_frames: u64 = 2;
+const memory_test_table_frames: u64 = 8;
+const memory_test_root_frame_count: u64 = memory_test_table_frames / 2;
+const memory_test_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.memory_test.",
+    &memory_test_marker_a.to_le_bytes(),
+    &memory_test_marker_b.to_le_bytes(),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct memory_image_bounds {
+    kernel_start: u64,
+    kernel_end: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct memory_run_evidence {
+    total_frames: u64,
+    initial_free_frames: u64,
+    unavailable_frames: u64,
+    data_a: u64,
+    data_b: u64,
+    root_a: u64,
+    root_b: u64,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct circle_fault_addresses {
@@ -166,6 +199,19 @@ fn run() -> Result<(), String> {
                 resolve_circle_fault_addresses(&root, &root.join("build/kernel.elf"))?;
             run_qemu_circle_smoke(&image, fault_addresses)
         }
+        Some("memory-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["memory_test"])?;
+            let root = repository_root()?;
+            let kernel_elf = root.join("build/kernel.elf");
+            let bounds = memory_image_bounds {
+                kernel_start: symbol_u64(&root, &kernel_elf, "kernel_image_start")?,
+                kernel_end: symbol_u64(&root, &kernel_elf, "kernel_memory_end")?,
+            };
+            validate_memory_image_bounds(bounds)?;
+            run_qemu_memory_smoke(&image, bounds)
+        }
         Some("normal-exclusion") => {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()
@@ -250,13 +296,13 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
 fn build_and_inspect_normal_image() -> Result<(), String> {
     let image = build_image(&[])?;
     let root = repository_root()?;
-    inspect_normal_circle_exclusion(
+    inspect_normal_feature_exclusion(
         &root,
         &root.join("build/kernel.elf"),
         &root.join("build/kernel.bin"),
     )?;
     println!(
-        "normal image excludes the circle prototype: {}",
+        "normal image excludes feature-test probes: {}",
         image.display()
     );
     Ok(())
@@ -495,7 +541,7 @@ fn circle_fault_addresses_from_symbols(
     })
 }
 
-fn inspect_normal_circle_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
+fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
         "nm",
@@ -508,9 +554,11 @@ fn inspect_normal_circle_exclusion(root: &Path, elf: &Path, binary: &Path) -> Re
     let symbol_listing = String::from_utf8(symbol_output)
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
     verify_circle_symbols_absent(&symbol_listing)?;
+    verify_memory_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
-    verify_circle_bytes_absent(&bytes)
+    verify_circle_bytes_absent(&bytes)?;
+    verify_memory_bytes_absent(&bytes)
 }
 
 fn verify_circle_symbols_absent(listing: &str) -> Result<(), String> {
@@ -535,6 +583,35 @@ fn verify_circle_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains circle-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_memory_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("memory_test") {
+            return Err(format!(
+                "normal kernel unexpectedly defines memory-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_memory_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in memory_test_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains memory-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -688,7 +765,50 @@ fn run_qemu_circle_smoke(
     })
 }
 
+fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<(), String> {
+    let small = run_qemu_memory_size(image, "96M", bounds)?;
+    let large = run_qemu_memory_size(image, "320M", bounds)?;
+    verify_memory_size_evidence(small, large)?;
+    println!(
+        "memory smoke proved deterministic ownership at 96M and 320M (free frames: {} -> {})",
+        small.initial_free_frames, large.initial_free_frames
+    );
+    Ok(())
+}
+
+fn run_qemu_memory_size(
+    image: &Path,
+    memory_size: &str,
+    bounds: memory_image_bounds,
+) -> Result<memory_run_evidence, String> {
+    let mut command = qemu_command_with_memory(image, memory_size)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    println!("memory smoke QEMU RAM: {memory_size}");
+    let mut evidence = None;
+    run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
+        if status.code() != Some(qemu_success_status) {
+            return Err(format!(
+                "QEMU did not report memory-test success for {memory_size} (process status: {:?})",
+                status.code()
+            ));
+        }
+        evidence = Some(verify_memory_transcript(transcript, bounds)?);
+        Ok(())
+    })?;
+    evidence.ok_or_else(|| format!("memory smoke verifier produced no evidence for {memory_size}"))
+}
+
 fn qemu_command(image: &Path) -> Result<Command, String> {
+    qemu_command_with_memory(image, "256M")
+}
+
+fn qemu_command_with_memory(image: &Path, memory_size: &str) -> Result<Command, String> {
     let root = repository_root()?;
     let mut command = Command::new("qemu-system-x86_64");
     command
@@ -696,7 +816,7 @@ fn qemu_command(image: &Path) -> Result<Command, String> {
         .arg("-machine")
         .arg("q35")
         .arg("-m")
-        .arg("256M")
+        .arg(memory_size)
         .arg("-drive")
         .arg(format!("format=raw,file={}", image.display()))
         .arg("-no-reboot")
@@ -952,6 +1072,54 @@ fn verify_smoke_output(
     Ok(())
 }
 
+fn validate_memory_image_bounds(bounds: memory_image_bounds) -> Result<(), String> {
+    if bounds.kernel_start != u64::from(kernel_load_address)
+        || bounds.kernel_end <= bounds.kernel_start
+        || bounds.kernel_end > memory_address_limit
+        || !bounds.kernel_end.is_multiple_of(memory_frame_size)
+    {
+        return Err(format!(
+            "memory-test kernel bounds are invalid: {:#x}..{:#x}",
+            bounds.kernel_start, bounds.kernel_end
+        ));
+    }
+    Ok(())
+}
+
+fn verify_memory_size_evidence(
+    small: memory_run_evidence,
+    large: memory_run_evidence,
+) -> Result<(), String> {
+    if small.total_frames != memory_total_frames || large.total_frames != memory_total_frames {
+        return Err("memory-test runs did not report the fixed four-GiB frame ledger".into());
+    }
+    let expected_added_frames = (320u64 - 96) * 1024 * 1024 / memory_frame_size;
+    let added_frames = large
+        .initial_free_frames
+        .checked_sub(small.initial_free_frames)
+        .ok_or_else(|| "the 320M run exposed no more free frames than the 96M run".to_string())?;
+    if added_frames != expected_added_frames {
+        return Err(format!(
+            "the RAM-size evidence added {added_frames} free frames; expected {expected_added_frames}"
+        ));
+    }
+    let removed_unavailable = small
+        .unavailable_frames
+        .checked_sub(large.unavailable_frames)
+        .ok_or_else(|| "the 320M run did not reduce unavailable-frame coverage".to_string())?;
+    if removed_unavailable != expected_added_frames {
+        return Err(format!(
+            "the RAM-size evidence removed {removed_unavailable} unavailable frames; expected {expected_added_frames}"
+        ));
+    }
+    if (small.data_a, small.data_b, small.root_a, small.root_b)
+        != (large.data_a, large.data_b, large.root_a, large.root_b)
+    {
+        return Err("lowest-address allocation was not deterministic across RAM sizes".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum json_scalar {
     string(String),
@@ -1170,6 +1338,415 @@ impl<'a> json_parser<'a> {
             Err(format!("trailing content at JSON offset {}", self.cursor))
         }
     }
+}
+
+const expected_memory_events: &[&str] = &[
+    "kernel.memory.ready",
+    "kernel.memory_test.leases.ready",
+    "kernel.memory_test.roots.ready",
+    "kernel.memory_test.switch.verified",
+    "kernel.memory_test.roots.withdrawn",
+    "kernel.memory_test.reuse.verified",
+    "kernel.memory_test.released",
+    "kernel.memory_test.passed",
+];
+
+fn verify_memory_transcript(
+    transcript: &str,
+    bounds: memory_image_bounds,
+) -> Result<memory_run_evidence, String> {
+    validate_memory_image_bounds(bounds)?;
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        if record_string(&record, "level") == Some("fatal") {
+            let event = record_string(&record, "event").unwrap_or("<missing>");
+            return Err(format!(
+                "memory smoke transcript contains fatal record `{event}`"
+            ));
+        }
+        let Some(event) = record_string(&record, "event") else {
+            continue;
+        };
+        if event == memory_failed_event || event.ends_with(".failed") {
+            return Err(format!(
+                "memory smoke transcript contains forbidden event `{event}`"
+            ));
+        }
+        if event == "kernel.memory.ready" || event.starts_with(memory_event_prefix) {
+            records.push(record);
+        }
+    }
+
+    let observed_events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if observed_events != expected_memory_events {
+        return Err(format!(
+            "memory lifecycle is missing, duplicated, unexpected, or out of order\nexpected: {expected_memory_events:?}\nobserved: {observed_events:?}"
+        ));
+    }
+
+    let ready = &records[0];
+    require_memory_header(
+        ready,
+        expected_memory_events[0],
+        &[
+            "frame_size",
+            "address_limit",
+            "total_frames",
+            "free_frames",
+            "unavailable_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+        ],
+    )?;
+    require_number(
+        ready,
+        expected_memory_events[0],
+        "frame_size",
+        memory_frame_size,
+    )?;
+    require_number(
+        ready,
+        expected_memory_events[0],
+        "address_limit",
+        memory_address_limit,
+    )?;
+    require_number(
+        ready,
+        expected_memory_events[0],
+        "total_frames",
+        memory_total_frames,
+    )?;
+    require_number(ready, expected_memory_events[0], "data_owned_frames", 0)?;
+    require_number(ready, expected_memory_events[0], "table_owned_frames", 0)?;
+    let initial_free_frames = required_number(ready, expected_memory_events[0], "free_frames")?;
+    let unavailable_frames =
+        required_number(ready, expected_memory_events[0], "unavailable_frames")?;
+    if initial_free_frames == 0
+        || initial_free_frames.checked_add(unavailable_frames) != Some(memory_total_frames)
+    {
+        return Err("kernel.memory.ready accounting does not cover the exact frame ledger".into());
+    }
+
+    let leases = &records[1];
+    require_memory_header(
+        leases,
+        expected_memory_events[1],
+        &[
+            "data_a",
+            "data_b",
+            "root_a",
+            "root_b",
+            "data_frames",
+            "table_frames",
+            "zeroed",
+            "distinct",
+        ],
+    )?;
+    require_number(
+        leases,
+        expected_memory_events[1],
+        "data_frames",
+        memory_test_data_frames,
+    )?;
+    require_number(
+        leases,
+        expected_memory_events[1],
+        "table_frames",
+        memory_test_table_frames,
+    )?;
+    require_bool(leases, expected_memory_events[1], "zeroed", true)?;
+    require_bool(leases, expected_memory_events[1], "distinct", true)?;
+    let data_a = required_canonical_hex(leases, expected_memory_events[1], "data_a")?;
+    let data_b = required_canonical_hex(leases, expected_memory_events[1], "data_b")?;
+    let root_a = required_canonical_hex(leases, expected_memory_events[1], "root_a")?;
+    let root_b = required_canonical_hex(leases, expected_memory_events[1], "root_b")?;
+    let owned_extents = [
+        (data_a, 1, "data_a"),
+        (data_b, 1, "data_b"),
+        (root_a, memory_test_root_frame_count, "root_a"),
+        (root_b, memory_test_root_frame_count, "root_b"),
+    ];
+    validate_memory_owned_extents(&owned_extents, bounds)?;
+
+    let roots = &records[2];
+    require_memory_header(
+        roots,
+        expected_memory_events[2],
+        &[
+            "virtual_address",
+            "writable",
+            "executable",
+            "supervisor",
+            "exact_walk",
+        ],
+    )?;
+    require_canonical_hex(
+        roots,
+        expected_memory_events[2],
+        "virtual_address",
+        memory_test_virtual_address,
+    )?;
+    require_bool(roots, expected_memory_events[2], "writable", true)?;
+    require_bool(roots, expected_memory_events[2], "executable", false)?;
+    require_bool(roots, expected_memory_events[2], "supervisor", true)?;
+    require_bool(roots, expected_memory_events[2], "exact_walk", true)?;
+
+    let switched = &records[3];
+    require_memory_header(
+        switched,
+        expected_memory_events[3],
+        &["sequence", "distinct", "marker_a", "marker_b"],
+    )?;
+    require_string(switched, expected_memory_events[3], "sequence", "a_b_a")?;
+    require_bool(switched, expected_memory_events[3], "distinct", true)?;
+    require_canonical_hex(
+        switched,
+        expected_memory_events[3],
+        "marker_a",
+        memory_test_marker_a,
+    )?;
+    require_canonical_hex(
+        switched,
+        expected_memory_events[3],
+        "marker_b",
+        memory_test_marker_b,
+    )?;
+
+    let withdrawn = &records[4];
+    require_memory_header(
+        withdrawn,
+        expected_memory_events[4],
+        &["kernel_cr3_restored", "mappings_removed", "roots_inactive"],
+    )?;
+    require_bool(
+        withdrawn,
+        expected_memory_events[4],
+        "kernel_cr3_restored",
+        true,
+    )?;
+    require_bool(
+        withdrawn,
+        expected_memory_events[4],
+        "mappings_removed",
+        true,
+    )?;
+    require_bool(withdrawn, expected_memory_events[4], "roots_inactive", true)?;
+
+    let reused = &records[5];
+    require_memory_header(
+        reused,
+        expected_memory_events[5],
+        &["data_a", "data_b", "zeroed", "same_frames"],
+    )?;
+    require_canonical_hex(reused, expected_memory_events[5], "data_a", data_a)?;
+    require_canonical_hex(reused, expected_memory_events[5], "data_b", data_b)?;
+    require_bool(reused, expected_memory_events[5], "zeroed", true)?;
+    require_bool(reused, expected_memory_events[5], "same_frames", true)?;
+
+    let released = &records[6];
+    require_memory_header(
+        released,
+        expected_memory_events[6],
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+        ],
+    )?;
+    require_number(
+        released,
+        expected_memory_events[6],
+        "free_frames",
+        initial_free_frames,
+    )?;
+    require_number(
+        released,
+        expected_memory_events[6],
+        "initial_free_frames",
+        initial_free_frames,
+    )?;
+    require_number(released, expected_memory_events[6], "data_owned_frames", 0)?;
+    require_number(released, expected_memory_events[6], "table_owned_frames", 0)?;
+
+    let passed = &records[7];
+    require_memory_header(
+        passed,
+        expected_memory_events[7],
+        &["roots", "switches", "reused_frames"],
+    )?;
+    require_number(passed, expected_memory_events[7], "roots", 2)?;
+    require_number(passed, expected_memory_events[7], "switches", 3)?;
+    require_number(
+        passed,
+        expected_memory_events[7],
+        "reused_frames",
+        memory_test_data_frames,
+    )?;
+
+    Ok(memory_run_evidence {
+        total_frames: memory_total_frames,
+        initial_free_frames,
+        unavailable_frames,
+        data_a,
+        data_b,
+        root_a,
+        root_b,
+    })
+}
+
+fn require_memory_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    let expected_count = event_fields.len() + 3;
+    if record.len() != expected_count
+        || !record.contains_key("schema")
+        || !record.contains_key("event")
+        || !record.contains_key("level")
+        || event_fields
+            .iter()
+            .any(|field| !record.contains_key(*field))
+    {
+        let actual = record.keys().map(String::as_str).collect::<Vec<_>>();
+        let mut expected = vec!["schema", "event", "level"];
+        expected.extend_from_slice(event_fields);
+        expected.sort_unstable();
+        return Err(format!(
+            "event `{event}` has fields {actual:?}; expected exactly {expected:?}"
+        ));
+    }
+    require_number(record, event, "schema", 1)?;
+    require_string(record, event, "event", event)?;
+    require_string(record, event, "level", "info")
+}
+
+fn required_number(record: &structured_record, event: &str, field: &str) -> Result<u64, String> {
+    match record.get(field) {
+        Some(json_scalar::number(value)) => value
+            .parse()
+            .map_err(|_| format!("event `{event}` has invalid unsigned numeric field `{field}`")),
+        _ => Err(format!(
+            "event `{event}` has missing or non-numeric field `{field}`"
+        )),
+    }
+}
+
+fn require_number(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let actual = required_number(record, event, field)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual}; expected {expected}"
+        ))
+    }
+}
+
+fn required_canonical_hex(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+) -> Result<u64, String> {
+    let value = required_string(record, event, field)?;
+    let digits = value
+        .strip_prefix("0x")
+        .ok_or_else(|| format!("event `{event}` field `{field}` is not 0x-prefixed hexadecimal"))?;
+    if digits.len() != 16
+        || !digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(format!(
+            "event `{event}` field `{field}` is not 16-digit lowercase hexadecimal"
+        ));
+    }
+    u64::from_str_radix(digits, 16)
+        .map_err(|error| format!("parse event `{event}` field `{field}`: {error}"))
+}
+
+fn require_canonical_hex(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let actual = required_canonical_hex(record, event, field)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual:#018x}; expected {expected:#018x}"
+        ))
+    }
+}
+
+fn validate_memory_owned_extents(
+    extents: &[(u64, u64, &str)],
+    bounds: memory_image_bounds,
+) -> Result<(), String> {
+    let mut checked = Vec::new();
+    for (start, frames, label) in extents {
+        if *start < 1024 * 1024 || !start.is_multiple_of(memory_frame_size) || *frames == 0 {
+            return Err(format!(
+                "memory-test extent `{label}` begins at invalid address {start:#x}"
+            ));
+        }
+        let end = frames
+            .checked_mul(memory_frame_size)
+            .and_then(|length| start.checked_add(length))
+            .ok_or_else(|| format!("memory-test extent `{label}` overflows"))?;
+        if end > memory_address_limit {
+            return Err(format!(
+                "memory-test extent `{label}` crosses the four-GiB limit"
+            ));
+        }
+        if ranges_overlap(*start, end, bounds.kernel_start, bounds.kernel_end) {
+            return Err(format!(
+                "memory-test extent `{label}` overlaps the linked kernel"
+            ));
+        }
+        checked.push((*start, end, *label));
+    }
+    for first in 0..checked.len() {
+        for second in first + 1..checked.len() {
+            if ranges_overlap(
+                checked[first].0,
+                checked[first].1,
+                checked[second].0,
+                checked[second].1,
+            ) {
+                return Err(format!(
+                    "memory-test extents `{}` and `{}` overlap",
+                    checked[first].2, checked[second].2
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ranges_overlap(first_start: u64, first_end: u64, second_start: u64, second_end: u64) -> bool {
+    first_start < second_end && second_start < first_end
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1646,7 +2223,8 @@ Usage:\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
   cargo xtask fault-smoke  trigger and require an attributed invalid opcode\n\
   cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
-  cargo xtask normal-exclusion verify the normal image excludes circle probes\n\
+  cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
+  cargo xtask normal-exclusion verify normal images exclude feature probes\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
 }
@@ -1683,6 +2261,28 @@ mod tests {
             r#"{"schema":1,"event":"kernel.circle_test.generation.entered","level":"info","generation":3,"origin":"user","scratch_marker":"0x3636363636363636"}"#,
             r#"{"schema":1,"event":"kernel.circle_test.generation.torn_down","level":"info","generation":3,"root_withdrawn":true,"storage_wiped":true,"transition_stack_wiped":true}"#,
             r#"{"schema":1,"event":"kernel.circle_test.passed","level":"info","generations":3,"denials":2}"#,
+        ]
+        .join("\n")
+    }
+
+    const test_memory_bounds: memory_image_bounds = memory_image_bounds {
+        kernel_start: 0x0010_0000,
+        kernel_end: 0x0018_0000,
+    };
+
+    fn valid_memory_transcript() -> String {
+        [
+            r#"Threshold stage 2"#,
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info"}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.leases.ready","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","root_a":"0x0000000000202000","root_b":"0x0000000000206000","data_frames":2,"table_frames":8,"zeroed":true,"distinct":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"0x0000500000000000","writable":true,"executable":false,"supervisor":true,"exact_walk":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"0xa11ca11ca11ca11c","marker_b":"0xb22db22db22db22d"}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.roots.withdrawn","level":"info","kernel_cr3_restored":true,"mappings_removed":true,"roots_inactive":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.reuse.verified","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","zeroed":true,"same_frames":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
     }
@@ -1929,6 +2529,194 @@ mod tests {
     }
 
     #[test]
+    fn memory_transcript_accepts_exact_allocator_evidence() {
+        assert_eq!(
+            verify_memory_transcript(&valid_memory_transcript(), test_memory_bounds)
+                .expect("valid memory lifecycle"),
+            memory_run_evidence {
+                total_frames: memory_total_frames,
+                initial_free_frames: 20_000,
+                unavailable_frames: 1_028_576,
+                data_a: 0x0020_0000,
+                data_b: 0x0020_1000,
+                root_a: 0x0020_2000,
+                root_b: 0x0020_6000,
+            }
+        );
+    }
+
+    #[test]
+    fn memory_transcript_rejects_lifecycle_mutations() {
+        let valid = valid_memory_transcript();
+        let leases = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.memory_test.leases.ready""#))
+            .expect("lease event");
+        let duplicate = valid.replacen(leases, &format!("{leases}\n{leases}"), 1);
+        assert!(verify_memory_transcript(&duplicate, test_memory_bounds).is_err());
+
+        let missing = valid.replacen(leases, "", 1);
+        assert!(verify_memory_transcript(&missing, test_memory_bounds).is_err());
+
+        let roots = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.memory_test.roots.ready""#))
+            .expect("roots event");
+        let reordered = valid
+            .replacen(leases, "__leases__", 1)
+            .replacen(roots, leases, 1)
+            .replacen("__leases__", roots, 1);
+        assert!(verify_memory_transcript(&reordered, test_memory_bounds).is_err());
+
+        let unexpected = valid.replacen(
+            "kernel.memory_test.roots.ready",
+            "kernel.memory_test.roots.unexpected",
+            1,
+        );
+        assert!(verify_memory_transcript(&unexpected, test_memory_bounds).is_err());
+
+        let extra_field = valid.replacen(
+            r#""frame_size":4096,"#,
+            r#""frame_size":4096,"regions":4,"#,
+            1,
+        );
+        assert!(verify_memory_transcript(&extra_field, test_memory_bounds).is_err());
+
+        for forbidden in [
+            r#"{"schema":1,"event":"kernel.memory_test.failed","level":"error"}"#,
+            r#"{"schema":1,"event":"unrelated.failed","level":"error"}"#,
+            r#"{"schema":1,"event":"unrelated.fatal","level":"fatal"}"#,
+        ] {
+            let transcript = format!("{valid}\n{forbidden}");
+            assert!(verify_memory_transcript(&transcript, test_memory_bounds).is_err());
+        }
+    }
+
+    #[test]
+    fn memory_transcript_rejects_mutated_evidence_fields() {
+        let mutations = [
+            (r#""frame_size":4096"#, r#""frame_size":8192"#),
+            (
+                r#""address_limit":4294967296"#,
+                r#""address_limit":4294963200"#,
+            ),
+            (r#""total_frames":1048576"#, r#""total_frames":1048575"#),
+            (
+                r#""unavailable_frames":1028576"#,
+                r#""unavailable_frames":1028575"#,
+            ),
+            (r#""data_owned_frames":0"#, r#""data_owned_frames":1"#),
+            (r#""table_owned_frames":0"#, r#""table_owned_frames":1"#),
+            (
+                r#""data_a":"0x0000000000200000""#,
+                r#""data_a":"0x0000000000201000""#,
+            ),
+            (
+                r#""root_a":"0x0000000000202000""#,
+                r#""root_a":"0x0000000000201000""#,
+            ),
+            (r#""data_frames":2"#, r#""data_frames":1"#),
+            (r#""table_frames":8"#, r#""table_frames":4"#),
+            (r#""zeroed":true"#, r#""zeroed":false"#),
+            (r#""distinct":true"#, r#""distinct":false"#),
+            (
+                r#""virtual_address":"0x0000500000000000""#,
+                r#""virtual_address":"0x0000500000001000""#,
+            ),
+            (r#""writable":true"#, r#""writable":false"#),
+            (r#""executable":false"#, r#""executable":true"#),
+            (r#""supervisor":true"#, r#""supervisor":false"#),
+            (r#""exact_walk":true"#, r#""exact_walk":false"#),
+            (r#""sequence":"a_b_a""#, r#""sequence":"a_a_b""#),
+            (
+                r#""marker_a":"0xa11ca11ca11ca11c""#,
+                r#""marker_a":"0xa11ca11ca11ca11d""#,
+            ),
+            (
+                r#""marker_b":"0xb22db22db22db22d""#,
+                r#""marker_b":"0xb22db22db22db22c""#,
+            ),
+            (
+                r#""kernel_cr3_restored":true"#,
+                r#""kernel_cr3_restored":false"#,
+            ),
+            (r#""mappings_removed":true"#, r#""mappings_removed":false"#),
+            (r#""roots_inactive":true"#, r#""roots_inactive":false"#),
+            (r#""same_frames":true"#, r#""same_frames":false"#),
+            (r#""roots":2"#, r#""roots":1"#),
+            (r#""switches":3"#, r#""switches":2"#),
+            (r#""reused_frames":2"#, r#""reused_frames":1"#),
+        ];
+
+        for (original, replacement) in mutations {
+            let valid = valid_memory_transcript();
+            assert!(valid.contains(original), "missing fixture field {original}");
+            let mutated = valid.replacen(original, replacement, 1);
+            assert!(
+                verify_memory_transcript(&mutated, test_memory_bounds).is_err(),
+                "accepted mutation {original} -> {replacement}"
+            );
+        }
+
+        for noncanonical in [
+            "0x000000000020000",
+            "0X0000000000200000",
+            "0x000000000020000A",
+            "0x0000000000200001",
+        ] {
+            let mutated = valid_memory_transcript().replacen("0x0000000000200000", noncanonical, 1);
+            assert!(verify_memory_transcript(&mutated, test_memory_bounds).is_err());
+        }
+    }
+
+    #[test]
+    fn memory_transcript_rejects_malformed_structured_lines() {
+        let transcript = format!("{}\n{{\"schema\":1", valid_memory_transcript());
+        assert!(verify_memory_transcript(&transcript, test_memory_bounds).is_err());
+
+        let duplicate_field = valid_memory_transcript().replacen(
+            r#""frame_size":4096"#,
+            r#""frame_size":4096,"frame_size":4096"#,
+            1,
+        );
+        assert!(verify_memory_transcript(&duplicate_field, test_memory_bounds).is_err());
+    }
+
+    #[test]
+    fn memory_size_evidence_requires_the_configured_ram_delta() {
+        let small = verify_memory_transcript(&valid_memory_transcript(), test_memory_bounds)
+            .expect("small evidence");
+        let added = (320u64 - 96) * 1024 * 1024 / memory_frame_size;
+        let large = memory_run_evidence {
+            initial_free_frames: small.initial_free_frames + added,
+            unavailable_frames: small.unavailable_frames - added,
+            ..small
+        };
+        verify_memory_size_evidence(small, large).expect("two-size evidence");
+        assert!(
+            verify_memory_size_evidence(
+                small,
+                memory_run_evidence {
+                    initial_free_frames: large.initial_free_frames - 1,
+                    unavailable_frames: large.unavailable_frames + 1,
+                    ..large
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            verify_memory_size_evidence(
+                small,
+                memory_run_evidence {
+                    data_a: large.data_a + memory_frame_size,
+                    ..large
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn normal_image_exclusion_checks_symbols_strings_and_payload_markers() {
         verify_circle_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
         assert!(verify_circle_symbols_absent("x86_64_enter_circle T 100000 10\n").is_err());
@@ -1938,6 +2726,12 @@ mod tests {
             verify_circle_bytes_absent(&[0x00, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26, 0x26])
                 .is_err()
         );
+        verify_memory_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
+        assert!(verify_memory_symbols_absent("run_memory_test T 100000 10\n").is_err());
+        verify_memory_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        assert!(verify_memory_bytes_absent(b"kernel.memory_test.passed").is_err());
+        assert!(verify_memory_bytes_absent(&memory_test_marker_a.to_le_bytes()).is_err());
+        assert!(verify_memory_bytes_absent(&memory_test_marker_b.to_le_bytes()).is_err());
     }
 
     #[test]

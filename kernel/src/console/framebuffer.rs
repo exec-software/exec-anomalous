@@ -124,7 +124,7 @@ pub unsafe fn draw_boot_surface(info: framebuffer_info) {
 
     let status_scale = subtitle_scale.max(1);
     let status_y = panel_y + panel_height.saturating_sub(7 * status_scale + panel_height / 10);
-    canvas.draw_text_centered("BOOT READY", status_y, status_scale, accent);
+    canvas.draw_text_centered("MEMORY + BOOT READY", status_y, status_scale, accent);
 }
 
 /// Present a legible status when no packed-pixel framebuffer is available.
@@ -137,7 +137,20 @@ pub fn draw_text_fallback() {
     }
     write_vga_line(vga_text, 9, 31, b"ANOMALOUS", 0x0f);
     write_vga_line(vga_text, 11, 27, b"PEOPLE + MACHINES", 0x07);
-    write_vga_line(vga_text, 14, 35, b"BOOT READY", 0x0d);
+    write_vga_line(vga_text, 14, 32, b"MEMORY READY", 0x0a);
+    write_vga_line(vga_text, 16, 35, b"BOOT READY", 0x0d);
+}
+
+/// Present a fail-closed memory-handoff error without trusting a framebuffer.
+pub fn draw_memory_failure() {
+    const vga_text: *mut u16 = 0xb8000 as *mut u16;
+    for cell in 0..(80 * 25) {
+        // SAFETY: Threshold's low identity mapping includes the VGA aperture.
+        unsafe { ptr::write_volatile(vga_text.add(cell), 0x0720) };
+    }
+    write_vga_line(vga_text, 10, 31, b"ANOMALOUS", 0x0f);
+    write_vga_line(vga_text, 13, 27, b"MEMORY HANDOFF REJECTED", 0x4f);
+    write_vga_line(vga_text, 15, 24, b"SEE SERIAL DIAGNOSTICS", 0x07);
 }
 
 /// Allocation-free text console for the milestone-zero shell.

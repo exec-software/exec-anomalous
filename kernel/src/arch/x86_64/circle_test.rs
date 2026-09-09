@@ -1,10 +1,9 @@
-use core::arch::{asm, x86_64::__cpuid};
 use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicU8, Ordering, compiler_fence};
 
-use super::descriptors;
 use super::exceptions::{self, exception_frame, exception_snapshot};
+use super::{descriptors, paging};
 use crate::console::serial_port;
 
 const page_size: usize = 4096;
@@ -36,12 +35,7 @@ const huge_page: u64 = 1 << 7;
 const no_execute: u64 = 1 << 63;
 const page_address_mask: u64 = 0x000f_ffff_ffff_f000;
 
-const efer_msr: u32 = 0xc000_0080;
-const efer_nxe: u64 = 1 << 11;
 const cr0_task_switched: u64 = 1 << 3;
-const cr0_write_protect: u64 = 1 << 16;
-const nx_cpuid_leaf: u32 = 0x8000_0001;
-const nx_cpuid_bit: u32 = 1 << 20;
 
 const page_fault_vector: u64 = 14;
 const user_read_protection_error: u64 = 0x5;
@@ -197,11 +191,11 @@ struct fault_expectation {
 }
 
 pub(super) fn run() -> ! {
-    let original_cr3 = read_cr3();
+    let original_cr3 = paging::read_cr3();
     if !private_storage_is_zero() {
         fail("initial_storage_not_zero");
     }
-    if !enable_and_verify_protections() {
+    if !paging::enable_and_verify_protections() {
         fail("paging_protection_unavailable");
     }
 
@@ -235,7 +229,7 @@ fn run_generation(current: generation, original_cr3: u64) {
     }
 
     circle_phase.store(current.report_phase(), Ordering::Release);
-    let original_task_switched = read_cr0() & cr0_task_switched;
+    let original_task_switched = paging::read_cr0() & cr0_task_switched;
     // SAFETY: The bootstrap processor is the only writer and no interrupt can
     // enter the feature-local recovery path before the following IRETQ.
     unsafe {
@@ -255,7 +249,7 @@ fn run_generation(current: generation, original_cr3: u64) {
 
     // SAFETY: The root was built and walked immediately above. It maps all
     // kernel state supervisor-only and the three fixed user pages exactly.
-    unsafe { write_cr3(table_address(pml4_table)) };
+    unsafe { paging::write_cr3(table_address(pml4_table)) };
     // SAFETY: Descriptor and IDT setup is complete, the TSS owns a dedicated
     // RSP0 stack, and the assembly entry clears state before IRETQ.
     let status = unsafe {
@@ -270,9 +264,9 @@ fn run_generation(current: generation, original_cr3: u64) {
 
     // The nonlocal recovery path has restored the original kernel stack but
     // deliberately leaves the fixed private CR3 active until this instruction.
-    let task_switched_restored = read_cr0() & cr0_task_switched == original_task_switched;
+    let task_switched_restored = paging::read_cr0() & cr0_task_switched == original_task_switched;
     // SAFETY: This is the exact root captured before the experiment began.
-    unsafe { write_cr3(original_cr3) };
+    unsafe { paging::write_cr3(original_cr3) };
     let reached_recovery = circle_phase.load(Ordering::Acquire) == phase_recovering;
     circle_phase.store(phase_idle, Ordering::Release);
 
@@ -843,101 +837,6 @@ fn volatile_is_zero(address: *const u8, length: usize) -> bool {
         }
     }
     true
-}
-
-fn enable_and_verify_protections() -> bool {
-    let extended_maximum = __cpuid(0x8000_0000).eax;
-    if extended_maximum < nx_cpuid_leaf {
-        return false;
-    }
-    if __cpuid(nx_cpuid_leaf).edx & nx_cpuid_bit == 0 {
-        return false;
-    }
-
-    let efer = read_msr(efer_msr);
-    // SAFETY: NX support was established and EFER is the architectural MSR.
-    unsafe { write_msr(efer_msr, efer | efer_nxe) };
-    let cr0 = read_cr0();
-    // SAFETY: Setting CR0.WP is architectural and preserves every other bit.
-    unsafe { write_cr0(cr0 | cr0_write_protect) };
-    read_msr(efer_msr) & efer_nxe != 0 && read_cr0() & cr0_write_protect != 0
-}
-
-fn read_msr(msr: u32) -> u64 {
-    let low: u32;
-    let high: u32;
-    // SAFETY: Callers use an architectural MSR after checking its feature.
-    unsafe {
-        asm!(
-            "rdmsr",
-            in("ecx") msr,
-            out("eax") low,
-            out("edx") high,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    u64::from(low) | (u64::from(high) << 32)
-}
-
-unsafe fn write_msr(msr: u32, value: u64) {
-    // SAFETY: The caller establishes support and preserves unrelated bits.
-    unsafe {
-        asm!(
-            "wrmsr",
-            in("ecx") msr,
-            in("eax") value as u32,
-            in("edx") (value >> 32) as u32,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-}
-
-fn read_cr0() -> u64 {
-    let value: u64;
-    // SAFETY: CR0 is readable at CPL 0.
-    unsafe {
-        asm!(
-            "mov {}, cr0",
-            out(reg) value,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    value
-}
-
-unsafe fn write_cr0(value: u64) {
-    // SAFETY: The caller preserves architectural fixed bits.
-    unsafe {
-        asm!(
-            "mov cr0, {}",
-            in(reg) value,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-}
-
-fn read_cr3() -> u64 {
-    let value: u64;
-    // SAFETY: CR3 is readable at CPL 0.
-    unsafe {
-        asm!(
-            "mov {}, cr3",
-            out(reg) value,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    value
-}
-
-unsafe fn write_cr3(value: u64) {
-    // SAFETY: The caller supplies an active, aligned page-table root.
-    unsafe {
-        asm!(
-            "mov cr3, {}",
-            in(reg) value,
-            options(nostack, preserves_flags)
-        );
-    }
 }
 
 fn fail(reason: &'static str) -> ! {

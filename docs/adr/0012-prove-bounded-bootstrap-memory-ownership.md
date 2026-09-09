@@ -43,17 +43,22 @@ The memory-map contract becomes incompatible version 2 even though the
 88-byte record layout remains unchanged. Threshold sets a dedicated
 `memory_map_complete` feature flag only after BIOS enumeration reaches its
 defined end with `EBX=0`. Firmware carry, a bad signature, a short result, or a
-nonzero continuation at the fixed 64-entry capacity is fatal. The kernel
-rejects a map unless the flag is present.
+nonzero continuation at the fixed 64-entry capacity is a human-visible
+Threshold boot failure before kernel entry. The kernel independently rejects a
+map unless the flag is present, providing structured and VGA-text diagnostics
+for a malformed or alternate handoff that nevertheless calls it.
 
 Version 2 descriptors retain the bounded 24-byte `{base, length, kind,
-attributes}` shape as a provisional canonical boot-memory representation.
+attributes}` shape as the canonical representation for this handoff version.
 Threshold translates firmware discovery into that representation; a future
 UEFI frontend must do the same rather than expose UEFI policy to the kernel.
 Only kind 1 with exactly the enabled, volatile attributes is an allocatable
 candidate. Disabled records grant nothing. Unknown, reclaimable, nonvolatile,
 bad, and every other kind remains unavailable until a later owner explicitly
 claims it.
+
+Version 2 may be superseded and makes no source or binary stability promise to
+interfaces other than this exact Threshold-to-kernel handoff contract.
 
 The kernel copies all accepted descriptors into fixed kernel storage before
 the handoff buffer could become reclaimable. The raw table is never retained as
@@ -92,11 +97,15 @@ release by raw address. Stale, altered, duplicate, unknown, or still-mapped
 leases are rejected.
 
 Allocation is deterministic lowest-address first with explicit frame count and
-alignment. A frame has at most one exclusive lease; implicit aliases and
-sharing are not supported in this slice. Before a lease is granted, its frames
-are cleared and verified through the current identity mapping. Before a
-released extent becomes available again, it is cleared and verified. Failed
-clearing quarantines the active lease rather than making residue allocatable.
+power-of-two alignment expressed in frames. Zero, non-power-of-two, overflowing,
+and unsupported alignments fail before mutation. A frame has at most one
+exclusive lease; second managed aliases and sharing are not supported in this
+slice. Lease generations never wrap: a ledger slot whose next generation would
+wrap is exhausted rather than allowing an old token to become current. Before a
+lease is granted, its frames are cleared and verified through the current
+identity mapping. Before a released extent becomes available again, it is
+cleared and verified. Failed clearing quarantines the active lease rather than
+making residue allocatable.
 
 These tokens are internal bookkeeping, not sigils, process identities, or
 security objects that can cross a kernel boundary.
@@ -113,18 +122,19 @@ bootstrap limitation.
 The feature proof creates two allocator-backed private roots. Each borrows the
 existing supervisor-only low kernel branch and owns every new high branch and
 leaf. Both bind the same test-local virtual address to distinct owned data
-frames. Exact table walks must match the ownership records before CR3 may select
-either root. Switching A to B to A must preserve two distinct marker values at
-the same virtual address.
+frames as supervisor RW+NX. Exact table walks must match the ownership records
+before CR3 may select either root. Switching A to B to A must preserve two
+distinct marker values at the same virtual address.
 
 NX support, `EFER.NXE`, and supervisor `CR0.WP` are required and read back
-before managed mappings become active. These processor controls move into
-shared architecture code rather than remaining a circle-test assumption.
+before managed mappings become active, then remain enabled as normal kernel
+protections. These processor controls move into shared architecture code rather
+than remaining a circle-test assumption.
 
 Teardown must restore the original CR3, remove both virtual bindings, destroy
 the inactive roots, and only then clear and release data and page-table leases.
-The owner is the authorization record for these page-table edits; it is not yet
-a general mapper, user address-space API, or circle.
+The owner is the validation and ownership record for these page-table edits; it
+is not yet a general mapper, user address-space API, or circle.
 
 ### Observable lifecycle
 
@@ -163,8 +173,9 @@ lifecycle before its normal interactive image is restored.
 - CR3 no longer names a root before any of its frames can be reclaimed.
 - Reissued frames contain zero, including after stale and invalid release
   attempts.
-- Human and machine boot projections agree that memory initialization succeeded
-  or failed.
+- Human and machine boot projections agree when kernel memory initialization
+  succeeds; Threshold and kernel rejection paths remain explicitly attributable
+  at their respective pre-kernel and kernel stages.
 
 ## Non-goals
 
@@ -211,8 +222,8 @@ tests must distinguish owned from borrowed branches and walk exact physical and
 effective permissions. Volatile clearing and zero-before-reuse require both
 host-visible behavior and emulator evidence.
 
-Acceptance additionally requires `make check`, the two-size `make
-memory-smoke`, normal-image exclusion, all existing boot/fault/circle/shell
+Acceptance additionally requires `make check`, the two-size
+`make memory-smoke`, normal-image exclusion, all existing boot/fault/circle/shell
 regressions, and the same feature lifecycle under VirtualBox. Evidence and
 remaining limitations are recorded in the notebook before this ADR can become
 Accepted.

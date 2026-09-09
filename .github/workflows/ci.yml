@@ -37,5 +37,8 @@ jobs:
       - name: Fixed circle isolation smoke test
         run: make circle-smoke
 
+      - name: Bootstrap memory ownership smoke test
+        run: make memory-smoke
+
       - name: Bootstrap shell smoke test
         run: make shell-smoke
