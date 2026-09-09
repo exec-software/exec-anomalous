@@ -25,6 +25,7 @@ An architectural proposal should state:
 ~~~sh
 make check
 make smoke
+make fault-smoke
 make shell-smoke
 ~~~
 

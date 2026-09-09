@@ -28,6 +28,9 @@ const maximum_kernel_memory_size: u32 = 0x0400_0000;
 const fnv_offset_basis: u32 = 0x811c_9dc5;
 const fnv_prime: u32 = 0x0100_0193;
 const ready_event: &str = r#""event":"boot.ready""#;
+const fault_path_ready_event: &str = r#""event":"kernel.fault_path.ready""#;
+const fault_test_passed_event: &str =
+    r#""event":"kernel.fault_test.passed","level":"info","vector":6,"kind":"invalid_opcode""#;
 const bootstrap_shell_ready_event: &str = r#""event":"bootstrap_shell.ready""#;
 const bootstrap_shell_version_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":1,"kind":"version","status":"ok""#;
 const bootstrap_shell_echo_event: &str = r#""event":"bootstrap_shell.command.completed","level":"info","sequence":2,"kind":"echo","status":"ok""#;
@@ -99,23 +102,28 @@ fn run() -> Result<(), String> {
     match arguments.next().as_deref().and_then(OsStr::to_str) {
         Some("image") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(false)?;
+            let image = build_image(&[])?;
             println!("boot image: {}", image.display());
             Ok(())
         }
         Some("qemu") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(false)?;
+            let image = build_image(&[])?;
             run_qemu(&image, false)
         }
         Some("smoke") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(true)?;
+            let image = build_image(&["smoke_test"])?;
             run_qemu(&image, true)
+        }
+        Some("fault-smoke") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["fault_test"])?;
+            run_qemu_fault_smoke(&image)
         }
         Some("shell-smoke") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(false)?;
+            let image = build_image(&[])?;
             run_qemu_shell_smoke(&image)
         }
         Some("help" | "-h" | "--help") | None => {
@@ -128,12 +136,12 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn build_image(smoke_test: bool) -> Result<PathBuf, String> {
+fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
     let root = repository_root()?;
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
 
-    build_kernel(&root, smoke_test)?;
+    build_kernel(&root, kernel_features)?;
     let kernel_elf = link_kernel(&root, &build)?;
     let kernel = binary_from_elf(&root, &kernel_elf, &build.join("kernel.bin"))?;
     let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
@@ -190,7 +198,7 @@ fn build_image(smoke_test: bool) -> Result<PathBuf, String> {
     Ok(image)
 }
 
-fn build_kernel(root: &Path, smoke_test: bool) -> Result<(), String> {
+fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let mut arguments = vec![
         OsString::from("build"),
@@ -206,9 +214,9 @@ fn build_kernel(root: &Path, smoke_test: bool) -> Result<(), String> {
         OsString::from("--locked"),
         OsString::from("--no-default-features"),
     ];
-    if smoke_test {
+    if !kernel_features.is_empty() {
         arguments.push(OsString::from("--features"));
-        arguments.push(OsString::from("smoke_test"));
+        arguments.push(OsString::from(kernel_features.join(",")));
     }
     run_checked(root, cargo, arguments)
 }
@@ -453,20 +461,7 @@ fn assemble_raw_disk(
 }
 
 fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
-    let root = repository_root()?;
-    let mut command = Command::new("qemu-system-x86_64");
-    command
-        .current_dir(root)
-        .arg("-machine")
-        .arg("q35")
-        .arg("-m")
-        .arg("256M")
-        .arg("-drive")
-        .arg(format!("format=raw,file={}", image.display()))
-        .arg("-no-reboot")
-        .arg("-no-shutdown")
-        .arg("-serial")
-        .arg("stdio");
+    let mut command = qemu_command(image)?;
 
     if smoke_test {
         command
@@ -476,7 +471,7 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
             .arg("none")
             .arg("-device")
             .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
-        run_qemu_smoke(command, smoke_timeout)
+        run_qemu_smoke(command, smoke_timeout, &[ready_event])
     } else {
         command
             .stdin(Stdio::inherit())
@@ -491,6 +486,40 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
             Err(format!("QEMU exited with {status}"))
         }
     }
+}
+
+fn run_qemu_fault_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_smoke(
+        command,
+        smoke_timeout,
+        &[ready_event, fault_path_ready_event, fault_test_passed_event],
+    )
+}
+
+fn qemu_command(image: &Path) -> Result<Command, String> {
+    let root = repository_root()?;
+    let mut command = Command::new("qemu-system-x86_64");
+    command
+        .current_dir(root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-serial")
+        .arg("stdio");
+    Ok(command)
 }
 
 fn run_qemu_shell_smoke(image: &Path) -> Result<(), String> {
@@ -636,7 +665,11 @@ fn type_monitor_line(monitor: &mut ChildStdin, line: &str) -> Result<(), String>
         .map_err(|error| format!("submit QEMU monitor line: {error}"))
 }
 
-fn run_qemu_smoke(mut command: Command, timeout: Duration) -> Result<(), String> {
+fn run_qemu_smoke(
+    mut command: Command,
+    timeout: Duration,
+    required_events: &[&str],
+) -> Result<(), String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -701,18 +734,26 @@ fn run_qemu_smoke(mut command: Command, timeout: Duration) -> Result<(), String>
             timeout.as_secs_f64()
         ));
     }
-    verify_smoke_output(status, &transcript)
+    verify_smoke_output(status, &transcript, required_events)
 }
 
-fn verify_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+fn verify_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+    required_events: &[&str],
+) -> Result<(), String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
             "QEMU did not report kernel success (process status: {:?})",
             status.code()
         ));
     }
-    if !transcript.contains(ready_event) {
-        return Err("serial transcript did not contain the boot.ready event".into());
+    for event in required_events {
+        if !transcript.contains(event) {
+            return Err(format!(
+                "serial transcript did not contain required event `{event}`"
+            ));
+        }
     }
     Ok(())
 }
@@ -802,6 +843,7 @@ Usage:\n\
   cargo xtask image        build a normal bootable raw disk\n\
   cargo xtask qemu         boot the normal image interactively in QEMU\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
+  cargo xtask fault-smoke  trigger and require an attributed invalid opcode\n\
   cargo xtask shell-smoke  inject commands and verify the bootstrap shell"
     );
 }
@@ -852,7 +894,7 @@ mod tests {
         let mut command = Command::new("/bin/sleep");
         command.arg("10");
         let started = Instant::now();
-        let error = run_qemu_smoke(command, Duration::from_millis(25))
+        let error = run_qemu_smoke(command, Duration::from_millis(25), &[ready_event])
             .expect_err("sleep must exceed the smoke deadline");
         assert!(error.contains("deadline"));
         assert!(started.elapsed() < Duration::from_secs(2));

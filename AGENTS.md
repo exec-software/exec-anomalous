@@ -25,6 +25,7 @@ Run all commands before handing off a code change:
 ```sh
 make check
 make smoke
+make fault-smoke
 make shell-smoke
 ```
 

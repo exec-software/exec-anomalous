@@ -31,5 +31,8 @@ jobs:
       - name: Boot smoke test
         run: make smoke
 
+      - name: Diagnostic fault smoke test
+        run: make fault-smoke
+
       - name: Bootstrap shell smoke test
         run: make shell-smoke

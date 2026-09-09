@@ -1,4 +1,12 @@
-use core::arch::asm;
+use core::arch::{asm, global_asm};
+
+mod descriptors;
+mod exceptions;
+
+global_asm!(
+    include_str!("x86_64/exception_entry.S"),
+    options(att_syntax)
+);
 
 #[cfg(feature = "smoke_test")]
 const qemu_exit_port: u16 = 0xf4;
@@ -23,6 +31,33 @@ pub fn qemu_exit_success() {
 pub fn qemu_exit_failure() {
     #[cfg(feature = "smoke_test")]
     write_debug_exit(qemu_exit_failure_value);
+}
+
+pub struct fault_path_state {
+    pub vector_count: usize,
+    pub double_fault_ist: u8,
+    pub nmi_ist: u8,
+    pub nmi_masked: bool,
+}
+
+pub fn initialize_fault_path() -> fault_path_state {
+    let descriptors = descriptors::initialize();
+    exceptions::initialize(
+        descriptors.code_selector,
+        descriptors.double_fault_ist,
+        descriptors.nmi_ist,
+    );
+    fault_path_state {
+        vector_count: 32,
+        double_fault_ist: descriptors.double_fault_ist,
+        nmi_ist: descriptors.nmi_ist,
+        nmi_masked: true,
+    }
+}
+
+#[cfg(feature = "fault_test")]
+pub fn run_fault_test() {
+    exceptions::run_invalid_opcode_test(descriptors::kernel_code_selector)
 }
 
 #[cfg(feature = "smoke_test")]

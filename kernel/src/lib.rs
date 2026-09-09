@@ -38,6 +38,16 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         r#"{{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}}"#
     );
 
+    let fault_path = arch::initialize_fault_path();
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":{},"tss":true,"double_fault_ist":{},"nmi_ist":{},"nmi_masked":{}}}"#,
+        fault_path.vector_count,
+        fault_path.double_fault_ist,
+        fault_path.nmi_ist,
+        fault_path.nmi_masked
+    );
+
     if omen_address.is_null() {
         let _ = writeln!(
             serial,
@@ -104,6 +114,9 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         serial,
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
+
+    #[cfg(feature = "fault_test")]
+    arch::run_fault_test();
 
     // QEMU terminates here for smoke images. In normal images this is a no-op,
     // and the same built kernel continues into the interactive environment.

@@ -1,4 +1,4 @@
-.PHONY: check clean image run shell-smoke smoke virtualbox
+.PHONY: check clean fault-smoke image run shell-smoke smoke virtualbox
 
 image:
 	cargo xtask image
@@ -8,6 +8,9 @@ run:
 
 smoke:
 	cargo xtask smoke
+
+fault-smoke:
+	cargo xtask fault-smoke
 
 shell-smoke:
 	cargo xtask shell-smoke
