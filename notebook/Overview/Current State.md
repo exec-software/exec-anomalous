@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
 date: 2026-09-09
-tags: [status, milestone, boot, kernel, shell, circle, ring3]
+tags: [status, milestone, boot, kernel, memory, shell, circle, ring3]
 status: active
 domain: foundations
 ---
@@ -46,18 +46,37 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   checks the complete structured lifecycle, and proves the prototype is absent
   from the normal image. The dedicated VirtualBox VM has been restored to the
   normal bootstrap shell and remains running at its prompt.
+- Threshold now attests only a complete version-2 E820 enumeration. It requires
+  VBE 2.0 or newer, selects version-appropriate legacy or linear framebuffer
+  fields, and validates geometry, extent, channel separation, and occupied-
+  memory separation before graphics activation or publication. The kernel
+  independently copies and validates both handoff descriptions, including RGB
+  bit-depth bounds and non-overlap, and fails closed with attributable machine
+  and human diagnostics.
+- The accepted bounded memory manager normalizes whole frames below four GiB,
+  reserves low, kernel, and framebuffer memory, and grants allocator- and
+  generation-bound leases whose complete extents are cleared and verified.
+- Feature images at 96 MiB and 320 MiB under QEMU and 512 MiB under VirtualBox
+  proved two allocator-backed address spaces, A-to-B-to-A marker separation,
+  explicit rejection of overlap, duplicate binding, and active-root destruction,
+  CR3 withdrawal, zeroed same-frame reuse, and exact free-count restoration.
+- The normal image passed exclusion, was restored to the dedicated VM with
+  130,686 free frames, emitted `boot.ready` and `bootstrap_shell.ready`, and
+  remains running.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
-`603381e`; the first-circle implementation checkpoint is `1d11e3b`; and its
-accepted hardening checkpoint is `37fb0b7`.
+`603381e`; the first-circle implementation checkpoint is `1d11e3b`; its
+accepted hardening checkpoint is `37fb0b7`; ADR 0012 was proposed at `a7696ab`;
+the bounded-memory implementation checkpoint is `9d37fd0`; and its authority
+hardening checkpoint is `1eb2a61`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
 After a power interruption on 2026-09-09, `git fsck` was clean, local and
 remote `main` still matched `37fb0b7`, and the dedicated VirtualBox VM returned
-to its normal bootstrap-shell image. This is recovery evidence, not evidence
-for the proposed memory ownership slice.
+to its normal bootstrap-shell image. This was recovery evidence only; the
+memory ownership evidence was subsequently generated from the hardened images.
 
 ## Fixed first-circle proof accepted
 
@@ -74,16 +93,42 @@ exclusion, existing QEMU regressions, and the VirtualBox run all succeeded on
 2026-09-09. This is verified capability only for the fixed test image; it does
 not generalize the policy or lifecycle machinery named below.
 
+## Bounded bootstrap memory ownership accepted
+
+ADR 0012 accepts the BSP-only ownership slice. The strict QEMU proof reported
+24,162 free frames at 96 MiB and 81,506 at 320 MiB, an exact 57,344-frame delta
+for the 224 MiB RAM difference. Both runs selected data frames `0x17d000` and
+`0x17e000` and roots `0x17f000` and `0x183000`. The dedicated 512 MiB VirtualBox
+run reproduced the lifecycle with eight normalized regions, 130,675 free and
+917,901 unavailable frames, the same extents and markers, and no error or fatal
+record.
+
+Independent review drove fixes for allocator-instance provenance, unsafe
+physical-clear authority, mapped-lease transfer, fail-closed framebuffer
+parsing and reservation, strict transcript prerequisites, and visible packed-
+pixel failure diagnostics. `make check`, all existing QEMU smoke suites,
+normal-image exclusion, the two-size memory proof, and VirtualBox all passed.
+The ignored `build/virtualbox-memory.log` preserves the local VM trace.
+
+The result is ownership bookkeeping, not general isolation: it has no heap or
+general process model, is BSP-only, trusts truthful firmware after structural
+checks, and retains Threshold's writable/executable identity map for the first
+four GiB. Direct BIOS E820 fault injection and repeated singleton publication
+are not host-executed; code review covers those transitions, QEMU and VirtualBox
+execute the production initializer, and kernel tests plus emulator gates cover
+its fail-closed handoff boundary.
+
 ## Not implemented
 
-The kernel does not yet have an allocator, external interrupt handling,
-interrupt-driven input, timer, scheduler, general user address spaces, process
-isolation, IPC, filesystem, package manager, or secure user shell. Outside the
-fixed test feature, Rust code executes with kernel privilege and exceptions are
-fatal rather than recoverable. NMI remains masked, and the fixed exception
-stacks have no guard pages. The polling keyboard path and bootstrap interpreter
-are bring-up aids, not a full input stack or Canticle implementation. The boot
-image is integrity-checked but not cryptographically verified.
+The kernel does not yet have a heap or general-purpose allocator, external
+interrupt handling, interrupt-driven input, timer, scheduler, general user
+address spaces, process isolation, IPC, filesystem, package manager, or secure
+user shell. Outside the fixed test feature, Rust code executes with kernel
+privilege and exceptions are fatal rather than recoverable. NMI remains masked,
+and the fixed exception stacks have no guard pages. The polling keyboard path
+and bootstrap interpreter are bring-up aids, not a full input stack or Canticle
+implementation. The boot image is integrity-checked but not cryptographically
+verified.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -102,7 +147,8 @@ A working dependency sketch, not yet an accepted plan:
    (**implemented for x86-64 CPU exceptions**);
 2. prove one fixed private-CR3 ring-3 boundary and clean replacement
    (**implemented and accepted in ADR 0011**);
-3. introduce general physical and virtual memory ownership;
+3. establish bounded bootstrap physical and virtual memory ownership
+   (**implemented and accepted in ADR 0012; general ownership remains open**);
 4. add interrupts, time, and an input transport;
 5. define task, circle, IPC, and sigil primitives;
 6. expose semantic rites through one versioned invocation path;
@@ -112,11 +158,12 @@ The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
 the proposed Canticle syntax or ABI.
 
-ADR 0012 now proposes the first bounded portion of step 3: reject incomplete
-firmware maps, normalize and reserve physical extents, grant generation-checked
-frame leases, and prove two owned non-W+X mappings at one virtual address can be
-withdrawn and cleared before reuse. It remains proposed and unimplemented until
-its host, QEMU, regression, exclusion, and VirtualBox evidence is recorded.
+ADR 0012 accepts the first bounded portion of step 3: reject incomplete firmware
+maps, normalize and reserve physical extents, grant allocator- and
+generation-checked frame leases, and prove two owned non-W+X mappings at one
+virtual address can be withdrawn and cleared before reuse. General physical and
+virtual memory management remains a later design rather than an implication of
+this bootstrap proof.
 
 ## Interactive proof implemented
 
@@ -138,9 +185,9 @@ isolated user-space vessel.
 - [`README.md`](../../README.md) — current supported build and boot workflow
 - [`docs/roadmap.md`](../../docs/roadmap.md) — capability gates
 - [`docs/architecture/boot.md`](../../docs/architecture/boot.md) — implemented Threshold path
-- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault and fixed isolation paths
+- [`docs/architecture/kernel.md`](../../docs/architecture/kernel.md) — implemented fault, fixed isolation, and bounded-memory paths
 - [`docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md`](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) — accepted fixed isolation proof
 - [`notebook/Development/2026-09-09 First Circle Log.md`](../Development/2026-09-09%20First%20Circle%20Log.md) — implementation and evidence trail
-- [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — proposed bounded frame and mapping ownership proof
-- [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery note and pending evidence plan
+- [`docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md`](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) — accepted bounded frame and mapping ownership proof
+- [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery, implementation review, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

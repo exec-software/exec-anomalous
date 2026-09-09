@@ -29,7 +29,9 @@ static loader_chunk_probe: [u8; 40 * 1024] = [0xa5; 40 * 1024];
 ///
 /// `omen_address` must point to a live, naturally aligned `boot_omen_record`
 /// owned by the boot loader. The pointed-to record and referenced buffers must
-/// remain readable until the kernel establishes its own memory manager.
+/// remain readable until the kernel establishes its own memory manager. Any
+/// advertised framebuffer must name its complete writable aperture, and the
+/// loader must transfer exclusive software write access for the kernel's use.
 pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> ! {
     let mut serial = console::serial_port::com1();
     serial.initialize();

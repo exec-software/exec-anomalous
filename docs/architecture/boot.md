@@ -18,8 +18,14 @@ The implemented x86-64 path is:
 4. Stage_2 gathers the E820 memory map to its defined `EBX=0` end. Firmware
    carry, bad signature, a result shorter than 20 bytes, or a nonzero
    continuation at the 64-record capacity is a human-visible pre-kernel fatal
-   error. It then enables and verifies A20 and requests VBE mode 0x118 with a
-   linear framebuffer. VGA text remains the fallback.
+   error. It then enables and verifies A20, queries VBE controller information,
+   requires VBE 2.0 or newer, and requests mode 0x118 with a linear framebuffer.
+   VBE 2.x uses the legacy pitch and RGB fields; VBE 3.x or newer uses the
+   linear-framebuffer fields. Threshold requires the supported, graphics, and
+   linear-framebuffer mode attributes, then validates bit depth, pitch,
+   geometry, byte extent, channel bounds and pairwise separation, four-GiB
+   bounds, and separation from low and linked kernel memory before activating
+   graphics or publishing the framebuffer flag. VGA text remains the fallback.
 5. It masks NMI while no transition IDT exists, installs the GDT, enters 32-bit
    protected mode, copies the kernel to its linked address at 1 MiB, and
    establishes both zeroed-memory contracts.
@@ -99,6 +105,15 @@ copies all descriptors into kernel-owned fixed storage. Only kind 1 with exactly
 the enabled volatile attribute may contribute frames; every other enabled kind
 blocks overlaps during normalization.
 
+Framebuffer presence is similarly a publication contract rather than a hint.
+The kernel independently rejects advertised invalid geometry, extent, color
+channels that exceed the declared bit depth or overlap one another,
+identity-map bounds, or overlap with low and kernel memory. A safely validated
+packed-pixel aperture carries a human-visible memory-failure surface; otherwise
+the rejection remains attributable over COM1 and VGA text. This keeps the
+machine and human failure projections aligned without trusting an invalid
+framebuffer address.
+
 All referenced bootstrap memory must fit inside the first four GiB identity
 map. New fields append to the structure, the size field gates access, and
 incompatible semantics require another version change. Version 2 is canonical
@@ -129,12 +144,15 @@ explicitly in the omen.
 
 The BIOS frontend still assumes enhanced-disk services, a truthful firmware
 memory map, and sufficient conventional memory for the staged kernel, uses a
-fixed preferred VBE mode, and
-maps only the first four GiB. Its integrity hashes are not signatures. The
+fixed preferred VBE mode, and maps only the first four GiB. Its integrity
+hashes are not signatures. The
 milestone-0 kernel staging ceiling is 384 KiB and its linked memory ceiling is
 64 MiB. The complete-map flag detects truncation and structural discovery
 failure but does not authenticate firmware claims. NMI remains masked even
 though its diagnostic gate and stack now exist;
 deterministic NMI injection and nested-fault evidence are still required before
 unmasking it. UEFI, allocator-aware placement, pre-kernel transition fault
-handling, and verified boot are roadmap work.
+handling, and verified boot are roadmap work. Direct BIOS E820 fault injection
+is not host-executed. Those firmware branches are inspected in loader code;
+QEMU and VirtualBox exercise the production initializer, while kernel tests and
+emulator gates exercise the fail-closed handoff boundary.

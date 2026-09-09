@@ -6,7 +6,9 @@ use super::address_space::{address_space, address_space_error, mapping_evidence}
 use super::paging::{self, page_permissions};
 use crate::console::serial_port;
 use crate::memory;
-use crate::memory::physical::{frame_allocator, frame_lease, frame_purpose, physical_range};
+use crate::memory::physical::{
+    frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
+};
 
 const test_virtual_address: u64 = 0x0000_5000_0000_0000;
 const marker_a: u64 = 0xa11c_a11c_a11c_a11c;
@@ -63,6 +65,15 @@ fn run_with_allocator(
     {
         return Err("data_lease_evidence_invalid");
     }
+    allocator
+        .bind(&data_a)
+        .map_err(|_| "duplicate_binding_setup_failed")?;
+    if allocator.bind(&data_a) != Err(frame_error::lease_already_bound) {
+        return Err("duplicate_binding_not_rejected");
+    }
+    allocator
+        .unbind(&data_a)
+        .map_err(|_| "duplicate_binding_cleanup_failed")?;
 
     // SAFETY: The allocator exclusively grants every callback extent, and the
     // identity-mapped clearer consumes the whole range synchronously.
@@ -132,12 +143,6 @@ fn run_with_allocator(
     {
         return Err("mapping_evidence_invalid");
     }
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"{:#018x}","writable":true,"executable":false,"supervisor":true,"exact_walk":true}}"#,
-        test_virtual_address
-    );
-
     let overlap_probe = allocate_data(allocator, "overlap_probe_allocation_failed")?;
     let mut overlap_probe = match space_a.map_owned(
         allocator,
@@ -151,11 +156,16 @@ fn run_with_allocator(
     // SAFETY: The rejected mapping returned the still-unbound exclusive lease.
     unsafe { allocator.release_with(&mut overlap_probe, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "overlap_probe_release_failed")?;
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"{:#018x}","writable":true,"executable":false,"supervisor":true,"exact_walk":true,"duplicate_binding_rejected":true,"overlap_rejected":true}}"#,
+        test_virtual_address
+    );
 
     switch_and_verify(allocator, &mut space_a, &space_b, kernel_cr3)?;
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"{:#018x}","marker_b":"{:#018x}"}}"#,
+        r#"{{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"{:#018x}","marker_b":"{:#018x}","active_root_rejected":true}}"#,
         marker_a, marker_b
     );
 

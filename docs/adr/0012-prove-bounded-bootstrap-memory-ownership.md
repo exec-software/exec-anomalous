@@ -1,15 +1,15 @@
 # ADR 0012: Prove bounded bootstrap memory ownership
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
 
 ## Context
 
-Threshold currently hands the kernel a bounded BIOS E820-shaped table, but the
-kernel uses it only to produce a raw summary. That summary can double-count
-overlaps, includes partial and inaccessible ranges, and cannot distinguish a
-complete enumeration from one stopped by a firmware error or the 64-entry
-capacity. It is not safe allocation authority.
+Before this decision, Threshold handed the kernel a bounded BIOS E820-shaped
+table that the kernel used only to produce a raw summary. That summary could
+double-count overlaps, include partial and inaccessible ranges, and could not
+distinguish a complete enumeration from one stopped by a firmware error or the
+64-entry capacity. It was not safe allocation authority.
 
 The fixed circle experiment in ADR 0011 proved selected x86-64 paging and
 teardown behavior with statically linked storage. It deliberately did not
@@ -91,10 +91,11 @@ memory.
 ### Physical-frame ownership
 
 The manager owns every allocatable frame and grants only whole frames through
-an opaque `frame_lease`. A lease identifies its private ledger slot and
-generation as well as its extent and data-or-table purpose. Callers cannot
-release by raw address. Stale, altered, duplicate, unknown, or still-mapped
-leases are rejected.
+an opaque `frame_lease`. A lease identifies its allocator instance, private
+ledger slot, generation, extent, and data-or-table purpose. Allocator-instance
+identities never wrap, so a token from an earlier or different manager cannot
+authorize mutation. Callers cannot release by raw address. Stale, altered,
+duplicate, foreign, unknown, or still-mapped leases are rejected.
 
 Allocation is deterministic lowest-address first with explicit frame count and
 power-of-two alignment expressed in frames. Zero, non-power-of-two, overflowing,
@@ -105,16 +106,20 @@ wrap is exhausted rather than allowing an old token to become current. Before a
 lease is granted, its frames are cleared and verified through the current
 identity mapping. Before a released extent becomes available again, it is
 cleared and verified. Failed clearing quarantines the active lease rather than
-making residue allocatable.
+making residue allocatable. The allocation, release, and raw physical-clear
+interfaces are explicitly unsafe: their caller must hold exclusive authority
+over every byte passed to the volatile clear operation.
 
 These tokens are internal bookkeeping, not sigils, process identities, or
 security objects that can cross a kernel boundary.
 
 ### Managed virtual ownership
 
-A fixed-capacity address-space owner binds a complete live frame lease to one
-page-aligned canonical virtual extent. Bindings reject overlap, a second alias
-of the same lease, count mismatch, and writable plus executable permissions.
+A fixed-capacity address-space owner consumes a complete live frame lease when
+binding it to one page-aligned canonical virtual extent and returns that same
+noncopyable lease only after the leaf is removed and the allocator binding is
+withdrawn. Bindings reject overlap, a second alias of the same lease, count
+mismatch, and writable plus executable permissions.
 This W^X rule applies only to mappings created by the new manager; Threshold's
 existing four-GiB identity map remains a documented writable and executable
 bootstrap limitation.
@@ -157,8 +162,8 @@ lifecycle:
 
 The QEMU proof runs with at least two RAM sizes so its available-frame evidence
 cannot be a single hard-coded machine assumption. A normal-image inspection
-rejects the test events and entry path. VirtualBox must reproduce the complete
-lifecycle before its normal interactive image is restored.
+rejects the test events and entry path. The dedicated VirtualBox VM reproduces
+the complete lifecycle before its normal interactive image is restored.
 
 ## Required invariants
 
@@ -224,9 +229,47 @@ host-visible behavior and emulator evidence.
 
 Acceptance additionally requires `make check`, the two-size
 `make memory-smoke`, normal-image exclusion, all existing boot/fault/circle/shell
-regressions, and the same feature lifecycle under VirtualBox. Evidence and
-remaining limitations are recorded in the notebook before this ADR can become
-Accepted.
+regressions, and the same feature lifecycle under VirtualBox.
+
+All gates passed on 2026-09-09:
+
+- `make check`, normal-image exclusion, and the boot, fault, circle, and shell
+  smoke suites completed successfully.
+- At 96 MiB, QEMU reported 24,162 free and 1,024,414 unavailable frames. At
+  320 MiB it reported 81,506 free and 967,070 unavailable frames. The exact
+  57,344-frame increase equals the 224 MiB RAM increase.
+- Both QEMU runs selected data frames `0x17d000` and `0x17e000`, table roots
+  `0x17f000` and `0x183000`, proved distinct markers across A-to-B-to-A CR3
+  switching, and emitted explicit `overlap_rejected`,
+  `duplicate_binding_rejected`, and `active_root_rejected` evidence before
+  restoring the initial free count after zeroed same-frame reuse.
+- The dedicated 512 MiB VirtualBox VM reproduced the complete lifecycle with
+  eight normalized regions, 130,675 free and 917,901 unavailable frames, the
+  same selected extents and markers, and no error- or fatal-level record. Its
+  evidence remains in the ignored `build/virtualbox-memory.log` artifact.
+- The normal image was then restored. It reported 130,686 free frames, emitted
+  `boot.ready` and `bootstrap_shell.ready`, and remains running in the dedicated
+  VM.
+
+Independent review found and the accepted implementation corrected
+allocator-instance provenance, unsafe raw-clear authority, ownership transfer
+for mapped leases, fail-closed framebuffer parsing and reservation, strict
+transcript prerequisite and error validation, and human-visible framebuffer
+failure diagnostics. Threshold requires VBE 2.0 or newer, selects the legacy
+pitch and RGB layout for VBE 2.x or the linear layout for VBE 3.x and newer,
+requires supported graphics and linear-framebuffer mode attributes, and
+validates geometry, extent, channel bounds and separation, and occupied-memory
+separation before graphics activation or publication. Rust independently
+enforces that RGB masks fit the declared bit depth and do not overlap.
+
+Direct BIOS E820 fault injection and repeated execution of singleton allocator
+publication are not part of the host suite: firmware discovery and one-time
+global state cannot be faithfully reset there. The loader branches and
+publication transition are covered by code review; QEMU and VirtualBox execute
+the production initializer, while kernel tests and emulator gates exercise its
+fail-closed handoff boundary. This does not weaken the continuing firmware-
+truthfulness assumption or the single-publication, bootstrap-processor-only
+scope.
 
 ## Consequences
 

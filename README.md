@@ -52,8 +52,10 @@ The repository produces a bootable 16 MiB disk image:
 - A separate `memory_test` image creates two allocator-backed roots that map one
   virtual address to distinct RW+NX frames, switches A-to-B-to-A, restores the
   kernel root, withdraws both mappings, and proves zeroed deterministic reuse.
-  The strict QEMU proof runs at 96 MiB and 320 MiB; VirtualBox evidence remains
-  a separate acceptance gate.
+  The strict QEMU proof runs at 96 MiB and 320 MiB, explicitly rejects virtual
+  overlap, duplicate binding, and active-root destruction, and has been
+  reproduced by the dedicated 512 MiB VirtualBox VM. ADR 0012 records the
+  accepted evidence and bootstrap-only limitations.
 - The experimental **invocation** header begins the typed control-plane ABI.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell with polled PS/2 input and the read-only `help`, `version`,

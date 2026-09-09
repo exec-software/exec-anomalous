@@ -22,6 +22,7 @@ there and link it here.
 | [0003](../../docs/adr/0003-rust-assembly-and-code-style.md) | Rust, contained assembly, K&R, and `snake_case` | New code keeps unsafe and assembly invariants narrow and documented. |
 | [0007](../../docs/adr/0007-occult-vocabulary-and-accessible-neumorphism.md) | Precise occult vocabulary and accessible neumorphism | A new shell term is not coined casually; interactive state cannot rely on pixels or depth alone. |
 | [0011](../../docs/adr/0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) | Prove one fixed test-only circle before generalizing isolation | General circle policy must build on exact ring-3, paging-denial, teardown, and clean-replacement evidence without treating the diagnostic gate as ABI. |
+| [0012](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md) | Prove bounded bootstrap frame and address-space ownership | General memory work must preserve complete input, reserved-wins normalization, allocator-bound leases, mapping ownership transfer, non-W+X policy, and verified reclamation without treating this BSP-only manager as a heap or isolation boundary. |
 
 ## Proposed directions, not yet accepted
 
@@ -30,8 +31,7 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0006](../../docs/adr/0006-reliquary-and-covenant.md),
 [0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md),
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
-[0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md),
-and [0012](../../docs/adr/0012-prove-bounded-bootstrap-memory-ownership.md)
+and [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md)
 remain proposed. Experiments may explore them, but notes must not report them
 as implemented or irreversible commitments.
 
@@ -42,7 +42,7 @@ as implemented or irreversible commitments.
 | Where does the first interactive evaluator execute? | Running it in ring 0 is fast for bring-up but has no meaningful containment. | Keep the implemented five-command harness bounded; prove circles and vessel launch before a real evaluator. | proposed in ADR 0010 |
 | What is the canonical representation of a command? | Human syntax and machine requests must not acquire divergent semantics. | Prototype text-to-AST-to-invocation round trips and direct structured invocations. | proposed canonical AST in ADR 0010 |
 | What is the minimum first circle proof? | A cosmetic ring-3 transition would not establish memory isolation or supervised failure. | Test exact supervisor-read and NX denials, clearing, and a clean third generation without defining general process machinery. | accepted and demonstrated in ADR 0011 |
-| What is the minimum trustworthy allocation input? | Raw firmware ranges can overlap, wrap, truncate, and cover live kernel or device memory. | Require a complete handoff, normalize conservatively, reserve occupied extents, and grant only owner-tracked whole frames. | proposed in ADR 0012 |
+| What is the minimum trustworthy allocation input? | Raw firmware ranges can overlap, wrap, truncate, and cover live kernel or device memory. | Require a complete handoff, normalize conservatively, reserve occupied extents, and grant only allocator- and generation-tracked whole frames. | accepted and demonstrated in ADR 0012 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

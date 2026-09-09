@@ -62,6 +62,14 @@ checks the bounded table. Its fixed ledger grants only whole frames from exact
 enabled volatile type-1 records after unavailable overlap and low, kernel, and
 framebuffer reservations win. This narrows accidental overlap, truncation, and
 stale-data risk; it does not make a compromised firmware map truthful.
+Threshold requires VBE 2.0 or newer, chooses the version-appropriate legacy or
+linear pitch and RGB fields, requires supported graphics and linear-framebuffer
+mode attributes, and validates geometry, extent, channel bounds and pairwise
+separation, and occupied-memory separation before graphics activation or
+framebuffer publication. The kernel independently requires every RGB mask to
+fit the declared bit depth without overlap, parses the record fail-closed, and
+uses a framebuffer for human-visible failure diagnostics only after it is
+structurally safe; COM1 and VGA text remain attributable fallbacks.
 
 ### Sigils, IPC, and vessels
 
@@ -179,18 +187,33 @@ claim about speculative leakage, DMA, SMEP, SMAP, or multiprocessor teardown.
 
 The bounded manager represents every frame below four GiB with unavailable,
 free, data-owned, or table-owned state and pairs each live extent with an opaque
-generation-checked lease. Bound leases cannot be released. Both grant and
-release clear and verify the physical extent through the identity map; clearing
-failure quarantines ownership. The feature proof validates two complete private
-table branches, supervisor RW+NX effective permissions, A-to-B-to-A state
-separation, root withdrawal before reclamation, and zeroed same-frame reuse.
+allocator- and generation-checked lease. Foreign and bound leases cannot be
+released. A virtual owner consumes the noncopyable data lease until unmapping
+removes the leaf and binding. Both grant and release clear and verify the
+physical extent through the identity map under an explicit unsafe ownership
+contract; clearing failure quarantines ownership. The feature proof validates
+two complete private table branches, supervisor RW+NX effective permissions,
+A-to-B-to-A state separation, explicit rejection of virtual overlap, duplicate
+binding, and active-root destruction, root withdrawal before reclamation, and
+zeroed same-frame reuse.
 
-This is ownership accounting, not a ring-0 security boundary. The bootstrap
-identity mapping remains writable and executable, creating a second supervisor
-alias to every managed frame. There is no IOMMU, DMA exclusion, multiprocessor
-locking, TLB shootdown, PCID policy, high-memory support, heap, or production
-user-address-space API. Physical addresses appear only in the local feature
-test channel and require oracle disclosure policy before sensitive workloads.
+The accepted runs cover two QEMU RAM sizes and the dedicated 512 MiB VirtualBox
+VM. Their strict transcript gate requires ordered handoff and boot prerequisites,
+the exact memory lifecycle, full free-count restoration, and no error or fatal
+record. Direct BIOS E820 fault injection and repeated one-time global allocator
+publication are not host-executed. Those transitions are reviewed in code;
+QEMU and VirtualBox exercise the production initializer, while kernel tests and
+emulator gates exercise its fail-closed handoff boundary.
+
+This is ownership accounting, not a ring-0 security boundary. It is BSP-only,
+fixed-capacity, and not a general allocator. The bootstrap identity mapping
+remains writable and executable, creating a second supervisor alias to every
+managed frame below four GiB. There is no IOMMU, DMA exclusion, multiprocessor
+locking, TLB shootdown, PCID policy, high-memory support, heap, general process
+isolation, or production user-address-space API. Firmware truthfulness remains
+trusted after structural checks. Physical addresses appear only in the local
+feature test channel and require oracle disclosure policy before sensitive
+workloads.
 
 ## Current bring-up gaps
 

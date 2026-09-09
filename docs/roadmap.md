@@ -42,15 +42,18 @@ exclusion, and existing regressions pass. This does not satisfy the milestone-2
 requirements for general circles, vessels, tasks, scheduling, syscalls, IPC,
 allocation, or supervision.
 
-**Bounded memory ownership slice implemented:** the kernel now requires a
-complete version-2 firmware map, copies and conservatively normalizes it into a
-fixed frame ledger, reserves bootstrap, kernel, and display memory, and grants
-generation-checked data or page-table leases with verified clearing. A
-feature-only QEMU proof uses allocator-backed private roots at 96 MiB and
-320 MiB, verifies one virtual address names two distinct RW+NX frames across an
-A-to-B-to-A switch, restores CR3, withdraws both mappings, and proves clean
-reuse with exact free-count restoration. This remains BSP-only and below four
-GiB; VirtualBox evidence is still required before ADR 0012 is accepted.
+**Bounded memory ownership slice implemented and accepted:** ADR 0012 requires
+a complete version-2 firmware map, copies and conservatively normalizes it into
+a fixed frame ledger, reserves bootstrap, kernel, and display memory, and
+grants allocator- and generation-bound data or page-table leases with verified
+clearing. Feature-only QEMU proofs at 96 MiB and 320 MiB and a dedicated
+512 MiB VirtualBox run map distinct RW+NX frames at one virtual address across
+an A-to-B-to-A switch, reject overlap, duplicate binding, and active-root
+destruction, restore CR3, withdraw both mappings, and prove zeroed same-frame
+reuse with exact free-count restoration. The normal VirtualBox image was then
+restored and remains running at the bootstrap shell. This is still a BSP-only,
+fixed-capacity ownership proof below four GiB, not a heap or general process
+isolation.
 
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,

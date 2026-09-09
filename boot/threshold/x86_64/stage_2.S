@@ -41,6 +41,11 @@
 .set boot_flag_memory_map_complete, 1 << 1
 .set vbe_mode, 0x118
 .set vbe_success, 0x004f
+.set vbe_info_request_signature, 0x32454256
+.set vbe_info_response_signature, 0x41534556
+.set vbe_version_2, 0x0200
+.set vbe_version_3, 0x0300
+.set vbe_mode_required_attributes, 0x0091
 .set smap_signature, 0x534d4150
 .set maximum_memory_entries, 64
 .set memory_entry_size, 24
@@ -441,6 +446,26 @@ configure_display:
     # until every VBE field satisfies the kernel's boot-omen contract and the
     # firmware has successfully entered the validated linear mode.
     andl $~boot_flag_framebuffer, boot_omen + 20 - threshold_entry
+
+    # VBE 3.0 gives linear modes their own pitch and direct-color fields. Query
+    # the controller version so a 3.x BIOS cannot be described with its legacy
+    # banked-mode layout; VBE 2.x continues to use the original fields.
+    movl $vbe_info_request_signature, vbe_controller_info - threshold_entry
+    movw $(vbe_controller_info - threshold_entry), %di
+    movw $0x4f00, %ax
+    int $0x10
+    movw %cs, %dx
+    movw %dx, %ds
+    movw %dx, %es
+    cmpw $vbe_success, %ax
+    jne display_fallback
+    cmpl $vbe_info_response_signature, vbe_controller_info - threshold_entry
+    jne display_fallback
+    movzwl vbe_controller_info + 4 - threshold_entry, %eax
+    cmpl $vbe_version_2, %eax
+    jb display_fallback
+    movw %ax, vbe_version_work - threshold_entry
+
     movw $vbe_mode, %cx
     movw $(vbe_mode_info - threshold_entry), %di
     movw $0x4f01, %ax
@@ -450,8 +475,10 @@ configure_display:
     movw %dx, %es
     cmpw $vbe_success, %ax
     jne display_fallback
-    testw $0x0080, vbe_mode_info - threshold_entry
-    jz display_fallback
+    movw vbe_mode_info - threshold_entry, %ax
+    andw $vbe_mode_required_attributes, %ax
+    cmpw $vbe_mode_required_attributes, %ax
+    jne display_fallback
     cmpb $6, vbe_mode_info + 27 - threshold_entry
     jne display_fallback
 
@@ -461,7 +488,13 @@ configure_display:
     cmpl $32, %ebx
     ja display_fallback
 
+    cmpw $vbe_version_3, vbe_version_work - threshold_entry
+    jb display_legacy_pitch
+    movzwl vbe_mode_info + 50 - threshold_entry, %esi
+    jmp display_pitch_selected
+display_legacy_pitch:
     movzwl vbe_mode_info + 16 - threshold_entry, %esi
+display_pitch_selected:
     testl %esi, %esi
     jz display_fallback
     movzwl vbe_mode_info + 18 - threshold_entry, %eax
@@ -508,17 +541,66 @@ configure_display:
     cmpl %eax, %edi
     jb display_fallback
 
+    movl %esi, boot_omen + 32 - threshold_entry
+    cmpw $vbe_version_3, vbe_version_work - threshold_entry
+    jb display_legacy_channels
+    movzbl vbe_mode_info + 55 - threshold_entry, %eax
+    movl %eax, boot_omen + 48 - threshold_entry
+    movzbl vbe_mode_info + 54 - threshold_entry, %eax
+    movl %eax, boot_omen + 52 - threshold_entry
+    movzbl vbe_mode_info + 57 - threshold_entry, %eax
+    movl %eax, boot_omen + 56 - threshold_entry
+    movzbl vbe_mode_info + 56 - threshold_entry, %eax
+    movl %eax, boot_omen + 60 - threshold_entry
+    movzbl vbe_mode_info + 59 - threshold_entry, %eax
+    movl %eax, boot_omen + 64 - threshold_entry
+    movzbl vbe_mode_info + 58 - threshold_entry, %eax
+    movl %eax, boot_omen + 68 - threshold_entry
+    jmp display_channels_selected
+display_legacy_channels:
+    movzbl vbe_mode_info + 32 - threshold_entry, %eax
+    movl %eax, boot_omen + 48 - threshold_entry
     movzbl vbe_mode_info + 31 - threshold_entry, %eax
-    movzbl vbe_mode_info + 32 - threshold_entry, %edx
-    call validate_display_channel
-    jc display_fallback
+    movl %eax, boot_omen + 52 - threshold_entry
+    movzbl vbe_mode_info + 34 - threshold_entry, %eax
+    movl %eax, boot_omen + 56 - threshold_entry
     movzbl vbe_mode_info + 33 - threshold_entry, %eax
-    movzbl vbe_mode_info + 34 - threshold_entry, %edx
+    movl %eax, boot_omen + 60 - threshold_entry
+    movzbl vbe_mode_info + 36 - threshold_entry, %eax
+    movl %eax, boot_omen + 64 - threshold_entry
+    movzbl vbe_mode_info + 35 - threshold_entry, %eax
+    movl %eax, boot_omen + 68 - threshold_entry
+display_channels_selected:
+    movl boot_omen + 52 - threshold_entry, %eax
+    movl boot_omen + 48 - threshold_entry, %edx
     call validate_display_channel
     jc display_fallback
-    movzbl vbe_mode_info + 35 - threshold_entry, %eax
-    movzbl vbe_mode_info + 36 - threshold_entry, %edx
+    movl boot_omen + 60 - threshold_entry, %eax
+    movl boot_omen + 56 - threshold_entry, %edx
     call validate_display_channel
+    jc display_fallback
+    movl boot_omen + 68 - threshold_entry, %eax
+    movl boot_omen + 64 - threshold_entry, %edx
+    call validate_display_channel
+    jc display_fallback
+
+    movl boot_omen + 48 - threshold_entry, %eax
+    movl boot_omen + 52 - threshold_entry, %edx
+    movl boot_omen + 56 - threshold_entry, %ecx
+    movl boot_omen + 60 - threshold_entry, %esi
+    call validate_display_channel_pair
+    jc display_fallback
+    movl boot_omen + 48 - threshold_entry, %eax
+    movl boot_omen + 52 - threshold_entry, %edx
+    movl boot_omen + 64 - threshold_entry, %ecx
+    movl boot_omen + 68 - threshold_entry, %esi
+    call validate_display_channel_pair
+    jc display_fallback
+    movl boot_omen + 56 - threshold_entry, %eax
+    movl boot_omen + 60 - threshold_entry, %edx
+    movl boot_omen + 64 - threshold_entry, %ecx
+    movl boot_omen + 68 - threshold_entry, %esi
+    call validate_display_channel_pair
     jc display_fallback
 
     movw $(vbe_mode | 0x4000), %bx
@@ -533,26 +615,12 @@ configure_display:
     movl vbe_mode_info + 40 - threshold_entry, %eax
     movl %eax, boot_omen + 24 - threshold_entry
     movl $0, boot_omen + 28 - threshold_entry
-    movzwl vbe_mode_info + 16 - threshold_entry, %eax
-    movl %eax, boot_omen + 32 - threshold_entry
     movzwl vbe_mode_info + 18 - threshold_entry, %eax
     movl %eax, boot_omen + 36 - threshold_entry
     movzwl vbe_mode_info + 20 - threshold_entry, %eax
     movl %eax, boot_omen + 40 - threshold_entry
     movzbl vbe_mode_info + 25 - threshold_entry, %eax
     movl %eax, boot_omen + 44 - threshold_entry
-    movzbl vbe_mode_info + 32 - threshold_entry, %eax
-    movl %eax, boot_omen + 48 - threshold_entry
-    movzbl vbe_mode_info + 31 - threshold_entry, %eax
-    movl %eax, boot_omen + 52 - threshold_entry
-    movzbl vbe_mode_info + 34 - threshold_entry, %eax
-    movl %eax, boot_omen + 56 - threshold_entry
-    movzbl vbe_mode_info + 33 - threshold_entry, %eax
-    movl %eax, boot_omen + 60 - threshold_entry
-    movzbl vbe_mode_info + 36 - threshold_entry, %eax
-    movl %eax, boot_omen + 64 - threshold_entry
-    movzbl vbe_mode_info + 35 - threshold_entry, %eax
-    movl %eax, boot_omen + 68 - threshold_entry
     orl $boot_flag_framebuffer, boot_omen + 20 - threshold_entry
     ret
 
@@ -561,15 +629,29 @@ validate_display_channel:
     jz invalid_display_channel
     cmpl $16, %eax
     ja invalid_display_channel
-    cmpl $32, %edx
+    cmpl %ebx, %edx
     jae invalid_display_channel
     addl %edx, %eax
-    cmpl $32, %eax
+    jc invalid_display_channel
+    cmpl %ebx, %eax
     ja invalid_display_channel
     clc
     ret
 invalid_display_channel:
     stc
+    ret
+
+validate_display_channel_pair:
+    addl %eax, %edx
+    addl %ecx, %esi
+    cmpl %esi, %eax
+    jae valid_display_channel_pair
+    cmpl %edx, %ecx
+    jae valid_display_channel_pair
+    stc
+    ret
+valid_display_channel_pair:
+    clc
     ret
 
 display_fallback:
@@ -749,6 +831,8 @@ kernel_chunk_work:
     .skip 2
 kernel_hash_size_work:
     .skip 2
+vbe_version_work:
+    .skip 2
 .balign 4
 kernel_sectors_remaining_work:
     .skip 4
@@ -763,6 +847,9 @@ kernel_lba_work:
 .balign 4
 disk_address_packet:
     .skip 16
+.balign 16
+vbe_controller_info:
+    .skip 512
 .balign 16
 vbe_mode_info:
     .skip 256

@@ -238,18 +238,28 @@ impl boot_omen {
             return Err(framebuffer_error::outside_identity_map);
         }
 
+        let red = channel(self.red_position, self.red_size, bits_per_pixel)
+            .ok_or(framebuffer_error::invalid_color_channel)?;
+        let green = channel(self.green_position, self.green_size, bits_per_pixel)
+            .ok_or(framebuffer_error::invalid_color_channel)?;
+        let blue = channel(self.blue_position, self.blue_size, bits_per_pixel)
+            .ok_or(framebuffer_error::invalid_color_channel)?;
+        if channels_overlap(red, green)
+            || channels_overlap(red, blue)
+            || channels_overlap(green, blue)
+        {
+            return Err(framebuffer_error::invalid_color_channel);
+        }
+
         Ok(Some(framebuffer_info {
             address: self.framebuffer_address,
             pitch,
             width,
             height,
             bits_per_pixel,
-            red: channel(self.red_position, self.red_size)
-                .ok_or(framebuffer_error::invalid_color_channel)?,
-            green: channel(self.green_position, self.green_size)
-                .ok_or(framebuffer_error::invalid_color_channel)?,
-            blue: channel(self.blue_position, self.blue_size)
-                .ok_or(framebuffer_error::invalid_color_channel)?,
+            red,
+            green,
+            blue,
         }))
     }
 }
@@ -294,13 +304,23 @@ fn validate_memory_region(region: memory_region) -> Result<memory_region, boot_m
     Ok(region)
 }
 
-fn channel(position: u32, size: u32) -> Option<color_channel> {
+fn channel(position: u32, size: u32, bits_per_pixel: u8) -> Option<color_channel> {
     let position = u8::try_from(position).ok()?;
     let size = u8::try_from(size).ok()?;
-    if position >= 32 || size == 0 || size > 16 || u16::from(position) + u16::from(size) > 32 {
+    if position >= bits_per_pixel
+        || size == 0
+        || size > 16
+        || u16::from(position) + u16::from(size) > u16::from(bits_per_pixel)
+    {
         return None;
     }
     Some(color_channel { position, size })
+}
+
+const fn channels_overlap(left: color_channel, right: color_channel) -> bool {
+    let left_end = left.position as u16 + left.size as u16;
+    let right_end = right.position as u16 + right.size as u16;
+    (left.position as u16) < right_end && (right.position as u16) < left_end
 }
 
 #[cfg(test)]
@@ -483,6 +503,17 @@ mod tests {
         assert_eq!(
             omen.framebuffer().unwrap_err(),
             framebuffer_error::invalid_geometry
+        );
+        omen.framebuffer_pitch = 3072;
+        omen.blue_position = 24;
+        assert_eq!(
+            omen.framebuffer().unwrap_err(),
+            framebuffer_error::invalid_color_channel
+        );
+        omen.blue_position = 8;
+        assert_eq!(
+            omen.framebuffer().unwrap_err(),
+            framebuffer_error::invalid_color_channel
         );
     }
 }

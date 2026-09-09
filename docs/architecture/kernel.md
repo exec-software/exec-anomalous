@@ -5,7 +5,7 @@
 This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine and
 the fixed, feature-only experiment accepted by ADR 0011 are implemented, as is
-the bounded bootstrap memory ownership slice proposed by ADR 0012. General user
+the bounded bootstrap memory ownership slice accepted by ADR 0012. General user
 address spaces, external interrupts, scheduling, IPC, sigils, and supervision
 remain designs.
 
@@ -123,34 +123,48 @@ aperture. It refuses publication unless every linked kernel frame is covered by
 exact enabled volatile type-1 memory and the framebuffer is disjoint from low
 and kernel memory.
 
-An opaque `frame_lease` carries a fixed record slot, nonwrapping generation,
-extent, and data-or-page-table purpose. Allocation is deterministic lowest-fit
-with power-of-two frame alignment. Bound, stale, altered, duplicate, and
-inactive leases cannot release frames. Allocation and release both
-volatile-clear and verify their complete extent; a failed release remains
-owned rather than exposing residue as free memory.
+An opaque `frame_lease` carries a nonwrapping allocator-instance identity,
+fixed record slot, nonwrapping generation, extent, and data-or-page-table
+purpose. Allocation is deterministic lowest-fit with power-of-two frame
+alignment. Foreign, bound, stale, altered, duplicate, and inactive leases
+cannot release frames. Allocation and release both volatile-clear and verify
+their complete extent; a failed release remains owned rather than exposing
+residue as free memory. Those operations and the raw clearing primitive require
+an explicit unsafe authority contract over the complete physical extent.
 
 Shared x86-64 paging code enables and reads back `EFER.NXE` and `CR0.WP` during
 normal boot. The feature-only address-space owner borrows the existing
 supervisor low branch and owns a four-frame high mapping branch. It rejects
 writable-plus-executable leaves, requires exact table walks before activation
 and teardown, tolerates only processor-maintained accessed/dirty changes, and
-will not withdraw or destroy the active root.
+will not withdraw or destroy the active root. Mapping consumes the noncopyable
+data lease; only successful unmapping returns it, preventing a caller from
+releasing a frame while the page tables still name it.
 
 `make memory-smoke` boots one feature image at 96 MiB and 320 MiB. At each size
 it allocates distinct data and table leases, maps one fixed virtual address to
 different supervisor RW+NX frames in two roots, switches A-to-B-to-A, restores
 the original CR3, destroys both roots, and reacquires the same data frames as
-verified zero. A strict event parser requires exact ordered evidence and full
-free-count restoration; normal-image inspection rejects the test namespace,
-symbols, and markers. This QEMU proof is complete. VirtualBox reproduction is
-still required before ADR 0012 can be accepted.
+verified zero. The trace also explicitly records rejection of virtual overlap,
+duplicate physical binding, and active-root destruction. A strict event parser
+requires complete ordered boot prerequisites, the exact eight-record ownership
+evidence set (`kernel.memory.ready` plus seven feature-test records), no error
+or fatal record, and full free-count restoration;
+normal-image inspection rejects the test namespace, symbols, and markers.
 
-This manager is BSP-only, fixed-capacity, and kernel-private. It is not a heap,
-stable allocator ABI, general mapper, user address-space service, or circle.
-Threshold's original supervisor identity map still aliases these physical
-frames writable and executable, so the proof establishes bookkeeping and
-lifecycle correctness rather than isolation from compromised ring 0.
+QEMU reported 24,162 free frames at 96 MiB and 81,506 at 320 MiB, an exact
+57,344-frame increase. The dedicated 512 MiB VirtualBox VM completed the same
+lifecycle with 130,675 free frames and no error or fatal record. The normal
+image was restored with 130,686 free frames and remains running after
+`boot.ready` and `bootstrap_shell.ready`. ADR 0012 is accepted on this evidence.
+
+This manager is BSP-only, fixed-capacity, single-publication, and kernel-private.
+It is not a heap, stable allocator ABI, general mapper, user address-space
+service, or circle. Threshold's original supervisor identity map still aliases
+all physical memory below four GiB writable and executable, so the proof
+establishes bookkeeping and lifecycle correctness rather than isolation from
+compromised ring 0. Firmware remains trusted to describe physical memory
+truthfully after structural validation.
 
 ## Deliberate limits
 

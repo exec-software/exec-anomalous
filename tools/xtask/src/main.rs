@@ -1594,6 +1594,8 @@ fn verify_memory_transcript(
             "executable",
             "supervisor",
             "exact_walk",
+            "duplicate_binding_rejected",
+            "overlap_rejected",
         ],
     )?;
     require_canonical_hex(
@@ -1606,12 +1608,25 @@ fn verify_memory_transcript(
     require_bool(roots, expected_memory_events[2], "executable", false)?;
     require_bool(roots, expected_memory_events[2], "supervisor", true)?;
     require_bool(roots, expected_memory_events[2], "exact_walk", true)?;
+    require_bool(
+        roots,
+        expected_memory_events[2],
+        "duplicate_binding_rejected",
+        true,
+    )?;
+    require_bool(roots, expected_memory_events[2], "overlap_rejected", true)?;
 
     let switched = memory_records[3];
     require_memory_header(
         switched,
         expected_memory_events[3],
-        &["sequence", "distinct", "marker_a", "marker_b"],
+        &[
+            "sequence",
+            "distinct",
+            "marker_a",
+            "marker_b",
+            "active_root_rejected",
+        ],
     )?;
     require_string(switched, expected_memory_events[3], "sequence", "a_b_a")?;
     require_bool(switched, expected_memory_events[3], "distinct", true)?;
@@ -1626,6 +1641,12 @@ fn verify_memory_transcript(
         expected_memory_events[3],
         "marker_b",
         memory_test_marker_b,
+    )?;
+    require_bool(
+        switched,
+        expected_memory_events[3],
+        "active_root_rejected",
+        true,
     )?;
 
     let withdrawn = memory_records[4];
@@ -2383,8 +2404,8 @@ mod tests {
             r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32}"#,
             r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.leases.ready","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","root_a":"0x0000000000202000","root_b":"0x0000000000206000","data_frames":2,"table_frames":8,"zeroed":true,"distinct":true}"#,
-            r#"{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"0x0000500000000000","writable":true,"executable":false,"supervisor":true,"exact_walk":true}"#,
-            r#"{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"0xa11ca11ca11ca11c","marker_b":"0xb22db22db22db22d"}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"0x0000500000000000","writable":true,"executable":false,"supervisor":true,"exact_walk":true,"duplicate_binding_rejected":true,"overlap_rejected":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"0xa11ca11ca11ca11c","marker_b":"0xb22db22db22db22d","active_root_rejected":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.roots.withdrawn","level":"info","kernel_cr3_restored":true,"mappings_removed":true,"roots_inactive":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.reuse.verified","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","zeroed":true,"same_frames":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0}"#,
@@ -2785,6 +2806,11 @@ mod tests {
             (r#""executable":false"#, r#""executable":true"#),
             (r#""supervisor":true"#, r#""supervisor":false"#),
             (r#""exact_walk":true"#, r#""exact_walk":false"#),
+            (
+                r#""duplicate_binding_rejected":true"#,
+                r#""duplicate_binding_rejected":false"#,
+            ),
+            (r#""overlap_rejected":true"#, r#""overlap_rejected":false"#),
             (r#""sequence":"a_b_a""#, r#""sequence":"a_a_b""#),
             (
                 r#""marker_a":"0xa11ca11ca11ca11c""#,
@@ -2793,6 +2819,10 @@ mod tests {
             (
                 r#""marker_b":"0xb22db22db22db22d""#,
                 r#""marker_b":"0xb22db22db22db22c""#,
+            ),
+            (
+                r#""active_root_rejected":true"#,
+                r#""active_root_rejected":false"#,
             ),
             (
                 r#""kernel_cr3_restored":true"#,
