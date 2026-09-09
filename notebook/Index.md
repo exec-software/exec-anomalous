@@ -26,6 +26,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Memory Ownership Log](Development/2026-09-09%20Memory%20Ownership%20Log.md) | Recovery, authority review, QEMU/VirtualBox evidence, and acceptance of bounded frame/mapping ownership |
 | [Interrupt, Time, and Input Log](Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) | Implementation, QEMU/VirtualBox evidence, and acceptance of returning IRQs, monotonic ticks, and private physical input |
 | [Task, Circle, IPC, and Sigil Log](Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) | Implementation, review, QEMU/VirtualBox evidence, and acceptance of the fixed ring-3 authority and copied-message proof |
+| [Bounded Scheduling and Fault Containment Log](Development/2026-09-09%20Bounded%20Scheduling%20and%20Fault%20Containment%20Log.md) | Proposed scope and eventual evidence for the fixed two-task preemption and user-fault experiment |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
