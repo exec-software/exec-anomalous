@@ -32,9 +32,10 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0006](../../docs/adr/0006-reliquary-and-covenant.md),
 [0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md),
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
-and [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md)
-remain proposed. Experiments may explore them, but notes must not report them
-as implemented or irreversible commitments.
+[0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md), and
+[0014](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) remain
+proposed. Experiments may explore them, but notes must not report them as
+implemented or irreversible commitments.
 
 ## Open decisions for the shell path
 
@@ -45,6 +46,7 @@ as implemented or irreversible commitments.
 | What is the minimum first circle proof? | A cosmetic ring-3 transition would not establish memory isolation or supervised failure. | Test exact supervisor-read and NX denials, clearing, and a clean third generation without defining general process machinery. | accepted and demonstrated in ADR 0011 |
 | What is the minimum trustworthy allocation input? | Raw firmware ranges can overlap, wrap, truncate, and cover live kernel or device memory. | Require a complete handoff, normalize conservatively, reserve occupied extents, and grant only allocator- and generation-tracked whole frames. | accepted and demonstrated in ADR 0012 |
 | What is the minimum trustworthy external-input proof? | Returning interrupts, device bytes, time, layout, and semantic authority become dangerous if collapsed into one path. | Prove bounded PIC/PIT/8042 delivery, exact loss, IRQ1 containment, bounded device reinitialization with fresh source generation, private physical records, separate layout, final masking, and no AI or serial-input bypass. | accepted and demonstrated in ADR 0013 |
+| What is the minimum trustworthy task-to-kernel IPC proof? | A host-only model cannot prove that ring-3 registers or memory fail to forge provenance or authority. | Bind fixed task/circle/sigil/IPC tables to allocator-owned one-shot ring-3 tasks, task-local bindings, copied FIFO messages, destructive replacement, and exact cleanup without claiming scheduling or stable ABI. | proposed in ADR 0014 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

@@ -178,7 +178,8 @@ A working dependency sketch, not yet an accepted plan:
    (**implemented and accepted in ADR 0012; general ownership remains open**);
 4. add interrupts, time, and an input transport
    (**implemented and accepted in ADR 0013; general platform support remains open**);
-5. define task, circle, IPC, and sigil primitives;
+5. define task, circle, IPC, and sigil primitives
+   (**fixed allocator-backed ring-3 proof proposed in ADR 0014**);
 6. expose semantic rites through one versioned invocation path;
 7. place a shell projection and machine client over that same path.
 
@@ -209,6 +210,21 @@ output rather than a control channel. The accepted proof supplies only the
 hardware mechanism and metadata boundary—not IPC, authorization, exec-hag, or
 semantic AI control.
 
+## Fixed task, circle, IPC, and sigil proof proposed
+
+ADR 0014 proposes the next bounded experiment: fixed-capacity kernel-owned
+identity and authority tables bound to allocator-backed, one-shot ring-3 tasks.
+Task-local sigil references authorize copied messages to one two-slot endpoint,
+while the kernel stamps provenance that user state cannot replace. Sequential
+synthetic human and machine fixtures run byte-identical producer code before a
+receiver drains both records in order.
+
+The proposal is explicitly not a scheduler, stable syscall or IPC ABI, general
+circle or vessel runtime, authenticated identity system, semantic rite path,
+Canticle, or exec-hag. Acceptance still requires implementation, adversarial
+host tests, strict QEMU and VirtualBox evidence, normal-image exclusion, and
+exact allocator restoration.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -236,4 +252,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 Memory Ownership Log.md`](../Development/2026-09-09%20Memory%20Ownership%20Log.md) — recovery, implementation review, and acceptance evidence
 - [`docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md`](../../docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md) — accepted returning IRQ, monotonic timebase, and private physical-input proof
 - [`notebook/Development/2026-09-09 Interrupt Time and Input Log.md`](../Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) — implementation, human/AI authority split, and acceptance evidence
+- [`docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md`](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) — proposed fixed one-task-circle, local-sigil, and copied-IPC proof
+- [`notebook/Development/2026-09-09 Task Circle IPC and Sigil Log.md`](../Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) — implementation plan and evidence trail for ADR 0014
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

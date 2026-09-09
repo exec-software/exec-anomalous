@@ -82,6 +82,13 @@ BIOS and UEFI frontends pass the same handoff conformance suite.
 
 ## Milestone 2 — Circles, sigils, and vessels
 
+**Next bounded slice proposed:** ADR 0014 specifies a feature-only,
+nonpreemptive proof that allocator-backed one-task circles can use task-local
+sigil bindings and a copied two-slot endpoint with kernel-authored provenance.
+Its synthetic human and machine fixtures exercise the same mechanism but are not
+authenticated principals. The proposal deliberately does not claim a scheduler,
+general process or vessel, stable syscall/IPC ABI, or semantic control plane.
+
 - Create user address spaces, threads, preemption, and bounded IPC.
 - Define unforgeable sigil creation, transfer, attenuation, and revocation.
 - Launch, supervise, crash, and restart an unprivileged vessel.

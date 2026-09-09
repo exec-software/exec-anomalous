@@ -18,3 +18,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0011](0011-prove-the-first-circle-with-a-fixed-x86-64-prototype.md) | Accepted | Prove a fixed test-only x86-64 circle before generalizing isolation |
 | [0012](0012-prove-bounded-bootstrap-memory-ownership.md) | Accepted | Prove bounded bootstrap frame and address-space ownership |
 | [0013](0013-prove-bounded-interrupt-time-and-input-delivery.md) | Accepted | Prove bounded interrupt, time, and physical-input delivery |
+| [0014](0014-prove-fixed-attributable-sigil-gated-ipc.md) | Proposed | Prove fixed attributable sigil-gated IPC |
