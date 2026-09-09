@@ -6,8 +6,10 @@ This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine and
 the fixed, feature-only experiment accepted by ADR 0011 are implemented, as is
 the bounded bootstrap memory ownership slice accepted by ADR 0012 and the
-bounded interrupt/time/input slice accepted by ADR 0013. General user address
-spaces, scheduling, IPC, sigils, and supervision remain designs.
+bounded interrupt/time/input slice accepted by ADR 0013. The fixed attributable
+task, sigil, and copied-IPC proof accepted by ADR 0014 is also implemented.
+General address spaces, scheduling, multitask circles, a stable control ABI,
+vessels, authenticated principals, and supervision remain designs.
 
 ## Diagnostic fault spine
 
@@ -22,9 +24,9 @@ initialized and before it follows addresses carried by `boot_omen`:
 5. emit `kernel.fault_path.ready` with the installed-vector and stack state.
 
 The TSS also carries a separate fixed 16 KiB ring-transition stack. Normal
-images do not enter ring 3. The `circle_test` image uses and clears this stack
-for its bounded transition proof; its presence is not evidence of a general
-circle or vessel.
+images do not enter ring 3. The `circle_test` and `control_test` images use and
+clear this stack for bounded transition proofs; its presence is not evidence of
+a general scheduler, circle, or vessel.
 
 NMI remains masked after the IDT is installed. Its gate and dedicated stack are
 prepared, but unmasking waits for deterministic NMI injection, nested-fault
@@ -220,10 +222,11 @@ The normal readiness record exposes controller configuration, masks, timebase
 and source generations, queue capacity, NMI state, and IF state without input
 content. A fatal IRQ record forces a fresh serial record boundary before its
 static JSON so an interrupt cannot splice it into foreground output. COM1
-remains output-only. Physical input confers no principal or
-authority, and AI clients have no synthetic-key entry; future machine control
-must arrive through authenticated IPC and versioned invocations above this
-mechanism.
+remains output-only. Physical input confers no principal or authority, and AI
+clients have no synthetic-key entry. ADR 0014 now proves one fixed
+kernel-authorized IPC path for coequal human and machine fixtures, but
+production machine control still requires authenticated identity, policy, and
+versioned invocations above that mechanism.
 
 `make interrupt-smoke` injected 12 press/release pairs through QEMU and observed
 readiness with initial `0xff`/`0xff` and active `0xfc`/`0xff` masks, eight real

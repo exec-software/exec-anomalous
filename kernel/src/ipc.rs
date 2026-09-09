@@ -415,6 +415,7 @@ impl<const queue_capacity: usize> endpoint_slot<queue_capacity> {
             && self.generation == endpoint.generation_value()
             && self.receiver().is_some()
             && self.sequence_exhausted <= 1
+            && (self.sequence_exhausted == 0 || self.next_sequence == u64::MAX)
             && depth <= queue_capacity
             && topology_valid
     }
@@ -1903,6 +1904,10 @@ mod tests {
         assert_eq!(ipc.snapshot(endpoint), Err(ipc_error::corrupt_slot));
         ipc.endpoints[endpoint.slot()] = valid;
         ipc.endpoints[endpoint.slot()].next_sequence = 0;
+        assert_eq!(ipc.snapshot(endpoint), Err(ipc_error::corrupt_slot));
+        ipc.endpoints[endpoint.slot()] = valid;
+        ipc.endpoints[endpoint.slot()].sequence_exhausted = 1;
+        ipc.endpoints[endpoint.slot()].slots[0].sequence = u64::MAX;
         assert_eq!(ipc.snapshot(endpoint), Err(ipc_error::corrupt_slot));
         ipc.endpoints[endpoint.slot()] = valid;
         ipc.endpoints[endpoint.slot()].receiver_principal = 0;
