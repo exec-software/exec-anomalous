@@ -437,6 +437,10 @@ configure_display:
     movw %cs, %ax
     movw %ax, %ds
     movw %ax, %es
+    # The framebuffer-present bit is the publication gate. Leave it clear
+    # until every VBE field satisfies the kernel's boot-omen contract and the
+    # firmware has successfully entered the validated linear mode.
+    andl $~boot_flag_framebuffer, boot_omen + 20 - threshold_entry
     movw $vbe_mode, %cx
     movw $(vbe_mode_info - threshold_entry), %di
     movw $0x4f01, %ax
@@ -450,8 +454,72 @@ configure_display:
     jz display_fallback
     cmpb $6, vbe_mode_info + 27 - threshold_entry
     jne display_fallback
-    cmpb $24, vbe_mode_info + 25 - threshold_entry
+
+    movzbl vbe_mode_info + 25 - threshold_entry, %ebx
+    cmpl $24, %ebx
     jb display_fallback
+    cmpl $32, %ebx
+    ja display_fallback
+
+    movzwl vbe_mode_info + 16 - threshold_entry, %esi
+    testl %esi, %esi
+    jz display_fallback
+    movzwl vbe_mode_info + 18 - threshold_entry, %eax
+    testl %eax, %eax
+    jz display_fallback
+    movzwl vbe_mode_info + 20 - threshold_entry, %ecx
+    testl %ecx, %ecx
+    jz display_fallback
+    movl vbe_mode_info + 40 - threshold_entry, %edi
+    testl %edi, %edi
+    jz display_fallback
+
+    # Require pitch >= width * ceil(bits_per_pixel / 8), retaining explicit
+    # overflow checks even though the current VBE field widths make the first
+    # product fit in 32 bits.
+    movl %ebx, %edx
+    addl $7, %edx
+    jc display_fallback
+    shrl $3, %edx
+    mull %edx
+    testl %edx, %edx
+    jnz display_fallback
+    cmpl %eax, %esi
+    jb display_fallback
+
+    # The bootstrap page tables identity-map addresses strictly below 4 GiB.
+    # Reject any framebuffer whose pitch * height or base + byte length wraps;
+    # treating an exact 4-GiB end as unavailable is deliberately conservative.
+    movl %esi, %eax
+    mull %ecx
+    testl %edx, %edx
+    jnz display_fallback
+    testl %eax, %eax
+    jz display_fallback
+    addl %edi, %eax
+    jc display_fallback
+
+    # Low memory and the loaded kernel form one protected interval from zero
+    # through kernel_load_address + kernel_memory_size. The framebuffer must
+    # begin at or beyond that exact manifest-defined end.
+    movl %fs:manifest_address + kernel_load_address_offset, %eax
+    addl %fs:manifest_address + kernel_memory_size_offset, %eax
+    jc display_fallback
+    cmpl %eax, %edi
+    jb display_fallback
+
+    movzbl vbe_mode_info + 31 - threshold_entry, %eax
+    movzbl vbe_mode_info + 32 - threshold_entry, %edx
+    call validate_display_channel
+    jc display_fallback
+    movzbl vbe_mode_info + 33 - threshold_entry, %eax
+    movzbl vbe_mode_info + 34 - threshold_entry, %edx
+    call validate_display_channel
+    jc display_fallback
+    movzbl vbe_mode_info + 35 - threshold_entry, %eax
+    movzbl vbe_mode_info + 36 - threshold_entry, %edx
+    call validate_display_channel
+    jc display_fallback
 
     movw $(vbe_mode | 0x4000), %bx
     movw $0x4f02, %ax
@@ -462,7 +530,6 @@ configure_display:
     cmpw $vbe_success, %ax
     jne display_fallback
 
-    orl $boot_flag_framebuffer, boot_omen + 20 - threshold_entry
     movl vbe_mode_info + 40 - threshold_entry, %eax
     movl %eax, boot_omen + 24 - threshold_entry
     movl $0, boot_omen + 28 - threshold_entry
@@ -486,6 +553,23 @@ configure_display:
     movl %eax, boot_omen + 64 - threshold_entry
     movzbl vbe_mode_info + 35 - threshold_entry, %eax
     movl %eax, boot_omen + 68 - threshold_entry
+    orl $boot_flag_framebuffer, boot_omen + 20 - threshold_entry
+    ret
+
+validate_display_channel:
+    testl %eax, %eax
+    jz invalid_display_channel
+    cmpl $16, %eax
+    ja invalid_display_channel
+    cmpl $32, %edx
+    jae invalid_display_channel
+    addl %edx, %eax
+    cmpl $32, %eax
+    ja invalid_display_channel
+    clc
+    ret
+invalid_display_channel:
+    stc
     ret
 
 display_fallback:

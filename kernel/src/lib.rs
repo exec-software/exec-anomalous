@@ -62,8 +62,17 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     // SAFETY: Threshold passes a naturally aligned pointer to its statically
     // allocated handoff record and transfers read-only ownership to the kernel.
     let omen = unsafe { ptr::read(omen_address) };
+    if !omen.has_valid_header() {
+        reject_memory(&mut serial, "handoff_schema", None);
+    }
+    let framebuffer = match omen.framebuffer() {
+        Ok(framebuffer) => framebuffer,
+        Err(error) => reject_memory(&mut serial, error.reason(), None),
+    };
+    let diagnostic_framebuffer =
+        framebuffer.filter(|framebuffer| memory::framebuffer_is_safe_for_diagnostics(*framebuffer));
     if !omen.is_valid() {
-        reject_memory(&mut serial, "handoff_schema");
+        reject_memory(&mut serial, "handoff_schema", diagnostic_framebuffer);
     }
 
     let _ = writeln!(
@@ -77,15 +86,18 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     // it readable throughout the copy.
     let memory_map = match unsafe { omen.memory_map() } {
         Ok(memory_map) => memory_map,
-        Err(error) => reject_memory(&mut serial, error.reason()),
+        Err(error) => reject_memory(&mut serial, error.reason(), diagnostic_framebuffer),
     };
-    let framebuffer = omen.framebuffer();
     if !arch::initialize_memory_protections() {
-        reject_memory(&mut serial, "paging_protection_unavailable");
+        reject_memory(
+            &mut serial,
+            "paging_protection_unavailable",
+            diagnostic_framebuffer,
+        );
     }
     let memory = match memory::initialize(memory_map.regions(), framebuffer) {
         Ok(memory) => memory,
-        Err(error) => reject_memory(&mut serial, error.reason()),
+        Err(error) => reject_memory(&mut serial, error.reason(), diagnostic_framebuffer),
     };
     let usable_bytes = memory.accounting.free as u64 * memory.frame_size;
     let _ = writeln!(
@@ -149,12 +161,23 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     shell::run(screen, &mut serial)
 }
 
-fn reject_memory(serial: &mut console::serial_port, reason: &str) -> ! {
+fn reject_memory(
+    serial: &mut console::serial_port,
+    reason: &str,
+    framebuffer: Option<boot_omen::framebuffer_info>,
+) -> ! {
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"boot.memory.invalid","level":"fatal","reason":"{reason}"}}"#
     );
-    console::draw_memory_failure();
+    if let Some(framebuffer) = framebuffer {
+        // SAFETY: The handoff parser validated the complete pixel layout, and
+        // the diagnostic layout check proved the aperture disjoint from low
+        // and linked kernel memory before allocator publication.
+        unsafe { console::draw_memory_failure_surface(framebuffer) };
+    } else {
+        console::draw_memory_failure();
+    }
     arch::qemu_exit_failure();
     arch::halt_forever()
 }

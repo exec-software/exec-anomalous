@@ -2,7 +2,7 @@ use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
-use super::address_space::{address_space, mapping_evidence};
+use super::address_space::{address_space, address_space_error, mapping_evidence};
 use super::paging::{self, page_permissions};
 use crate::console::serial_port;
 use crate::memory;
@@ -55,8 +55,8 @@ fn run_with_allocator(
         return Err("initial_accounting_invalid");
     }
 
-    let mut data_a = allocate_data(allocator, "data_a_allocation_failed")?;
-    let mut data_b = allocate_data(allocator, "data_b_allocation_failed")?;
+    let data_a = allocate_data(allocator, "data_a_allocation_failed")?;
+    let data_b = allocate_data(allocator, "data_b_allocation_failed")?;
     let data_a_range = data_a.range().ok_or("data_a_extent_missing")?;
     let data_b_range = data_b.range().ok_or("data_b_extent_missing")?;
     if data_a_range == data_b_range || !range_is_zero(data_a_range) || !range_is_zero(data_b_range)
@@ -64,10 +64,21 @@ fn run_with_allocator(
         return Err("data_lease_evidence_invalid");
     }
 
-    let mut space_a = address_space::create(allocator, kernel_cr3, memory::clear_and_verify)
-        .map_err(|_| "root_a_creation_failed")?;
-    let mut space_b = address_space::create(allocator, kernel_cr3, memory::clear_and_verify)
-        .map_err(|_| "root_b_creation_failed")?;
+    // SAFETY: The allocator exclusively grants every callback extent, and the
+    // identity-mapped clearer consumes the whole range synchronously.
+    let mut space_a = unsafe {
+        address_space::create(allocator, kernel_cr3, |range| {
+            memory::clear_and_verify(range)
+        })
+    }
+    .map_err(|_| "root_a_creation_failed")?;
+    // SAFETY: The same allocator/clearer contract holds for B's private tables.
+    let mut space_b = unsafe {
+        address_space::create(allocator, kernel_cr3, |range| {
+            memory::clear_and_verify(range)
+        })
+    }
+    .map_err(|_| "root_b_creation_failed")?;
     let root_a = space_a
         .root_address()
         .map_err(|_| "root_a_extent_missing")?;
@@ -96,7 +107,7 @@ fn run_with_allocator(
         .map_owned(
             allocator,
             test_virtual_address,
-            &data_a,
+            data_a,
             page_permissions::supervisor_read_write,
         )
         .map_err(|_| "mapping_a_failed")?;
@@ -104,7 +115,7 @@ fn run_with_allocator(
         .map_owned(
             allocator,
             test_virtual_address,
-            &data_b,
+            data_b,
             page_permissions::supervisor_read_write,
         )
         .map_err(|_| "mapping_b_failed")?;
@@ -127,24 +138,38 @@ fn run_with_allocator(
         test_virtual_address
     );
 
-    switch_and_verify(&space_a, &space_b, kernel_cr3)?;
+    let overlap_probe = allocate_data(allocator, "overlap_probe_allocation_failed")?;
+    let mut overlap_probe = match space_a.map_owned(
+        allocator,
+        test_virtual_address,
+        overlap_probe,
+        page_permissions::supervisor_read_write,
+    ) {
+        Err((address_space_error::mapping_exists, lease)) => lease,
+        _ => return Err("virtual_overlap_not_rejected"),
+    };
+    // SAFETY: The rejected mapping returned the still-unbound exclusive lease.
+    unsafe { allocator.release_with(&mut overlap_probe, |range| memory::clear_and_verify(range)) }
+        .map_err(|_| "overlap_probe_release_failed")?;
+
+    switch_and_verify(allocator, &mut space_a, &space_b, kernel_cr3)?;
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"{:#018x}","marker_b":"{:#018x}"}}"#,
         marker_a, marker_b
     );
 
-    space_a
-        .unmap_owned(allocator, &data_a)
+    let mut data_a = space_a
+        .unmap_owned(allocator)
         .map_err(|_| "mapping_a_withdrawal_failed")?;
-    space_b
-        .unmap_owned(allocator, &data_b)
+    let mut data_b = space_b
+        .unmap_owned(allocator)
         .map_err(|_| "mapping_b_withdrawal_failed")?;
-    space_a
-        .destroy(allocator, memory::clear_and_verify)
+    // SAFETY: Both roots are inactive, empty, and exclusively allocator-owned.
+    unsafe { space_a.destroy(allocator, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "root_a_destruction_failed")?;
-    space_b
-        .destroy(allocator, memory::clear_and_verify)
+    // SAFETY: B meets the same inactive, empty, exclusive teardown contract.
+    unsafe { space_b.destroy(allocator, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "root_b_destruction_failed")?;
     if paging::read_cr3() != kernel_cr3
         || allocator.accounting().table_owned != 0
@@ -157,11 +182,11 @@ fn run_with_allocator(
         r#"{{"schema":1,"event":"kernel.memory_test.roots.withdrawn","level":"info","kernel_cr3_restored":true,"mappings_removed":true,"roots_inactive":true}}"#
     );
 
-    allocator
-        .release_with(&mut data_a, memory::clear_and_verify)
+    // SAFETY: Withdrawal returned both exclusive, unbound data leases.
+    unsafe { allocator.release_with(&mut data_a, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "data_a_release_failed")?;
-    allocator
-        .release_with(&mut data_b, memory::clear_and_verify)
+    // SAFETY: Withdrawal returned B's exclusive, unbound data lease.
+    unsafe { allocator.release_with(&mut data_b, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "data_b_release_failed")?;
     let mut reused_a = allocate_data(allocator, "data_a_reuse_failed")?;
     let mut reused_b = allocate_data(allocator, "data_b_reuse_failed")?;
@@ -180,11 +205,11 @@ fn run_with_allocator(
         reused_a_range.base, reused_b_range.base
     );
 
-    allocator
-        .release_with(&mut reused_a, memory::clear_and_verify)
+    // SAFETY: The proof never mapped either reused exclusive data lease.
+    unsafe { allocator.release_with(&mut reused_a, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "reused_data_a_release_failed")?;
-    allocator
-        .release_with(&mut reused_b, memory::clear_and_verify)
+    // SAFETY: The same exclusive release contract holds for reused B.
+    unsafe { allocator.release_with(&mut reused_b, |range| memory::clear_and_verify(range)) }
         .map_err(|_| "reused_data_b_release_failed")?;
     let final_accounting = allocator.accounting();
     if final_accounting != initial {
@@ -202,9 +227,14 @@ fn allocate_data<'allocator>(
     allocator: &mut frame_allocator<'allocator>,
     reason: &'static str,
 ) -> Result<frame_lease, &'static str> {
-    allocator
-        .allocate_with(1, 1, frame_purpose::data, memory::clear_and_verify)
-        .map_err(|_| reason)
+    // SAFETY: The allocator is the sole authority for the callback range and
+    // the identity-mapped clearer synchronously clears and verifies all of it.
+    unsafe {
+        allocator.allocate_with(1, 1, frame_purpose::data, |range| {
+            memory::clear_and_verify(range)
+        })
+    }
+    .map_err(|_| reason)
 }
 
 fn valid_mapping_evidence(evidence: mapping_evidence, physical_address: u64) -> bool {
@@ -217,13 +247,22 @@ fn valid_mapping_evidence(evidence: mapping_evidence, physical_address: u64) -> 
 }
 
 fn switch_and_verify(
-    space_a: &address_space,
+    allocator: &mut frame_allocator<'_>,
+    space_a: &mut address_space,
     space_b: &address_space,
     kernel_cr3: u64,
 ) -> Result<(), &'static str> {
     // SAFETY: Both spaces have exact validated low kernel branches and one
     // owned high mapping. The original root remains live until restoration.
     unsafe { space_a.activate() }.map_err(|_| "root_a_activation_failed")?;
+    // SAFETY: The callback meets the release contract, though the active-root
+    // guard must reject this attempt before invoking it.
+    if !matches!(
+        unsafe { space_a.destroy(allocator, |range| { memory::clear_and_verify(range) }) },
+        Err(address_space_error::active_root)
+    ) {
+        return Err("active_root_destruction_not_rejected");
+    }
     // SAFETY: The selected root maps this aligned test address RW+NX to A.
     unsafe { ptr::write_volatile(test_virtual_address as *mut u64, marker_a) };
     compiler_fence(Ordering::SeqCst);

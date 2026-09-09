@@ -42,6 +42,16 @@ exclusion, and existing regressions pass. This does not satisfy the milestone-2
 requirements for general circles, vessels, tasks, scheduling, syscalls, IPC,
 allocation, or supervision.
 
+**Bounded memory ownership slice implemented:** the kernel now requires a
+complete version-2 firmware map, copies and conservatively normalizes it into a
+fixed frame ledger, reserves bootstrap, kernel, and display memory, and grants
+generation-checked data or page-table leases with verified clearing. A
+feature-only QEMU proof uses allocator-backed private roots at 96 MiB and
+320 MiB, verifies one virtual address names two distinct RW+NX frames across an
+A-to-B-to-A switch, restores CR3, withdraws both mappings, and proves clean
+reuse with exact free-count restoration. This remains BSP-only and below four
+GiB; VirtualBox evidence is still required before ADR 0012 is accepted.
+
 - Validate CPU features and firmware input before use.
 - Establish physical and virtual memory management, a diagnostic exception path,
   IDT, APIC timer, symbolized panic records, and deterministic test entry points;

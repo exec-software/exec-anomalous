@@ -56,6 +56,13 @@ bounded validation, signed and measured artifacts, anti-rollback policy,
 minimal assembly, documented unsafe invariants, emulator tests, and eventually
 hardware-rooted attestation where available.
 
+The implemented version-2 handoff now fails before kernel entry when E820
+enumeration cannot prove completion, and the kernel independently copies and
+checks the bounded table. Its fixed ledger grants only whole frames from exact
+enabled volatile type-1 records after unavailable overlap and low, kernel, and
+framebuffer reservations win. This narrows accidental overlap, truncation, and
+stale-data risk; it does not make a compromised firmware map truthful.
+
 ### Sigils, IPC, and vessels
 
 Threats include confused deputies, authority laundering, use-after-revocation,
@@ -168,12 +175,30 @@ preemption, no production entry ABI, and no denial-of-service containment. Its
 supervisor mappings remain present in the test CR3, and the experiment makes no
 claim about speculative leakage, DMA, SMEP, SMAP, or multiprocessor teardown.
 
+### Bootstrap memory ownership
+
+The bounded manager represents every frame below four GiB with unavailable,
+free, data-owned, or table-owned state and pairs each live extent with an opaque
+generation-checked lease. Bound leases cannot be released. Both grant and
+release clear and verify the physical extent through the identity map; clearing
+failure quarantines ownership. The feature proof validates two complete private
+table branches, supervisor RW+NX effective permissions, A-to-B-to-A state
+separation, root withdrawal before reclamation, and zeroed same-frame reuse.
+
+This is ownership accounting, not a ring-0 security boundary. The bootstrap
+identity mapping remains writable and executable, creating a second supervisor
+alias to every managed frame. There is no IOMMU, DMA exclusion, multiprocessor
+locking, TLB shootdown, PCID policy, high-memory support, heap, or production
+user-address-space API. Physical addresses appear only in the local feature
+test channel and require oracle disclosure policy before sensitive workloads.
+
 ## Current bring-up gaps
 
-The image accepts unsigned code, trusts BIOS-provided platform data after basic
-bounds checks, identity-maps the first four GiB writable and executable, runs all
-Rust at ring 0, and has no allocator, external interrupts, process isolation,
-IOMMU, persistent audit log, recovery image, or update mechanism. QEMU's
+The image accepts unsigned code, trusts BIOS-provided platform data after
+structural and ownership checks, identity-maps the first four GiB writable and
+executable, runs all Rust at ring 0, and has no heap or general allocator API,
+external interrupts, process isolation, IOMMU, persistent audit log, recovery
+image, or update mechanism. QEMU's
 debug-exit port is test-only and is not an integrity signal. NMI remains masked
 during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.

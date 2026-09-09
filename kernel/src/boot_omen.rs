@@ -26,6 +26,27 @@ pub struct framebuffer_info {
     pub blue: color_channel,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum framebuffer_error {
+    invalid_bit_depth,
+    invalid_geometry,
+    extent_overflow,
+    outside_identity_map,
+    invalid_color_channel,
+}
+
+impl framebuffer_error {
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::invalid_bit_depth => "framebuffer_bit_depth",
+            Self::invalid_geometry => "framebuffer_geometry",
+            Self::extent_overflow => "framebuffer_extent_overflow",
+            Self::outside_identity_map => "framebuffer_outside_identity_map",
+            Self::invalid_color_channel => "framebuffer_color_channel",
+        }
+    }
+}
+
 /// Versioned contract passed from Threshold to the Rust kernel.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -130,11 +151,14 @@ impl boot_memory_map {
 }
 
 impl boot_omen {
-    pub fn is_valid(&self) -> bool {
+    pub fn has_valid_header(&self) -> bool {
         self.magic == boot_omen_magic
             && self.version == boot_omen_version
             && self.size as usize >= mem::size_of::<Self>()
-            && self.flags & memory_map_complete != 0
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.has_valid_header() && self.flags & memory_map_complete != 0
     }
 
     /// Copy Threshold's raw memory descriptors into kernel-owned storage.
@@ -152,10 +176,7 @@ impl boot_omen {
     /// provenance; the caller must obtain it from the validated Threshold
     /// handoff.
     pub unsafe fn memory_map(&self) -> Result<boot_memory_map, boot_memory_error> {
-        if self.magic != boot_omen_magic
-            || self.version != boot_omen_version
-            || (self.size as usize) < mem::size_of::<Self>()
-        {
+        if !self.has_valid_header() {
             return Err(boot_memory_error::invalid_omen);
         }
         if self.flags & memory_map_complete == 0 {
@@ -184,39 +205,52 @@ impl boot_omen {
         Ok(result)
     }
 
-    pub fn framebuffer(&self) -> Option<framebuffer_info> {
+    pub fn framebuffer(&self) -> Result<Option<framebuffer_info>, framebuffer_error> {
         if self.flags & framebuffer_present == 0 {
-            return None;
+            return Ok(None);
         }
 
-        let bits_per_pixel = u8::try_from(self.framebuffer_bits_per_pixel).ok()?;
+        let bits_per_pixel = u8::try_from(self.framebuffer_bits_per_pixel)
+            .map_err(|_| framebuffer_error::invalid_bit_depth)?;
+        if !(24..=32).contains(&bits_per_pixel) {
+            return Err(framebuffer_error::invalid_bit_depth);
+        }
         let bytes_per_pixel = usize::from(bits_per_pixel).div_ceil(8);
         let pitch = self.framebuffer_pitch as usize;
         let width = self.framebuffer_width as usize;
         let height = self.framebuffer_height as usize;
-        let byte_len = pitch.checked_mul(height)?;
-        let end = self.framebuffer_address.checked_add(byte_len as u64)?;
+        let minimum_pitch = width
+            .checked_mul(bytes_per_pixel)
+            .ok_or(framebuffer_error::invalid_geometry)?;
+        let byte_len = pitch
+            .checked_mul(height)
+            .ok_or(framebuffer_error::extent_overflow)?;
+        let byte_len = u64::try_from(byte_len).map_err(|_| framebuffer_error::extent_overflow)?;
+        let end = self
+            .framebuffer_address
+            .checked_add(byte_len)
+            .ok_or(framebuffer_error::extent_overflow)?;
 
-        if self.framebuffer_address == 0
-            || width == 0
-            || height == 0
-            || !(24..=32).contains(&bits_per_pixel)
-            || pitch < width.checked_mul(bytes_per_pixel)?
-            || end > identity_map_limit
-        {
-            return None;
+        if self.framebuffer_address == 0 || width == 0 || height == 0 || pitch < minimum_pitch {
+            return Err(framebuffer_error::invalid_geometry);
+        }
+        if end > identity_map_limit {
+            return Err(framebuffer_error::outside_identity_map);
         }
 
-        Some(framebuffer_info {
+        Ok(Some(framebuffer_info {
             address: self.framebuffer_address,
             pitch,
             width,
             height,
             bits_per_pixel,
-            red: channel(self.red_position, self.red_size)?,
-            green: channel(self.green_position, self.green_size)?,
-            blue: channel(self.blue_position, self.blue_size)?,
-        })
+            red: channel(self.red_position, self.red_size)
+                .ok_or(framebuffer_error::invalid_color_channel)?,
+            green: channel(self.green_position, self.green_size)
+                .ok_or(framebuffer_error::invalid_color_channel)?,
+            blue: channel(self.blue_position, self.blue_size)
+                .ok_or(framebuffer_error::invalid_color_channel)?,
+        }))
     }
 }
 
@@ -416,5 +450,39 @@ mod tests {
         };
         assert_eq!(validate_memory_region(valid), Ok(valid));
         assert_eq!(valid.end(), Some(0x3000));
+    }
+
+    #[test]
+    fn advertised_framebuffer_is_validated_or_rejected() {
+        let mut omen = valid_omen();
+        assert!(matches!(omen.framebuffer(), Ok(None)));
+
+        omen.flags |= framebuffer_present;
+        omen.framebuffer_address = 0x0080_0000;
+        omen.framebuffer_pitch = 3072;
+        omen.framebuffer_width = 1024;
+        omen.framebuffer_height = 768;
+        omen.framebuffer_bits_per_pixel = 24;
+        omen.red_position = 16;
+        omen.red_size = 8;
+        omen.green_position = 8;
+        omen.green_size = 8;
+        omen.blue_position = 0;
+        omen.blue_size = 8;
+        let framebuffer = omen.framebuffer().unwrap().unwrap();
+        assert_eq!(framebuffer.address, 0x0080_0000);
+        assert_eq!(framebuffer.pitch, 3072);
+
+        omen.blue_size = 0;
+        assert_eq!(
+            omen.framebuffer().unwrap_err(),
+            framebuffer_error::invalid_color_channel
+        );
+        omen.blue_size = 8;
+        omen.framebuffer_pitch = 1;
+        assert_eq!(
+            omen.framebuffer().unwrap_err(),
+            framebuffer_error::invalid_geometry
+        );
     }
 }

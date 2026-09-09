@@ -186,6 +186,35 @@ fn framebuffer_range(framebuffer: framebuffer_info) -> Result<physical_range, me
     Ok(range)
 }
 
+/// Decide whether an already structure-validated framebuffer is safe enough
+/// for a last-resort human-visible diagnostic before allocator publication.
+#[cfg(not(test))]
+pub(crate) fn framebuffer_is_safe_for_diagnostics(framebuffer: framebuffer_info) -> bool {
+    let kernel_start = ptr::addr_of!(kernel_image_start) as u64;
+    let kernel_end = ptr::addr_of!(kernel_memory_end) as u64;
+    let Some(kernel_length) = kernel_end.checked_sub(kernel_start) else {
+        return false;
+    };
+    if kernel_length == 0 || kernel_start < low_memory_limit || kernel_end > address_limit {
+        return false;
+    }
+    let Ok(framebuffer) = framebuffer_range(framebuffer) else {
+        return false;
+    };
+    !ranges_overlap(framebuffer, physical_range::new(0, low_memory_limit))
+        && !ranges_overlap(
+            framebuffer,
+            physical_range::new(kernel_start, kernel_length),
+        )
+}
+
+#[cfg(test)]
+pub(crate) const fn framebuffer_is_safe_for_diagnostics(
+    _framebuffer: crate::boot_omen::framebuffer_info,
+) -> bool {
+    false
+}
+
 fn validate_bootstrap_layout(
     regions: &[memory_region],
     kernel: physical_range,
@@ -289,8 +318,14 @@ pub(crate) fn with_frame_allocator<R>(
 }
 
 /// Clear and verify an allocator-authorized identity-mapped physical extent.
+///
+/// # Safety
+///
+/// `range` must be an exclusive extent supplied synchronously by the published
+/// allocator's `allocate_with` or `release_with` callback. No hardware,
+/// mapping, or hidden caller may access it for the duration of this operation.
 #[cfg(all(not(test), feature = "memory_test"))]
-pub(crate) fn clear_and_verify(range: physical_range) -> bool {
+pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
     let Some(end) = range.end() else {
         return false;
     };

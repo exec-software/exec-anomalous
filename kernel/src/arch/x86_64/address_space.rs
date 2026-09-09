@@ -40,10 +40,9 @@ pub(super) struct mapping_evidence {
     pub permissions: effective_permissions,
 }
 
-#[derive(Clone, Copy)]
 struct mapped_page {
     virtual_address: u64,
-    physical_range: physical_range,
+    data_lease: frame_lease,
     permissions: page_permissions,
 }
 
@@ -51,8 +50,9 @@ struct mapped_page {
 ///
 /// The root borrows only the active kernel's PML4 entry zero. Its four-frame
 /// table lease owns the root and the three tables beneath the managed mapping.
-/// The mapped data lease stays with the caller but is marked bound in the
-/// physical allocator until `unmap_owned` succeeds.
+/// A successful mapping transfers its non-copyable data lease into this owner.
+/// The lease returns to the caller only after `unmap_owned` clears the leaf and
+/// withdraws the allocator binding.
 pub(super) struct address_space {
     table_lease: frame_lease,
     borrowed_kernel_entry: u64,
@@ -60,7 +60,13 @@ pub(super) struct address_space {
 }
 
 impl address_space {
-    pub(super) fn create<F>(
+    /// Create one root from allocator-authorized, cleared table frames.
+    ///
+    /// # Safety
+    ///
+    /// `clear_and_verify` must satisfy `frame_allocator::allocate_with`'s
+    /// exclusive whole-range clearing contract for every supplied extent.
+    pub(super) unsafe fn create<F>(
         allocator: &mut frame_allocator<'_>,
         kernel_cr3: u64,
         mut clear_and_verify: F,
@@ -92,19 +98,19 @@ impl address_space {
         }
         let borrowed_kernel_entry = kernel_entry & !ownership_marker;
 
-        let mut table_lease = allocator
-            .allocate_with(
+        // SAFETY: The caller accepted the allocator callback contract above.
+        let mut table_lease = unsafe {
+            allocator.allocate_with(
                 private_table_frame_count,
                 1,
                 frame_purpose::page_table,
                 &mut clear_and_verify,
             )
-            .map_err(address_space_error::frame)?;
+        }
+        .map_err(address_space_error::frame)?;
         let Some(table_range) = table_lease.range() else {
-            if allocator
-                .release_with(&mut table_lease, &mut clear_and_verify)
-                .is_err()
-            {
+            // SAFETY: The new lease was never published or bound.
+            if unsafe { allocator.release_with(&mut table_lease, &mut clear_and_verify) }.is_err() {
                 return Err(address_space_error::rollback_failed);
             }
             return Err(address_space_error::invalid_table_extent);
@@ -115,19 +121,15 @@ impl address_space {
                 .end()
                 .is_none_or(|end| end > paging::identity_map_limit)
         {
-            if allocator
-                .release_with(&mut table_lease, &mut clear_and_verify)
-                .is_err()
-            {
+            // SAFETY: The invalid lease extent was never published or bound.
+            if unsafe { allocator.release_with(&mut table_lease, &mut clear_and_verify) }.is_err() {
                 return Err(address_space_error::rollback_failed);
             }
             return Err(address_space_error::invalid_table_extent);
         }
         if let Err(error) = allocator.bind(&table_lease) {
-            if allocator
-                .release_with(&mut table_lease, &mut clear_and_verify)
-                .is_err()
-            {
+            // SAFETY: Binding failed, so no ownership graph can use the lease.
+            if unsafe { allocator.release_with(&mut table_lease, &mut clear_and_verify) }.is_err() {
                 return Err(address_space_error::rollback_failed);
             }
             return Err(address_space_error::frame(error));
@@ -150,36 +152,55 @@ impl address_space {
         &mut self,
         allocator: &mut frame_allocator<'_>,
         virtual_address: u64,
-        data_lease: &frame_lease,
+        data_lease: frame_lease,
         permissions: page_permissions,
-    ) -> Result<(), address_space_error> {
+    ) -> Result<(), (address_space_error, frame_lease)> {
         if self.mapping.is_some() {
-            return Err(address_space_error::mapping_exists);
+            return Err((address_space_error::mapping_exists, data_lease));
         }
-        validate_virtual_mapping(virtual_address, data_lease, permissions)?;
-        let data_range = data_lease
-            .range()
-            .ok_or(address_space_error::invalid_data_lease)?;
+        if let Err(error) = validate_virtual_mapping(virtual_address, &data_lease, permissions) {
+            return Err((error, data_lease));
+        }
+        let Some(data_range) = data_lease.range() else {
+            return Err((address_space_error::invalid_data_lease, data_lease));
+        };
 
         let indexes = paging::indexes(virtual_address);
-        let root = self.table_address(0)?;
-        let directory_pointer = self.table_address(1)?;
-        let directory = self.table_address(2)?;
-        let table = self.table_address(3)?;
+        let root = match self.table_address(0) {
+            Ok(address) => address,
+            Err(error) => return Err((error, data_lease)),
+        };
+        let directory_pointer = match self.table_address(1) {
+            Ok(address) => address,
+            Err(error) => return Err((error, data_lease)),
+        };
+        let directory = match self.table_address(2) {
+            Ok(address) => address,
+            Err(error) => return Err((error, data_lease)),
+        };
+        let table = match self.table_address(3) {
+            Ok(address) => address,
+            Err(error) => return Err((error, data_lease)),
+        };
         let parent_flags = branch_flags(permissions);
-        let leaf_flags = paging::leaf_flags(permissions)
-            .ok_or(address_space_error::write_execute)?
-            | ownership_marker;
-        if !allocator
-            .is_bound(&self.table_lease)
-            .map_err(address_space_error::frame)?
-            || !self.empty_tables_are_valid()?
-        {
-            return Err(address_space_error::corrupt_tables);
+        let Some(leaf_flags) = paging::leaf_flags(permissions) else {
+            return Err((address_space_error::write_execute, data_lease));
+        };
+        let leaf_flags = leaf_flags | ownership_marker;
+        let tables_bound = match allocator.is_bound(&self.table_lease) {
+            Ok(bound) => bound,
+            Err(error) => return Err((address_space_error::frame(error), data_lease)),
+        };
+        let tables_empty = match self.empty_tables_are_valid() {
+            Ok(empty) => empty,
+            Err(error) => return Err((error, data_lease)),
+        };
+        if !tables_bound || !tables_empty {
+            return Err((address_space_error::corrupt_tables, data_lease));
         }
-        allocator
-            .bind(data_lease)
-            .map_err(address_space_error::frame)?;
+        if let Err(error) = allocator.bind(&data_lease) {
+            return Err((address_space_error::frame(error), data_lease));
+        }
 
         // SAFETY: All four frames are exclusively table-owned, inactive, and
         // identity mapped. Validation rejected the borrowed PML4 branch.
@@ -195,14 +216,21 @@ impl address_space {
         }
         self.mapping = Some(mapped_page {
             virtual_address,
-            physical_range: data_range,
+            data_lease,
             permissions,
         });
         Ok(())
     }
 
     pub(super) fn validate_mapping(&self) -> Result<mapping_evidence, address_space_error> {
-        let mapping = self.mapping.ok_or(address_space_error::mapping_missing)?;
+        let mapping = self
+            .mapping
+            .as_ref()
+            .ok_or(address_space_error::mapping_missing)?;
+        let data_range = mapping
+            .data_lease
+            .range()
+            .ok_or(address_space_error::invalid_data_lease)?;
         let indexes = paging::indexes(mapping.virtual_address);
         let root = self.table_address(0)?;
         let directory_pointer = self.table_address(1)?;
@@ -225,11 +253,7 @@ impl address_space {
         if !entry_matches(path[0], directory_pointer | parent_flags, accessed)
             || !entry_matches(path[1], directory | parent_flags, accessed)
             || !entry_matches(path[2], table | parent_flags, accessed)
-            || !entry_matches(
-                path[3],
-                mapping.physical_range.base | leaf_flags,
-                accessed | dirty,
-            )
+            || !entry_matches(path[3], data_range.base | leaf_flags, accessed | dirty)
         {
             return Err(address_space_error::corrupt_tables);
         }
@@ -254,7 +278,7 @@ impl address_space {
         }
         Ok(mapping_evidence {
             virtual_address: mapping.virtual_address,
-            physical_address: mapping.physical_range.base,
+            physical_address: data_range.base,
             permissions,
         })
     }
@@ -283,16 +307,21 @@ impl address_space {
     pub(super) fn unmap_owned(
         &mut self,
         allocator: &mut frame_allocator<'_>,
-        data_lease: &frame_lease,
-    ) -> Result<(), address_space_error> {
+    ) -> Result<frame_lease, address_space_error> {
         if self.is_active()? {
             return Err(address_space_error::active_root);
         }
-        let mapping = self.mapping.ok_or(address_space_error::mapping_missing)?;
-        if data_lease.range() != Some(mapping.physical_range)
-            || data_lease.purpose() != frame_purpose::data
+        let mapping = self
+            .mapping
+            .as_ref()
+            .ok_or(address_space_error::mapping_missing)?;
+        let data_range = mapping
+            .data_lease
+            .range()
+            .ok_or(address_space_error::mapping_mismatch)?;
+        if mapping.data_lease.purpose() != frame_purpose::data
             || !allocator
-                .is_bound(data_lease)
+                .is_bound(&mapping.data_lease)
                 .map_err(address_space_error::frame)?
         {
             return Err(address_space_error::mapping_mismatch);
@@ -316,15 +345,11 @@ impl address_space {
             write_table_entry(directory, indexes.directory, 0);
             write_table_entry(table, indexes.table, 0);
         }
-        if let Err(error) = allocator.unbind(data_lease) {
+        if let Err(error) = allocator.unbind(&mapping.data_lease) {
             // SAFETY: No ownership changed when unbinding failed. Restore the
             // exact inactive path before returning the still-bound mapping.
             unsafe {
-                write_table_entry(
-                    table,
-                    indexes.table,
-                    mapping.physical_range.base | leaf_flags,
-                );
+                write_table_entry(table, indexes.table, data_range.base | leaf_flags);
                 write_table_entry(directory, indexes.directory, table | parent_flags);
                 write_table_entry(
                     directory_pointer,
@@ -335,11 +360,20 @@ impl address_space {
             }
             return Err(address_space_error::frame(error));
         }
-        self.mapping = None;
-        Ok(())
+        let mapping = self
+            .mapping
+            .take()
+            .ok_or(address_space_error::mapping_missing)?;
+        Ok(mapping.data_lease)
     }
 
-    pub(super) fn destroy<F>(
+    /// Destroy an inactive, empty root and clear its private table frames.
+    ///
+    /// # Safety
+    ///
+    /// `clear_and_verify` must satisfy `frame_allocator::release_with`'s
+    /// exclusive whole-range clearing contract for this address space's lease.
+    pub(super) unsafe fn destroy<F>(
         &mut self,
         allocator: &mut frame_allocator<'_>,
         mut clear_and_verify: F,
@@ -373,7 +407,11 @@ impl address_space {
             unsafe { write_table_entry(tables[0], 0, self.borrowed_kernel_entry) };
             return Err(address_space_error::frame(error));
         }
-        if let Err(error) = allocator.release_with(&mut self.table_lease, &mut clear_and_verify) {
+        // SAFETY: Validation proved this inactive root has no mappings; the
+        // caller accepted the exclusive release callback contract above.
+        if let Err(error) =
+            unsafe { allocator.release_with(&mut self.table_lease, &mut clear_and_verify) }
+        {
             if allocator.bind(&self.table_lease).is_err() {
                 return Err(address_space_error::rollback_failed);
             }
@@ -549,15 +587,15 @@ mod tests {
             attributes: 1,
         }];
         let mut allocator = frame_allocator::initialize(&mut ledger, &regions, &[]).unwrap();
-        let data = allocator
-            .allocate_with(1, 1, frame_purpose::data, |_| true)
-            .unwrap();
-        let table = allocator
-            .allocate_with(1, 1, frame_purpose::page_table, |_| true)
-            .unwrap();
-        let two_frames = allocator
-            .allocate_with(2, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        // SAFETY: This logical unit test has no physical users; successful
+        // callbacks model complete clearing of its ledger-only frame extents.
+        let data = unsafe { allocator.allocate_with(1, 1, frame_purpose::data, |_| true) }.unwrap();
+        // SAFETY: The same isolated ledger model applies to the table extent.
+        let table =
+            unsafe { allocator.allocate_with(1, 1, frame_purpose::page_table, |_| true) }.unwrap();
+        // SAFETY: The same isolated ledger model applies to both data frames.
+        let two_frames =
+            unsafe { allocator.allocate_with(2, 1, frame_purpose::data, |_| true) }.unwrap();
         assert_eq!(
             validate_virtual_mapping(
                 0x0000_5000_0000_0000,

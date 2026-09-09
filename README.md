@@ -15,9 +15,10 @@ AI is a normal participant in computing.
 
 > **Project status: post-milestone-0 bring-up, pre-alpha research.** The
 > repository boots its own x86-64 loader and Rust kernel into a bounded
-> bootstrap command environment. It has no process isolation, scheduler,
-> filesystem, package manager, compatibility layer, or production security. Do
-> not use it for production or sensitive workloads.
+> bootstrap command environment. It now has a bounded bootstrap frame manager,
+> but no general process isolation, scheduler, filesystem, package manager,
+> compatibility layer, or production security. Do not use it for production or
+> sensitive workloads.
 
 ## What boots today
 
@@ -30,14 +31,17 @@ The repository produces a bootable 16 MiB disk image:
 - The Rust kernel is a separate, hashed image loaded in bounded BIOS chunks,
   staged below conventional-memory limits, and copied to its linked 1 MiB
   address before long-mode entry.
-- A versioned **boot_omen** record forms the contract between Threshold and the
-  Rust kernel.
+- A version-2 **boot_omen** record forms the contract between Threshold and the
+  Rust kernel. Threshold publishes its bounded E820 table only after complete
+  enumeration; the kernel copies and independently validates every descriptor.
 - The kernel replaces the loader's descriptor state with a kernel-owned GDT and
   TSS, installs all 32 x86-64 CPU exception gates, and reports fatal faults with
   attributable machine state. Double fault and NMI have dedicated stacks; NMI
   remains masked pending a separate injection test.
-- The allocation-free Rust kernel emits newline-delimited JSON events over COM1
-  for machines and renders a high-contrast neumorphic boot surface for people.
+- The heap-free Rust kernel normalizes whole frames below four GiB into a fixed
+  two-bit ledger, reserves low memory, the linked kernel, and the framebuffer,
+  and grants only opaque, generation-checked leases. It emits bounded memory
+  state over COM1 and renders the matching memory-ready state for people.
 - QEMU provides deterministic, 15-second-bounded smoke tests. Normal images
   contain no test-only exit request, and VirtualBox is the primary interactive
   bring-up environment.
@@ -45,6 +49,11 @@ The repository produces a bootable 16 MiB disk image:
   and VirtualBox: exact supervisor-read and NX-stack denials, destructive
   teardown, and a clean third generation. The gate, payload, and recovery path
   are absent from normal images and are not a general process model.
+- A separate `memory_test` image creates two allocator-backed roots that map one
+  virtual address to distinct RW+NX frames, switches A-to-B-to-A, restores the
+  kernel root, withdraws both mappings, and proves zeroed deterministic reuse.
+  The strict QEMU proof runs at 96 MiB and 320 MiB; VirtualBox evidence remains
+  a separate acceptance gate.
 - The experimental **invocation** header begins the typed control-plane ABI.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell with polled PS/2 input and the read-only `help`, `version`,
@@ -96,7 +105,8 @@ make image       # build build/anomalous.img
 make smoke       # boot headlessly and require the boot.ready event
 make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make circle-smoke # prove the fixed three-generation ring-3 boundary
-make normal-exclusion # prove circle-test machinery is absent normally
+make memory-smoke # prove bounded ownership at two emulated RAM sizes
+make normal-exclusion # prove feature-test machinery is absent normally
 make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
@@ -121,8 +131,8 @@ cargo xtask --help
 | Path | Purpose |
 | --- | --- |
 | [boot/threshold](boot/threshold) | Anomalous-owned BIOS and long-mode bootstrap |
-| [kernel](kernel) | Allocation-free Rust kernel seed |
-| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault path, fixed circle proof, and kernel-foundation limits |
+| [kernel](kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
+| [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, fixed-circle, and bounded-memory proofs |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |

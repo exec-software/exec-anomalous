@@ -81,6 +81,10 @@ const memory_test_marker_b: u64 = 0xb22d_b22d_b22d_b22d;
 const memory_test_data_frames: u64 = 2;
 const memory_test_table_frames: u64 = 8;
 const memory_test_root_frame_count: u64 = memory_test_table_frames / 2;
+const memory_boot_omen_version: u64 = 2;
+const memory_boot_drive: u64 = 0x80;
+const memory_maximum_regions: u64 = 64;
+const memory_control_abi: &str = "0.1";
 const memory_test_forbidden_binary_strings: &[&[u8]] = &[
     b"kernel.memory_test.",
     &memory_test_marker_a.to_le_bytes(),
@@ -1351,12 +1355,26 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.passed",
 ];
 
+const expected_memory_lifecycle_events: &[&str] = &[
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.ready",
+    "kernel.memory_test.leases.ready",
+    "kernel.memory_test.roots.ready",
+    "kernel.memory_test.switch.verified",
+    "kernel.memory_test.roots.withdrawn",
+    "kernel.memory_test.reuse.verified",
+    "kernel.memory_test.released",
+    "kernel.memory_test.passed",
+];
+
 fn verify_memory_transcript(
     transcript: &str,
     bounds: memory_image_bounds,
 ) -> Result<memory_run_evidence, String> {
     validate_memory_image_bounds(bounds)?;
-    let mut records = Vec::new();
+    let mut lifecycle_records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
         let line = line.trim();
         if !line.starts_with('{') {
@@ -1368,10 +1386,10 @@ fn verify_memory_transcript(
                 index + 1
             )
         })?;
-        if record_string(&record, "level") == Some("fatal") {
+        if let Some(level @ ("error" | "fatal")) = record_string(&record, "level") {
             let event = record_string(&record, "event").unwrap_or("<missing>");
             return Err(format!(
-                "memory smoke transcript contains fatal record `{event}`"
+                "memory smoke transcript contains {level} record `{event}`"
             ));
         }
         let Some(event) = record_string(&record, "event") else {
@@ -1382,22 +1400,98 @@ fn verify_memory_transcript(
                 "memory smoke transcript contains forbidden event `{event}`"
             ));
         }
-        if event == "kernel.memory.ready" || event.starts_with(memory_event_prefix) {
-            records.push(record);
+        if matches!(
+            event,
+            "boot.omen.accepted" | "boot.memory.map" | "kernel.memory.ready" | "boot.ready"
+        ) || event.starts_with(memory_event_prefix)
+        {
+            lifecycle_records.push(record);
         }
     }
 
-    let observed_events = records
+    let observed_lifecycle_events = lifecycle_records
         .iter()
         .map(|record| record_string(record, "event").unwrap_or("<missing>"))
         .collect::<Vec<_>>();
-    if observed_events != expected_memory_events {
+    if observed_lifecycle_events != expected_memory_lifecycle_events {
         return Err(format!(
-            "memory lifecycle is missing, duplicated, unexpected, or out of order\nexpected: {expected_memory_events:?}\nobserved: {observed_events:?}"
+            "memory lifecycle is missing, duplicated, unexpected, or out of order\nexpected: {expected_memory_lifecycle_events:?}\nobserved: {observed_lifecycle_events:?}"
         ));
     }
 
-    let ready = &records[0];
+    let memory_records = [
+        &lifecycle_records[2],
+        &lifecycle_records[4],
+        &lifecycle_records[5],
+        &lifecycle_records[6],
+        &lifecycle_records[7],
+        &lifecycle_records[8],
+        &lifecycle_records[9],
+        &lifecycle_records[10],
+    ];
+    let observed_memory_events = memory_records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if observed_memory_events != expected_memory_events {
+        return Err(format!(
+            "memory proof lifecycle changed\nexpected: {expected_memory_events:?}\nobserved: {observed_memory_events:?}"
+        ));
+    }
+
+    let omen = &lifecycle_records[0];
+    require_memory_header(
+        omen,
+        expected_memory_lifecycle_events[0],
+        &["version", "boot_drive"],
+    )?;
+    require_number(
+        omen,
+        expected_memory_lifecycle_events[0],
+        "version",
+        memory_boot_omen_version,
+    )?;
+    require_number(
+        omen,
+        expected_memory_lifecycle_events[0],
+        "boot_drive",
+        memory_boot_drive,
+    )?;
+
+    let memory_map = &lifecycle_records[1];
+    require_memory_header(
+        memory_map,
+        expected_memory_lifecycle_events[1],
+        &["regions", "usable_bytes"],
+    )?;
+    let region_count = required_number(memory_map, expected_memory_lifecycle_events[1], "regions")?;
+    if !(1..=memory_maximum_regions).contains(&region_count) {
+        return Err(format!(
+            "event `{}` field `regions` is {region_count}; expected 1..={memory_maximum_regions}",
+            expected_memory_lifecycle_events[1]
+        ));
+    }
+
+    let boot_ready = &lifecycle_records[3];
+    require_memory_header(
+        boot_ready,
+        expected_memory_lifecycle_events[3],
+        &["control_abi", "framebuffer"],
+    )?;
+    require_string(
+        boot_ready,
+        expected_memory_lifecycle_events[3],
+        "control_abi",
+        memory_control_abi,
+    )?;
+    if record_bool(boot_ready, "framebuffer").is_none() {
+        return Err(format!(
+            "event `{}` has missing or invalid boolean field `framebuffer`",
+            expected_memory_lifecycle_events[3]
+        ));
+    }
+
+    let ready = memory_records[0];
     require_memory_header(
         ready,
         expected_memory_events[0],
@@ -1439,8 +1533,17 @@ fn verify_memory_transcript(
     {
         return Err("kernel.memory.ready accounting does not cover the exact frame ledger".into());
     }
+    let expected_usable_bytes = initial_free_frames
+        .checked_mul(memory_frame_size)
+        .ok_or_else(|| "kernel.memory.ready usable-byte accounting overflowed".to_string())?;
+    require_number(
+        memory_map,
+        expected_memory_lifecycle_events[1],
+        "usable_bytes",
+        expected_usable_bytes,
+    )?;
 
-    let leases = &records[1];
+    let leases = memory_records[1];
     require_memory_header(
         leases,
         expected_memory_events[1],
@@ -1481,7 +1584,7 @@ fn verify_memory_transcript(
     ];
     validate_memory_owned_extents(&owned_extents, bounds)?;
 
-    let roots = &records[2];
+    let roots = memory_records[2];
     require_memory_header(
         roots,
         expected_memory_events[2],
@@ -1504,7 +1607,7 @@ fn verify_memory_transcript(
     require_bool(roots, expected_memory_events[2], "supervisor", true)?;
     require_bool(roots, expected_memory_events[2], "exact_walk", true)?;
 
-    let switched = &records[3];
+    let switched = memory_records[3];
     require_memory_header(
         switched,
         expected_memory_events[3],
@@ -1525,7 +1628,7 @@ fn verify_memory_transcript(
         memory_test_marker_b,
     )?;
 
-    let withdrawn = &records[4];
+    let withdrawn = memory_records[4];
     require_memory_header(
         withdrawn,
         expected_memory_events[4],
@@ -1545,7 +1648,7 @@ fn verify_memory_transcript(
     )?;
     require_bool(withdrawn, expected_memory_events[4], "roots_inactive", true)?;
 
-    let reused = &records[5];
+    let reused = memory_records[5];
     require_memory_header(
         reused,
         expected_memory_events[5],
@@ -1556,7 +1659,7 @@ fn verify_memory_transcript(
     require_bool(reused, expected_memory_events[5], "zeroed", true)?;
     require_bool(reused, expected_memory_events[5], "same_frames", true)?;
 
-    let released = &records[6];
+    let released = memory_records[6];
     require_memory_header(
         released,
         expected_memory_events[6],
@@ -1582,7 +1685,7 @@ fn verify_memory_transcript(
     require_number(released, expected_memory_events[6], "data_owned_frames", 0)?;
     require_number(released, expected_memory_events[6], "table_owned_frames", 0)?;
 
-    let passed = &records[7];
+    let passed = memory_records[7];
     require_memory_header(
         passed,
         expected_memory_events[7],
@@ -2274,8 +2377,11 @@ mod tests {
         [
             r#"Threshold stage 2"#,
             r#"{"schema":1,"event":"boot.kernel.enter","level":"info"}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":4,"usable_bytes":81920000}"#,
             r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
             r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.leases.ready","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","root_a":"0x0000000000202000","root_b":"0x0000000000206000","data_frames":2,"table_frames":8,"zeroed":true,"distinct":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.roots.ready","level":"info","virtual_address":"0x0000500000000000","writable":true,"executable":false,"supervisor":true,"exact_walk":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.switch.verified","level":"info","sequence":"a_b_a","distinct":true,"marker_a":"0xa11ca11ca11ca11c","marker_b":"0xb22db22db22db22d"}"#,
@@ -2548,6 +2654,37 @@ mod tests {
     #[test]
     fn memory_transcript_rejects_lifecycle_mutations() {
         let valid = valid_memory_transcript();
+        for prerequisite in [
+            "boot.omen.accepted",
+            "boot.memory.map",
+            "kernel.memory.ready",
+            "boot.ready",
+        ] {
+            let record = valid
+                .lines()
+                .find(|line| line.contains(&format!(r#""event":"{prerequisite}""#)))
+                .expect("bootstrap prerequisite");
+            let missing = valid.replacen(record, "", 1);
+            assert!(
+                verify_memory_transcript(&missing, test_memory_bounds).is_err(),
+                "accepted lifecycle missing {prerequisite}"
+            );
+        }
+
+        let memory_map = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"boot.memory.map""#))
+            .expect("memory-map event");
+        let ready = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.memory.ready""#))
+            .expect("memory-ready event");
+        let reordered_bootstrap = valid
+            .replacen(memory_map, "__memory_map__", 1)
+            .replacen(ready, memory_map, 1)
+            .replacen("__memory_map__", ready, 1);
+        assert!(verify_memory_transcript(&reordered_bootstrap, test_memory_bounds).is_err());
+
         let leases = valid
             .lines()
             .find(|line| line.contains(r#""event":"kernel.memory_test.leases.ready""#))
@@ -2557,6 +2694,16 @@ mod tests {
 
         let missing = valid.replacen(leases, "", 1);
         assert!(verify_memory_transcript(&missing, test_memory_bounds).is_err());
+
+        let boot_ready = valid
+            .lines()
+            .find(|line| line.contains(r#""event":"boot.ready""#))
+            .expect("boot-ready event");
+        let late_boot_ready = valid
+            .replacen(boot_ready, "__boot_ready__", 1)
+            .replacen(leases, boot_ready, 1)
+            .replacen("__boot_ready__", leases, 1);
+        assert!(verify_memory_transcript(&late_boot_ready, test_memory_bounds).is_err());
 
         let roots = valid
             .lines()
@@ -2582,9 +2729,13 @@ mod tests {
         );
         assert!(verify_memory_transcript(&extra_field, test_memory_bounds).is_err());
 
+        let extra_boot_field = valid.replacen(r#""version":2,"#, r#""version":2,"size":96,"#, 1);
+        assert!(verify_memory_transcript(&extra_boot_field, test_memory_bounds).is_err());
+
         for forbidden in [
             r#"{"schema":1,"event":"kernel.memory_test.failed","level":"error"}"#,
             r#"{"schema":1,"event":"unrelated.failed","level":"error"}"#,
+            r#"{"schema":1,"event":"unrelated.notice","level":"error"}"#,
             r#"{"schema":1,"event":"unrelated.fatal","level":"fatal"}"#,
         ] {
             let transcript = format!("{valid}\n{forbidden}");
@@ -2595,6 +2746,13 @@ mod tests {
     #[test]
     fn memory_transcript_rejects_mutated_evidence_fields() {
         let mutations = [
+            (r#""version":2"#, r#""version":1"#),
+            (r#""boot_drive":128"#, r#""boot_drive":129"#),
+            (r#""regions":4"#, r#""regions":0"#),
+            (r#""regions":4"#, r#""regions":65"#),
+            (r#""usable_bytes":81920000"#, r#""usable_bytes":81919999"#),
+            (r#""control_abi":"0.1""#, r#""control_abi":"0.2""#),
+            (r#""framebuffer":true"#, r#""framebuffer":"true""#),
             (r#""frame_size":4096"#, r#""frame_size":8192"#),
             (
                 r#""address_limit":4294967296"#,

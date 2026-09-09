@@ -1,4 +1,5 @@
 use crate::boot_omen::memory_region;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const frame_size: u64 = 4096;
 pub(crate) const frames_per_ledger_byte: usize = 4;
@@ -7,6 +8,7 @@ pub(crate) const lease_record_capacity: usize = 128;
 const frame_state_mask: u8 = 0b11;
 const enabled_attribute: u32 = 1 << 0;
 const usable_memory_kind: u32 = 1;
+static next_allocator_identity: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -69,7 +71,9 @@ pub(crate) enum frame_error {
     out_of_memory,
     lease_capacity_exhausted,
     lease_generation_exhausted,
+    allocator_identity_exhausted,
     lease_inactive,
+    foreign_lease,
     stale_lease,
     lease_mismatch,
     lease_already_bound,
@@ -86,6 +90,7 @@ pub(crate) enum frame_error {
 /// and whether it is currently bound into another ownership graph.
 #[derive(Debug)]
 pub(crate) struct frame_lease {
+    allocator_identity: u64,
     record_index: usize,
     generation: u64,
     base_frame: usize,
@@ -143,6 +148,7 @@ impl lease_record {
 /// physical extent can become available through this allocator.
 pub(crate) struct frame_allocator<'ledger> {
     ledger: &'ledger mut [u8],
+    allocator_identity: u64,
     frame_count: usize,
     maximum_physical_extent: u64,
     leases: [lease_record; lease_record_capacity],
@@ -168,10 +174,16 @@ impl<'ledger> frame_allocator<'ledger> {
             .ok_or(frame_error::represented_extent_overflow)?;
 
         validate_inputs(regions, reservations)?;
+        let allocator_identity = next_allocator_identity
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |identity| {
+                identity.checked_add(1)
+            })
+            .map_err(|_| frame_error::allocator_identity_exhausted)?;
         ledger.fill(frame_state::unavailable as u8);
 
         let mut allocator = Self {
             ledger,
+            allocator_identity,
             frame_count,
             maximum_physical_extent,
             leases: [lease_record::empty(); lease_record_capacity],
@@ -231,7 +243,14 @@ impl<'ledger> frame_allocator<'ledger> {
     /// `clear_and_verify` must clear the entire supplied physical range and
     /// return true only after verifying the required initialization state. A
     /// callback failure leaves all allocator metadata unchanged.
-    pub fn allocate_with<F>(
+    ///
+    /// # Safety
+    ///
+    /// The callback must have exclusive writable access to every range supplied
+    /// by this allocator, must clear the complete range, and may return `true`
+    /// only after reads verify that initialization state. It must not retain the
+    /// raw range or create another owner for it.
+    pub unsafe fn allocate_with<F>(
         &mut self,
         frame_count: usize,
         alignment_frames: usize,
@@ -282,6 +301,7 @@ impl<'ledger> frame_allocator<'ledger> {
         };
 
         Ok(frame_lease {
+            allocator_identity: self.allocator_identity,
             record_index,
             generation,
             base_frame,
@@ -320,7 +340,13 @@ impl<'ledger> frame_allocator<'ledger> {
     ///
     /// Metadata remains owned if validation or clearing fails. On success the
     /// caller's handle is invalidated as well as the authoritative record.
-    pub fn release_with<F>(
+    ///
+    /// # Safety
+    ///
+    /// The callback has the same exclusive clear-and-verify contract as
+    /// `allocate_with`. No hardware, mapping, or hidden caller may still use the
+    /// lease's physical extent.
+    pub unsafe fn release_with<F>(
         &mut self,
         lease: &mut frame_lease,
         mut clear_and_verify: F,
@@ -414,6 +440,9 @@ impl<'ledger> frame_allocator<'ledger> {
     }
 
     fn validate_lease(&self, lease: &frame_lease) -> Result<usize, frame_error> {
+        if lease.allocator_identity != self.allocator_identity {
+            return Err(frame_error::foreign_lease);
+        }
         if !lease.active || lease.record_index >= lease_record_capacity {
             return Err(frame_error::lease_inactive);
         }
@@ -541,6 +570,7 @@ mod tests {
 
     fn duplicate_for_test(lease: &frame_lease) -> frame_lease {
         frame_lease {
+            allocator_identity: lease.allocator_identity,
             record_index: lease.record_index,
             generation: lease.generation,
             base_frame: lease.base_frame,
@@ -565,6 +595,35 @@ mod tests {
         };
         bytes.fill(0);
         bytes.iter().all(|byte| *byte == 0)
+    }
+
+    fn allocate_for_test<F>(
+        allocator: &mut frame_allocator<'_>,
+        frame_count: usize,
+        alignment_frames: usize,
+        purpose: frame_purpose,
+        clear_and_verify: F,
+    ) -> Result<frame_lease, frame_error>
+    where
+        F: FnMut(physical_range) -> bool,
+    {
+        // SAFETY: These unit tests own isolated logical ledgers with no
+        // hardware users. Their callbacks model (or explicitly exercise)
+        // complete synchronous clearing of each allocator-supplied range.
+        unsafe { allocator.allocate_with(frame_count, alignment_frames, purpose, clear_and_verify) }
+    }
+
+    fn release_for_test<F>(
+        allocator: &mut frame_allocator<'_>,
+        lease: &mut frame_lease,
+        clear_and_verify: F,
+    ) -> Result<(), frame_error>
+    where
+        F: FnMut(physical_range) -> bool,
+    {
+        // SAFETY: No external user can retain or access extents in these
+        // isolated ledger models; callbacks synchronously model full clearing.
+        unsafe { allocator.release_with(lease, clear_and_verify) }
     }
 
     #[test]
@@ -722,16 +781,14 @@ mod tests {
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(16)], &reservations).unwrap();
 
-        let first = allocator
-            .allocate_with(2, 4, frame_purpose::page_table, |range| {
-                zero_backing(&mut backing, range)
-            })
-            .unwrap();
-        let second = allocator
-            .allocate_with(3, 2, frame_purpose::data, |range| {
-                zero_backing(&mut backing, range)
-            })
-            .unwrap();
+        let first = allocate_for_test(&mut allocator, 2, 4, frame_purpose::page_table, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
+        let second = allocate_for_test(&mut allocator, 3, 2, frame_purpose::data, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
 
         assert_eq!(first.range(), Some(physical_range::new(4 * page, 2 * page)));
         assert_eq!(first.purpose(), frame_purpose::page_table);
@@ -752,16 +809,12 @@ mod tests {
         let baseline = allocator.accounting();
 
         assert_eq!(
-            allocator
-                .allocate_with(5, 1, frame_purpose::data, |_| true)
-                .unwrap_err(),
+            allocate_for_test(&mut allocator, 5, 1, frame_purpose::data, |_| true).unwrap_err(),
             frame_error::out_of_memory
         );
         assert_eq!(allocator.accounting(), baseline);
         assert_eq!(
-            allocator
-                .allocate_with(1, 1, frame_purpose::data, |_| false)
-                .unwrap_err(),
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| false).unwrap_err(),
             frame_error::clearing_failed
         );
         assert_eq!(allocator.accounting(), baseline);
@@ -775,15 +828,12 @@ mod tests {
         let baseline = allocator.accounting();
 
         assert_eq!(
-            allocator
-                .allocate_with(0, 1, frame_purpose::data, |_| true)
-                .unwrap_err(),
+            allocate_for_test(&mut allocator, 0, 1, frame_purpose::data, |_| true).unwrap_err(),
             frame_error::zero_frame_count
         );
         for alignment in [0, 3, 16] {
             assert_eq!(
-                allocator
-                    .allocate_with(1, alignment, frame_purpose::data, |_| true)
+                allocate_for_test(&mut allocator, 1, alignment, frame_purpose::data, |_| true,)
                     .unwrap_err(),
                 frame_error::invalid_alignment
             );
@@ -796,19 +846,22 @@ mod tests {
         let mut ledger = [0; 1];
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
-        let mut lease = allocator
-            .allocate_with(1, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        let mut lease =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
         allocator.bind(&lease).unwrap();
 
         assert!(allocator.is_bound(&lease).unwrap());
         assert_eq!(
-            allocator.release_with(&mut lease, |_| true),
+            allocator.bind(&lease),
+            Err(frame_error::lease_already_bound)
+        );
+        assert_eq!(
+            release_for_test(&mut allocator, &mut lease, |_| true),
             Err(frame_error::lease_bound)
         );
         assert_eq!(allocator.accounting().data_owned, 1);
         allocator.unbind(&lease).unwrap();
-        allocator.release_with(&mut lease, |_| true).unwrap();
+        release_for_test(&mut allocator, &mut lease, |_| true).unwrap();
         assert_eq!(allocator.accounting().free, 4);
     }
 
@@ -817,21 +870,59 @@ mod tests {
         let mut ledger = [0; 1];
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
-        let mut first = allocator
-            .allocate_with(1, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        let mut first =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
         let stale = duplicate_for_test(&first);
-        allocator.release_with(&mut first, |_| true).unwrap();
+        release_for_test(&mut allocator, &mut first, |_| true).unwrap();
         assert_eq!(
-            allocator.release_with(&mut first, |_| true),
+            release_for_test(&mut allocator, &mut first, |_| true),
             Err(frame_error::lease_inactive)
         );
 
-        let replacement = allocator
-            .allocate_with(1, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        let replacement =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
         assert_eq!(allocator.bind(&stale), Err(frame_error::stale_lease));
         assert_eq!(replacement.range(), Some(physical_range::new(0, page)));
+    }
+
+    #[test]
+    fn leases_are_bound_to_the_issuing_allocator_instance() {
+        let mut first_ledger = [0; 1];
+        let mut second_ledger = [0; 1];
+        let mut first =
+            frame_allocator::initialize(&mut first_ledger, &[all_usable(4)], &[]).unwrap();
+        let mut second =
+            frame_allocator::initialize(&mut second_ledger, &[all_usable(4)], &[]).unwrap();
+        let lease = allocate_for_test(&mut first, 1, 1, frame_purpose::data, |_| true).unwrap();
+        let mut foreign = duplicate_for_test(&lease);
+        let baseline = second.accounting();
+
+        assert_eq!(second.bind(&foreign), Err(frame_error::foreign_lease));
+        assert_eq!(
+            release_for_test(&mut second, &mut foreign, |_| true),
+            Err(frame_error::foreign_lease)
+        );
+        assert_eq!(second.accounting(), baseline);
+    }
+
+    #[test]
+    fn reinitializing_the_same_ledger_invalidates_old_leases() {
+        let mut ledger = [0; 1];
+        let old_lease = {
+            let mut first =
+                frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
+            allocate_for_test(&mut first, 1, 1, frame_purpose::data, |_| true).unwrap()
+        };
+        let mut replacement =
+            frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
+        let current =
+            allocate_for_test(&mut replacement, 1, 1, frame_purpose::data, |_| true).unwrap();
+
+        assert_eq!(
+            replacement.bind(&old_lease),
+            Err(frame_error::foreign_lease)
+        );
+        assert_eq!(current.range(), old_lease.range());
     }
 
     #[test]
@@ -839,9 +930,7 @@ mod tests {
         let mut ledger = [0; 2];
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(8)], &[]).unwrap();
-        let lease = allocator
-            .allocate_with(2, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        let lease = allocate_for_test(&mut allocator, 2, 1, frame_purpose::data, |_| true).unwrap();
         let baseline = allocator.accounting();
 
         let mut altered_extent = duplicate_for_test(&lease);
@@ -865,18 +954,17 @@ mod tests {
         let mut ledger = [0; 1];
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
-        let mut lease = allocator
-            .allocate_with(1, 1, frame_purpose::data, |_| true)
-            .unwrap();
+        let mut lease =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
 
         assert_eq!(
-            allocator.release_with(&mut lease, |_| false),
+            release_for_test(&mut allocator, &mut lease, |_| false),
             Err(frame_error::clearing_failed)
         );
         assert_eq!(lease.range(), Some(physical_range::new(0, page)));
         assert_eq!(allocator.accounting().data_owned, 1);
         assert_eq!(allocator.accounting().free, 3);
-        allocator.release_with(&mut lease, |_| true).unwrap();
+        release_for_test(&mut allocator, &mut lease, |_| true).unwrap();
         assert_eq!(allocator.accounting().free, 4);
     }
 
@@ -886,24 +974,23 @@ mod tests {
         let mut backing = vec![0xa5; 8 * page as usize];
         let mut allocator =
             frame_allocator::initialize(&mut ledger, &[all_usable(8)], &[]).unwrap();
-        let mut lease = allocator
-            .allocate_with(2, 1, frame_purpose::data, |range| {
-                zero_backing(&mut backing, range)
-            })
-            .unwrap();
+        let mut lease = allocate_for_test(&mut allocator, 2, 1, frame_purpose::data, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
         let range = lease.range().unwrap();
         backing[range.base as usize..(range.base + range.length) as usize].fill(0x6b);
 
-        allocator
-            .release_with(&mut lease, |range| zero_backing(&mut backing, range))
-            .unwrap();
+        release_for_test(&mut allocator, &mut lease, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
         assert!(backing[0..2 * page as usize].iter().all(|byte| *byte == 0));
 
-        let reused = allocator
-            .allocate_with(2, 1, frame_purpose::page_table, |range| {
-                zero_backing(&mut backing, range)
-            })
-            .unwrap();
+        let reused = allocate_for_test(&mut allocator, 2, 1, frame_purpose::page_table, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
         assert_eq!(reused.range(), Some(range));
         assert_eq!(allocator.accounting().table_owned, 2);
     }
@@ -916,17 +1003,13 @@ mod tests {
         let mut leases: Vec<frame_lease> = Vec::new();
         for _ in 0..lease_record_capacity {
             leases.push(
-                allocator
-                    .allocate_with(1, 1, frame_purpose::data, |_| true)
-                    .unwrap(),
+                allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap(),
             );
         }
         let baseline = allocator.accounting();
 
         assert_eq!(
-            allocator
-                .allocate_with(1, 1, frame_purpose::data, |_| true)
-                .unwrap_err(),
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap_err(),
             frame_error::lease_capacity_exhausted
         );
         assert_eq!(allocator.accounting(), baseline);
@@ -944,9 +1027,7 @@ mod tests {
         let baseline = allocator.accounting();
 
         assert_eq!(
-            allocator
-                .allocate_with(1, 1, frame_purpose::data, |_| true)
-                .unwrap_err(),
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap_err(),
             frame_error::lease_generation_exhausted
         );
         assert_eq!(allocator.accounting(), baseline);

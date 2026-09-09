@@ -25,6 +25,10 @@ const muted_ink: color = color::rgb(61, 76, 92);
 const accent: color = color::rgb(91, 70, 246);
 const terminal_background: color = color::rgb(22, 31, 43);
 const terminal_ink: color = color::rgb(235, 241, 247);
+const failure_background: color = color::rgb(48, 20, 29);
+const failure_surface: color = color::rgb(237, 222, 226);
+const failure_border: color = color::rgb(116, 37, 58);
+const failure_ink: color = color::rgb(73, 22, 36);
 
 /// Draw the first human-facing surface from the same boot milestone represented
 /// by the machine-readable serial events.
@@ -151,6 +155,70 @@ pub fn draw_memory_failure() {
     write_vga_line(vga_text, 10, 31, b"ANOMALOUS", 0x0f);
     write_vga_line(vga_text, 13, 27, b"MEMORY HANDOFF REJECTED", 0x4f);
     write_vga_line(vga_text, 15, 24, b"SEE SERIAL DIAGNOSTICS", 0x07);
+}
+
+/// Present the same fail-closed diagnostic through a validated packed-pixel
+/// aperture when Threshold has already entered graphics mode.
+///
+/// # Safety
+///
+/// `info` must name the unique writable framebuffer supplied by Threshold. Its
+/// complete pitch-by-height extent must be disjoint from low and kernel memory.
+pub unsafe fn draw_memory_failure_surface(info: framebuffer_info) {
+    let Some(byte_len) = info.pitch.checked_mul(info.height) else {
+        return;
+    };
+    // SAFETY: The caller guarantees unique access to the complete validated
+    // aperture for the duration of this final diagnostic draw.
+    let mut canvas = unsafe { canvas::new(info.address as *mut u8, byte_len, info) };
+    canvas.clear(failure_background);
+
+    if info.width < 160 || info.height < 100 {
+        return;
+    }
+
+    let panel_width = (info.width * 4 / 5).clamp(150, 900);
+    let panel_height = (info.height / 2).clamp(90, 360);
+    let panel_x = (info.width - panel_width) / 2;
+    let panel_y = (info.height - panel_height) / 2;
+    let radius = (panel_height / 12).clamp(8, 28);
+    canvas.fill_rounded_rect(
+        panel_x,
+        panel_y,
+        panel_width,
+        panel_height,
+        radius,
+        failure_border,
+    );
+    canvas.fill_rounded_rect(
+        panel_x + 3,
+        panel_y + 3,
+        panel_width.saturating_sub(6),
+        panel_height.saturating_sub(6),
+        radius.saturating_sub(2),
+        failure_surface,
+    );
+
+    let title_scale = (panel_width / 110).clamp(2, 7);
+    let detail_scale = title_scale.saturating_sub(2).max(1);
+    canvas.draw_text_centered(
+        "ANOMALOUS",
+        panel_y + panel_height / 5,
+        title_scale,
+        failure_ink,
+    );
+    canvas.draw_text_centered(
+        "MEMORY HANDOFF REJECTED",
+        panel_y + panel_height / 2,
+        detail_scale,
+        failure_border,
+    );
+    canvas.draw_text_centered(
+        "SEE SERIAL DIAGNOSTICS",
+        panel_y + panel_height * 3 / 4,
+        detail_scale,
+        failure_ink,
+    );
 }
 
 /// Allocation-free text console for the milestone-zero shell.
