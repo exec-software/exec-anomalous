@@ -48,6 +48,7 @@ define_identity!(task_id);
 define_identity!(endpoint_id);
 define_identity!(sigil_id);
 define_identity!(lineage_id);
+define_identity!(supervision_id);
 
 /// Immutable pairing used whenever task-local state crosses a kernel boundary.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -124,6 +125,7 @@ mod tests {
     identity_contract!(endpoint_identity_is_opaque_and_nonzero, endpoint_id);
     identity_contract!(sigil_identity_is_opaque_and_nonzero, sigil_id);
     identity_contract!(lineage_identity_is_opaque_and_nonzero, lineage_id);
+    identity_contract!(supervision_identity_is_opaque_and_nonzero, supervision_id);
 
     #[test]
     fn task_identity_keeps_task_and_circle_distinct() {

@@ -50,6 +50,7 @@ pub(crate) enum scheduler_error {
     wrong_current_task,
     no_runnable_task,
     no_runnable_peer,
+    wrong_runnable_task,
     runnable_peer_present,
     dispatch_sequence_exhausted,
     preemption_sequence_exhausted,
@@ -103,6 +104,49 @@ impl scheduler_preemption {
 pub(crate) struct scheduler_fault {
     task: task_identity,
     dispatch: scheduler_dispatch,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct scheduler_block {
+    task: task_identity,
+    dispatch: scheduler_dispatch,
+}
+
+impl scheduler_block {
+    pub(crate) const fn task(self) -> task_identity {
+        self.task
+    }
+
+    pub(crate) const fn dispatch(self) -> scheduler_dispatch {
+        self.dispatch
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct scheduler_park {
+    task: task_identity,
+}
+
+impl scheduler_park {
+    pub(crate) const fn task(self) -> task_identity {
+        self.task
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct scheduler_completion {
+    task: task_identity,
+    dispatch: scheduler_dispatch,
+}
+
+impl scheduler_completion {
+    pub(crate) const fn task(self) -> task_identity {
+        self.task
+    }
+
+    pub(crate) const fn dispatch(self) -> scheduler_dispatch {
+        self.dispatch
+    }
 }
 
 impl scheduler_fault {
@@ -368,6 +412,74 @@ impl scheduler_table {
         })
     }
 
+    /// Block the exact current task and dispatch the exact runnable head.
+    pub(crate) fn block_current_and_dispatch(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<scheduler_block, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_current(current)?;
+        let runnable = self
+            .queue_front()
+            .ok_or(scheduler_error::no_runnable_peer)?;
+        if runnable != next {
+            return Err(scheduler_error::wrong_runnable_task);
+        }
+        let next_context = self
+            .record(next)
+            .and_then(scheduler_record::context)
+            .ok_or(scheduler_error::corrupt_state)?;
+        let dispatch_sequence = issued_sequence(
+            self.next_dispatch_sequence,
+            self.dispatch_sequence_exhausted,
+        )
+        .ok_or(scheduler_error::dispatch_sequence_exhausted)?;
+
+        tasks
+            .block_and_dispatch(current, next)
+            .map_err(scheduler_error::task)?;
+        self.pop_queue();
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = Some(next);
+        self.commit_dispatch_sequence(dispatch_sequence);
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(scheduler_block {
+            task: current,
+            dispatch: scheduler_dispatch {
+                task: next,
+                sequence: dispatch_sequence.issued,
+                context: next_context,
+            },
+        })
+    }
+
+    /// Park the exact current task after proving that no runnable peer exists.
+    pub(crate) fn park_current(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+    ) -> Result<scheduler_park, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_current(current)?;
+        if self.queue_depth != 0 {
+            return Err(scheduler_error::runnable_peer_present);
+        }
+
+        tasks
+            .park_scheduled(current)
+            .map_err(scheduler_error::task)?;
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = None;
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(scheduler_park { task: current })
+    }
+
     pub(crate) fn fault_current(
         &mut self,
         tasks: &mut task_table,
@@ -404,6 +516,76 @@ impl scheduler_table {
                 task: next,
                 sequence: dispatch_sequence.issued,
                 context: next_context,
+            },
+        })
+    }
+
+    /// Fault the exact current task and directly wake one exact blocked task.
+    pub(crate) fn fault_current_and_wake(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<scheduler_fault, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_current(current)?;
+        let wake_context = self.preflight_direct_wake(tasks, current, wake)?;
+        let dispatch_sequence = issued_sequence(
+            self.next_dispatch_sequence,
+            self.dispatch_sequence_exhausted,
+        )
+        .ok_or(scheduler_error::dispatch_sequence_exhausted)?;
+
+        tasks
+            .fault_and_wake(current, wake)
+            .map_err(scheduler_error::task)?;
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = Some(wake);
+        self.commit_dispatch_sequence(dispatch_sequence);
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(scheduler_fault {
+            task: current,
+            dispatch: scheduler_dispatch {
+                task: wake,
+                sequence: dispatch_sequence.issued,
+                context: wake_context,
+            },
+        })
+    }
+
+    /// Complete the exact current task and directly wake one exact blocked task.
+    pub(crate) fn complete_current_and_wake(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<scheduler_completion, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_current(current)?;
+        let wake_context = self.preflight_direct_wake(tasks, current, wake)?;
+        let dispatch_sequence = issued_sequence(
+            self.next_dispatch_sequence,
+            self.dispatch_sequence_exhausted,
+        )
+        .ok_or(scheduler_error::dispatch_sequence_exhausted)?;
+
+        tasks
+            .complete_and_wake(current, wake)
+            .map_err(scheduler_error::task)?;
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = Some(wake);
+        self.commit_dispatch_sequence(dispatch_sequence);
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(scheduler_completion {
+            task: current,
+            dispatch: scheduler_dispatch {
+                task: wake,
+                sequence: dispatch_sequence.issued,
+                context: wake_context,
             },
         })
     }
@@ -515,6 +697,9 @@ impl scheduler_table {
                 task_state::suspended => {
                     context == scheduler_context::saved && queue_occurrences == 1 && !is_current
                 }
+                task_state::blocked => {
+                    context == scheduler_context::saved && queue_occurrences == 0 && !is_current
+                }
                 task_state::running => queue_occurrences == 0 && is_current,
                 task_state::faulted | task_state::exited => {
                     context == scheduler_context::saved && queue_occurrences == 0 && !is_current
@@ -542,6 +727,34 @@ impl scheduler_table {
             Some(current) if current != identity => Err(scheduler_error::wrong_current_task),
             Some(_) => Ok(()),
         }
+    }
+
+    fn preflight_direct_wake(
+        &self,
+        tasks: &task_table,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<scheduler_context, scheduler_error> {
+        if current == wake {
+            return Err(scheduler_error::task(task_error::same_task));
+        }
+        if self.queue_depth != 0 {
+            return Err(scheduler_error::runnable_peer_present);
+        }
+        let wake_record = self
+            .record(wake)
+            .ok_or(scheduler_error::task_not_admitted)?;
+        let wake_context = wake_record
+            .context()
+            .ok_or(scheduler_error::corrupt_state)?;
+        if wake_context != scheduler_context::saved {
+            return Err(scheduler_error::corrupt_state);
+        }
+        let wake_snapshot = tasks.snapshot(wake).map_err(scheduler_error::task)?;
+        if wake_snapshot.state() != task_state::blocked {
+            return Err(scheduler_error::task(task_error::invalid_state));
+        }
+        Ok(wake_context)
     }
 
     fn active_count(&self) -> usize {
@@ -1057,5 +1270,281 @@ mod tests {
         );
         assert_eq!(scheduler, before);
         tasks.destroy(&mut circles, first).expect("destroy task");
+    }
+
+    #[test]
+    fn block_dispatch_and_completion_wake_are_exact() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, first)
+            .expect("admit first");
+        scheduler
+            .admit(&mut circles, &mut tasks, second)
+            .expect("admit second");
+        assert_eq!(
+            scheduler.start_next(&mut tasks).expect("start").task(),
+            first
+        );
+
+        let blocked = scheduler
+            .block_current_and_dispatch(&mut tasks, first, second)
+            .expect("block and dispatch");
+        assert_eq!(blocked.task(), first);
+        assert_eq!(blocked.dispatch().task(), second);
+        assert_eq!(blocked.dispatch().sequence(), 1);
+        assert_eq!(blocked.dispatch().context(), scheduler_context::initial);
+        assert_eq!(
+            tasks.snapshot(first).expect("blocked first").state(),
+            task_state::blocked
+        );
+        assert_eq!(
+            scheduler.context(&tasks, first),
+            Ok(scheduler_context::saved)
+        );
+        let blocked_snapshot = scheduler.snapshot(&tasks).expect("blocked topology");
+        assert_eq!(blocked_snapshot.admitted(), 2);
+        assert_eq!(blocked_snapshot.runnable(), 0);
+        assert_eq!(blocked_snapshot.current(), Some(second));
+
+        let completion = scheduler
+            .complete_current_and_wake(&mut tasks, second, first)
+            .expect("complete and wake");
+        assert_eq!(completion.task(), second);
+        assert_eq!(completion.dispatch().task(), first);
+        assert_eq!(completion.dispatch().sequence(), 2);
+        assert_eq!(completion.dispatch().context(), scheduler_context::saved);
+        assert_eq!(
+            tasks.snapshot(second).expect("completed second").state(),
+            task_state::exited
+        );
+        assert_eq!(
+            tasks.snapshot(first).expect("woken first").state(),
+            task_state::running
+        );
+        assert_eq!(
+            scheduler
+                .snapshot(&tasks)
+                .expect("woken topology")
+                .current(),
+            Some(first)
+        );
+    }
+
+    #[test]
+    fn park_then_fault_wake_preserves_supervisor_context() {
+        let (mut circles, mut tasks, supervisor, vessel) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, supervisor)
+            .expect("admit supervisor");
+        scheduler.start_next(&mut tasks).expect("start supervisor");
+
+        let parked = scheduler
+            .park_current(&mut tasks, supervisor)
+            .expect("park supervisor");
+        assert_eq!(parked.task(), supervisor);
+        assert_eq!(
+            tasks
+                .snapshot(supervisor)
+                .expect("parked supervisor")
+                .state(),
+            task_state::blocked
+        );
+        assert_eq!(
+            scheduler
+                .snapshot(&tasks)
+                .expect("parked topology")
+                .current(),
+            None
+        );
+        assert_eq!(
+            scheduler.context(&tasks, supervisor),
+            Ok(scheduler_context::saved)
+        );
+
+        scheduler
+            .admit(&mut circles, &mut tasks, vessel)
+            .expect("admit vessel");
+        let vessel_dispatch = scheduler.start_next(&mut tasks).expect("start vessel");
+        assert_eq!(vessel_dispatch.task(), vessel);
+        assert_eq!(vessel_dispatch.sequence(), 1);
+        let fault = scheduler
+            .fault_current_and_wake(&mut tasks, vessel, supervisor)
+            .expect("fault vessel and wake supervisor");
+        assert_eq!(fault.task(), vessel);
+        assert_eq!(fault.dispatch().task(), supervisor);
+        assert_eq!(fault.dispatch().sequence(), 2);
+        assert_eq!(fault.dispatch().context(), scheduler_context::saved);
+        assert_eq!(
+            tasks.snapshot(vessel).expect("faulted vessel").state(),
+            task_state::faulted
+        );
+        assert_eq!(
+            tasks
+                .snapshot(supervisor)
+                .expect("running supervisor")
+                .state(),
+            task_state::running
+        );
+        assert!(scheduler.validate(&tasks).is_ok());
+    }
+
+    #[test]
+    fn blocked_transitions_reject_wrong_topology_without_mutation() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let first = create_task(&mut circles, &mut tasks, 1);
+        let second = create_task(&mut circles, &mut tasks, 2);
+        let third = create_task(&mut circles, &mut tasks, 3);
+        let mut scheduler = scheduler_table::new(3).expect("scheduler");
+        for identity in [first, second] {
+            scheduler
+                .admit(&mut circles, &mut tasks, identity)
+                .expect("admit task");
+        }
+        scheduler.start_next(&mut tasks).expect("start first");
+        let before = scheduler.clone();
+        let first_before = tasks.snapshot(first).expect("first");
+        let second_before = tasks.snapshot(second).expect("second");
+
+        assert_eq!(
+            scheduler.block_current_and_dispatch(&mut tasks, first, third),
+            Err(scheduler_error::wrong_runnable_task)
+        );
+        assert_eq!(
+            scheduler.park_current(&mut tasks, first),
+            Err(scheduler_error::runnable_peer_present)
+        );
+        assert_eq!(scheduler, before);
+        assert_eq!(tasks.snapshot(first), Ok(first_before));
+        assert_eq!(tasks.snapshot(second), Ok(second_before));
+
+        scheduler
+            .block_current_and_dispatch(&mut tasks, first, second)
+            .expect("block first");
+        scheduler
+            .admit(&mut circles, &mut tasks, third)
+            .expect("admit third");
+        let before = scheduler.clone();
+        let first_before = tasks.snapshot(first).expect("blocked first");
+        let second_before = tasks.snapshot(second).expect("running second");
+        let third_before = tasks.snapshot(third).expect("ready third");
+
+        assert_eq!(
+            scheduler.fault_current_and_wake(&mut tasks, second, first),
+            Err(scheduler_error::runnable_peer_present)
+        );
+        assert_eq!(
+            scheduler.complete_current_and_wake(&mut tasks, second, first),
+            Err(scheduler_error::runnable_peer_present)
+        );
+        assert_eq!(scheduler, before);
+        assert_eq!(tasks.snapshot(first), Ok(first_before));
+        assert_eq!(tasks.snapshot(second), Ok(second_before));
+        assert_eq!(tasks.snapshot(third), Ok(third_before));
+    }
+
+    #[test]
+    fn direct_wake_requires_exact_admitted_blocked_target() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let supervisor = create_task(&mut circles, &mut tasks, 1);
+        let vessel = create_task(&mut circles, &mut tasks, 2);
+        let unadmitted = create_task(&mut circles, &mut tasks, 3);
+        let mut scheduler = scheduler_table::new(3).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, supervisor)
+            .expect("admit supervisor");
+        scheduler.start_next(&mut tasks).expect("start supervisor");
+        scheduler
+            .park_current(&mut tasks, supervisor)
+            .expect("park supervisor");
+        scheduler
+            .admit(&mut circles, &mut tasks, vessel)
+            .expect("admit vessel");
+        scheduler.start_next(&mut tasks).expect("start vessel");
+        let before = scheduler.clone();
+        let supervisor_before = tasks.snapshot(supervisor).expect("supervisor");
+        let vessel_before = tasks.snapshot(vessel).expect("vessel");
+
+        assert_eq!(
+            scheduler.fault_current_and_wake(&mut tasks, supervisor, vessel),
+            Err(scheduler_error::wrong_current_task)
+        );
+        assert_eq!(
+            scheduler.fault_current_and_wake(&mut tasks, vessel, vessel),
+            Err(scheduler_error::task(task_error::same_task))
+        );
+        assert_eq!(
+            scheduler.fault_current_and_wake(&mut tasks, vessel, unadmitted),
+            Err(scheduler_error::task_not_admitted)
+        );
+        assert_eq!(
+            scheduler.complete_current_and_wake(&mut tasks, vessel, unadmitted),
+            Err(scheduler_error::task_not_admitted)
+        );
+        assert_eq!(scheduler, before);
+        assert_eq!(tasks.snapshot(supervisor), Ok(supervisor_before));
+        assert_eq!(tasks.snapshot(vessel), Ok(vessel_before));
+
+        let mut malformed = scheduler.clone();
+        let supervisor_slot = malformed
+            .record_index(supervisor)
+            .expect("supervisor record");
+        malformed.records[supervisor_slot].context = initial_context;
+        assert_eq!(
+            malformed.validate(&tasks),
+            Err(scheduler_error::corrupt_state)
+        );
+    }
+
+    #[test]
+    fn blocked_dispatch_sequence_exhaustion_is_failure_atomic() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, first)
+            .expect("admit first");
+        scheduler
+            .admit(&mut circles, &mut tasks, second)
+            .expect("admit second");
+        scheduler.start_next(&mut tasks).expect("start first");
+        scheduler.next_dispatch_sequence = u64::MAX;
+
+        let last = scheduler
+            .block_current_and_dispatch(&mut tasks, first, second)
+            .expect("last block dispatch");
+        assert_eq!(last.dispatch().sequence(), u64::MAX);
+        assert_eq!(
+            scheduler
+                .snapshot(&tasks)
+                .expect("exhausted snapshot")
+                .next_dispatch_sequence(),
+            None
+        );
+        let before = scheduler.clone();
+        let first_before = tasks.snapshot(first).expect("blocked first");
+        let second_before = tasks.snapshot(second).expect("running second");
+
+        assert_eq!(
+            scheduler.complete_current_and_wake(&mut tasks, second, first),
+            Err(scheduler_error::dispatch_sequence_exhausted)
+        );
+        assert_eq!(
+            scheduler.fault_current_and_wake(&mut tasks, second, first),
+            Err(scheduler_error::dispatch_sequence_exhausted)
+        );
+        assert_eq!(scheduler, before);
+        assert_eq!(tasks.snapshot(first), Ok(first_before));
+        assert_eq!(tasks.snapshot(second), Ok(second_before));
+
+        let mut malformed = scheduler.clone();
+        malformed.queue[malformed.queue_head] = Some(first);
+        malformed.queue_depth = 1;
+        assert_eq!(
+            malformed.validate(&tasks),
+            Err(scheduler_error::corrupt_state)
+        );
     }
 }

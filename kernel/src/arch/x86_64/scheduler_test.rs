@@ -25,21 +25,22 @@ use super::address_space::{address_space, mapping_evidence};
 use super::{descriptors, exceptions, interrupts, paging};
 
 const user_window_address: u64 = 0x0000_7000_0000_0000;
-const user_code_address: u64 = user_window_address + 0x1000;
-const user_mailbox_address: u64 = user_window_address + 0x3000;
-const user_stack_address: u64 = user_window_address + 0x5000;
-const user_stack_top: u64 = user_window_address + 0x6000;
-const scheduler_gate_vector: u64 = 0xf2;
-const timer_vector: u64 = 0x20;
-const invalid_opcode_vector: u64 = 6;
-const initial_user_flags: u64 = 0x0002;
-const running_user_flags: u64 = 0x0202;
-const resume_flag: u64 = 1 << 16;
-const cr0_task_switched: u64 = 1 << 3;
-const privilege_stack_pages: usize = descriptors::privilege_stack_size / frame_size as usize;
+pub(super) const user_code_address: u64 = user_window_address + 0x1000;
+pub(super) const user_mailbox_address: u64 = user_window_address + 0x3000;
+pub(super) const user_stack_address: u64 = user_window_address + 0x5000;
+pub(super) const user_stack_top: u64 = user_window_address + 0x6000;
+pub(super) const scheduler_gate_vector: u64 = 0xf2;
+pub(super) const timer_vector: u64 = 0x20;
+pub(super) const invalid_opcode_vector: u64 = 6;
+pub(super) const initial_user_flags: u64 = 0x0002;
+pub(super) const running_user_flags: u64 = 0x0202;
+pub(super) const resume_flag: u64 = 1 << 16;
+pub(super) const cr0_task_switched: u64 = 1 << 3;
+pub(super) const privilege_stack_pages: usize =
+    descriptors::privilege_stack_size / frame_size as usize;
 const scheduler_task_count: usize = 2;
 const context_word_count: usize = 22;
-const context_size: u64 = (context_word_count * mem::size_of::<u64>()) as u64;
+pub(super) const context_size: u64 = (context_word_count * mem::size_of::<u64>()) as u64;
 const operation_ready: u64 = 1;
 const operation_complete: u64 = 2;
 const completion_status: u64 = 1;
@@ -80,33 +81,33 @@ impl fixture_role {
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct scheduler_frame {
-    accumulator: u64,
-    base: u64,
-    counter: u64,
-    data: u64,
-    frame_pointer: u64,
-    source_index: u64,
-    destination_index: u64,
-    register_8: u64,
-    register_9: u64,
-    register_10: u64,
-    register_11: u64,
-    register_12: u64,
-    register_13: u64,
-    register_14: u64,
-    register_15: u64,
-    vector: u64,
-    error_code: u64,
-    instruction_pointer: u64,
-    code_segment: u64,
-    flags: u64,
-    stack_pointer: u64,
-    stack_segment: u64,
+pub(super) struct scheduler_frame {
+    pub(super) accumulator: u64,
+    pub(super) base: u64,
+    pub(super) counter: u64,
+    pub(super) data: u64,
+    pub(super) frame_pointer: u64,
+    pub(super) source_index: u64,
+    pub(super) destination_index: u64,
+    pub(super) register_8: u64,
+    pub(super) register_9: u64,
+    pub(super) register_10: u64,
+    pub(super) register_11: u64,
+    pub(super) register_12: u64,
+    pub(super) register_13: u64,
+    pub(super) register_14: u64,
+    pub(super) register_15: u64,
+    pub(super) vector: u64,
+    pub(super) error_code: u64,
+    pub(super) instruction_pointer: u64,
+    pub(super) code_segment: u64,
+    pub(super) flags: u64,
+    pub(super) stack_pointer: u64,
+    pub(super) stack_segment: u64,
 }
 
 impl scheduler_frame {
-    const fn initial(instruction_pointer: u64) -> Self {
+    pub(super) const fn initial(instruction_pointer: u64) -> Self {
         Self {
             accumulator: 0,
             base: 0,
@@ -134,7 +135,10 @@ impl scheduler_frame {
     }
 }
 
-fn frame_address_matches_stack(frame: *const scheduler_frame, stack: physical_range) -> bool {
+pub(super) fn frame_address_matches_stack(
+    frame: *const scheduler_frame,
+    stack: physical_range,
+) -> bool {
     if frame.is_null() || !(frame as usize).is_multiple_of(mem::align_of::<u64>()) {
         return false;
     }
@@ -148,7 +152,7 @@ fn frame_address_matches_stack(frame: *const scheduler_frame, stack: physical_ra
     stack_end.checked_sub(context_size) == Some(address) && frame_end == stack_end
 }
 
-fn user_return_fields_are_valid(frame: scheduler_frame, bounds: task_bounds) -> bool {
+pub(super) fn user_return_fields_are_valid(frame: scheduler_frame, bounds: task_bounds) -> bool {
     frame.error_code == 0
         && frame.code_segment == u64::from(descriptors::user_code_selector)
         && frame.stack_segment == u64::from(descriptors::user_data_selector)
@@ -194,13 +198,13 @@ const _: () = assert!(mem::offset_of!(scheduler_frame, code_segment) == 18 * 8);
 const _: () = assert!(mem::offset_of!(scheduler_frame, stack_pointer) == 20 * 8);
 const _: () = assert!(mem::offset_of!(scheduler_frame, stack_segment) == 21 * 8);
 
-struct task_space {
-    root: address_space,
-    physical_pages: [u64; 3],
-    privilege_stack: frame_lease,
-    privilege_stack_range: physical_range,
-    frame: *mut scheduler_frame,
-    payload_length: usize,
+pub(super) struct task_space {
+    pub(super) root: address_space,
+    pub(super) physical_pages: [u64; 3],
+    pub(super) privilege_stack: frame_lease,
+    pub(super) privilege_stack_range: physical_range,
+    pub(super) frame: *mut scheduler_frame,
+    pub(super) payload_length: usize,
 }
 
 struct scheduled_task {
@@ -268,12 +272,12 @@ static switch_active: AtomicBool = AtomicBool::new(false);
 static gate_active: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
-    fn x86_64_scheduler_enter(
+    pub(super) fn x86_64_scheduler_enter(
         frame: *mut scheduler_frame,
         saved_kernel_stack: *mut u64,
         original_task_switched: *mut u64,
     ) -> u64;
-    fn x86_64_scheduler_resume_kernel(
+    pub(super) fn x86_64_scheduler_resume_kernel(
         status: u64,
         saved_kernel_stack: u64,
         original_task_switched: u64,
@@ -685,6 +689,10 @@ impl scheduler_runtime {
 }
 
 pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_frame) -> bool {
+    #[cfg(feature = "supervision_test")]
+    if super::supervision_test::supervision_is_active() {
+        return super::supervision_test::user_interrupt_frame_is_valid(frame);
+    }
     let runtime = active_runtime.load(Ordering::Acquire);
     if runtime.is_null() {
         return false;
@@ -702,6 +710,10 @@ pub(super) fn dispatch_timer_interrupt(
     frame: *mut interrupts::interrupt_frame,
     observed_at: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
+    #[cfg(feature = "supervision_test")]
+    if super::supervision_test::supervision_is_active() {
+        return super::supervision_test::dispatch_timer_interrupt(frame, observed_at);
+    }
     if switch_active
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -809,6 +821,10 @@ pub(super) fn contain_expected_user_exception(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
+    #[cfg(feature = "supervision_test")]
+    if super::supervision_test::supervision_is_active() {
+        return super::supervision_test::contain_expected_user_exception(frame, snapshot);
+    }
     if switch_active
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -822,9 +838,23 @@ pub(super) fn contain_expected_user_exception(
 
 pub(super) fn scheduler_is_active() -> bool {
     !active_runtime.load(Ordering::Acquire).is_null()
+        || {
+            #[cfg(feature = "supervision_test")]
+            {
+                super::supervision_test::supervision_is_active()
+            }
+            #[cfg(not(feature = "supervision_test"))]
+            {
+                false
+            }
+        }
 }
 
 pub(super) fn reject_unexpected_exception() -> ! {
+    #[cfg(feature = "supervision_test")]
+    if super::supervision_test::supervision_is_active() {
+        super::supervision_test::reject_unexpected_exception()
+    }
     fail("unexpected_exception")
 }
 
@@ -881,6 +911,12 @@ fn contain_user_exception(
 unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
+    #[cfg(feature = "supervision_test")]
+    if super::supervision_test::supervision_is_active() {
+        // SAFETY: The shared assembly entry supplied the complete live frame;
+        // the active feature runtime owns its exact validation and transition.
+        return unsafe { super::supervision_test::gate_dispatch(frame) };
+    }
     if gate_active
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -1021,7 +1057,7 @@ fn finish_peer(runtime: &mut scheduler_runtime, incoming: scheduler_frame) -> ! 
     }
 }
 
-fn prepare_task_space(
+pub(super) fn prepare_task_space(
     allocator: &mut frame_allocator<'_>,
     kernel_cr3: u64,
     payload_start: *const u8,
@@ -1249,7 +1285,10 @@ fn validate_mapping(
     Ok(())
 }
 
-fn attach_task_space(circles: &mut circle_table, circle: circle_id) -> Result<(), &'static str> {
+pub(super) fn attach_task_space(
+    circles: &mut circle_table,
+    circle: circle_id,
+) -> Result<(), &'static str> {
     circles
         .attach_child(circle, circle_child_kind::address_space)
         .map_err(|_| "circle_root_attachment_failed")?;
@@ -1265,7 +1304,7 @@ fn attach_task_space(circles: &mut circle_table, circle: circle_id) -> Result<()
     Ok(())
 }
 
-fn create_task(
+pub(super) fn create_task(
     circles: &mut circle_table,
     tasks: &mut task_table,
     circle: circle_id,
@@ -1375,7 +1414,7 @@ fn validate_ready_ownership(
     Ok(())
 }
 
-fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
+pub(super) fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
     let Some(left_end) = left.end() else {
         return true;
     };
@@ -1385,7 +1424,7 @@ fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
     left.length != 0 && right.length != 0 && left.base < right_end && right.base < left_end
 }
 
-fn release_task_space(
+pub(super) fn release_task_space(
     allocator: &mut frame_allocator<'_>,
     circles: &mut circle_table,
     circle: circle_id,
@@ -1464,7 +1503,7 @@ fn mailbox_matches(space: &task_space, role: fixture_role, arm: u64) -> bool {
         && read_mailbox_word(space.physical_pages[1], mailbox_arm_offset) == Some(arm)
 }
 
-fn mailbox_is_zero(space: &task_space) -> bool {
+pub(super) fn mailbox_is_zero(space: &task_space) -> bool {
     [
         mailbox_canary_a_offset,
         mailbox_canary_b_offset,
@@ -1474,7 +1513,7 @@ fn mailbox_is_zero(space: &task_space) -> bool {
     .all(|offset| read_mailbox_word(space.physical_pages[1], offset) == Some(0))
 }
 
-fn read_mailbox_word(base: u64, offset: u64) -> Option<u64> {
+pub(super) fn read_mailbox_word(base: u64, offset: u64) -> Option<u64> {
     let address = base.checked_add(offset)?;
     if address & (mem::align_of::<u64>() as u64 - 1) != 0 {
         return None;
@@ -1484,7 +1523,11 @@ fn read_mailbox_word(base: u64, offset: u64) -> Option<u64> {
     Some(unsafe { ptr::read_volatile(address as usize as *const u64) })
 }
 
-fn write_mailbox_word(base: u64, offset: u64, value: u64) -> Result<(), &'static str> {
+pub(super) fn write_mailbox_word(
+    base: u64,
+    offset: u64,
+    value: u64,
+) -> Result<(), &'static str> {
     let address = base
         .checked_add(offset)
         .ok_or("mailbox_word_address_invalid")?;
@@ -1499,7 +1542,7 @@ fn write_mailbox_word(base: u64, offset: u64, value: u64) -> Result<(), &'static
     Ok(())
 }
 
-fn relocated_user_address(
+pub(super) fn relocated_user_address(
     template_start: *const u8,
     target: *const u8,
     payload_length: usize,
@@ -1546,7 +1589,7 @@ fn completion_gate_registers_are_exact(frame: scheduler_frame) -> bool {
         && frame.register_15 == 0
 }
 
-fn all_general_registers_zero(frame: scheduler_frame) -> bool {
+pub(super) fn all_general_registers_zero(frame: scheduler_frame) -> bool {
     frame.accumulator == 0
         && frame.base == 0
         && frame.counter == 0

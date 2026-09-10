@@ -6,3 +6,9 @@
 .DS_Store
 .idea/
 .vscode/
+/eidolon/.sdk/
+/eidolon/sdk
+/eidolon/build/
+/eidolon/.pytest_cache/
+__pycache__/
+*.py[cod]

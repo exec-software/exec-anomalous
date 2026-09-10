@@ -37,6 +37,9 @@ jobs:
       - name: Fixed circle isolation smoke test
         run: make circle-smoke
 
+      - name: Bounded vessel supervision smoke test
+        run: make supervision-smoke
+
       - name: Bootstrap memory ownership smoke test
         run: make memory-smoke
 

@@ -217,6 +217,100 @@ const expected_scheduler_serial_events: &[&str] = &[
     "kernel.scheduler_test.released",
     "kernel.scheduler_test.passed",
 ];
+const supervision_event_prefix: &str = "kernel.supervision_test.";
+const supervision_failed_event: &str = "kernel.supervision_test.failed";
+const supervision_user_code_address: u64 = 0x0000_7000_0000_1000;
+const supervision_user_stack_top: u64 = 0x0000_7000_0000_6000;
+const supervision_user_data_selector: u64 = 0x002b;
+const supervision_user_code_selector: u64 = 0x0033;
+const supervision_user_flags: u64 = 0x0202;
+const supervision_fault_resume_flag: u64 = 1 << 16;
+const supervision_private_markers: [u64; 9] = [
+    0xa110_ca11_0001_0001,
+    0xa110_ca11_0001_0002,
+    0xa110_a11d_0001_0001,
+    0x5a9e_ca11_0001_0001,
+    0x5a9e_ca11_0001_0002,
+    0x5a9e_c017_0001_0001,
+    0xa110_ca11_0002_0001,
+    0xa110_ca11_0002_0002,
+    0xa110_d09e_0002_0001,
+];
+const supervision_forbidden_symbols: &[&str] = &[
+    "run_supervision_test",
+    "x86_64_supervision_gate_entry",
+    "x86_64_supervision_gate_dispatch",
+    "x86_64_supervision_vessel_generation_1_start",
+    "x86_64_supervision_vessel_fault_instruction",
+    "x86_64_supervision_vessel_generation_1_end",
+    "x86_64_supervision_vessel_generation_2_start",
+    "x86_64_supervision_vessel_generation_2_completion_return",
+    "x86_64_supervision_vessel_generation_2_end",
+    "x86_64_supervision_supervisor_start",
+    "x86_64_supervision_supervisor_fault_return",
+    "x86_64_supervision_supervisor_completion_return",
+    "x86_64_supervision_supervisor_end",
+    "x86_64_supervision_enter",
+    "x86_64_supervision_resume_kernel",
+    "dispatch_supervision_timer_interrupt",
+    "contain_expected_supervision_exception",
+    "supervision_user_interrupt_frame_is_valid",
+];
+const supervision_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.supervision_test.",
+    b"vessel_fixture",
+    b"supervisor_fixture",
+    b"await_fault",
+    b"restart_checkpoint",
+    &supervision_private_markers[0].to_le_bytes(),
+    &supervision_private_markers[1].to_le_bytes(),
+    &supervision_private_markers[2].to_le_bytes(),
+    &supervision_private_markers[3].to_le_bytes(),
+    &supervision_private_markers[4].to_le_bytes(),
+    &supervision_private_markers[5].to_le_bytes(),
+    &supervision_private_markers[6].to_le_bytes(),
+    &supervision_private_markers[7].to_le_bytes(),
+    &supervision_private_markers[8].to_le_bytes(),
+];
+const supervision_private_fields: &[&str] = &[
+    "address", "pointer", "register", "canary", "marker", "mailbox", "payload", "private",
+    "secret",
+];
+const expected_supervision_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.supervision_test.ready",
+    "kernel.supervision_test.vessel.generation.created",
+    "kernel.supervision_test.supervisor.ready",
+    "kernel.supervision_test.task.dispatched",
+    "kernel.supervision_test.task.preempted",
+    "kernel.supervision_test.task.dispatched",
+    "kernel.supervision_test.supervisor.blocked",
+    "kernel.supervision_test.interrupts.masked",
+    "kernel.supervision_test.task.resumed",
+    "kernel.exception",
+    "kernel.supervision_test.vessel.generation.faulted",
+    "kernel.supervision_test.task.resumed",
+    "kernel.supervision_test.observation.consumed",
+    "kernel.supervision_test.restart.requested",
+    "kernel.supervision_test.vessel.generation.withdrawn",
+    "kernel.supervision_test.vessel.generation.created",
+    "kernel.supervision_test.task.dispatched",
+    "kernel.supervision_test.vessel.generation.completed",
+    "kernel.supervision_test.task.resumed",
+    "kernel.supervision_test.observation.consumed",
+    "kernel.supervision_test.supervisor.completed",
+    "kernel.supervision_test.vessel.generation.withdrawn",
+    "kernel.supervision_test.supervisor.withdrawn",
+    "kernel.supervision_test.released",
+    "kernel.supervision_test.passed",
+];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
 const memory_frame_size: u64 = 4096;
@@ -349,6 +443,11 @@ struct circle_fault_addresses {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct scheduler_fault_address {
+    instruction_pointer: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct supervision_fault_address {
     instruction_pointer: u64,
 }
 
@@ -485,6 +584,33 @@ fn run() -> Result<(), String> {
             verify_scheduler_transcript(&transcript, fault_address)?;
             println!(
                 "scheduler transcript proves bounded preemption and user-fault containment: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("supervision-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["supervision_test"])?;
+            let root = repository_root()?;
+            let fault_address =
+                resolve_supervision_fault_address(&root, &root.join("build/kernel.elf"))?;
+            run_qemu_supervision_smoke(&image, fault_address)
+        }
+        Some("verify-supervision-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-supervision-transcript requires one log path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let root = repository_root()?;
+            let fault_address =
+                resolve_supervision_fault_address(&root, &root.join("build/kernel.elf"))?;
+            verify_supervision_transcript(&transcript, fault_address)?;
+            println!(
+                "supervision transcript proves one bounded vessel restart: {}",
                 path.display()
             );
             Ok(())
@@ -864,6 +990,41 @@ fn scheduler_fault_address_from_symbols(
     })
 }
 
+fn resolve_supervision_fault_address(
+    root: &Path,
+    elf: &Path,
+) -> Result<supervision_fault_address, String> {
+    let template_start = symbol_u64(
+        root,
+        elf,
+        "x86_64_supervision_vessel_generation_1_start",
+    )?;
+    let fault_instruction = symbol_u64(
+        root,
+        elf,
+        "x86_64_supervision_vessel_fault_instruction",
+    )?;
+    supervision_fault_address_from_symbols(template_start, fault_instruction)
+}
+
+fn supervision_fault_address_from_symbols(
+    template_start: u64,
+    fault_instruction: u64,
+) -> Result<supervision_fault_address, String> {
+    let offset = fault_instruction
+        .checked_sub(template_start)
+        .filter(|offset| *offset < circle_page_size)
+        .ok_or_else(|| {
+            "supervision fault instruction is outside its one-page payload template".to_string()
+        })?;
+    let instruction_pointer = supervision_user_code_address
+        .checked_add(offset)
+        .ok_or_else(|| "supervision fault instruction runtime address overflowed".to_string())?;
+    Ok(supervision_fault_address {
+        instruction_pointer,
+    })
+}
+
 fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
@@ -879,6 +1040,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_circle_symbols_absent(&symbol_listing)?;
     verify_control_symbols_absent(&symbol_listing)?;
     verify_scheduler_symbols_absent(&symbol_listing)?;
+    verify_supervision_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
 
@@ -886,6 +1048,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_scheduler_bytes_absent(&bytes)?;
+    verify_supervision_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)
 }
@@ -974,6 +1137,39 @@ fn verify_scheduler_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains scheduler-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_supervision_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("supervision_test")
+            || supervision_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines supervision-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_supervision_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in supervision_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains supervision-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -1215,6 +1411,23 @@ fn run_qemu_scheduler_smoke(
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_scheduler_smoke_output(status, transcript, fault_address)
+    })
+}
+
+fn run_qemu_supervision_smoke(
+    image: &Path,
+    fault_address: supervision_fault_address,
+) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
+        verify_supervision_smoke_output(status, transcript, fault_address)
     })
 }
 
@@ -3542,6 +3755,802 @@ fn require_scheduler_header(
     require_control_header(record, event, event_fields)
 }
 
+fn verify_supervision_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+    fault_address: supervision_fault_address,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report supervision-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_supervision_transcript(transcript, fault_address)
+}
+
+fn verify_supervision_transcript(
+    transcript: &str,
+    fault_address: supervision_fault_address,
+) -> Result<(), String> {
+    let normalized_transcript = transcript.to_ascii_lowercase().replace('_', "");
+    for marker in supervision_private_markers {
+        if normalized_transcript.contains(&format!("{marker:016x}")) {
+            return Err("supervision smoke transcript exposed a private fixture marker".into());
+        }
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "supervision smoke transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == supervision_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "supervision smoke transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "supervision smoke transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(supervision_event_prefix) {
+            for field in record.keys() {
+                if supervision_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "supervision event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_supervision_serial_events {
+        return Err(format!(
+            "supervision lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_supervision_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_scheduler_boot_records(&records[..8])?;
+    let supervision = &records[8..];
+    validate_supervision_ready(&supervision[0])?;
+    validate_supervision_vessel_created(&supervision[1], 1, 1, false, 1)?;
+    validate_supervision_supervisor_ready(&supervision[2])?;
+    validate_supervision_dispatch(&supervision[3], "vessel_fixture", Some(1), 0)?;
+    let tick = validate_supervision_preemption(&supervision[4])?;
+    if tick == 0 {
+        return Err("supervision PIT tick must be positive".into());
+    }
+    validate_supervision_dispatch(&supervision[5], "supervisor_fixture", None, 1)?;
+    validate_supervision_blocked(&supervision[6], 0, "await_fault", false)?;
+    validate_supervision_masked(&supervision[7])?;
+    validate_supervision_resume(&supervision[8], "vessel_fixture", Some(1), 2, 0)?;
+    validate_supervision_invalid_opcode(&supervision[9], fault_address)?;
+    validate_supervision_faulted(&supervision[10])?;
+    validate_supervision_resume(&supervision[11], "supervisor_fixture", None, 3, 1)?;
+    validate_supervision_observation(
+        &supervision[12],
+        1,
+        1,
+        "invalid_instruction_fault",
+    )?;
+    validate_supervision_restart_requested(&supervision[13])?;
+    validate_supervision_vessel_withdrawn(
+        &supervision[14],
+        1,
+        "invalid_instruction_fault",
+    )?;
+    validate_supervision_vessel_created(&supervision[15], 2, 2, true, 0)?;
+    validate_supervision_dispatch(&supervision[16], "vessel_fixture", Some(2), 4)?;
+    validate_supervision_completed(&supervision[17])?;
+    validate_supervision_resume(&supervision[18], "supervisor_fixture", None, 5, 2)?;
+    validate_supervision_observation(&supervision[19], 2, 2, "successful_exit")?;
+    validate_supervision_supervisor_completed(&supervision[20])?;
+    validate_supervision_vessel_withdrawn(&supervision[21], 2, "successful_exit")?;
+    validate_supervision_supervisor_withdrawn(&supervision[22])?;
+    validate_supervision_released(&records[4], &supervision[23])?;
+    validate_supervision_passed(&supervision[24])
+}
+
+fn validate_supervision_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.ready";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "policy",
+            "supervision_capacity",
+            "relationships",
+            "circles",
+            "tasks",
+            "queue_capacity",
+            "restart_budget",
+            "observation_capacity",
+            "timer_vector",
+            "master_mask",
+            "slave_mask",
+            "privilege_stack_pages",
+            "data_frames",
+            "table_frames",
+            "free_frame_delta",
+            "ts_set",
+            "fpu_state_saved",
+            "nmi_masked",
+            "bsp_only",
+        ],
+    )?;
+    require_string(record, event, "policy", "fixed_supervision")?;
+    for (field, expected) in [
+        ("supervision_capacity", 1),
+        ("relationships", 1),
+        ("circles", 2),
+        ("tasks", 2),
+        ("queue_capacity", 2),
+        ("restart_budget", 1),
+        ("observation_capacity", 1),
+        ("timer_vector", 32),
+        ("master_mask", 254),
+        ("slave_mask", 255),
+        ("privilege_stack_pages", 4),
+        ("data_frames", 14),
+        ("table_frames", 8),
+        ("free_frame_delta", 22),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "ts_set", true)?;
+    require_bool(record, event, "fpu_state_saved", false)?;
+    require_bool(record, event, "nmi_masked", true)?;
+    require_bool(record, event, "bsp_only", true)
+}
+
+fn validate_supervision_vessel_created(
+    record: &structured_record,
+    incarnation: u64,
+    identity_generation: u64,
+    replacement: bool,
+    restart_budget_remaining: u64,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.vessel.generation.created";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "circle_generation",
+            "task_generation",
+            "state",
+            "mappings",
+            "privilege_stack_pages",
+            "context_attached",
+            "storage_zero",
+            "replacement",
+            "restart_budget_remaining",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", "vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(
+        record,
+        event,
+        "circle_generation",
+        identity_generation,
+    )?;
+    require_number(record, event, "task_generation", identity_generation)?;
+    require_string(record, event, "state", "ready")?;
+    require_number(record, event, "mappings", 3)?;
+    require_number(record, event, "privilege_stack_pages", 4)?;
+    require_bool(record, event, "context_attached", true)?;
+    require_bool(record, event, "storage_zero", true)?;
+    require_bool(record, event, "replacement", replacement)?;
+    require_number(
+        record,
+        event,
+        "restart_budget_remaining",
+        restart_budget_remaining,
+    )?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_supervision_supervisor_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.supervisor.ready";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "circle_generation",
+            "task_generation",
+            "state",
+            "mappings",
+            "privilege_stack_pages",
+            "context_attached",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "circle_generation", 1)?;
+    require_number(record, event, "task_generation", 1)?;
+    require_string(record, event, "state", "ready")?;
+    require_number(record, event, "mappings", 3)?;
+    require_number(record, event, "privilege_stack_pages", 4)?;
+    require_bool(record, event, "context_attached", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_supervision_dispatch(
+    record: &structured_record,
+    role: &str,
+    incarnation: Option<u64>,
+    dispatch: u64,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.task.dispatched";
+    let fields_with_incarnation = [
+        "role",
+        "incarnation",
+        "dispatch",
+        "kind",
+        "state",
+        "root_selected",
+        "stack_selected",
+        "initial_if",
+    ];
+    let fields_without_incarnation = [
+        "role",
+        "dispatch",
+        "kind",
+        "state",
+        "root_selected",
+        "stack_selected",
+        "initial_if",
+    ];
+    require_supervision_header(
+        record,
+        event,
+        if incarnation.is_some() {
+            &fields_with_incarnation
+        } else {
+            &fields_without_incarnation
+        },
+    )?;
+    require_string(record, event, "role", role)?;
+    if let Some(incarnation) = incarnation {
+        require_number(record, event, "incarnation", incarnation)?;
+    }
+    require_number(record, event, "dispatch", dispatch)?;
+    require_string(record, event, "kind", "initial")?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "root_selected", true)?;
+    require_bool(record, event, "stack_selected", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_supervision_preemption(record: &structured_record) -> Result<u64, String> {
+    let event = "kernel.supervision_test.task.preempted";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "incarnation",
+            "preemption",
+            "tick",
+            "state",
+            "frame_retained",
+            "eoi_sent",
+        ],
+    )?;
+    require_string(record, event, "role", "vessel_fixture")?;
+    require_number(record, event, "incarnation", 1)?;
+    require_number(record, event, "preemption", 0)?;
+    require_string(record, event, "state", "suspended")?;
+    require_bool(record, event, "frame_retained", true)?;
+    require_bool(record, event, "eoi_sent", true)?;
+    required_number(record, event, "tick")
+}
+
+fn validate_supervision_blocked(
+    record: &structured_record,
+    block: u64,
+    wait: &str,
+    scheduler_empty: bool,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.supervisor.blocked";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "block",
+            "wait",
+            "state",
+            "frame_retained",
+            "vessel_resumed",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "block", block)?;
+    require_string(record, event, "wait", wait)?;
+    require_string(record, event, "state", "blocked")?;
+    require_bool(record, event, "frame_retained", true)?;
+    require_bool(record, event, "vessel_resumed", !scheduler_empty)
+}
+
+fn validate_supervision_masked(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.interrupts.masked";
+    require_supervision_header(record, event, &["master_mask", "slave_mask", "if_enabled"])?;
+    require_number(record, event, "master_mask", 255)?;
+    require_number(record, event, "slave_mask", 255)?;
+    require_bool(record, event, "if_enabled", false)
+}
+
+fn validate_supervision_resume(
+    record: &structured_record,
+    role: &str,
+    incarnation: Option<u64>,
+    dispatch: u64,
+    resume: u64,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.task.resumed";
+    let fields_with_incarnation = [
+        "role",
+        "incarnation",
+        "dispatch",
+        "resume",
+        "state",
+        "context_preserved",
+        "frame_owned",
+    ];
+    let fields_without_incarnation = [
+        "role",
+        "dispatch",
+        "resume",
+        "state",
+        "context_preserved",
+        "frame_owned",
+    ];
+    require_supervision_header(
+        record,
+        event,
+        if incarnation.is_some() {
+            &fields_with_incarnation
+        } else {
+            &fields_without_incarnation
+        },
+    )?;
+    require_string(record, event, "role", role)?;
+    if let Some(incarnation) = incarnation {
+        require_number(record, event, "incarnation", incarnation)?;
+    }
+    require_number(record, event, "dispatch", dispatch)?;
+    require_number(record, event, "resume", resume)?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "context_preserved", true)?;
+    require_bool(record, event, "frame_owned", true)
+}
+
+fn validate_supervision_invalid_opcode(
+    record: &structured_record,
+    fault_address: supervision_fault_address,
+) -> Result<(), String> {
+    let event = "kernel.exception";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "vector",
+            "kind",
+            "error_code",
+            "instruction_pointer",
+            "stack_pointer",
+            "stack_segment",
+            "stack_switched",
+            "code_segment",
+            "flags",
+            "origin",
+            "disposition",
+            "fault_address",
+        ],
+    )?;
+    require_number(record, event, "vector", 6)?;
+    require_string(record, event, "kind", "invalid_opcode")?;
+    require_canonical_hex(record, event, "error_code", 0)?;
+    require_canonical_hex(
+        record,
+        event,
+        "instruction_pointer",
+        fault_address.instruction_pointer,
+    )?;
+    require_canonical_hex(
+        record,
+        event,
+        "stack_pointer",
+        supervision_user_stack_top,
+    )?;
+    require_canonical_selector(
+        record,
+        event,
+        "stack_segment",
+        supervision_user_data_selector,
+    )?;
+    require_bool(record, event, "stack_switched", true)?;
+    require_canonical_selector(
+        record,
+        event,
+        "code_segment",
+        supervision_user_code_selector,
+    )?;
+    let flags = required_canonical_hex(record, event, "flags")?;
+    if flags != supervision_user_flags
+        && flags != supervision_user_flags | supervision_fault_resume_flag
+    {
+        return Err(format!(
+            "event `{event}` field `flags` is {flags:#x}; expected IF plus optional RF"
+        ));
+    }
+    require_string(record, event, "origin", "user")?;
+    require_string(record, event, "disposition", "contained_test")?;
+    match record.get("fault_address") {
+        Some(json_scalar::null) => Ok(()),
+        _ => Err(format!(
+            "event `{event}` field `fault_address` must be null for #UD"
+        )),
+    }
+}
+
+fn validate_supervision_faulted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.vessel.generation.faulted";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "state",
+            "outcome",
+            "event_sequence",
+            "vector",
+            "error_code",
+            "observation_published",
+            "supervisor_woken",
+            "frame_retained",
+        ],
+    )?;
+    require_string(record, event, "role", "vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", 1)?;
+    require_string(record, event, "state", "faulted")?;
+    require_string(record, event, "outcome", "invalid_instruction_fault")?;
+    require_number(record, event, "event_sequence", 1)?;
+    require_number(record, event, "vector", 6)?;
+    require_number(record, event, "error_code", 0)?;
+    require_bool(record, event, "observation_published", true)?;
+    require_bool(record, event, "supervisor_woken", true)?;
+    require_bool(record, event, "frame_retained", true)
+}
+
+fn validate_supervision_observation(
+    record: &structured_record,
+    event_sequence: u64,
+    incarnation: u64,
+    outcome: &str,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.observation.consumed";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "event_sequence",
+            "incarnation",
+            "outcome",
+            "single_use",
+            "pending",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "event_sequence", event_sequence)?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_string(record, event, "outcome", outcome)?;
+    require_bool(record, event, "single_use", true)?;
+    require_bool(record, event, "pending", false)
+}
+
+fn validate_supervision_restart_requested(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.restart.requested";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "restart_sequence",
+            "incarnation",
+            "block",
+            "wait",
+            "state",
+            "restart_budget_remaining",
+            "scheduler_empty",
+            "kernel_continuation_restored",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "restart_sequence", 1)?;
+    require_number(record, event, "incarnation", 1)?;
+    require_number(record, event, "block", 1)?;
+    require_string(record, event, "wait", "restart_checkpoint")?;
+    require_string(record, event, "state", "blocked")?;
+    require_number(record, event, "restart_budget_remaining", 0)?;
+    require_bool(record, event, "scheduler_empty", true)?;
+    require_bool(record, event, "kernel_continuation_restored", true)
+}
+
+fn validate_supervision_vessel_withdrawn(
+    record: &structured_record,
+    incarnation: u64,
+    outcome: &str,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.vessel.generation.withdrawn";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "incarnation",
+            "circle_generation",
+            "task_generation",
+            "outcome",
+            "context_withdrawn",
+            "root_withdrawn",
+            "storage_wiped",
+            "privilege_stack_wiped",
+            "task_identity_stale",
+            "circle_identity_stale",
+        ],
+    )?;
+    require_string(record, event, "role", "vessel_fixture")?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(record, event, "circle_generation", incarnation)?;
+    require_number(record, event, "task_generation", incarnation)?;
+    require_string(record, event, "outcome", outcome)?;
+    require_bool(record, event, "context_withdrawn", true)?;
+    require_bool(record, event, "root_withdrawn", true)?;
+    require_bool(record, event, "storage_wiped", true)?;
+    require_bool(record, event, "privilege_stack_wiped", true)?;
+    require_bool(record, event, "task_identity_stale", true)?;
+    require_bool(record, event, "circle_identity_stale", true)
+}
+
+fn validate_supervision_completed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.vessel.generation.completed";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "state",
+            "outcome",
+            "event_sequence",
+            "completion_gate",
+            "observation_published",
+            "supervisor_woken",
+        ],
+    )?;
+    require_string(record, event, "role", "vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", 2)?;
+    require_string(record, event, "state", "exited")?;
+    require_string(record, event, "outcome", "successful_exit")?;
+    require_number(record, event, "event_sequence", 2)?;
+    require_bool(record, event, "completion_gate", true)?;
+    require_bool(record, event, "observation_published", true)?;
+    require_bool(record, event, "supervisor_woken", true)
+}
+
+fn validate_supervision_supervisor_completed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.supervisor.completed";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "state",
+            "completion_gate",
+            "vessel_completed",
+            "kernel_continuation_restored",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "completion_gate", true)?;
+    require_bool(record, event, "vessel_completed", true)?;
+    require_bool(record, event, "kernel_continuation_restored", true)
+}
+
+fn validate_supervision_supervisor_withdrawn(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.supervisor.withdrawn";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "role",
+            "context_withdrawn",
+            "root_withdrawn",
+            "storage_wiped",
+            "privilege_stack_wiped",
+            "relationship_detached",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_bool(record, event, "context_withdrawn", true)?;
+    require_bool(record, event, "root_withdrawn", true)?;
+    require_bool(record, event, "storage_wiped", true)?;
+    require_bool(record, event, "privilege_stack_wiped", true)?;
+    require_bool(record, event, "relationship_detached", true)
+}
+
+fn validate_supervision_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.supervision_test.released";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "active_leases",
+            "bound_leases",
+            "scheduler_depth",
+            "attached_contexts",
+            "active_endpoints",
+            "active_sigils",
+            "active_bindings",
+            "active_lineages",
+            "active_supervisions",
+            "supervision_children",
+            "observation_cleared",
+            "wait_cleared",
+            "relationship_cleared",
+            "kernel_cr3_restored",
+            "tss_rsp0_restored",
+            "ts_restored",
+        ],
+    )?;
+    let initial_free = required_number(record, event, "initial_free_frames")?;
+    if initial_free < 22 {
+        return Err("supervision proof reported insufficient initial free frames".into());
+    }
+    require_number(
+        memory_ready,
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free,
+    )?;
+    require_number(record, event, "free_frames", initial_free)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_leases",
+        "bound_leases",
+        "scheduler_depth",
+        "attached_contexts",
+        "active_endpoints",
+        "active_sigils",
+        "active_bindings",
+        "active_lineages",
+        "active_supervisions",
+        "supervision_children",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    require_bool(record, event, "observation_cleared", true)?;
+    require_bool(record, event, "wait_cleared", true)?;
+    require_bool(record, event, "relationship_cleared", true)?;
+    require_bool(record, event, "kernel_cr3_restored", true)?;
+    require_bool(record, event, "tss_rsp0_restored", true)?;
+    require_bool(record, event, "ts_restored", true)
+}
+
+fn validate_supervision_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervision_test.passed";
+    require_supervision_header(
+        record,
+        event,
+        &[
+            "dispatches",
+            "preemptions",
+            "resumes",
+            "blocks",
+            "wakes",
+            "observations",
+            "faults",
+            "restarts",
+            "completions",
+            "clean_replacement",
+            "supervisor_continued",
+        ],
+    )?;
+    for (field, expected) in [
+        ("dispatches", 6),
+        ("preemptions", 1),
+        ("resumes", 3),
+        ("blocks", 2),
+        ("wakes", 2),
+        ("observations", 2),
+        ("faults", 1),
+        ("restarts", 1),
+        ("completions", 1),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "clean_replacement", true)?;
+    require_bool(record, event, "supervisor_continued", true)
+}
+
+fn require_supervision_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    require_control_header(record, event, event_fields)
+}
+
 fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
@@ -4512,6 +5521,8 @@ Usage:\n\
   cargo xtask verify-control-transcript LOG verify a captured control log\n\
   cargo xtask scheduler-smoke prove bounded preemption and user-fault containment\n\
   cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
+  cargo xtask supervision-smoke prove one bounded vessel restart\n\
+  cargo xtask verify-supervision-transcript LOG verify a captured supervision log\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -4530,6 +5541,9 @@ mod tests {
     const test_scheduler_fault_address: scheduler_fault_address = scheduler_fault_address {
         instruction_pointer: 0x0000_7000_0000_1080,
     };
+    const test_supervision_fault_address: supervision_fault_address = supervision_fault_address {
+        instruction_pointer: 0x0000_7000_0000_1080,
+    };
 
     fn verify_test_circle_transcript(transcript: &str) -> Result<(), String> {
         verify_circle_transcript(transcript, test_circle_fault_addresses)
@@ -4537,6 +5551,10 @@ mod tests {
 
     fn verify_test_scheduler_transcript(transcript: &str) -> Result<(), String> {
         verify_scheduler_transcript(transcript, test_scheduler_fault_address)
+    }
+
+    fn verify_test_supervision_transcript(transcript: &str) -> Result<(), String> {
+        verify_supervision_transcript(transcript, test_supervision_fault_address)
     }
 
     fn valid_circle_transcript() -> String {
@@ -4623,6 +5641,45 @@ mod tests {
             r#"{"schema":1,"event":"kernel.scheduler_test.task.withdrawn","level":"info","role":"peer_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true}"#,
             r#"{"schema":1,"event":"kernel.scheduler_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_leases":0,"bound_leases":0,"scheduler_depth":0,"attached_contexts":0,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
             r#"{"schema":1,"event":"kernel.scheduler_test.passed","level":"info","dispatches":4,"preemptions":2,"resumes":2,"faults":1,"completions":1,"peer_continued":true}"#,
+        ]
+        .join("\n")
+    }
+
+    fn valid_supervision_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.ready","level":"info","policy":"fixed_supervision","supervision_capacity":1,"relationships":1,"circles":2,"tasks":2,"queue_capacity":2,"restart_budget":1,"observation_capacity":1,"timer_vector":32,"master_mask":254,"slave_mask":255,"privilege_stack_pages":4,"data_frames":14,"table_frames":8,"free_frame_delta":22,"ts_set":true,"fpu_state_saved":false,"nmi_masked":true,"bsp_only":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.created","level":"info","role":"vessel_fixture","supervision_generation":1,"incarnation":1,"circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"storage_zero":true,"replacement":false,"restart_budget_remaining":1,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.supervisor.ready","level":"info","role":"supervisor_fixture","supervision_generation":1,"circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.dispatched","level":"info","role":"vessel_fixture","incarnation":1,"dispatch":0,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.preempted","level":"info","role":"vessel_fixture","incarnation":1,"preemption":0,"tick":3,"state":"suspended","frame_retained":true,"eoi_sent":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.dispatched","level":"info","role":"supervisor_fixture","dispatch":1,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.supervisor.blocked","level":"info","role":"supervisor_fixture","supervision_generation":1,"block":0,"wait":"await_fault","state":"blocked","frame_retained":true,"vessel_resumed":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.interrupts.masked","level":"info","master_mask":255,"slave_mask":255,"if_enabled":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.resumed","level":"info","role":"vessel_fixture","incarnation":1,"dispatch":2,"resume":0,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.exception","level":"info","vector":6,"kind":"invalid_opcode","error_code":"0x0000000000000000","instruction_pointer":"0x0000700000001080","stack_pointer":"0x0000700000006000","stack_segment":"0x002b","stack_switched":true,"code_segment":"0x0033","flags":"0x0000000000000202","origin":"user","disposition":"contained_test","fault_address":null}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.faulted","level":"info","role":"vessel_fixture","supervision_generation":1,"incarnation":1,"state":"faulted","outcome":"invalid_instruction_fault","event_sequence":1,"vector":6,"error_code":0,"observation_published":true,"supervisor_woken":true,"frame_retained":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.resumed","level":"info","role":"supervisor_fixture","dispatch":3,"resume":1,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.observation.consumed","level":"info","role":"supervisor_fixture","supervision_generation":1,"event_sequence":1,"incarnation":1,"outcome":"invalid_instruction_fault","single_use":true,"pending":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.restart.requested","level":"info","role":"supervisor_fixture","supervision_generation":1,"restart_sequence":1,"incarnation":1,"block":1,"wait":"restart_checkpoint","state":"blocked","restart_budget_remaining":0,"scheduler_empty":true,"kernel_continuation_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.withdrawn","level":"info","role":"vessel_fixture","incarnation":1,"circle_generation":1,"task_generation":1,"outcome":"invalid_instruction_fault","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"task_identity_stale":true,"circle_identity_stale":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.created","level":"info","role":"vessel_fixture","supervision_generation":1,"incarnation":2,"circle_generation":2,"task_generation":2,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"storage_zero":true,"replacement":true,"restart_budget_remaining":0,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.dispatched","level":"info","role":"vessel_fixture","incarnation":2,"dispatch":4,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.completed","level":"info","role":"vessel_fixture","supervision_generation":1,"incarnation":2,"state":"exited","outcome":"successful_exit","event_sequence":2,"completion_gate":true,"observation_published":true,"supervisor_woken":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.task.resumed","level":"info","role":"supervisor_fixture","dispatch":5,"resume":2,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.observation.consumed","level":"info","role":"supervisor_fixture","supervision_generation":1,"event_sequence":2,"incarnation":2,"outcome":"successful_exit","single_use":true,"pending":false}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.supervisor.completed","level":"info","role":"supervisor_fixture","state":"exited","completion_gate":true,"vessel_completed":true,"kernel_continuation_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.vessel.generation.withdrawn","level":"info","role":"vessel_fixture","incarnation":2,"circle_generation":2,"task_generation":2,"outcome":"successful_exit","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"task_identity_stale":true,"circle_identity_stale":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.supervisor.withdrawn","level":"info","role":"supervisor_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"relationship_detached":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_leases":0,"bound_leases":0,"scheduler_depth":0,"attached_contexts":0,"active_endpoints":0,"active_sigils":0,"active_bindings":0,"active_lineages":0,"active_supervisions":0,"supervision_children":0,"observation_cleared":true,"wait_cleared":true,"relationship_cleared":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.supervision_test.passed","level":"info","dispatches":6,"preemptions":1,"resumes":3,"blocks":2,"wakes":2,"observations":2,"faults":1,"restarts":1,"completions":1,"clean_replacement":true,"supervisor_continued":true}"#,
         ]
         .join("\n")
     }

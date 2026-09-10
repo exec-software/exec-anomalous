@@ -176,7 +176,10 @@ pub(super) struct interrupt_frame {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum interrupt_origin {
     kernel,
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     user,
 }
 
@@ -424,7 +427,7 @@ pub fn enable_external_interrupts() -> bool {
 /// This feature-only transition requires active delivery on entry and leaves IF
 /// clear. It masks IRQ1 and every other PIC line except IRQ0 without replacing
 /// or reprogramming the already initialized PIT.
-#[cfg(feature = "scheduler_test")]
+#[cfg(any(feature = "scheduler_test", feature = "supervision_test"))]
 pub(super) fn restrict_to_scheduler_timer() -> bool {
     let was_enabled = disable_interrupts_and_read_previous();
     if !critical_section_available(initialization.load(Ordering::Acquire), was_enabled) {
@@ -439,7 +442,7 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
         && !interrupts_enabled()
 }
 
-#[cfg(feature = "scheduler_test")]
+#[cfg(any(feature = "scheduler_test", feature = "supervision_test"))]
 pub(super) fn scheduler_interrupts_are_masked() -> bool {
     master_mask.load(Ordering::Acquire) == pic_all_masked
         && slave_mask.load(Ordering::Acquire) == pic_all_masked
@@ -626,7 +629,11 @@ const fn critical_section_available(state: u8, was_enabled: bool) -> bool {
     state == initialization_ready && was_enabled
 }
 
-#[cfg(any(test, feature = "scheduler_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test"
+))]
 const fn scheduler_timer_master_mask() -> u8 {
     pic_all_masked & !pic_timer_mask
 }
@@ -666,9 +673,15 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     let Some(origin) = interrupt_frame_origin(&frame) else {
         interrupt_fatal(interrupt_fatal_reason::invalid_frame);
     };
-    #[cfg(not(all(feature = "scheduler_test", not(test))))]
+    #[cfg(not(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    )))]
     let _ = origin;
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     if origin == interrupt_origin::user
         && !super::scheduler_test::user_interrupt_frame_is_valid(frame_address)
     {
@@ -683,7 +696,10 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     if usize::from(irq) >= pic_vector_count {
         interrupt_fatal(interrupt_fatal_reason::invalid_vector);
     }
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     if origin == interrupt_origin::user && irq != 0 {
         interrupt_fatal(interrupt_fatal_reason::unexpected_source);
     }
@@ -709,7 +725,10 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             #[cfg(feature = "interrupt_test")]
             increment_saturating(&x86_64_timer_interrupt_count);
             acknowledge(interrupt_acknowledgement::master);
-            #[cfg(all(feature = "scheduler_test", not(test)))]
+            #[cfg(all(
+                any(feature = "scheduler_test", feature = "supervision_test"),
+                not(test)
+            ))]
             if origin == interrupt_origin::user {
                 return dispatch_scheduler_timer(frame_address, instant);
             }
@@ -754,7 +773,10 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     frame_address
 }
 
-#[cfg(all(feature = "scheduler_test", not(test)))]
+#[cfg(all(
+    any(feature = "scheduler_test", feature = "supervision_test"),
+    not(test)
+))]
 fn dispatch_scheduler_timer(
     frame_address: *mut interrupt_frame,
     instant: crate::time::monotonic_instant,
@@ -790,7 +812,10 @@ fn interrupt_frame_origin(frame: &interrupt_frame) -> Option<interrupt_origin> {
     if frame.code_segment == u64::from(descriptors::kernel_code_selector) {
         return Some(interrupt_origin::kernel);
     }
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     if frame.code_segment == u64::from(descriptors::user_code_selector) {
         return Some(interrupt_origin::user);
     }

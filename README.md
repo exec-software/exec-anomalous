@@ -158,6 +158,7 @@ cargo xtask --help
 | [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
+| [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
 | [docs/adr](docs/adr) | Architectural decision records |
 | [docs/nomenclature.md](docs/nomenclature.md) | Precise occult engineering vocabulary |
@@ -209,6 +210,24 @@ declarative desired state, content-addressed storage, explicit capability
 review, atomic activation, and rollback. Human and AI clients will review the
 same transaction plan. See
 [package-management.md](docs/architecture/package-management.md).
+
+## Eidolon and Ny
+
+**Eidolon** is the proposed lossless framebuffer-trace codec under
+[eidolon](eidolon). It begins as host-side tooling for exact QEMU PPM captures,
+with a dependency-free Python conformance oracle and a strict hostile-input
+test suite. It is not linked into Threshold or the kernel and is not yet a
+stable format.
+
+The project is also the first production-shaped workload for the proposed
+adoption of Ny as Anomalous's implementation language. The Ny implementation is
+deliberately gated on fixed-width bytes, real byte I/O, pointers, structured
+errors, interpreted/native agreement, and a complete project-local SDK. See
+[ADR 0016](docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
+[ADR 0017](docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and the
+[Ny feature ledger](eidolon/docs/ny-feature-ledger.md). Existing verified Rust
+boot and kernel code remains authoritative while those proposals and migration
+gates are open.
 
 ## Design and code style
 

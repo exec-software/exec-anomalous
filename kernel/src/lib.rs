@@ -15,6 +15,7 @@ mod memory;
 mod scheduler;
 mod shell;
 mod sigil;
+mod supervision;
 mod task;
 mod time;
 
@@ -199,8 +200,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         );
     }
 
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        feature = "scheduler_test",
+        not(feature = "supervision_test"),
+        not(test)
+    ))]
     arch::run_scheduler_test();
+    #[cfg(all(feature = "supervision_test", not(test)))]
+    arch::run_supervision_test();
 
     #[cfg(feature = "interrupt_test")]
     interrupt_test::run(&mut serial);

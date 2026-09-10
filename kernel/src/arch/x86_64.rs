@@ -12,8 +12,14 @@ mod interrupts;
 #[cfg(all(feature = "memory_test", not(test)))]
 mod memory_test;
 mod paging;
-#[cfg(feature = "scheduler_test")]
+#[cfg(any(feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg_attr(
+    all(feature = "scheduler_test", feature = "supervision_test"),
+    allow(dead_code)
+)]
 mod scheduler_test;
+#[cfg(feature = "supervision_test")]
+mod supervision_test;
 
 #[cfg(feature = "interrupt_test")]
 pub use interrupts::external_interrupt_health;
@@ -47,9 +53,17 @@ global_asm!(
     include_str!("x86_64/control_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "scheduler_test", not(test)))]
+#[cfg(all(
+    any(feature = "scheduler_test", feature = "supervision_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/scheduler_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "supervision_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/supervision_test_entry.S"),
     options(att_syntax)
 );
 
@@ -177,9 +191,18 @@ pub fn run_memory_test() {
     memory_test::run()
 }
 
-#[cfg(all(feature = "scheduler_test", not(test)))]
+#[cfg(all(
+    feature = "scheduler_test",
+    not(feature = "supervision_test"),
+    not(test)
+))]
 pub fn run_scheduler_test() {
     scheduler_test::run()
+}
+
+#[cfg(all(feature = "supervision_test", not(test)))]
+pub fn run_supervision_test() {
+    supervision_test::run()
 }
 
 #[cfg(feature = "smoke_test")]

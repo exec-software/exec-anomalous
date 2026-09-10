@@ -15,7 +15,10 @@ const architectural_exception_count: usize = 32;
 pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(all(feature = "control_test", not(test)))]
 pub(super) const control_gate_vector: usize = 0xf1;
-#[cfg(all(feature = "scheduler_test", not(test)))]
+#[cfg(all(
+    any(feature = "scheduler_test", feature = "supervision_test"),
+    not(test)
+))]
 pub(super) const scheduler_gate_vector: usize = 0xf2;
 #[cfg(any(test, feature = "fault_test"))]
 const invalid_opcode_vector: u64 = 6;
@@ -146,7 +149,10 @@ unsafe extern "C" {
     fn x86_64_circle_report_entry();
     #[cfg(all(feature = "control_test", not(test)))]
     fn x86_64_control_gate_entry();
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     fn x86_64_scheduler_gate_entry();
 }
 
@@ -238,7 +244,10 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     {
         // SAFETY: The feature-local vector is distinct from architectural,
         // PIC, and earlier proof gates. Its resident entry uses a DPL-3
@@ -310,7 +319,10 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     // SAFETY: All exception stubs save the same normalized prefix before
     // passing its address. The dispatcher never returns or outlives that frame.
     let snapshot = unsafe { snapshot_from_frame(frame) };
-    #[cfg(all(feature = "scheduler_test", not(test)))]
+    #[cfg(all(
+        any(feature = "scheduler_test", feature = "supervision_test"),
+        not(test)
+    ))]
     if super::scheduler_test::scheduler_is_active() {
         if snapshot.code_segment == u64::from(descriptors::user_code_selector)
             && let Some(selected_frame) =
@@ -362,12 +374,19 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     super::halt_forever()
 }
 
-#[cfg(all(feature = "scheduler_test", not(test)))]
+#[cfg(all(
+    any(feature = "scheduler_test", feature = "supervision_test"),
+    not(test)
+))]
 fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
     !frame.is_null() && (frame as usize) & (mem::align_of::<exception_frame>() - 1) == 0
 }
 
-#[cfg(any(test, feature = "scheduler_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test"
+))]
 fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
     frame.error_code == 0
         && frame.flags & (1 << 1) != 0

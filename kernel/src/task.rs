@@ -36,6 +36,7 @@ pub(crate) enum task_state {
     ready,
     running,
     suspended,
+    blocked,
     faulted,
     exited,
 }
@@ -392,6 +393,31 @@ impl task_table {
         Ok(())
     }
 
+    /// Atomically block the current task and dispatch a runnable peer.
+    pub(crate) fn block_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<(), task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        self.records[current_slot].state = task_state::blocked;
+        self.records[next_slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Block a scheduled task when no dispatch is committed with it.
+    pub(crate) fn park_scheduled(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::running || !self.records[slot].context_attached {
+            return Err(task_error::invalid_state);
+        }
+        if self.has_running_task_other_than(slot) {
+            return Err(task_error::another_task_running);
+        }
+        self.records[slot].state = task_state::blocked;
+        Ok(())
+    }
+
     /// Atomically contain a current-task fault and dispatch a runnable peer.
     pub(crate) fn fault_and_dispatch(
         &mut self,
@@ -401,6 +427,30 @@ impl task_table {
         let (current_slot, next_slot) = self.preflight_switch(current, next)?;
         self.records[current_slot].state = task_state::faulted;
         self.records[next_slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Atomically contain a current-task fault and wake a blocked task.
+    pub(crate) fn fault_and_wake(
+        &mut self,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<(), task_error> {
+        let (current_slot, wake_slot) = self.preflight_wake(current, wake)?;
+        self.records[current_slot].state = task_state::faulted;
+        self.records[wake_slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Atomically complete the current task and wake a blocked task.
+    pub(crate) fn complete_and_wake(
+        &mut self,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<(), task_error> {
+        let (current_slot, wake_slot) = self.preflight_wake(current, wake)?;
+        self.records[current_slot].state = task_state::exited;
+        self.records[wake_slot].state = task_state::running;
         Ok(())
     }
 
@@ -515,6 +565,29 @@ impl task_table {
             return Err(task_error::another_task_running);
         }
         Ok((current_slot, next_slot))
+    }
+
+    fn preflight_wake(
+        &self,
+        current: task_identity,
+        wake: task_identity,
+    ) -> Result<(usize, usize), task_error> {
+        if current == wake {
+            return Err(task_error::same_task);
+        }
+        let current_slot = self.record_index(current)?;
+        let wake_slot = self.record_index(wake)?;
+        if self.records[current_slot].state != task_state::running
+            || !self.records[current_slot].context_attached
+            || self.records[wake_slot].state != task_state::blocked
+            || !self.records[wake_slot].context_attached
+        {
+            return Err(task_error::invalid_state);
+        }
+        if self.has_running_task_other_than(current_slot) {
+            return Err(task_error::another_task_running);
+        }
+        Ok((current_slot, wake_slot))
     }
 
     fn has_running_task_other_than(&self, selected_slot: usize) -> bool {
@@ -1105,6 +1178,161 @@ mod tests {
             Err(task_error::invalid_state)
         );
         assert_eq!(tasks.snapshot(first), Ok(first_suspended));
+        assert_eq!(tasks.snapshot(second), Ok(second_running));
+    }
+
+    #[test]
+    fn blocked_task_is_live_saved_and_not_dispatchable() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        tasks
+            .attach_context(&mut circles, first)
+            .expect("first context");
+        tasks
+            .attach_context(&mut circles, second)
+            .expect("second context");
+        tasks.dispatch(first).expect("dispatch first");
+
+        tasks
+            .block_and_dispatch(first, second)
+            .expect("block first");
+        let blocked = tasks.snapshot(first).expect("blocked task");
+        assert_eq!(blocked.state(), task_state::blocked);
+        assert!(!blocked.state().is_terminal());
+        assert!(!blocked.state().is_dispatchable());
+        assert!(blocked.context_attached());
+        assert_eq!(tasks.dispatch(first), Err(task_error::invalid_state));
+        assert_eq!(
+            tasks.withdraw_context(&mut circles, first),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.destroy(&mut circles, first),
+            Err(task_error::invalid_state)
+        );
+
+        tasks
+            .fault_and_wake(second, first)
+            .expect("fault second and wake first");
+        assert_eq!(
+            tasks.snapshot(second).expect("faulted peer").state(),
+            task_state::faulted
+        );
+        assert_eq!(
+            tasks.snapshot(first).expect("woken task").state(),
+            task_state::running
+        );
+        tasks.complete_scheduled(first).expect("complete first");
+        for identity in [first, second] {
+            tasks
+                .withdraw_context(&mut circles, identity)
+                .expect("withdraw context");
+            tasks.destroy(&mut circles, identity).expect("destroy task");
+        }
+    }
+
+    #[test]
+    fn park_and_terminal_wake_composites_are_exact() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        for identity in [first, second] {
+            tasks
+                .attach_context(&mut circles, identity)
+                .expect("attach context");
+        }
+
+        tasks.dispatch(first).expect("dispatch first");
+        tasks.park_scheduled(first).expect("park first");
+        assert_eq!(
+            tasks.snapshot(first).expect("parked first").state(),
+            task_state::blocked
+        );
+        tasks.dispatch(second).expect("dispatch second");
+        tasks
+            .complete_and_wake(second, first)
+            .expect("complete second and wake first");
+        assert_eq!(
+            tasks.snapshot(second).expect("completed second").state(),
+            task_state::exited
+        );
+        assert_eq!(
+            tasks.snapshot(first).expect("woken first").state(),
+            task_state::running
+        );
+    }
+
+    #[test]
+    fn blocked_composite_failures_leave_every_task_unchanged() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        tasks
+            .attach_context(&mut circles, first)
+            .expect("first context");
+        tasks.dispatch(first).expect("dispatch first");
+        let first_before = tasks.snapshot(first).expect("first");
+        let second_before = tasks.snapshot(second).expect("second");
+
+        assert_eq!(
+            tasks.block_and_dispatch(first, first),
+            Err(task_error::same_task)
+        );
+        assert_eq!(
+            tasks.block_and_dispatch(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.fault_and_wake(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.complete_and_wake(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_before));
+        assert_eq!(tasks.snapshot(second), Ok(second_before));
+
+        tasks
+            .attach_context(&mut circles, second)
+            .expect("second context");
+        tasks
+            .block_and_dispatch(first, second)
+            .expect("block first");
+        let first_blocked = tasks.snapshot(first).expect("first blocked");
+        let second_running = tasks.snapshot(second).expect("second running");
+        assert_eq!(tasks.park_scheduled(first), Err(task_error::invalid_state));
+        assert_eq!(
+            tasks.fault_and_wake(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.complete_and_wake(second, second),
+            Err(task_error::same_task)
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_blocked));
         assert_eq!(tasks.snapshot(second), Ok(second_running));
     }
 }

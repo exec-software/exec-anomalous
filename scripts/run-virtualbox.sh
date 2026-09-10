@@ -43,8 +43,17 @@ case "$vm_mode" in
         verifier_command="verify-scheduler-transcript"
         verifier_log="build/virtualbox-scheduler.log"
         ;;
+    supervision)
+        serial_log="$repository_root/build/virtualbox-supervision.log"
+        vm_frontend="${ANOMALOUS_VM_FRONTEND:-headless}"
+        feature_name="supervision"
+        passed_event='"event":"kernel.supervision_test.passed"'
+        failed_event='"event":"kernel.supervision_test.failed"'
+        verifier_command="verify-supervision-transcript"
+        verifier_log="build/virtualbox-supervision.log"
+        ;;
     *)
-        echo "ANOMALOUS_VM_MODE must be normal, control, or scheduler" >&2
+        echo "ANOMALOUS_VM_MODE must be normal, control, scheduler, or supervision" >&2
         exit 2
         ;;
 esac

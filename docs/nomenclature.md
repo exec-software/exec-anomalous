@@ -21,6 +21,7 @@ parentheses.
 | **Covenant** | Package and environment transaction system |
 | **veil** | Isolated foreign-platform compatibility subsystem |
 | **Canticle** *(proposed)* | Typed, capability-explicit Anomalous command language and its machine-equivalent AST |
+| **Eidolon** *(proposed)* | Lossless framebuffer-trace codec and container |
 
 Names should be evocative without becoming vague. For example, a device
 familiar is still documented as a driver vessel, and metrics emitted by the
