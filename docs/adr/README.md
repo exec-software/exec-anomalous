@@ -20,3 +20,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0013](0013-prove-bounded-interrupt-time-and-input-delivery.md) | Accepted | Prove bounded interrupt, time, and physical-input delivery |
 | [0014](0014-prove-fixed-attributable-sigil-gated-ipc.md) | Accepted | Prove fixed attributable sigil-gated IPC |
 | [0015](0015-prove-bounded-preemption-and-user-fault-containment.md) | Accepted | Prove bounded preemption and user-fault containment |
+| [0018](0018-prove-bounded-vessel-supervision-and-restart.md) | Proposed | Prove bounded vessel supervision and restart |
