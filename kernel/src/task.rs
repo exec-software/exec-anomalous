@@ -1,10 +1,12 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Fixed-capacity task lifecycle records for the bounded control proof.
+//! Fixed-capacity task lifecycle records for bounded control and scheduling
+//! proofs.
 //!
-//! These records do not schedule execution. They bind one finite execution
-//! attempt immutably to its circle, synthetic fixture metadata, and validated
-//! code and stack bounds.
+//! These records bind one finite execution attempt immutably to its circle,
+//! synthetic fixture metadata, and validated code and stack bounds. Scheduling
+//! policy remains outside this table; the composite transitions below let that
+//! policy change two task records without exposing a half-completed switch.
 
 use core::mem::MaybeUninit;
 use core::ptr;
@@ -33,7 +35,19 @@ pub(crate) enum synthetic_origin_metadata {
 pub(crate) enum task_state {
     ready,
     running,
+    suspended,
+    faulted,
     exited,
+}
+
+impl task_state {
+    pub(crate) const fn is_terminal(self) -> bool {
+        matches!(self, Self::faulted | Self::exited)
+    }
+
+    pub(crate) const fn is_dispatchable(self) -> bool {
+        matches!(self, Self::ready | Self::suspended)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,6 +58,10 @@ pub(crate) enum task_error {
     generation_exhausted,
     invalid_state,
     another_task_running,
+    same_task,
+    context_already_attached,
+    context_missing,
+    context_still_attached,
     children_live,
     circle_accounting_mismatch,
     record_clearing_failed,
@@ -153,6 +171,7 @@ pub(crate) struct task_snapshot {
     origin: synthetic_origin_metadata,
     bounds: task_bounds,
     state: task_state,
+    context_attached: bool,
 }
 
 impl task_snapshot {
@@ -183,6 +202,10 @@ impl task_snapshot {
     pub(crate) const fn state(self) -> task_state {
         self.state
     }
+
+    pub(crate) const fn context_attached(self) -> bool {
+        self.context_attached
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +215,7 @@ struct task_record {
     live: bool,
     binding: MaybeUninit<task_binding>,
     state: task_state,
+    context_attached: bool,
 }
 
 impl task_record {
@@ -201,6 +225,7 @@ impl task_record {
             live: false,
             binding: MaybeUninit::zeroed(),
             state: task_state::exited,
+            context_attached: false,
         }
     }
 
@@ -261,6 +286,7 @@ impl task_table {
             live: true,
             binding: MaybeUninit::new(binding),
             state: task_state::ready,
+            context_attached: false,
         };
         Ok(task_identity::new(
             task_id::from_parts(slot, generation),
@@ -277,6 +303,7 @@ impl task_table {
             origin: binding.origin,
             bounds: binding.bounds,
             state: record.state,
+            context_attached: record.context_attached,
         })
     }
 
@@ -288,16 +315,19 @@ impl task_table {
         self.records.iter().filter(|record| record.live).count()
     }
 
+    pub(crate) fn attached_context_count(&self) -> usize {
+        self.records
+            .iter()
+            .filter(|record| record.live && record.context_attached)
+            .count()
+    }
+
     pub(crate) fn start(&mut self, identity: task_identity) -> Result<(), task_error> {
         let slot = self.record_index(identity)?;
-        if self.records[slot].state != task_state::ready {
+        if self.records[slot].state != task_state::ready || self.records[slot].context_attached {
             return Err(task_error::invalid_state);
         }
-        if self
-            .records
-            .iter()
-            .any(|record| record.live && record.state == task_state::running)
-        {
+        if self.has_running_task_other_than(slot) {
             return Err(task_error::another_task_running);
         }
         self.records[slot].state = task_state::running;
@@ -306,10 +336,102 @@ impl task_table {
 
     pub(crate) fn exit(&mut self, identity: task_identity) -> Result<(), task_error> {
         let record = self.record_mut(identity)?;
-        if record.state != task_state::running {
+        if record.state != task_state::running || record.context_attached {
             return Err(task_error::invalid_state);
         }
         record.state = task_state::exited;
+        Ok(())
+    }
+
+    /// Attach the one kernel-owned saved-context lifetime used by a scheduler.
+    pub(crate) fn attach_context(
+        &mut self,
+        circles: &mut circle_table,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::ready {
+            return Err(task_error::invalid_state);
+        }
+        if self.records[slot].context_attached {
+            return Err(task_error::context_already_attached);
+        }
+        let circle = self.records[slot].binding().circle;
+        circles
+            .attach_child(circle, circle_child_kind::task_context)
+            .map_err(task_error::circle)?;
+        self.records[slot].context_attached = true;
+        Ok(())
+    }
+
+    /// Dispatch either a fresh or previously suspended scheduled task.
+    pub(crate) fn dispatch(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if !self.records[slot].state.is_dispatchable() {
+            return Err(task_error::invalid_state);
+        }
+        if !self.records[slot].context_attached {
+            return Err(task_error::context_missing);
+        }
+        if self.has_running_task_other_than(slot) {
+            return Err(task_error::another_task_running);
+        }
+        self.records[slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Atomically suspend the current task and dispatch a runnable peer.
+    pub(crate) fn suspend_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<(), task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        self.records[current_slot].state = task_state::suspended;
+        self.records[next_slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Atomically contain a current-task fault and dispatch a runnable peer.
+    pub(crate) fn fault_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<(), task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        self.records[current_slot].state = task_state::faulted;
+        self.records[next_slot].state = task_state::running;
+        Ok(())
+    }
+
+    /// Finish a scheduled task while retaining its terminal context for wipe.
+    pub(crate) fn complete_scheduled(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        if record.state != task_state::running || !record.context_attached {
+            return Err(task_error::invalid_state);
+        }
+        record.state = task_state::exited;
+        Ok(())
+    }
+
+    /// Detach context ownership only after a task has become terminal.
+    pub(crate) fn withdraw_context(
+        &mut self,
+        circles: &mut circle_table,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if !self.records[slot].state.is_terminal() {
+            return Err(task_error::invalid_state);
+        }
+        if !self.records[slot].context_attached {
+            return Err(task_error::context_missing);
+        }
+        let circle = self.records[slot].binding().circle;
+        circles
+            .detach_child(circle, circle_child_kind::task_context)
+            .map_err(task_error::circle)?;
+        self.records[slot].context_attached = false;
         Ok(())
     }
 
@@ -322,8 +444,11 @@ impl task_table {
         // authority has already been detached and the slot is a tombstone, so
         // callers must contain the proof instead of attempting rollback.
         let slot = self.record_index(identity)?;
-        if self.records[slot].state != task_state::exited {
+        if !self.records[slot].state.is_terminal() {
             return Err(task_error::invalid_state);
+        }
+        if self.records[slot].context_attached {
+            return Err(task_error::context_still_attached);
         }
         let binding = self.records[slot].binding();
         let circle = circles
@@ -367,6 +492,35 @@ impl task_table {
             return Err(task_error::stale_identity);
         }
         Ok(task.slot())
+    }
+
+    fn preflight_switch(
+        &self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<(usize, usize), task_error> {
+        if current == next {
+            return Err(task_error::same_task);
+        }
+        let current_slot = self.record_index(current)?;
+        let next_slot = self.record_index(next)?;
+        if self.records[current_slot].state != task_state::running
+            || !self.records[current_slot].context_attached
+            || !self.records[next_slot].state.is_dispatchable()
+            || !self.records[next_slot].context_attached
+        {
+            return Err(task_error::invalid_state);
+        }
+        if self.has_running_task_other_than(current_slot) {
+            return Err(task_error::another_task_running);
+        }
+        Ok((current_slot, next_slot))
+    }
+
+    fn has_running_task_other_than(&self, selected_slot: usize) -> bool {
+        self.records.iter().enumerate().any(|(slot, record)| {
+            record.live && record.state == task_state::running && slot != selected_slot
+        })
     }
 }
 
@@ -794,5 +948,163 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn scheduled_lifecycle_is_ready_running_suspended_running_faulted() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+
+        tasks
+            .attach_context(&mut circles, first)
+            .expect("first context");
+        tasks
+            .attach_context(&mut circles, second)
+            .expect("second context");
+        assert_eq!(tasks.attached_context_count(), 2);
+        tasks.dispatch(first).expect("first dispatch");
+        tasks
+            .suspend_and_dispatch(first, second)
+            .expect("dispatch second");
+        assert_eq!(
+            tasks.snapshot(first).expect("first").state(),
+            task_state::suspended
+        );
+        assert_eq!(
+            tasks.snapshot(second).expect("second").state(),
+            task_state::running
+        );
+        tasks
+            .suspend_and_dispatch(second, first)
+            .expect("resume first");
+        tasks
+            .fault_and_dispatch(first, second)
+            .expect("contain first fault");
+        assert_eq!(
+            tasks.snapshot(first).expect("first").state(),
+            task_state::faulted
+        );
+        tasks.complete_scheduled(second).expect("complete second");
+        assert_eq!(
+            tasks.snapshot(second).expect("second").state(),
+            task_state::exited
+        );
+
+        tasks
+            .withdraw_context(&mut circles, first)
+            .expect("withdraw first");
+        tasks
+            .withdraw_context(&mut circles, second)
+            .expect("withdraw second");
+        assert_eq!(tasks.attached_context_count(), 0);
+        tasks
+            .destroy(&mut circles, first)
+            .expect("destroy faulted task");
+        tasks
+            .destroy(&mut circles, second)
+            .expect("destroy exited task");
+    }
+
+    #[test]
+    fn context_attachment_and_withdrawal_require_exact_states() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+
+        assert_eq!(
+            tasks.withdraw_context(&mut circles, identity),
+            Err(task_error::invalid_state)
+        );
+        tasks
+            .attach_context(&mut circles, identity)
+            .expect("attach");
+        assert_eq!(
+            tasks.attach_context(&mut circles, identity),
+            Err(task_error::context_already_attached)
+        );
+        assert_eq!(tasks.start(identity), Err(task_error::invalid_state));
+        tasks.dispatch(identity).expect("dispatch");
+        assert_eq!(
+            tasks.withdraw_context(&mut circles, identity),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(tasks.exit(identity), Err(task_error::invalid_state));
+        tasks
+            .complete_scheduled(identity)
+            .expect("scheduled completion");
+        let terminal = tasks.snapshot(identity).expect("terminal task");
+        assert_eq!(tasks.dispatch(identity), Err(task_error::invalid_state));
+        assert_eq!(tasks.snapshot(identity), Ok(terminal));
+        assert_eq!(
+            tasks.destroy(&mut circles, identity),
+            Err(task_error::context_still_attached)
+        );
+        tasks
+            .withdraw_context(&mut circles, identity)
+            .expect("withdraw");
+        assert_eq!(
+            tasks.withdraw_context(&mut circles, identity),
+            Err(task_error::context_missing)
+        );
+        tasks.destroy(&mut circles, identity).expect("destroy");
+    }
+
+    #[test]
+    fn composite_switch_failures_leave_both_tasks_unchanged() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        tasks
+            .attach_context(&mut circles, first)
+            .expect("first context");
+        tasks.dispatch(first).expect("dispatch first");
+        let first_before = tasks.snapshot(first).expect("first");
+        let second_before = tasks.snapshot(second).expect("second");
+
+        assert_eq!(
+            tasks.suspend_and_dispatch(first, first),
+            Err(task_error::same_task)
+        );
+        assert_eq!(
+            tasks.suspend_and_dispatch(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.fault_and_dispatch(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_before));
+        assert_eq!(tasks.snapshot(second), Ok(second_before));
+
+        tasks
+            .attach_context(&mut circles, second)
+            .expect("second context");
+        tasks
+            .suspend_and_dispatch(first, second)
+            .expect("valid switch");
+        let first_suspended = tasks.snapshot(first).expect("first suspended");
+        let second_running = tasks.snapshot(second).expect("second running");
+        assert_eq!(
+            tasks.fault_and_dispatch(first, second),
+            Err(task_error::invalid_state)
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_suspended));
+        assert_eq!(tasks.snapshot(second), Ok(second_running));
     }
 }

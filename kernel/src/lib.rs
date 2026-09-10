@@ -12,6 +12,7 @@ mod input;
 mod interrupt_test;
 mod ipc;
 mod memory;
+mod scheduler;
 mod shell;
 mod sigil;
 mod task;
@@ -197,6 +198,9 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             interrupts.input_status.reason()
         );
     }
+
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    arch::run_scheduler_test();
 
     #[cfg(feature = "interrupt_test")]
     interrupt_test::run(&mut serial);

@@ -1,5 +1,7 @@
 use core::mem;
 use core::ptr;
+#[cfg(any(test, feature = "scheduler_test"))]
+use core::sync::atomic::{Ordering, compiler_fence};
 
 pub const kernel_code_selector: u16 = 0x08;
 #[cfg_attr(
@@ -21,6 +23,8 @@ const user_data_descriptor: u64 = 0x00cf_f200_0000_ffff;
 const user_code_descriptor: u64 = 0x00af_fa00_0000_ffff;
 const descriptor_count: usize = 7;
 const exception_stack_size: usize = 16 * 1024;
+#[cfg(feature = "scheduler_test")]
+pub(super) const privilege_stack_size: usize = exception_stack_size;
 
 #[derive(Clone, Copy)]
 #[repr(C, packed)]
@@ -143,6 +147,57 @@ pub fn initialize() -> descriptor_state {
     }
 }
 
+/// Read the privilege-transition stack selected in the live TSS.
+///
+/// # Safety
+///
+/// The caller must own the bootstrap processor with maskable interrupts and
+/// NMI excluded so no privilege transition can observe a partial bytewise
+/// update of the packed, naturally unaligned RSP0 field.
+#[cfg(feature = "scheduler_test")]
+pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
+    // SAFETY: The caller holds the complete privilege-transition exclusion
+    // contract and the TSS remains resident for the lifetime of the kernel.
+    unsafe { read_privilege_stack_top(ptr::addr_of!(kernel_tss)) }
+}
+
+/// Select one task-owned privilege-transition stack in the live TSS.
+///
+/// A valid top is canonical and 16-byte aligned. The function writes the
+/// packed RSP0 field one byte at a time, verifies its exact readback, and does
+/// not alter RSP1/RSP2 or any IST entry.
+///
+/// # Safety
+///
+/// The caller must own the bootstrap processor with maskable interrupts and NMI
+/// excluded, and `stack_top` must identify live supervisor-writable storage
+/// for every privilege transition until another stack is selected.
+#[cfg(feature = "scheduler_test")]
+pub(super) unsafe fn select_privilege_stack_top(stack_top: u64) -> bool {
+    if !privilege_stack_top_is_valid(stack_top) {
+        return false;
+    }
+    // SAFETY: The caller supplies exclusive access and a validated live top;
+    // the helper touches only the eight packed bytes occupied by RSP0.
+    unsafe { write_privilege_stack_top(ptr::addr_of_mut!(kernel_tss), stack_top) };
+    // SAFETY: The same exclusion interval covers the verification read.
+    unsafe { read_privilege_stack_top(ptr::addr_of!(kernel_tss)) == stack_top }
+}
+
+/// Restore the fixed bootstrap privilege-transition stack in the live TSS.
+///
+/// # Safety
+///
+/// The caller must meet [`select_privilege_stack_top`]'s exclusion contract
+/// and must have stopped every task that could still enter through the old
+/// stack selection.
+#[cfg(feature = "scheduler_test")]
+pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
+    // SAFETY: The fixed stack remains resident and writable for the whole boot;
+    // the caller excludes privilege transitions during the packed update.
+    unsafe { select_privilege_stack_top(stack_top(ptr::addr_of!(privilege_stack))) }
+}
+
 #[cfg(any(feature = "circle_test", feature = "control_test"))]
 pub fn wipe_privilege_stack() -> bool {
     let stack = ptr::addr_of_mut!(privilege_stack).cast::<u8>();
@@ -162,6 +217,46 @@ pub fn wipe_privilege_stack() -> bool {
 
 fn stack_top(stack: *const aligned_stack) -> u64 {
     stack as usize as u64 + exception_stack_size as u64
+}
+
+#[cfg(any(test, feature = "scheduler_test"))]
+fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
+    let Some(stack_base) = stack_top.checked_sub(exception_stack_size as u64) else {
+        return false;
+    };
+    stack_top & 0x0f == 0
+        && super::paging::is_canonical(stack_top)
+        && super::paging::is_canonical(stack_base)
+}
+
+#[cfg(any(test, feature = "scheduler_test"))]
+unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
+    let mut bytes = [0_u8; mem::size_of::<u64>()];
+    let rsp0 = tss
+        .cast::<u8>()
+        .wrapping_add(mem::offset_of!(task_state_segment, privilege_stacks));
+    compiler_fence(Ordering::SeqCst);
+    for (offset, byte) in bytes.iter_mut().enumerate() {
+        // SAFETY: RSP0 occupies these exact eight bytes in the packed TSS. Byte
+        // accesses impose no alignment requirement.
+        *byte = unsafe { ptr::read_volatile(rsp0.add(offset)) };
+    }
+    compiler_fence(Ordering::SeqCst);
+    u64::from_ne_bytes(bytes)
+}
+
+#[cfg(any(test, feature = "scheduler_test"))]
+unsafe fn write_privilege_stack_top(tss: *mut task_state_segment, stack_top: u64) {
+    let rsp0 = tss
+        .cast::<u8>()
+        .wrapping_add(mem::offset_of!(task_state_segment, privilege_stacks));
+    compiler_fence(Ordering::SeqCst);
+    for (offset, byte) in stack_top.to_ne_bytes().iter().enumerate() {
+        // SAFETY: RSP0 occupies these exact eight bytes in the packed TSS. Byte
+        // accesses impose no alignment requirement.
+        unsafe { ptr::write_volatile(rsp0.add(offset), *byte) };
+    }
+    compiler_fence(Ordering::SeqCst);
 }
 
 fn encode_tss_descriptor(base: u64) -> (u64, u64) {
@@ -212,5 +307,50 @@ mod tests {
         assert_eq!((user_code_descriptor >> 45) & 0x03, 3);
         assert_eq!((user_data_descriptor >> 47) & 0x01, 1);
         assert_eq!((user_code_descriptor >> 47) & 0x01, 1);
+    }
+
+    #[test]
+    fn packed_rsp0_updates_are_bytewise_exact_and_preserve_every_other_field() {
+        let original = task_state_segment::with_stacks(
+            0x1111_2222_3333_4440,
+            0x5555_6666_7777_8880,
+            0x9999_aaaa_bbbb_ccc0,
+        );
+        let mut updated = original;
+        let original_bytes = unsafe {
+            core::slice::from_raw_parts(
+                ptr::addr_of!(original).cast::<u8>(),
+                mem::size_of::<task_state_segment>(),
+            )
+        };
+
+        // SAFETY: `updated` is an exclusively owned local TSS value.
+        unsafe { write_privilege_stack_top(ptr::addr_of_mut!(updated), 0xfedc_ba98_7654_3210) };
+        // SAFETY: The same local value remains live for this exact readback.
+        assert_eq!(
+            unsafe { read_privilege_stack_top(ptr::addr_of!(updated)) },
+            0xfedc_ba98_7654_3210
+        );
+        let updated_bytes = unsafe {
+            core::slice::from_raw_parts(
+                ptr::addr_of!(updated).cast::<u8>(),
+                mem::size_of::<task_state_segment>(),
+            )
+        };
+        let rsp0_start = mem::offset_of!(task_state_segment, privilege_stacks);
+        let rsp0_end = rsp0_start + mem::size_of::<u64>();
+        assert_eq!(&updated_bytes[..rsp0_start], &original_bytes[..rsp0_start]);
+        assert_eq!(&updated_bytes[rsp0_end..], &original_bytes[rsp0_end..]);
+    }
+
+    #[test]
+    fn privilege_stack_selection_requires_a_complete_canonical_aligned_extent() {
+        assert!(privilege_stack_top_is_valid(0x0000_0000_0020_0000));
+        assert!(!privilege_stack_top_is_valid(0));
+        assert!(!privilege_stack_top_is_valid(
+            exception_stack_size as u64 - 16
+        ));
+        assert!(!privilege_stack_top_is_valid(0x0000_0000_0020_0008));
+        assert!(!privilege_stack_top_is_valid(0x0000_8000_0000_0000));
     }
 }

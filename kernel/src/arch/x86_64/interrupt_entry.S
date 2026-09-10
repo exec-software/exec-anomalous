@@ -1,6 +1,11 @@
 .text
 .p2align 4
 
+.set kernel_code_selector, 0x08
+.set kernel_data_selector, 0x10
+.set user_data_selector, 0x2b
+.set user_code_selector, 0x33
+
 .macro external_interrupt vector
 .global x86_64_interrupt_stub_\vector
 .type x86_64_interrupt_stub_\vector, @function
@@ -30,10 +35,10 @@ external_interrupt 47
 
 .type x86_64_interrupt_common, @function
 # The x86_64-unknown-none target disables its red zone and all SIMD. Save every
-# general register around the returning Rust dispatcher. R12 retains the exact
-# pre-alignment frame pointer according to the System V callee-save contract.
-# The hardware-pushed RFLAGS word restores the interrupted direction and
-# interrupt flags through IRETQ; CLD establishes Rust's direction invariant.
+# general register around the returning Rust dispatcher. Rust returns the exact
+# validated frame to resume, which can belong to a different task stack. The
+# hardware-pushed RFLAGS word restores the selected direction and interrupt
+# flags through IRETQ; CLD establishes Rust's direction invariant.
 x86_64_interrupt_common:
     cld
     pushq %r15
@@ -51,11 +56,39 @@ x86_64_interrupt_common:
     pushq %rcx
     pushq %rbx
     pushq %rax
-    movq %rsp, %r12
+    movw $kernel_data_selector, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movw %ax, %fs
+    movw %ax, %gs
     movq %rsp, %rdi
     andq $-16, %rsp
     callq x86_64_interrupt_dispatch
-    movq %r12, %rsp
+    movq %rax, %rsp
+
+    cmpq $user_code_selector, 144(%rsp)
+    je .Linterrupt_return_user
+    cmpq $kernel_code_selector, 144(%rsp)
+    jne .Linterrupt_return_invalid
+.Linterrupt_return_kernel:
+    movw $kernel_data_selector, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movw %ax, %fs
+    movw %ax, %gs
+    jmp .Linterrupt_restore
+.Linterrupt_return_user:
+    movw $user_data_selector, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw $kernel_data_selector, %ax
+    movw %ax, %ss
+    xorw %ax, %ax
+    movw %ax, %fs
+    movw %ax, %gs
+.Linterrupt_restore:
     popq %rax
     popq %rbx
     popq %rcx
@@ -73,6 +106,9 @@ x86_64_interrupt_common:
     popq %r15
     addq $16, %rsp
     iretq
+.Linterrupt_return_invalid:
+    cli
+    ud2
 .size x86_64_interrupt_common, . - x86_64_interrupt_common
 
 .section .note.GNU-stack,"",@progbits

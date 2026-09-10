@@ -12,6 +12,8 @@ mod interrupts;
 #[cfg(all(feature = "memory_test", not(test)))]
 mod memory_test;
 mod paging;
+#[cfg(feature = "scheduler_test")]
+mod scheduler_test;
 
 #[cfg(feature = "interrupt_test")]
 pub use interrupts::external_interrupt_health;
@@ -43,6 +45,11 @@ global_asm!(
 #[cfg(all(feature = "control_test", not(test)))]
 global_asm!(
     include_str!("x86_64/control_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "scheduler_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/scheduler_test_entry.S"),
     options(att_syntax)
 );
 
@@ -168,6 +175,11 @@ pub fn run_control_test() {
 #[cfg(all(feature = "memory_test", not(test)))]
 pub fn run_memory_test() {
     memory_test::run()
+}
+
+#[cfg(all(feature = "scheduler_test", not(test)))]
+pub fn run_scheduler_test() {
+    scheduler_test::run()
 }
 
 #[cfg(feature = "smoke_test")]

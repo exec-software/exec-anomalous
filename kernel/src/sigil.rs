@@ -711,10 +711,11 @@ impl<const binding_capacity: usize, const record_capacity: usize, const lineage_
         require_running: bool,
     ) -> Result<sigil_holder, sigil_error> {
         let snapshot = tasks.snapshot(identity).map_err(sigil_error::task)?;
-        if require_running && snapshot.state() != task_state::running {
-            return Err(sigil_error::task_not_running);
-        }
-        if !require_running && snapshot.state() == task_state::exited {
+        if require_running {
+            if snapshot.state() != task_state::running {
+                return Err(sigil_error::task_not_running);
+            }
+        } else if !matches!(snapshot.state(), task_state::ready | task_state::running) {
             return Err(sigil_error::target_not_live);
         }
         Ok(sigil_holder::from_snapshot(snapshot))
@@ -966,6 +967,7 @@ fn volatile_tombstone_and_verify<T>(value: &mut T, generation: u64) -> bool {
 mod tests {
     use super::*;
     use crate::circle::circle_table;
+    use crate::scheduler::scheduler_table;
     use crate::task::{synthetic_origin_metadata, task_binding, task_bounds};
 
     fn endpoint(slot: usize, generation: u64) -> endpoint_id {
@@ -1131,6 +1133,273 @@ mod tests {
         assert_eq!(
             sigils.authorize_endpoint(&tasks, other, reference, endpoint, sigil_rights::send),
             Err(sigil_error::stale_reference)
+        );
+    }
+
+    #[test]
+    fn scheduler_states_gate_sigil_targets_and_active_authority() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let target = add_task(
+            &mut circles,
+            &mut tasks,
+            1,
+            synthetic_origin_metadata::human_role_fixture,
+        );
+        let sender = add_task(
+            &mut circles,
+            &mut tasks,
+            2,
+            synthetic_origin_metadata::machine_role_fixture,
+        );
+        let exited_target = add_task(
+            &mut circles,
+            &mut tasks,
+            3,
+            synthetic_origin_metadata::receiver_role_fixture,
+        );
+        let scoped_endpoint = endpoint(0, 1);
+        let mut sigils = control_sigil_table::new();
+
+        let target_reference = sigils
+            .issue_root(&mut circles, &tasks, target, scoped_endpoint, all_rights())
+            .expect("ready target accepts root authority");
+        let source = sigils
+            .issue_root(&mut circles, &tasks, sender, scoped_endpoint, all_rights())
+            .expect("sender root");
+        tasks.start(exited_target).expect("start exiting target");
+        tasks.exit(exited_target).expect("exit target");
+        let before_exited = (
+            sigils.accounting(),
+            circles.snapshot(exited_target.circle()).expect("circle"),
+        );
+        assert_eq!(
+            sigils.issue_root(
+                &mut circles,
+                &tasks,
+                exited_target,
+                endpoint(1, 1),
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            (
+                sigils.accounting(),
+                circles.snapshot(exited_target.circle()).expect("circle"),
+            ),
+            before_exited
+        );
+
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, target)
+            .expect("admit target");
+        scheduler
+            .admit(&mut circles, &mut tasks, sender)
+            .expect("admit sender");
+        assert_eq!(
+            circles
+                .snapshot(target.circle())
+                .expect("target circle")
+                .children()
+                .task_contexts(),
+            1
+        );
+        assert_eq!(
+            circles
+                .snapshot(sender.circle())
+                .expect("sender circle")
+                .children()
+                .task_contexts(),
+            1
+        );
+
+        assert_eq!(
+            scheduler
+                .start_next(&mut tasks)
+                .expect("start target")
+                .task(),
+            target
+        );
+        sigils
+            .issue_root(
+                &mut circles,
+                &tasks,
+                target,
+                endpoint(1, 1),
+                sigil_rights::send,
+            )
+            .expect("running target accepts root authority");
+        assert!(
+            sigils
+                .authorize_endpoint(
+                    &tasks,
+                    target,
+                    target_reference,
+                    scoped_endpoint,
+                    sigil_rights::send,
+                )
+                .is_ok()
+        );
+
+        scheduler
+            .preempt_current(&mut tasks, target)
+            .expect("suspend target");
+        assert_eq!(
+            tasks.snapshot(target).expect("target").state(),
+            task_state::suspended
+        );
+        assert_eq!(
+            sigils.authorize_endpoint(
+                &tasks,
+                target,
+                target_reference,
+                scoped_endpoint,
+                sigil_rights::send,
+            ),
+            Err(sigil_error::task_not_running)
+        );
+        let before_suspended = (
+            sigils.accounting(),
+            circles.snapshot(target.circle()).expect("target circle"),
+            circles.snapshot(sender.circle()).expect("sender circle"),
+        );
+        assert_eq!(
+            sigils.issue_root(
+                &mut circles,
+                &tasks,
+                target,
+                endpoint(2, 1),
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            sigils.transfer(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                target,
+                scoped_endpoint,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            sigils.attenuate(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                target,
+                scoped_endpoint,
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            (
+                sigils.accounting(),
+                circles.snapshot(target.circle()).expect("target circle"),
+                circles.snapshot(sender.circle()).expect("sender circle"),
+            ),
+            before_suspended
+        );
+        assert_eq!(
+            sigils.transfer(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                exited_target,
+                scoped_endpoint,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            sigils.attenuate(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                exited_target,
+                scoped_endpoint,
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+
+        scheduler
+            .preempt_current(&mut tasks, sender)
+            .expect("resume target");
+        scheduler
+            .fault_current(&mut tasks, target)
+            .expect("fault target and continue sender");
+        assert_eq!(
+            tasks.snapshot(target).expect("target").state(),
+            task_state::faulted
+        );
+        assert_eq!(
+            sigils.authorize_endpoint(
+                &tasks,
+                target,
+                target_reference,
+                scoped_endpoint,
+                sigil_rights::send,
+            ),
+            Err(sigil_error::task_not_running)
+        );
+        let before_faulted = (
+            sigils.accounting(),
+            circles.snapshot(target.circle()).expect("target circle"),
+            circles.snapshot(sender.circle()).expect("sender circle"),
+        );
+        assert_eq!(
+            sigils.issue_root(
+                &mut circles,
+                &tasks,
+                target,
+                endpoint(2, 1),
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            sigils.transfer(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                target,
+                scoped_endpoint,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            sigils.attenuate(
+                &mut circles,
+                &tasks,
+                sender,
+                source,
+                target,
+                scoped_endpoint,
+                sigil_rights::send,
+            ),
+            Err(sigil_error::target_not_live)
+        );
+        assert_eq!(
+            (
+                sigils.accounting(),
+                circles.snapshot(target.circle()).expect("target circle"),
+                circles.snapshot(sender.circle()).expect("sender circle"),
+            ),
+            before_faulted
+        );
+        assert!(
+            sigils
+                .authorize_endpoint(&tasks, sender, source, scoped_endpoint, sigil_rights::send,)
+                .is_ok()
         );
     }
 

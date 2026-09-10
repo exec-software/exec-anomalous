@@ -140,6 +140,83 @@ const control_private_fields: &[&str] = &[
     "register",
     "sigil_ref",
 ];
+const scheduler_event_prefix: &str = "kernel.scheduler_test.";
+const scheduler_failed_event: &str = "kernel.scheduler_test.failed";
+const scheduler_user_code_address: u64 = 0x0000_7000_0000_1000;
+const scheduler_user_stack_top: u64 = 0x0000_7000_0000_6000;
+const scheduler_user_data_selector: u64 = 0x002b;
+const scheduler_user_code_selector: u64 = 0x0033;
+const scheduler_user_flags: u64 = 0x0202;
+const scheduler_fault_resume_flag: u64 = 1 << 16;
+const scheduler_private_markers: [u64; 6] = [
+    0x51a7_c0de_f17e_0001,
+    0x51a7_c0de_f17e_0002,
+    0x9ee7_c0de_ba5e_0001,
+    0x9ee7_c0de_ba5e_0002,
+    0xf017_aa55_c0de_0001,
+    0x9ee7_aa55_c0de_0002,
+];
+const scheduler_forbidden_symbols: &[&str] = &[
+    "run_scheduler_test",
+    "x86_64_scheduler_gate_entry",
+    "x86_64_scheduler_gate_dispatch",
+    "x86_64_scheduler_faulting_start",
+    "x86_64_scheduler_fault_ready_return",
+    "x86_64_scheduler_fault_instruction",
+    "x86_64_scheduler_fault_failed_instruction",
+    "x86_64_scheduler_faulting_end",
+    "x86_64_scheduler_peer_start",
+    "x86_64_scheduler_peer_ready_return",
+    "x86_64_scheduler_peer_completion_return",
+    "x86_64_scheduler_peer_failed_instruction",
+    "x86_64_scheduler_peer_end",
+    "x86_64_scheduler_enter",
+    "x86_64_scheduler_resume_kernel",
+    "dispatch_timer_interrupt",
+    "contain_expected_user_exception",
+    "user_interrupt_frame_is_valid",
+];
+const scheduler_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.scheduler_test.",
+    b"faulting_fixture",
+    b"peer_fixture",
+    &scheduler_private_markers[0].to_le_bytes(),
+    &scheduler_private_markers[1].to_le_bytes(),
+    &scheduler_private_markers[2].to_le_bytes(),
+    &scheduler_private_markers[3].to_le_bytes(),
+    &scheduler_private_markers[4].to_le_bytes(),
+    &scheduler_private_markers[5].to_le_bytes(),
+];
+const scheduler_private_fields: &[&str] = &[
+    "address", "pointer", "register", "canary", "marker", "payload", "private",
+];
+const expected_scheduler_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.scheduler_test.ready",
+    "kernel.scheduler_test.task.ready",
+    "kernel.scheduler_test.task.ready",
+    "kernel.scheduler_test.task.dispatched",
+    "kernel.scheduler_test.task.preempted",
+    "kernel.scheduler_test.task.dispatched",
+    "kernel.scheduler_test.task.preempted",
+    "kernel.scheduler_test.task.resumed",
+    "kernel.exception",
+    "kernel.scheduler_test.task.faulted",
+    "kernel.scheduler_test.task.resumed",
+    "kernel.scheduler_test.task.completed",
+    "kernel.scheduler_test.interrupts.masked",
+    "kernel.scheduler_test.task.withdrawn",
+    "kernel.scheduler_test.task.withdrawn",
+    "kernel.scheduler_test.released",
+    "kernel.scheduler_test.passed",
+];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
 const memory_frame_size: u64 = 4096;
@@ -270,6 +347,11 @@ struct circle_fault_addresses {
     generation_1_fault_address: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct scheduler_fault_address {
+    instruction_pointer: u64,
+}
+
 #[derive(Clone, Copy)]
 struct image_extent {
     file_size: u32,
@@ -376,6 +458,33 @@ fn run() -> Result<(), String> {
             verify_control_transcript(&transcript)?;
             println!(
                 "control transcript proves the exact attributable sigil-gated IPC lifecycle: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("scheduler-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["scheduler_test"])?;
+            let root = repository_root()?;
+            let fault_address =
+                resolve_scheduler_fault_address(&root, &root.join("build/kernel.elf"))?;
+            run_qemu_scheduler_smoke(&image, fault_address)
+        }
+        Some("verify-scheduler-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-scheduler-transcript requires one log path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            let root = repository_root()?;
+            let fault_address =
+                resolve_scheduler_fault_address(&root, &root.join("build/kernel.elf"))?;
+            verify_scheduler_transcript(&transcript, fault_address)?;
+            println!(
+                "scheduler transcript proves bounded preemption and user-fault containment: {}",
                 path.display()
             );
             Ok(())
@@ -728,6 +837,33 @@ fn circle_fault_addresses_from_symbols(
     })
 }
 
+fn resolve_scheduler_fault_address(
+    root: &Path,
+    elf: &Path,
+) -> Result<scheduler_fault_address, String> {
+    let template_start = symbol_u64(root, elf, "x86_64_scheduler_faulting_start")?;
+    let fault_instruction = symbol_u64(root, elf, "x86_64_scheduler_fault_instruction")?;
+    scheduler_fault_address_from_symbols(template_start, fault_instruction)
+}
+
+fn scheduler_fault_address_from_symbols(
+    template_start: u64,
+    fault_instruction: u64,
+) -> Result<scheduler_fault_address, String> {
+    let offset = fault_instruction
+        .checked_sub(template_start)
+        .filter(|offset| *offset < circle_page_size)
+        .ok_or_else(|| {
+            "scheduler fault instruction is outside its one-page payload template".to_string()
+        })?;
+    let instruction_pointer = scheduler_user_code_address
+        .checked_add(offset)
+        .ok_or_else(|| "scheduler fault instruction runtime address overflowed".to_string())?;
+    Ok(scheduler_fault_address {
+        instruction_pointer,
+    })
+}
+
 fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
@@ -742,12 +878,14 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
     verify_circle_symbols_absent(&symbol_listing)?;
     verify_control_symbols_absent(&symbol_listing)?;
+    verify_scheduler_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
+    verify_scheduler_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)
 }
@@ -803,6 +941,39 @@ fn verify_control_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains control-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_scheduler_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("scheduler_test")
+            || scheduler_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines scheduler-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_scheduler_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in scheduler_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains scheduler-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -1028,6 +1199,23 @@ fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, verify_control_smoke_output)
+}
+
+fn run_qemu_scheduler_smoke(
+    image: &Path,
+    fault_address: scheduler_fault_address,
+) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
+        verify_scheduler_smoke_output(status, transcript, fault_address)
+    })
 }
 
 fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<(), String> {
@@ -2738,6 +2926,36 @@ fn require_canonical_hex(
     }
 }
 
+fn require_canonical_selector(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let value = required_string(record, event, field)?;
+    let digits = value
+        .strip_prefix("0x")
+        .ok_or_else(|| format!("event `{event}` field `{field}` is not 0x-prefixed hexadecimal"))?;
+    if digits.len() != 4
+        || !digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(format!(
+            "event `{event}` field `{field}` is not 4-digit lowercase hexadecimal"
+        ));
+    }
+    let actual = u64::from_str_radix(digits, 16)
+        .map_err(|error| format!("parse event `{event}` field `{field}`: {error}"))?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "event `{event}` field `{field}` is {actual:#06x}; expected {expected:#06x}"
+        ))
+    }
+}
+
 fn validate_memory_owned_extents(
     extents: &[(u64, u64, &str)],
     bounds: memory_image_bounds,
@@ -2785,6 +3003,543 @@ fn validate_memory_owned_extents(
 
 fn ranges_overlap(first_start: u64, first_end: u64, second_start: u64, second_end: u64) -> bool {
     first_start < second_end && second_start < first_end
+}
+
+fn verify_scheduler_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+    fault_address: scheduler_fault_address,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report scheduler-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_scheduler_transcript(transcript, fault_address)
+}
+
+fn verify_scheduler_transcript(
+    transcript: &str,
+    fault_address: scheduler_fault_address,
+) -> Result<(), String> {
+    let normalized_transcript = transcript.to_ascii_lowercase().replace('_', "");
+    for marker in scheduler_private_markers {
+        if normalized_transcript.contains(&format!("{marker:016x}")) {
+            return Err("scheduler smoke transcript exposed a private fixture marker".into());
+        }
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "scheduler smoke transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == scheduler_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "scheduler smoke transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "scheduler smoke transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(scheduler_event_prefix) {
+            for field in record.keys() {
+                if scheduler_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "scheduler event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_scheduler_serial_events {
+        return Err(format!(
+            "scheduler lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_scheduler_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_scheduler_boot_records(&records[..8])?;
+    let scheduler = &records[8..];
+    validate_scheduler_ready(&scheduler[0])?;
+    validate_scheduler_task_ready(&scheduler[1], "faulting_fixture")?;
+    validate_scheduler_task_ready(&scheduler[2], "peer_fixture")?;
+    validate_scheduler_dispatch(&scheduler[3], "faulting_fixture", 0)?;
+    let first_tick = validate_scheduler_preemption(&scheduler[4], "faulting_fixture", 0)?;
+    validate_scheduler_dispatch(&scheduler[5], "peer_fixture", 1)?;
+    let second_tick = validate_scheduler_preemption(&scheduler[6], "peer_fixture", 1)?;
+    if first_tick == 0 || second_tick <= first_tick {
+        return Err(format!(
+            "scheduler PIT ticks are not strictly increasing: {first_tick}, {second_tick}"
+        ));
+    }
+    validate_scheduler_resume(&scheduler[7], "faulting_fixture", 2, 0)?;
+    validate_scheduler_invalid_opcode(&scheduler[8], fault_address)?;
+    validate_scheduler_faulted(&scheduler[9])?;
+    validate_scheduler_resume(&scheduler[10], "peer_fixture", 3, 1)?;
+    validate_scheduler_completed(&scheduler[11])?;
+    validate_scheduler_masked(&scheduler[12])?;
+    validate_scheduler_withdrawn(&scheduler[13], "faulting_fixture")?;
+    validate_scheduler_withdrawn(&scheduler[14], "peer_fixture")?;
+    validate_scheduler_released(&records[4], &scheduler[15])?;
+    validate_scheduler_passed(&scheduler[16])
+}
+
+fn validate_scheduler_boot_records(records: &[structured_record]) -> Result<(), String> {
+    if records.len() != 8 {
+        return Err("scheduler proof does not contain exactly eight boot prerequisites".into());
+    }
+    for record in &records[..7] {
+        let event = required_string(record, "scheduler boot prerequisite", "event")?;
+        validate_interrupt_serial_record(record, event)?;
+    }
+    let usable_bytes = required_number(&records[3], "boot.memory.map", "usable_bytes")?;
+    let free_frames = required_number(&records[4], "kernel.memory.ready", "free_frames")?;
+    if free_frames.checked_mul(memory_frame_size) != Some(usable_bytes) {
+        return Err(
+            "scheduler boot memory map does not match the allocator's exact free-frame count"
+                .into(),
+        );
+    }
+    validate_scheduler_interrupt_ready(&records[7])
+}
+
+fn validate_scheduler_interrupt_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.interrupts.ready";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "backend",
+            "vector_base",
+            "vector_count",
+            "pit_input_hz",
+            "pit_divisor",
+            "timebase_generation",
+            "initial_master_mask",
+            "initial_slave_mask",
+            "master_mask",
+            "slave_mask",
+            "input_available",
+            "input_source_generation",
+            "input_queue_capacity",
+            "nmi_masked",
+            "if_enabled",
+        ],
+    )?;
+    require_string(record, event, "backend", "legacy_pc")?;
+    for (field, expected) in [
+        ("vector_base", 32),
+        ("vector_count", 16),
+        ("pit_input_hz", 1_193_182),
+        ("pit_divisor", 11_932),
+        ("timebase_generation", 1),
+        ("initial_master_mask", 255),
+        ("initial_slave_mask", 255),
+        ("master_mask", 252),
+        ("slave_mask", 255),
+        ("input_source_generation", 1),
+        ("input_queue_capacity", 64),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "input_available", true)?;
+    require_bool(record, event, "nmi_masked", true)?;
+    require_bool(record, event, "if_enabled", true)
+}
+
+fn validate_scheduler_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.scheduler_test.ready";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "policy",
+            "circles",
+            "tasks",
+            "queue_capacity",
+            "preemption_budget",
+            "timer_vector",
+            "master_mask",
+            "slave_mask",
+            "privilege_stack_pages",
+            "data_frames",
+            "table_frames",
+            "free_frame_delta",
+            "ts_set",
+            "fpu_state_saved",
+            "nmi_masked",
+            "bsp_only",
+        ],
+    )?;
+    require_string(record, event, "policy", "fixed_round_robin")?;
+    for (field, expected) in [
+        ("circles", 2),
+        ("tasks", 2),
+        ("queue_capacity", 2),
+        ("preemption_budget", 2),
+        ("timer_vector", 32),
+        ("master_mask", 254),
+        ("slave_mask", 255),
+        ("privilege_stack_pages", 4),
+        ("data_frames", 14),
+        ("table_frames", 8),
+        ("free_frame_delta", 22),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "ts_set", true)?;
+    require_bool(record, event, "fpu_state_saved", false)?;
+    require_bool(record, event, "nmi_masked", true)?;
+    require_bool(record, event, "bsp_only", true)
+}
+
+fn validate_scheduler_task_ready(record: &structured_record, role: &str) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.ready";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "circle_generation",
+            "task_generation",
+            "state",
+            "mappings",
+            "privilege_stack_pages",
+            "context_attached",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", role)?;
+    require_number(record, event, "circle_generation", 1)?;
+    require_number(record, event, "task_generation", 1)?;
+    require_string(record, event, "state", "ready")?;
+    require_number(record, event, "mappings", 3)?;
+    require_number(record, event, "privilege_stack_pages", 4)?;
+    require_bool(record, event, "context_attached", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_scheduler_dispatch(
+    record: &structured_record,
+    role: &str,
+    dispatch: u64,
+) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.dispatched";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "dispatch",
+            "kind",
+            "state",
+            "root_selected",
+            "stack_selected",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", role)?;
+    require_number(record, event, "dispatch", dispatch)?;
+    require_string(record, event, "kind", "initial")?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "root_selected", true)?;
+    require_bool(record, event, "stack_selected", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_scheduler_preemption(
+    record: &structured_record,
+    role: &str,
+    preemption: u64,
+) -> Result<u64, String> {
+    let event = "kernel.scheduler_test.task.preempted";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "preemption",
+            "tick",
+            "state",
+            "frame_retained",
+            "eoi_sent",
+        ],
+    )?;
+    require_string(record, event, "role", role)?;
+    require_number(record, event, "preemption", preemption)?;
+    require_string(record, event, "state", "suspended")?;
+    require_bool(record, event, "frame_retained", true)?;
+    require_bool(record, event, "eoi_sent", true)?;
+    required_number(record, event, "tick")
+}
+
+fn validate_scheduler_resume(
+    record: &structured_record,
+    role: &str,
+    dispatch: u64,
+    resume: u64,
+) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.resumed";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "dispatch",
+            "resume",
+            "state",
+            "context_preserved",
+            "frame_owned",
+        ],
+    )?;
+    require_string(record, event, "role", role)?;
+    require_number(record, event, "dispatch", dispatch)?;
+    require_number(record, event, "resume", resume)?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "context_preserved", true)?;
+    require_bool(record, event, "frame_owned", true)
+}
+
+fn validate_scheduler_invalid_opcode(
+    record: &structured_record,
+    fault_address: scheduler_fault_address,
+) -> Result<(), String> {
+    let event = "kernel.exception";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "vector",
+            "kind",
+            "error_code",
+            "instruction_pointer",
+            "stack_pointer",
+            "stack_segment",
+            "stack_switched",
+            "code_segment",
+            "flags",
+            "origin",
+            "disposition",
+            "fault_address",
+        ],
+    )?;
+    require_number(record, event, "vector", 6)?;
+    require_string(record, event, "kind", "invalid_opcode")?;
+    require_canonical_hex(record, event, "error_code", 0)?;
+    require_canonical_hex(
+        record,
+        event,
+        "instruction_pointer",
+        fault_address.instruction_pointer,
+    )?;
+    require_canonical_hex(record, event, "stack_pointer", scheduler_user_stack_top)?;
+    require_canonical_selector(record, event, "stack_segment", scheduler_user_data_selector)?;
+    require_bool(record, event, "stack_switched", true)?;
+    require_canonical_selector(record, event, "code_segment", scheduler_user_code_selector)?;
+    let flags = required_canonical_hex(record, event, "flags")?;
+    if flags != scheduler_user_flags && flags != scheduler_user_flags | scheduler_fault_resume_flag
+    {
+        return Err(format!(
+            "event `{event}` field `flags` is {flags:#x}; expected IF plus optional RF"
+        ));
+    }
+    require_string(record, event, "origin", "user")?;
+    require_string(record, event, "disposition", "contained_test")?;
+    match record.get("fault_address") {
+        Some(json_scalar::null) => Ok(()),
+        _ => Err(format!(
+            "event `{event}` field `fault_address` must be null for #UD"
+        )),
+    }
+}
+
+fn validate_scheduler_faulted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.faulted";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "state",
+            "vector",
+            "error_code",
+            "contained",
+            "frame_retained",
+        ],
+    )?;
+    require_string(record, event, "role", "faulting_fixture")?;
+    require_string(record, event, "state", "faulted")?;
+    require_number(record, event, "vector", 6)?;
+    require_number(record, event, "error_code", 0)?;
+    require_bool(record, event, "contained", true)?;
+    require_bool(record, event, "frame_retained", true)
+}
+
+fn validate_scheduler_completed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.completed";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "state",
+            "completion_gate",
+            "peer_continued",
+            "kernel_continuation_restored",
+        ],
+    )?;
+    require_string(record, event, "role", "peer_fixture")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "completion_gate", true)?;
+    require_bool(record, event, "peer_continued", true)?;
+    require_bool(record, event, "kernel_continuation_restored", true)
+}
+
+fn validate_scheduler_masked(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.scheduler_test.interrupts.masked";
+    require_scheduler_header(record, event, &["master_mask", "slave_mask", "if_enabled"])?;
+    require_number(record, event, "master_mask", 255)?;
+    require_number(record, event, "slave_mask", 255)?;
+    require_bool(record, event, "if_enabled", false)
+}
+
+fn validate_scheduler_withdrawn(record: &structured_record, role: &str) -> Result<(), String> {
+    let event = "kernel.scheduler_test.task.withdrawn";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "role",
+            "context_withdrawn",
+            "root_withdrawn",
+            "storage_wiped",
+            "privilege_stack_wiped",
+        ],
+    )?;
+    require_string(record, event, "role", role)?;
+    require_bool(record, event, "context_withdrawn", true)?;
+    require_bool(record, event, "root_withdrawn", true)?;
+    require_bool(record, event, "storage_wiped", true)?;
+    require_bool(record, event, "privilege_stack_wiped", true)
+}
+
+fn validate_scheduler_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.scheduler_test.released";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "active_leases",
+            "bound_leases",
+            "scheduler_depth",
+            "attached_contexts",
+            "kernel_cr3_restored",
+            "tss_rsp0_restored",
+            "ts_restored",
+        ],
+    )?;
+    let initial_free = required_number(record, event, "initial_free_frames")?;
+    if initial_free < 22 {
+        return Err("scheduler proof reported insufficient initial free frames".into());
+    }
+    require_number(
+        memory_ready,
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free,
+    )?;
+    require_number(record, event, "free_frames", initial_free)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_leases",
+        "bound_leases",
+        "scheduler_depth",
+        "attached_contexts",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    require_bool(record, event, "kernel_cr3_restored", true)?;
+    require_bool(record, event, "tss_rsp0_restored", true)?;
+    require_bool(record, event, "ts_restored", true)
+}
+
+fn validate_scheduler_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.scheduler_test.passed";
+    require_scheduler_header(
+        record,
+        event,
+        &[
+            "dispatches",
+            "preemptions",
+            "resumes",
+            "faults",
+            "completions",
+            "peer_continued",
+        ],
+    )?;
+    require_number(record, event, "dispatches", 4)?;
+    require_number(record, event, "preemptions", 2)?;
+    require_number(record, event, "resumes", 2)?;
+    require_number(record, event, "faults", 1)?;
+    require_number(record, event, "completions", 1)?;
+    require_bool(record, event, "peer_continued", true)
+}
+
+fn require_scheduler_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    require_control_header(record, event, event_fields)
 }
 
 fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
@@ -3755,6 +4510,8 @@ Usage:\n\
   cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
   cargo xtask control-smoke prove attributable sigil-gated copied IPC\n\
   cargo xtask verify-control-transcript LOG verify a captured control log\n\
+  cargo xtask scheduler-smoke prove bounded preemption and user-fault containment\n\
+  cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -3770,9 +4527,16 @@ mod tests {
         generation_1_instruction_pointer: 0x0000_4000_0000_1080,
         generation_1_fault_address: 0x0000_0000_0010_1000,
     };
+    const test_scheduler_fault_address: scheduler_fault_address = scheduler_fault_address {
+        instruction_pointer: 0x0000_7000_0000_1080,
+    };
 
     fn verify_test_circle_transcript(transcript: &str) -> Result<(), String> {
         verify_circle_transcript(transcript, test_circle_fault_addresses)
+    }
+
+    fn verify_test_scheduler_transcript(transcript: &str) -> Result<(), String> {
+        verify_scheduler_transcript(transcript, test_scheduler_fault_address)
     }
 
     fn valid_circle_transcript() -> String {
@@ -3828,6 +4592,37 @@ mod tests {
             r#"{"schema":1,"event":"kernel.control_test.receiver.exited","level":"info","state":"exited","returned_from_user":true}"#,
             r#"{"schema":1,"event":"kernel.control_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_bindings":0,"active_sigils":0,"active_lineages":0,"active_endpoints":0,"queue_cleared":true,"transition_stack_wiped":true}"#,
             r#"{"schema":1,"event":"kernel.control_test.passed","level":"info","producer_runs":2,"messages":2,"denials":3,"coequal":true}"#,
+        ]
+        .join("\n")
+    }
+
+    fn valid_scheduler_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.ready","level":"info","policy":"fixed_round_robin","circles":2,"tasks":2,"queue_capacity":2,"preemption_budget":2,"timer_vector":32,"master_mask":254,"slave_mask":255,"privilege_stack_pages":4,"data_frames":14,"table_frames":8,"free_frame_delta":22,"ts_set":true,"fpu_state_saved":false,"nmi_masked":true,"bsp_only":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.ready","level":"info","role":"faulting_fixture","circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.ready","level":"info","role":"peer_fixture","circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.dispatched","level":"info","role":"faulting_fixture","dispatch":0,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.preempted","level":"info","role":"faulting_fixture","preemption":0,"tick":3,"state":"suspended","frame_retained":true,"eoi_sent":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.dispatched","level":"info","role":"peer_fixture","dispatch":1,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.preempted","level":"info","role":"peer_fixture","preemption":1,"tick":7,"state":"suspended","frame_retained":true,"eoi_sent":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.resumed","level":"info","role":"faulting_fixture","dispatch":2,"resume":0,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.exception","level":"info","vector":6,"kind":"invalid_opcode","error_code":"0x0000000000000000","instruction_pointer":"0x0000700000001080","stack_pointer":"0x0000700000006000","stack_segment":"0x002b","stack_switched":true,"code_segment":"0x0033","flags":"0x0000000000000202","origin":"user","disposition":"contained_test","fault_address":null}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.faulted","level":"info","role":"faulting_fixture","state":"faulted","vector":6,"error_code":0,"contained":true,"frame_retained":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.resumed","level":"info","role":"peer_fixture","dispatch":3,"resume":1,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.completed","level":"info","role":"peer_fixture","state":"exited","completion_gate":true,"peer_continued":true,"kernel_continuation_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.interrupts.masked","level":"info","master_mask":255,"slave_mask":255,"if_enabled":false}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.withdrawn","level":"info","role":"faulting_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.task.withdrawn","level":"info","role":"peer_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_leases":0,"bound_leases":0,"scheduler_depth":0,"attached_contexts":0,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.scheduler_test.passed","level":"info","dispatches":4,"preemptions":2,"resumes":2,"faults":1,"completions":1,"peer_continued":true}"#,
         ]
         .join("\n")
     }
@@ -4047,6 +4842,146 @@ mod tests {
         for bytes in control_forbidden_binary_strings {
             assert!(verify_control_bytes_absent(bytes).is_err());
         }
+    }
+
+    #[test]
+    fn scheduler_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_scheduler_transcript();
+        verify_test_scheduler_transcript(&transcript).expect("valid scheduler lifecycle");
+
+        let resumed_fault = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.scheduler_test.task.resumed""#)
+                    && line.contains(r#""role":"faulting_fixture""#)
+            })
+            .expect("faulting resume record");
+        let duplicate = transcript.replacen(
+            resumed_fault,
+            &format!("{resumed_fault}\n{resumed_fault}"),
+            1,
+        );
+        assert!(verify_test_scheduler_transcript(&duplicate).is_err());
+        assert!(
+            verify_test_scheduler_transcript(&transcript.replacen(resumed_fault, "", 1)).is_err()
+        );
+
+        let first_preemption = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.scheduler_test.task.preempted""#)
+                    && line.contains(r#""role":"faulting_fixture""#)
+            })
+            .expect("first preemption record");
+        let peer_dispatch = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.scheduler_test.task.dispatched""#)
+                    && line.contains(r#""role":"peer_fixture""#)
+            })
+            .expect("peer dispatch record");
+        let reordered = transcript
+            .replacen(first_preemption, "__first_preemption__", 1)
+            .replacen(peer_dispatch, first_preemption, 1)
+            .replacen("__first_preemption__", peer_dispatch, 1);
+        assert!(verify_test_scheduler_transcript(&reordered).is_err());
+
+        let resumed_flags = transcript.replace(
+            r#""flags":"0x0000000000000202""#,
+            r#""flags":"0x0000000000010202""#,
+        );
+        verify_test_scheduler_transcript(&resumed_flags)
+            .expect("RF is permitted on the processor-pushed fault frame");
+    }
+
+    #[test]
+    fn scheduler_transcript_rejects_mutated_or_private_evidence() {
+        for (original, replacement) in [
+            (r#""policy":"fixed_round_robin""#, r#""policy":"priority""#),
+            (r#""preemption_budget":2"#, r#""preemption_budget":3"#),
+            (r#""preemption":1,"tick":7"#, r#""preemption":1,"tick":3"#),
+            (r#""dispatch":3,"resume":1"#, r#""dispatch":4,"resume":1"#),
+            (
+                r#""instruction_pointer":"0x0000700000001080""#,
+                r#""instruction_pointer":"0x0000700000001081""#,
+            ),
+            (r#""stack_segment":"0x002b""#, r#""stack_segment":"0x0010""#),
+            (r#""code_segment":"0x0033""#, r#""code_segment":"0x0008""#),
+            (r#""peer_continued":true"#, r#""peer_continued":false"#),
+            (
+                r#""kernel_cr3_restored":true"#,
+                r#""kernel_cr3_restored":false"#,
+            ),
+        ] {
+            let mutated = valid_scheduler_transcript().replacen(original, replacement, 1);
+            assert!(
+                verify_test_scheduler_transcript(&mutated).is_err(),
+                "accepted scheduler mutation {original} -> {replacement}"
+            );
+        }
+
+        let private_field = valid_scheduler_transcript().replace(
+            r#""policy":"fixed_round_robin""#,
+            r#""policy":"fixed_round_robin","private_address":"0x0000000000000000""#,
+        );
+        assert!(verify_test_scheduler_transcript(&private_field).is_err());
+        let private_marker = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.scheduler_test.note\",\"level\":\"info\",\"value\":\"{:#018x}\"}}",
+            valid_scheduler_transcript(),
+            scheduler_private_markers[0]
+        );
+        assert!(verify_test_scheduler_transcript(&private_marker).is_err());
+        let unstructured = format!("{}\nleak", valid_scheduler_transcript());
+        assert!(verify_test_scheduler_transcript(&unstructured).is_err());
+        let malformed = format!("{}\n{{\"schema\":1", valid_scheduler_transcript());
+        assert!(verify_test_scheduler_transcript(&malformed).is_err());
+        let unknown = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.scheduler_test.unknown\",\"level\":\"info\"}}",
+            valid_scheduler_transcript()
+        );
+        assert!(verify_test_scheduler_transcript(&unknown).is_err());
+        let failure = valid_scheduler_transcript().replace(
+            r#""event":"kernel.scheduler_test.passed","level":"info""#,
+            r#""event":"kernel.scheduler_test.failed","level":"fatal""#,
+        );
+        assert!(verify_test_scheduler_transcript(&failure).is_err());
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_scheduler_symbols_and_private_bytes() {
+        verify_scheduler_symbols_absent("kernel_main T 1000").expect("normal symbols");
+        for symbol in scheduler_forbidden_symbols {
+            assert!(verify_scheduler_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        assert!(
+            verify_scheduler_symbols_absent(
+                "_ZN17anomalous_kernel4arch6x86_6414scheduler_test3run T 1000"
+            )
+            .is_err()
+        );
+        verify_scheduler_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for bytes in scheduler_forbidden_binary_strings {
+            assert!(verify_scheduler_bytes_absent(bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn linked_scheduler_symbols_define_the_exact_runtime_fault_address() {
+        assert_eq!(
+            scheduler_fault_address_from_symbols(0x102000, 0x102080)
+                .expect("bounded scheduler payload symbols"),
+            test_scheduler_fault_address
+        );
+        assert!(scheduler_fault_address_from_symbols(0x102000, 0x101fff).is_err());
+        assert!(scheduler_fault_address_from_symbols(0x102000, 0x103000).is_err());
+        assert!(scheduler_fault_address_from_symbols(0, u64::MAX).is_err());
+
+        let wrong_expectation = scheduler_fault_address {
+            instruction_pointer: test_scheduler_fault_address.instruction_pointer + 1,
+        };
+        assert!(
+            verify_scheduler_transcript(&valid_scheduler_transcript(), wrong_expectation).is_err()
+        );
     }
 
     #[test]

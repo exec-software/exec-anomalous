@@ -117,6 +117,20 @@ impl frame_lease {
     pub const fn purpose(&self) -> frame_purpose {
         self.purpose
     }
+
+    fn retire_metadata(&mut self) {
+        debug_assert!(!self.active);
+        // SAFETY: Every value written is valid for its field. Volatile writes
+        // make retirement of address-bearing handle metadata observable even
+        // when the caller immediately abandons the stack slot.
+        unsafe {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.record_index), 0);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.generation), 0);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.base_frame), 0);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.frame_count), 0);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.purpose), frame_purpose::data);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -371,9 +385,12 @@ impl<'ledger> frame_allocator<'ledger> {
         for index in record.base_frame..record.base_frame + record.frame_count {
             self.set_state(index, frame_state::free);
         }
-        self.leases[record_index].active = false;
-        self.leases[record_index].bound = false;
+        self.leases[record_index] = lease_record {
+            generation: record.generation,
+            ..lease_record::empty()
+        };
         lease.active = false;
+        lease.retire_metadata();
         Ok(())
     }
 
@@ -993,6 +1010,31 @@ mod tests {
         .unwrap();
         assert_eq!(reused.range(), Some(range));
         assert_eq!(allocator.accounting().table_owned, 2);
+    }
+
+    #[test]
+    fn successful_release_retires_address_bearing_lease_metadata() {
+        let mut ledger = [0; 1];
+        let mut allocator =
+            frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
+        let mut lease =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
+        let record_index = lease.record_index;
+        let generation = lease.generation;
+
+        release_for_test(&mut allocator, &mut lease, |_| true).unwrap();
+
+        assert!(!lease.active);
+        assert_eq!(lease.record_index, 0);
+        assert_eq!(lease.generation, 0);
+        assert_eq!(lease.base_frame, 0);
+        assert_eq!(lease.frame_count, 0);
+        assert_eq!(lease.purpose, frame_purpose::data);
+        assert_eq!(allocator.leases[record_index].generation, generation);
+        assert_eq!(allocator.leases[record_index].base_frame, 0);
+        assert_eq!(allocator.leases[record_index].frame_count, 0);
+        assert!(!allocator.leases[record_index].active);
+        assert!(!allocator.leases[record_index].bound);
     }
 
     #[test]

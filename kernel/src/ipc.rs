@@ -469,7 +469,7 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         receiver: task_identity,
     ) -> Result<endpoint_id, ipc_error> {
         let snapshot = tasks.snapshot(receiver).map_err(ipc_error::task)?;
-        if snapshot.state() == task_state::exited {
+        if snapshot.state().is_terminal() {
             return Err(ipc_error::receiver_not_live);
         }
         let receiver = ipc_receiver::from_snapshot(snapshot);
@@ -526,7 +526,7 @@ impl<const endpoint_capacity: usize, const queue_capacity: usize>
         let current_receiver = tasks
             .snapshot(stored_receiver.identity)
             .map_err(ipc_error::task)?;
-        if current_receiver.state() == task_state::exited
+        if current_receiver.state().is_terminal()
             || ipc_receiver::from_snapshot(current_receiver) != stored_receiver
         {
             return Err(ipc_error::receiver_not_live);
@@ -834,6 +834,7 @@ fn volatile_zero_and_verify<T>(value: &mut T) -> bool {
 mod tests {
     use super::*;
     use crate::circle::circle_table;
+    use crate::scheduler::scheduler_table;
     use crate::task::{task_binding, task_bounds};
 
     fn bounds() -> task_bounds {
@@ -1035,6 +1036,146 @@ mod tests {
             Err(ipc_error::receiver_not_live)
         );
         assert_eq!(ipc.endpoints[endpoint.slot()], before);
+    }
+
+    #[test]
+    fn suspended_receiver_remains_live_but_faulted_receiver_does_not() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let receiver = add_task(
+            &mut circles,
+            &mut tasks,
+            30,
+            synthetic_origin_metadata::receiver_role_fixture,
+        );
+        let sender = add_task(
+            &mut circles,
+            &mut tasks,
+            10,
+            synthetic_origin_metadata::human_role_fixture,
+        );
+        let mut ipc = control_ipc_table::new();
+        let endpoint = ipc
+            .create_endpoint(&mut circles, &tasks, receiver)
+            .expect("ready receiver endpoint");
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, receiver)
+            .expect("admit receiver");
+        scheduler
+            .admit(&mut circles, &mut tasks, sender)
+            .expect("admit sender");
+        assert_eq!(
+            circles
+                .snapshot(receiver.circle())
+                .expect("receiver circle")
+                .children()
+                .task_contexts(),
+            1
+        );
+        assert_eq!(
+            circles
+                .snapshot(sender.circle())
+                .expect("sender circle")
+                .children()
+                .task_contexts(),
+            1
+        );
+
+        assert_eq!(
+            scheduler
+                .start_next(&mut tasks)
+                .expect("start receiver")
+                .task(),
+            receiver
+        );
+        scheduler
+            .preempt_current(&mut tasks, receiver)
+            .expect("suspend receiver");
+        assert_eq!(
+            tasks.snapshot(receiver).expect("receiver").state(),
+            task_state::suspended
+        );
+        let suspended_endpoint = ipc
+            .create_endpoint(&mut circles, &tasks, receiver)
+            .expect("suspended receiver remains live");
+        assert_eq!(
+            ipc.send(&tasks, sender, endpoint, payload(b"queued")),
+            Ok(0)
+        );
+        let queued = ipc.endpoints[endpoint.slot()];
+        assert_eq!(
+            ipc.receive_with(&tasks, receiver, endpoint, |_| true, |_| {}),
+            Err(ipc_error::receiver_not_running)
+        );
+        assert_eq!(ipc.endpoints[endpoint.slot()], queued);
+
+        scheduler
+            .preempt_current(&mut tasks, sender)
+            .expect("resume receiver");
+        let message = ipc
+            .receive_with(&tasks, receiver, endpoint, |_| true, |_| {})
+            .expect("running receiver consumes message");
+        assert_eq!(message.payload().as_bytes(), b"queued");
+        scheduler
+            .fault_current(&mut tasks, receiver)
+            .expect("fault receiver and continue sender");
+        assert_eq!(
+            tasks.snapshot(receiver).expect("receiver").state(),
+            task_state::faulted
+        );
+
+        let before_fault = (
+            ipc.accounting(),
+            ipc.endpoints[endpoint.slot()],
+            ipc.endpoints[suspended_endpoint.slot()],
+            circles
+                .snapshot(receiver.circle())
+                .expect("receiver circle"),
+        );
+        assert_eq!(
+            ipc.create_endpoint(&mut circles, &tasks, receiver),
+            Err(ipc_error::receiver_not_live)
+        );
+        assert_eq!(
+            ipc.send(&tasks, sender, endpoint, payload(b"late")),
+            Err(ipc_error::receiver_not_live)
+        );
+        assert_eq!(
+            ipc.receive_with(&tasks, receiver, endpoint, |_| true, |_| {}),
+            Err(ipc_error::receiver_not_running)
+        );
+        assert_eq!(
+            (
+                ipc.accounting(),
+                ipc.endpoints[endpoint.slot()],
+                ipc.endpoints[suspended_endpoint.slot()],
+                circles
+                    .snapshot(receiver.circle())
+                    .expect("receiver circle"),
+            ),
+            before_fault
+        );
+
+        scheduler
+            .withdraw_terminal_context(&mut circles, &mut tasks, receiver)
+            .expect("withdraw faulted receiver context");
+        assert_eq!(
+            circles
+                .snapshot(receiver.circle())
+                .expect("receiver circle")
+                .children()
+                .task_contexts(),
+            0
+        );
+        assert_eq!(
+            circles
+                .snapshot(sender.circle())
+                .expect("sender circle")
+                .children()
+                .task_contexts(),
+            1
+        );
     }
 
     #[test]

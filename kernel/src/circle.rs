@@ -26,6 +26,7 @@ pub(crate) enum circle_error {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum circle_child_kind {
     task,
+    task_context,
     endpoint,
     sigil,
     address_space,
@@ -36,6 +37,7 @@ pub(crate) enum circle_child_kind {
 #[repr(C)]
 pub(crate) struct circle_child_counts {
     tasks: u16,
+    task_contexts: u16,
     endpoints: u16,
     sigils: u16,
     address_spaces: u16,
@@ -46,6 +48,7 @@ impl circle_child_counts {
     const fn empty() -> Self {
         Self {
             tasks: 0,
+            task_contexts: 0,
             endpoints: 0,
             sigils: 0,
             address_spaces: 0,
@@ -55,6 +58,10 @@ impl circle_child_counts {
 
     pub(crate) const fn tasks(self) -> u16 {
         self.tasks
+    }
+
+    pub(crate) const fn task_contexts(self) -> u16 {
+        self.task_contexts
     }
 
     pub(crate) const fn endpoints(self) -> u16 {
@@ -75,6 +82,7 @@ impl circle_child_counts {
 
     pub(crate) const fn total(self) -> u32 {
         self.tasks as u32
+            + self.task_contexts as u32
             + self.endpoints as u32
             + self.sigils as u32
             + self.address_spaces as u32
@@ -84,6 +92,7 @@ impl circle_child_counts {
     fn count_mut(&mut self, kind: circle_child_kind) -> &mut u16 {
         match kind {
             circle_child_kind::task => &mut self.tasks,
+            circle_child_kind::task_context => &mut self.task_contexts,
             circle_child_kind::endpoint => &mut self.endpoints,
             circle_child_kind::sigil => &mut self.sigils,
             circle_child_kind::address_space => &mut self.address_spaces,
@@ -102,6 +111,7 @@ pub(crate) struct circle_snapshot {
 pub(crate) struct circle_accounting {
     pub circles: usize,
     pub tasks: usize,
+    pub task_contexts: usize,
     pub endpoints: usize,
     pub sigils: usize,
     pub address_spaces: usize,
@@ -193,6 +203,7 @@ impl circle_table {
         let mut accounting = circle_accounting {
             circles: 0,
             tasks: 0,
+            task_contexts: 0,
             endpoints: 0,
             sigils: 0,
             address_spaces: 0,
@@ -201,6 +212,7 @@ impl circle_table {
         for record in self.records.iter().filter(|record| record.live) {
             accounting.circles += 1;
             accounting.tasks += usize::from(record.children.tasks);
+            accounting.task_contexts += usize::from(record.children.task_contexts);
             accounting.endpoints += usize::from(record.children.endpoints);
             accounting.sigils += usize::from(record.children.sigils);
             accounting.address_spaces += usize::from(record.children.address_spaces);
@@ -229,7 +241,9 @@ impl circle_table {
             return Err(circle_error::child_count_exhausted);
         };
         let limit = match kind {
-            circle_child_kind::task | circle_child_kind::address_space => 1,
+            circle_child_kind::task
+            | circle_child_kind::task_context
+            | circle_child_kind::address_space => 1,
             circle_child_kind::mapping => circle_mapping_capacity,
             circle_child_kind::endpoint | circle_child_kind::sigil => u16::MAX,
         };
@@ -391,6 +405,7 @@ mod tests {
     fn every_child_kind_blocks_destruction_until_detached() {
         for kind in [
             circle_child_kind::task,
+            circle_child_kind::task_context,
             circle_child_kind::endpoint,
             circle_child_kind::sigil,
             circle_child_kind::address_space,
@@ -473,7 +488,11 @@ mod tests {
     fn one_task_one_root_and_three_mapping_limits_are_failure_atomic() {
         let mut circles = circle_table::new();
         let identity = circles.create().expect("circle");
-        for kind in [circle_child_kind::task, circle_child_kind::address_space] {
+        for kind in [
+            circle_child_kind::task,
+            circle_child_kind::task_context,
+            circle_child_kind::address_space,
+        ] {
             circles.attach_child(identity, kind).expect("first child");
             let before = circles.snapshot(identity).expect("snapshot");
             assert_eq!(
@@ -524,6 +543,9 @@ mod tests {
             .attach_child(identity, circle_child_kind::task)
             .expect("task child");
         circles
+            .attach_child(identity, circle_child_kind::task_context)
+            .expect("task-context child");
+        circles
             .attach_child(identity, circle_child_kind::endpoint)
             .expect("endpoint child");
         circles
@@ -538,11 +560,12 @@ mod tests {
         let children = circles.snapshot(identity).expect("snapshot").children();
 
         assert_eq!(children.tasks(), 1);
+        assert_eq!(children.task_contexts(), 1);
         assert_eq!(children.endpoints(), 1);
         assert_eq!(children.sigils(), 1);
         assert_eq!(children.address_spaces(), 1);
         assert_eq!(children.mappings(), 3);
-        assert_eq!(children.total(), 7);
+        assert_eq!(children.total(), 8);
     }
 
     #[test]
@@ -553,6 +576,9 @@ mod tests {
         circles
             .attach_child(first, circle_child_kind::task)
             .expect("task child");
+        circles
+            .attach_child(first, circle_child_kind::task_context)
+            .expect("task-context child");
         circles
             .attach_child(first, circle_child_kind::endpoint)
             .expect("endpoint child");
@@ -571,6 +597,7 @@ mod tests {
             circle_accounting {
                 circles: 2,
                 tasks: 1,
+                task_contexts: 1,
                 endpoints: 1,
                 sigils: 1,
                 address_spaces: 1,

@@ -558,6 +558,11 @@ impl address_space {
             }
             return Err(address_space_error::frame(error));
         }
+        // SAFETY: The root is now inactive, empty, and has no live table
+        // lease. Clear its last address-bearing borrowed-branch metadata.
+        unsafe {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(self.borrowed_kernel_entry), 0)
+        };
         Ok(())
     }
 

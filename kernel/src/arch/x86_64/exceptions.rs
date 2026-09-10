@@ -8,13 +8,15 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console::serial_port;
 
-use super::idt;
+use super::{descriptors, idt};
 
 const architectural_exception_count: usize = 32;
 #[cfg(feature = "circle_test")]
 pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(all(feature = "control_test", not(test)))]
 pub(super) const control_gate_vector: usize = 0xf1;
+#[cfg(all(feature = "scheduler_test", not(test)))]
+pub(super) const scheduler_gate_vector: usize = 0xf2;
 #[cfg(any(test, feature = "fault_test"))]
 const invalid_opcode_vector: u64 = 6;
 const double_fault_vector: usize = 8;
@@ -26,26 +28,26 @@ const no_expected_fault: u64 = u64::MAX;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct exception_frame {
-    accumulator: u64,
-    base: u64,
-    counter: u64,
-    data: u64,
-    frame_pointer: u64,
-    source_index: u64,
-    destination_index: u64,
-    register_8: u64,
-    register_9: u64,
-    register_10: u64,
-    register_11: u64,
-    register_12: u64,
-    register_13: u64,
-    register_14: u64,
-    register_15: u64,
-    vector: u64,
-    error_code: u64,
-    instruction_pointer: u64,
-    code_segment: u64,
-    flags: u64,
+    pub(super) accumulator: u64,
+    pub(super) base: u64,
+    pub(super) counter: u64,
+    pub(super) data: u64,
+    pub(super) frame_pointer: u64,
+    pub(super) source_index: u64,
+    pub(super) destination_index: u64,
+    pub(super) register_8: u64,
+    pub(super) register_9: u64,
+    pub(super) register_10: u64,
+    pub(super) register_11: u64,
+    pub(super) register_12: u64,
+    pub(super) register_13: u64,
+    pub(super) register_14: u64,
+    pub(super) register_15: u64,
+    pub(super) vector: u64,
+    pub(super) error_code: u64,
+    pub(super) instruction_pointer: u64,
+    pub(super) code_segment: u64,
+    pub(super) flags: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,6 +146,8 @@ unsafe extern "C" {
     fn x86_64_circle_report_entry();
     #[cfg(all(feature = "control_test", not(test)))]
     fn x86_64_control_gate_entry();
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    fn x86_64_scheduler_gate_entry();
 }
 
 const exception_stubs: [unsafe extern "C" fn(); architectural_exception_count] = [
@@ -234,6 +238,23 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    {
+        // SAFETY: The feature-local vector is distinct from architectural,
+        // PIC, and earlier proof gates. Its resident entry uses a DPL-3
+        // interrupt gate and initialization still exclusively owns the IDT.
+        let installed = unsafe {
+            idt::install_gate(
+                scheduler_gate_vector,
+                x86_64_scheduler_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::interrupt_gate_attributes | (3 << 5),
+            )
+        };
+        debug_assert!(installed);
+    }
+
     // SAFETY: Every architecturally deliverable gate is initialized, maskable
     // interrupts remain disabled, and NMI remains masked.
     unsafe { idt::load() };
@@ -277,7 +298,9 @@ impl exception_disposition {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) -> ! {
+unsafe extern "C" fn x86_64_exception_dispatch(
+    frame: *mut exception_frame,
+) -> *mut exception_frame {
     if exception_active.swap(true, Ordering::SeqCst) {
         write_nested_exception_record();
         super::qemu_exit_failure();
@@ -287,6 +310,23 @@ unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) ->
     // SAFETY: All exception stubs save the same normalized prefix before
     // passing its address. The dispatcher never returns or outlives that frame.
     let snapshot = unsafe { snapshot_from_frame(frame) };
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    if super::scheduler_test::scheduler_is_active() {
+        if snapshot.code_segment == u64::from(descriptors::user_code_selector)
+            && let Some(selected_frame) =
+                super::scheduler_test::contain_expected_user_exception(frame, snapshot)
+            && exception_frame_address_is_valid(selected_frame)
+        {
+            // SAFETY: The scheduler contract accepts only a complete live frame
+            // owned by the selected task before returning its pointer.
+            let selected_prefix = unsafe { ptr::read(selected_frame) };
+            if user_return_frame_is_valid(&selected_prefix) {
+                exception_active.store(false, Ordering::Release);
+                return selected_frame;
+            }
+        }
+        super::scheduler_test::reject_unexpected_exception();
+    }
     #[cfg(feature = "circle_test")]
     let expected_circle_fault = super::circle_test::matches_expected_fault(snapshot);
     #[cfg(not(feature = "circle_test"))]
@@ -322,6 +362,18 @@ unsafe extern "C" fn x86_64_exception_dispatch(frame: *const exception_frame) ->
     super::halt_forever()
 }
 
+#[cfg(all(feature = "scheduler_test", not(test)))]
+fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
+    !frame.is_null() && (frame as usize) & (mem::align_of::<exception_frame>() - 1) == 0
+}
+
+#[cfg(any(test, feature = "scheduler_test"))]
+fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
+    frame.error_code == 0
+        && frame.flags & (1 << 1) != 0
+        && frame.code_segment == u64::from(descriptors::user_code_selector)
+}
+
 /// Read the normalized prefix and any processor-pushed outer stack fields.
 ///
 /// # Safety
@@ -335,7 +387,7 @@ pub(super) unsafe fn snapshot_from_frame(
     // SAFETY: The caller provides the assembly-created frame described above.
     let frame = unsafe { ptr::read(frame_address) };
     let uses_interrupt_stack = matches!(frame.vector as usize, nmi_vector | double_fault_vector);
-    let changed_privilege = frame.code_segment & 0x03 != 0;
+    let changed_privilege = frame.code_segment == u64::from(descriptors::user_code_selector);
     let stack_switched = uses_interrupt_stack || changed_privilege;
     let (stack_pointer, stack_segment) = if stack_switched {
         // SAFETY: x86-64 pushes the interrupted RSP immediately after the
@@ -507,6 +559,31 @@ fn exception_name(vector: u64) -> &'static str {
 mod tests {
     use super::*;
 
+    fn test_frame(code_segment: u64) -> exception_frame {
+        exception_frame {
+            accumulator: 0,
+            base: 0,
+            counter: 0,
+            data: 0,
+            frame_pointer: 0,
+            source_index: 0,
+            destination_index: 0,
+            register_8: 0,
+            register_9: 0,
+            register_10: 0,
+            register_11: 0,
+            register_12: 0,
+            register_13: 0,
+            register_14: 0,
+            register_15: 0,
+            vector: invalid_opcode_vector,
+            error_code: 0,
+            instruction_pointer: 0x1000,
+            code_segment,
+            flags: 1 << 1,
+        }
+    }
+
     fn test_snapshot(vector: u64, instruction_pointer: u64) -> exception_snapshot {
         exception_snapshot {
             accumulator: 0,
@@ -524,11 +601,64 @@ mod tests {
     #[test]
     fn assembly_frame_prefix_matches_the_rust_layout() {
         assert_eq!(mem::size_of::<exception_frame>(), 20 * 8);
+        assert_eq!(mem::align_of::<exception_frame>(), 8);
+        assert_eq!(mem::offset_of!(exception_frame, accumulator), 0);
+        assert_eq!(mem::offset_of!(exception_frame, register_15), 14 * 8);
         assert_eq!(mem::offset_of!(exception_frame, vector), 15 * 8);
+        assert_eq!(mem::offset_of!(exception_frame, error_code), 16 * 8);
         assert_eq!(
             mem::offset_of!(exception_frame, instruction_pointer),
             17 * 8
         );
+        assert_eq!(mem::offset_of!(exception_frame, code_segment), 18 * 8);
+        assert_eq!(mem::offset_of!(exception_frame, flags), 19 * 8);
+    }
+
+    #[test]
+    fn user_return_frame_requires_the_exact_full_selector() {
+        let mut frame = test_frame(u64::from(descriptors::user_code_selector));
+        assert!(user_return_frame_is_valid(&frame));
+
+        frame.code_segment |= 1_u64 << 32;
+        assert!(!user_return_frame_is_valid(&frame));
+        frame.code_segment = u64::from(descriptors::user_code_selector);
+        frame.error_code = 1;
+        assert!(!user_return_frame_is_valid(&frame));
+        frame.error_code = 0;
+        frame.flags = 0;
+        assert!(!user_return_frame_is_valid(&frame));
+    }
+
+    #[test]
+    fn snapshot_reads_outer_stack_only_for_exact_user_or_ist_frames() {
+        #[repr(C)]
+        struct outer_frame {
+            prefix: exception_frame,
+            stack_pointer: u64,
+            stack_segment: u64,
+        }
+
+        let user = outer_frame {
+            prefix: test_frame(u64::from(descriptors::user_code_selector)),
+            stack_pointer: 0x2000,
+            stack_segment: u64::from(descriptors::user_data_selector),
+        };
+        // SAFETY: `user` includes the complete processor-pushed outer stack.
+        let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(user.prefix)) };
+        assert_eq!(snapshot.stack_pointer, 0x2000);
+        assert_eq!(
+            snapshot.stack_segment,
+            Some(u64::from(descriptors::user_data_selector))
+        );
+
+        let nonexact = test_frame((1_u64 << 32) | u64::from(descriptors::user_code_selector));
+        let expected_stack_pointer =
+            ptr::addr_of!(nonexact) as usize as u64 + mem::size_of::<exception_frame>() as u64;
+        // SAFETY: A nonexact selector is handled as a same-ring frame, so the
+        // fixed prefix is the complete storage the snapshot reads.
+        let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(nonexact)) };
+        assert_eq!(snapshot.stack_pointer, expected_stack_pointer);
+        assert_eq!(snapshot.stack_segment, None);
     }
 
     #[test]

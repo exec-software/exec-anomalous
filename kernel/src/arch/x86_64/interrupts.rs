@@ -150,27 +150,34 @@ pub struct external_interrupt_health {
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct interrupt_frame {
-    accumulator: u64,
-    base: u64,
-    counter: u64,
-    data: u64,
-    frame_pointer: u64,
-    source_index: u64,
-    destination_index: u64,
-    register_8: u64,
-    register_9: u64,
-    register_10: u64,
-    register_11: u64,
-    register_12: u64,
-    register_13: u64,
-    register_14: u64,
-    register_15: u64,
-    vector: u64,
-    error_code: u64,
-    instruction_pointer: u64,
-    code_segment: u64,
-    flags: u64,
+pub(super) struct interrupt_frame {
+    pub(super) accumulator: u64,
+    pub(super) base: u64,
+    pub(super) counter: u64,
+    pub(super) data: u64,
+    pub(super) frame_pointer: u64,
+    pub(super) source_index: u64,
+    pub(super) destination_index: u64,
+    pub(super) register_8: u64,
+    pub(super) register_9: u64,
+    pub(super) register_10: u64,
+    pub(super) register_11: u64,
+    pub(super) register_12: u64,
+    pub(super) register_13: u64,
+    pub(super) register_14: u64,
+    pub(super) register_15: u64,
+    pub(super) vector: u64,
+    pub(super) error_code: u64,
+    pub(super) instruction_pointer: u64,
+    pub(super) code_segment: u64,
+    pub(super) flags: u64,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum interrupt_origin {
+    kernel,
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    user,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -412,6 +419,33 @@ pub fn enable_external_interrupts() -> bool {
     true
 }
 
+/// Restrict the prepared legacy interrupt backend to the real PIT timer.
+///
+/// This feature-only transition requires active delivery on entry and leaves IF
+/// clear. It masks IRQ1 and every other PIC line except IRQ0 without replacing
+/// or reprogramming the already initialized PIT.
+#[cfg(feature = "scheduler_test")]
+pub(super) fn restrict_to_scheduler_timer() -> bool {
+    let was_enabled = disable_interrupts_and_read_previous();
+    if !critical_section_available(initialization.load(Ordering::Acquire), was_enabled) {
+        return false;
+    }
+
+    write_master_mask(scheduler_timer_master_mask());
+    write_slave_mask(pic_all_masked);
+    input_available.store(false, Ordering::Release);
+    master_mask.load(Ordering::Relaxed) == scheduler_timer_master_mask()
+        && slave_mask.load(Ordering::Relaxed) == pic_all_masked
+        && !interrupts_enabled()
+}
+
+#[cfg(feature = "scheduler_test")]
+pub(super) fn scheduler_interrupts_are_masked() -> bool {
+    master_mask.load(Ordering::Acquire) == pic_all_masked
+        && slave_mask.load(Ordering::Acquire) == pic_all_masked
+        && !interrupts_enabled()
+}
+
 /// Stop external delivery and mask every legacy PIC source.
 ///
 /// This does not make the one-shot controller state reusable. It is a terminal
@@ -592,6 +626,11 @@ const fn critical_section_available(state: u8, was_enabled: bool) -> bool {
     state == initialization_ready && was_enabled
 }
 
+#[cfg(any(test, feature = "scheduler_test"))]
+const fn scheduler_timer_master_mask() -> u8 {
+    pic_all_masked & !pic_timer_mask
+}
+
 #[cfg(feature = "interrupt_test")]
 pub fn run_interrupt_return_probe() -> bool {
     if !interrupts_enabled() || initialization.load(Ordering::Acquire) != initialization_ready {
@@ -615,16 +654,24 @@ pub fn run_interrupt_return_probe() -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn x86_64_interrupt_dispatch(frame_address: *const interrupt_frame) {
-    if frame_address.is_null()
-        || (frame_address as usize) & (core::mem::align_of::<interrupt_frame>() - 1) != 0
-    {
+unsafe extern "C" fn x86_64_interrupt_dispatch(
+    frame_address: *mut interrupt_frame,
+) -> *mut interrupt_frame {
+    if !interrupt_frame_address_is_valid(frame_address) {
         interrupt_fatal(interrupt_fatal_reason::invalid_frame);
     }
     // SAFETY: Every external stub constructs the complete fixed frame before
     // passing its live address, and the dispatcher does not retain the value.
     let frame = unsafe { ptr::read(frame_address) };
-    if !interrupt_frame_is_valid(&frame) {
+    let Some(origin) = interrupt_frame_origin(&frame) else {
+        interrupt_fatal(interrupt_fatal_reason::invalid_frame);
+    };
+    #[cfg(not(all(feature = "scheduler_test", not(test))))]
+    let _ = origin;
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    if origin == interrupt_origin::user
+        && !super::scheduler_test::user_interrupt_frame_is_valid(frame_address)
+    {
         interrupt_fatal(interrupt_fatal_reason::invalid_frame);
     }
     let Ok(vector) = u8::try_from(frame.vector) else {
@@ -635,6 +682,10 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(frame_address: *const interrupt_f
     };
     if usize::from(irq) >= pic_vector_count {
         interrupt_fatal(interrupt_fatal_reason::invalid_vector);
+    }
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    if origin == interrupt_origin::user && irq != 0 {
+        interrupt_fatal(interrupt_fatal_reason::unexpected_source);
     }
     if initialization.load(Ordering::Acquire) != initialization_ready {
         interrupt_fatal(interrupt_fatal_reason::source_not_armed);
@@ -658,6 +709,10 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(frame_address: *const interrupt_f
             #[cfg(feature = "interrupt_test")]
             increment_saturating(&x86_64_timer_interrupt_count);
             acknowledge(interrupt_acknowledgement::master);
+            #[cfg(all(feature = "scheduler_test", not(test)))]
+            if origin == interrupt_origin::user {
+                return dispatch_scheduler_timer(frame_address, instant);
+            }
         }
         1 => {
             if !pic_source_is_unmasked(
@@ -695,12 +750,56 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(frame_address: *const interrupt_f
             interrupt_fatal(interrupt_fatal_reason::unexpected_source);
         }
     }
+
+    frame_address
 }
 
+#[cfg(all(feature = "scheduler_test", not(test)))]
+fn dispatch_scheduler_timer(
+    frame_address: *mut interrupt_frame,
+    instant: crate::time::monotonic_instant,
+) -> *mut interrupt_frame {
+    let Some(selected_frame_address) =
+        super::scheduler_test::dispatch_timer_interrupt(frame_address, instant)
+    else {
+        interrupt_fatal(interrupt_fatal_reason::invalid_frame);
+    };
+    if !interrupt_frame_address_is_valid(selected_frame_address)
+        || !super::scheduler_test::user_interrupt_frame_is_valid(selected_frame_address)
+    {
+        interrupt_fatal(interrupt_fatal_reason::invalid_frame);
+    }
+    // SAFETY: The scheduler accepted the selected pointer as a complete, live
+    // frame owned by the newly active task.
+    let selected_frame = unsafe { ptr::read(selected_frame_address) };
+    if interrupt_frame_origin(&selected_frame) != Some(interrupt_origin::user) {
+        interrupt_fatal(interrupt_fatal_reason::invalid_frame);
+    }
+    selected_frame_address
+}
+
+#[cfg(test)]
 fn interrupt_frame_is_valid(frame: &interrupt_frame) -> bool {
-    frame.error_code == 0
-        && frame.flags & (1 << 1) != 0
-        && frame.code_segment as u16 == descriptors::kernel_code_selector
+    interrupt_frame_origin(frame) == Some(interrupt_origin::kernel)
+}
+
+fn interrupt_frame_origin(frame: &interrupt_frame) -> Option<interrupt_origin> {
+    if frame.error_code != 0 || frame.flags & (1 << 1) == 0 {
+        return None;
+    }
+    if frame.code_segment == u64::from(descriptors::kernel_code_selector) {
+        return Some(interrupt_origin::kernel);
+    }
+    #[cfg(all(feature = "scheduler_test", not(test)))]
+    if frame.code_segment == u64::from(descriptors::user_code_selector) {
+        return Some(interrupt_origin::user);
+    }
+    None
+}
+
+fn interrupt_frame_address_is_valid(frame_address: *const interrupt_frame) -> bool {
+    !frame_address.is_null()
+        && (frame_address as usize) & (core::mem::align_of::<interrupt_frame>() - 1) == 0
 }
 
 fn interrupt_fatal(reason: interrupt_fatal_reason) -> ! {
@@ -1295,11 +1394,17 @@ mod tests {
     #[test]
     fn interrupt_frame_matches_the_returning_assembly_prefix() {
         assert_eq!(mem::size_of::<interrupt_frame>(), 20 * 8);
+        assert_eq!(mem::align_of::<interrupt_frame>(), 8);
+        assert_eq!(mem::offset_of!(interrupt_frame, accumulator), 0);
+        assert_eq!(mem::offset_of!(interrupt_frame, register_15), 14 * 8);
         assert_eq!(mem::offset_of!(interrupt_frame, vector), 15 * 8);
+        assert_eq!(mem::offset_of!(interrupt_frame, error_code), 16 * 8);
         assert_eq!(
             mem::offset_of!(interrupt_frame, instruction_pointer),
             17 * 8
         );
+        assert_eq!(mem::offset_of!(interrupt_frame, code_segment), 18 * 8);
+        assert_eq!(mem::offset_of!(interrupt_frame, flags), 19 * 8);
     }
 
     #[test]
@@ -1336,6 +1441,27 @@ mod tests {
         frame.flags = 1 << 1;
         frame.code_segment = 3;
         assert!(!interrupt_frame_is_valid(&frame));
+        frame.code_segment = (1_u64 << 32) | u64::from(descriptors::kernel_code_selector);
+        assert!(!interrupt_frame_is_valid(&frame));
+    }
+
+    #[test]
+    fn interrupt_frame_address_validation_is_exact() {
+        let frame = core::mem::MaybeUninit::<interrupt_frame>::uninit();
+        let address = frame.as_ptr();
+
+        assert!(interrupt_frame_address_is_valid(address));
+        assert!(!interrupt_frame_address_is_valid(ptr::null()));
+        assert!(!interrupt_frame_address_is_valid(
+            address.cast::<u8>().wrapping_add(1).cast()
+        ));
+    }
+
+    #[test]
+    fn scheduler_timer_mask_keeps_only_the_initialized_pit_line() {
+        assert_eq!(scheduler_timer_master_mask(), 0xfe);
+        assert_eq!(scheduler_timer_master_mask() & pic_timer_mask, 0);
+        assert_ne!(scheduler_timer_master_mask() & pic_keyboard_mask, 0);
     }
 
     #[test]
