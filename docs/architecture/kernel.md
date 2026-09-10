@@ -7,9 +7,10 @@ the intended circle and vessel architecture. The diagnostic fault spine and
 the fixed, feature-only experiment accepted by ADR 0011 are implemented, as is
 the bounded bootstrap memory ownership slice accepted by ADR 0012 and the
 bounded interrupt/time/input slice accepted by ADR 0013. The fixed attributable
-task, sigil, and copied-IPC proof accepted by ADR 0014 is also implemented.
-General address spaces, scheduling, multitask circles, a stable control ABI,
-vessels, authenticated principals, and supervision remain designs.
+task, sigil, and copied-IPC proof accepted by ADR 0014 is also implemented, as
+is ADR 0015's fixed two-task preemption and exact user-fault containment proof.
+General address spaces, production scheduling, multitask circles, a stable
+control ABI, vessels, authenticated principals, and supervision remain designs.
 
 ## Diagnostic fault spine
 
@@ -329,9 +330,65 @@ This proves a narrow composite authority and copying boundary, not production
 isolation. The sequencer, synthetic roles, firmware, emulator, and all kernel
 code remain trusted. Threshold's writable and executable supervisor identity
 alias remains present; NMI remains masked; only one BSP task can run; and there
-is no scheduler, general syscall or IPC ABI, vessel, authentication service,
-DMA isolation, IOMMU policy, denial-of-service containment, or
-microarchitectural isolation.
+is no scheduler in that `control_test` image, general syscall or IPC ABI,
+vessel, authentication service, DMA isolation, IOMMU policy, denial-of-service
+containment, or microarchitectural isolation.
+
+## Bounded preemption and user-fault containment
+
+[ADR 0015](../adr/0015-prove-bounded-preemption-and-user-fault-containment.md)
+accepts a separate `scheduler_test` proof built on the earlier task, circle,
+memory, interrupt, and fault mechanisms. Its architecture-neutral fixed
+round-robin table admits exactly two generational task identities with attached
+contexts. Checked composite transitions move tasks among ready, running,
+suspended, faulted, and exited states without exposing a half-applied switch.
+New sigil destinations may be ready or running; suspended tasks retain state
+but cannot exercise authority until they run again.
+
+Each one-task circle owns a private root, RX code, RW+NX mailbox and user stack,
+four page-table frames, and a distinct allocator-backed 16 KiB supervisor
+privilege stack. Initial, interrupt, and exception contexts share one exact
+22-qword x86-64 layout. Every dispatch revalidates the selected task identity,
+CR3, frame extent, selectors, RFLAGS, user RIP/RSP bounds, and TSS RSP0
+ownership while interrupts are masked. `CR0.TS` remains set throughout user
+execution so the proof cannot inherit x87/MMX/SIMD state.
+
+Exactly two real PIT IRQ0 deliveries preempt the faulting task and then its peer.
+The first task resumes, verifies private state, and executes one fixed `ud2`.
+Only the exact vector, error, active task/root/frame, selectors, instruction,
+stack, and task-local state may fault that task and resume the peer; every
+unexpected scheduler-active exception takes a static terminal path without
+emitting attacker-selected addresses or registers. The peer then verifies its
+own continuity and completes through a single-use saved kernel continuation.
+
+Successful teardown restores the kernel CR3, bootstrap TSS RSP0, original TS
+state, and saved kernel stack, and places both PICs in the declared all-masked
+terminal state before withdrawing contexts, mappings, roots, allocator leases,
+tasks, and circles. User, page-table, and privilege-stack storage is cleared and
+verified; inactive address-bearing metadata is scrubbed; and all accounting
+returns to its initial value. Setup or teardown inconsistency instead halts and
+quarantines any ownership not conclusively withdrawn. The proof therefore
+establishes complete successful cleanup, not rollback or retry after partial
+failure.
+
+Acceptance on 2026-09-09 included `make check` with 3 ABI tests, 214 base kernel
+tests, 220 scheduler-feature kernel tests, and 26 verifier tests, plus every
+existing QEMU regression. QEMU accepted exactly 25 records at PIT ticks 1 and 2
+and restored 65,112 free frames. The exact 512 MiB VirtualBox VM accepted the
+same lifecycle at ticks 2 and 3 and restored 130,665 free frames; its sole
+additional exception-frame variance was the architectural Resume Flag (`RF`) in
+RFLAGS.
+Normal-image exclusion passed before the ordinary image was restored and left
+running at `bootstrap_shell.ready` with 130,683 free frames.
+
+This is not a production scheduler, fairness or deadline policy, arbitrary task
+or vessel runtime, stable syscall/context ABI, general fault recovery, SMP
+implementation, FPU/SIMD switch, TLS/per-CPU-base policy, authentication
+service, or denial-of-service boundary. The completion continuation abandons
+Rust gate frames and is valid only while they contain no destructors, RAII
+guards, or lasting borrows. NMI remains masked, only the BSP executes, APs are
+not started, privilege stacks have no guards, and the writable/executable
+supervisor identity alias remains a ring-0 bypass.
 
 ## Deliberate limits
 
@@ -341,7 +398,8 @@ The kernel foundation, including its bounded feature proofs, does not:
 - replace Threshold's transition GDT or cover faults before Rust kernel entry;
 - unmask NMI;
 - discover ACPI/MADT topology or support APIC, MSI, SMP interrupt routing,
-  calibrated clocks, deadlines, preemption, or general blocking waits;
+  calibrated clocks, deadlines, production preemption policy, or general
+  blocking waits;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
 - provide general exception recovery;
@@ -350,9 +408,9 @@ The kernel foundation, including its bounded feature proofs, does not:
 - establish authenticated principals, a stable task/sigil/IPC ABI, or DMA
   isolation.
 
-The fixed experiments are not a general task model, scheduler, syscall surface,
-IPC transport, loader, supervisor, or vessel. ADR 0014 establishes reusable
-bounded lifecycle, authority, and copied-message mechanisms plus narrow
-hardware-boundary evidence; later decisions must still define general circles,
-task contexts, scheduling, user-copy policy, supervision, and stable control
-semantics.
+The fixed experiments are not a general task model, production scheduler,
+syscall surface, IPC transport, loader, supervisor, or vessel. ADRs 0014 and
+0015 establish reusable bounded lifecycle, authority, copied-message, saved-
+context, and switching mechanisms plus narrow hardware-boundary evidence;
+later decisions must still define general circles, task admission and policy,
+user-copy behavior, blocking, supervision, and stable control semantics.

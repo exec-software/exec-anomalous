@@ -305,9 +305,55 @@ running with 130,683 free frames.
 The kernel sequencer, fixed fixture selection, firmware, emulator, and all ring-0
 code remain trusted. Threshold's supervisor identity alias remains writable and
 executable, so a kernel compromise bypasses the proof. Execution is serialized
-on the BSP with NMI masked. There is no scheduler, preemption, general user-copy
+on the BSP with NMI masked. The `control_test` image has no scheduler or
+preemption; the separate fixed experiment below does not add a general user-copy
 or IPC ABI, vessel or supervisor, authenticated identity, DMA isolation, IOMMU
 policy, denial-of-service containment, or microarchitectural isolation.
+
+### Fixed bounded scheduler experiment
+
+ADR 0015's `scheduler_test` image admits exactly two allocator-backed tasks in
+separate one-task circles. Each task binds one private root, one exact saved
+context, and one distinct 16 KiB supervisor privilege stack for the complete
+context lifetime. Every dispatch revalidates that the task identity, CR3,
+context frame bounds, user selectors and flags, user RIP/RSP, and live TSS RSP0
+all refer to the same task while maskable interrupts are disabled. The active
+TSS stack is never cleared, and `CR0.TS` remains set during user execution.
+
+Exactly two armed PIT IRQ0 deliveries may preempt the tasks. After both switches,
+only an exact vector-6/error-zero predicate tied to the selected faulting task,
+root, frame, instruction, selectors, stack, and private state may fault that
+task and resume its peer. Snapshot fields are cross-checked against the live
+saved frame. Any other scheduler-active exception emits only a static failure
+reason and halts, preventing attacker-selected RIP, RSP, CR2, or register state
+from reaching diagnostics. The accepted exception record exposes only its fixed
+non-secret fixture RIP/RSP among its address fields and reports a null fault
+address.
+
+On the successful path, the peer runs after the fault and returns through a
+single-use kernel continuation. The kernel restores CR3, TSS RSP0, TS, and its
+saved stack and leaves both PICs in the declared all-masked terminal state
+rather than returning to ordinary input delivery. It withdraws contexts, roots,
+mappings, allocator leases, tasks, and circles; clears user, page-table, and
+privilege-stack storage; scrubs inactive address-bearing metadata; and proves
+exact accounting restoration. A setup or teardown inconsistency instead halts;
+any ownership not conclusively withdrawn stays allocated and quarantined. This
+is a fail-closed non-reuse policy, not leak-free rollback or recovery.
+
+The strict 25-record proof passed QEMU with all 65,112 initial free frames
+restored and the exact 512 MiB VirtualBox VM with all 130,665 restored. The
+complete prior QEMU regression matrix and normal-image exclusion passed before
+the ordinary VM image was restored and left running. These observations cover
+the fixed successful lifecycle only.
+
+The scheduler table and switching mechanism are not a production scheduler,
+fairness or deadline guarantee, general exception policy, stable task/context
+ABI, SMP implementation, FPU/SIMD switch, TLS or per-CPU-base policy, vessel
+supervisor, authentication service, or denial-of-service boundary. The terminal
+continuation abandons Rust gate frames and is valid only while they contain no
+destructors, RAII guards, or lasting borrows. Firmware, emulator, BSP kernel,
+fixed fixtures, writable/executable supervisor identity alias, and masked NMI
+remain in the trusted or explicitly uncovered base.
 
 ### Bootstrap memory ownership
 
@@ -346,19 +392,20 @@ workloads.
 The image accepts unsigned code, trusts BIOS-provided platform data after
 structural and ownership checks, identity-maps the first four GiB writable and
 executable, runs the normal Rust path at ring 0, and has no heap or general
-allocator API, scheduler, general process isolation, IOMMU, persistent audit
-log, recovery image, or update mechanism. Its external-interrupt implementation
-is a single-BSP legacy-emulator proof, not APIC/SMP production support. QEMU's
+allocator API, production scheduler, general process isolation, IOMMU,
+persistent audit log, recovery image, or update mechanism. Its external-
+interrupt implementation is a single-BSP legacy-emulator proof, not APIC/SMP
+production support. QEMU's
 debug-exit port is test-only and is not an integrity signal. NMI remains masked
 during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
 limitations, not deferred documentation. ADR 0014's fixed tables and feature
-gate are not a scheduler, general ABI, vessel, authentication service, or DMA
-boundary. The kernel-private PS/2 decoder, provisional layout adapter, and
-ring-0 bootstrap shell are development aids rather than a complete input stack
-or user-isolation boundary.
+gate and ADR 0015's fixed scheduler harness are not a general ABI, production
+scheduler, vessel, authentication service, or DMA boundary. The kernel-private
+PS/2 decoder, provisional layout adapter, and ring-0 bootstrap shell are
+development aids rather than a complete input stack or user-isolation boundary.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

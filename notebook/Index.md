@@ -26,7 +26,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Memory Ownership Log](Development/2026-09-09%20Memory%20Ownership%20Log.md) | Recovery, authority review, QEMU/VirtualBox evidence, and acceptance of bounded frame/mapping ownership |
 | [Interrupt, Time, and Input Log](Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) | Implementation, QEMU/VirtualBox evidence, and acceptance of returning IRQs, monotonic ticks, and private physical input |
 | [Task, Circle, IPC, and Sigil Log](Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) | Implementation, review, QEMU/VirtualBox evidence, and acceptance of the fixed ring-3 authority and copied-message proof |
-| [Bounded Scheduling and Fault Containment Log](Development/2026-09-09%20Bounded%20Scheduling%20and%20Fault%20Containment%20Log.md) | Proposed scope and eventual evidence for the fixed two-task preemption and user-fault experiment |
+| [Bounded Scheduling and Fault Containment Log](Development/2026-09-09%20Bounded%20Scheduling%20and%20Fault%20Containment%20Log.md) | Implementation, review, QEMU/VirtualBox evidence, and acceptance of fixed two-task preemption and user-fault containment |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -55,20 +55,20 @@ the notebook may contain incomplete ideas and must label them accordingly.
 
 > **Phase:** Milestone 1 kernel foundations are in progress; the fixed
 > first-circle, bounded bootstrap memory, interrupt/time/input, and fixed
-> task/circle/sigil/IPC slices are accepted, while Canticle remains a proposed
-> user-space design.
+> task/circle/sigil/IPC and two-task scheduling slices are accepted, while
+> Canticle remains a proposed user-space design.
 >
 > **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox,
 > emits `boot.ready`, and both emulators reproduced returning PIT/keyboard IRQs
-> and the exact fixed authority and copied-IPC lifecycle. QEMU accepted 28
-> control records and restored 65,114 free frames; the dedicated VirtualBox VM
-> accepted the same 28 records and restored 130,667. Its normal image is restored
-> and running at `bootstrap_shell.ready` with 130,683 free frames and no error or
-> fatal record.
+> and the exact fixed authority, copied-IPC, preemption, contained-fault, and
+> peer-continuation lifecycles. The scheduler proof accepted 25 records and
+> restored 65,112 free frames in QEMU and 130,665 in the dedicated VirtualBox
+> VM. Its normal image is restored and running at `bootstrap_shell.ready` with
+> 130,683 free frames and no error or fatal record.
 >
-> **Open:** general scheduling, process and vessel primitives, authenticated
-> semantic IPC, user-space input, and conformance experiments for the proposed
-> Canticle language model.
+> **Open:** production scheduling policy, general process and vessel primitives,
+> authenticated semantic IPC, user-space input, and conformance experiments for
+> the proposed Canticle language model.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

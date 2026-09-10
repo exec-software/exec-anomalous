@@ -1,9 +1,9 @@
 # ADR 0015: Prove bounded preemption and user-fault containment
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
 
-This record proposes one deliberately fixed, feature-only scheduling experiment.
+This record accepts one deliberately fixed, feature-only scheduling experiment.
 Its task count, virtual addresses, timer budget, gate vector, task roles, payload,
 and event names are removable pre-alpha evidence, not a stable scheduler,
 process, syscall, executable, or control-plane ABI.
@@ -66,16 +66,21 @@ A task owns at most one attached saved context. Dispatch requires `ready` or
 `suspended` plus an attached context. Suspending or faulting a current task and
 dispatching its peer is one checked composite state transition; failure leaves
 both task records unchanged. Only `faulted` and `exited` tasks may withdraw a
-context and be destroyed. A suspended task may retain installed authority, but
-it cannot exercise authority until it is running again. Authority issuance or
-transfer to a non-running task accepts only `ready`, never `suspended`,
-`faulted`, or `exited`.
+context and be destroyed. A suspended task may retain installed authority and
+an endpoint, but it cannot exercise authority until it is running again. New
+sigil issuance, transfer, or attenuation targets accept only `ready` or
+`running`; they reject `suspended`, `faulted`, and `exited`. IPC endpoints may
+remain bound to suspended receivers, while authorized send or receive still
+requires the acting task to be running.
 
-The scheduler has a fixed capacity equal to the task-table capacity and a queue
-of unique task identities. It accepts no duplicate, nil, stale, terminal, or
-context-free entry. Its only policy in this experiment is deterministic round
-robin. Counter or sequence exhaustion is terminal and cannot wrap. This is not
-a claim of fairness beyond the exact two-tick trace.
+The scheduler has a fixed backing maximum equal to the task-table capacity and
+a configured active limit of two for this experiment. Its queue contains unique
+task identities. Admission accepts an unattached `ready` task and atomically
+attaches its initial context before publishing the scheduler record; no visible
+entry is context-free. It rejects duplicate, nil, stale, or non-ready tasks.
+Its only policy in this experiment is deterministic round robin. Counter or
+sequence exhaustion is terminal and cannot wrap. This is not a claim of
+fairness beyond the exact two-tick trace.
 
 ### Saved x86-64 context
 
@@ -135,8 +140,8 @@ The bounded runtime performs this sequence:
 9. the peer verifies its canaries, private state, and isolation before invoking
    the exact completion gate; and
 10. abandon the peer stack, restore the kernel CR3, TSS RSP0, TS bit, and saved
-    kernel stack, then withdraw and destructively clear every feature-owned
-    object in dependency order.
+    kernel stack, then withdraw and destructively clear allocator-owned task
+    storage and address-bearing runtime bookkeeping in dependency order.
 
 The wrong user branch, unexpected gate, extra tick, wrong task, wrong root,
 malformed frame, unexpected exception, reentry, or failed teardown is fatal.
@@ -157,9 +162,15 @@ Teardown restores the kernel CR3 and bootstrap TSS RSP0 before clearing any
 task stack. It then withdraws scheduler entries and contexts, removes user
 mappings and roots, clears and releases all user and privilege-stack frames,
 destroys terminal tasks, and finally destroys their empty circles. Every frame,
-table, lease, binding, task, circle, context, and queue count must equal its
-initial value. A task's current privilege stack is never cleared while code is
-executing on it.
+table, lease, bound-lease, task, circle, context, mapping, and queue count must
+equal its initial value. A task's current privilege stack is never cleared while
+code is executing on it.
+
+That complete reclamation claim applies only to the successful 25-record
+lifecycle. Any setup or teardown inconsistency is terminal. Storage whose
+ownership has not been conclusively withdrawn remains owned and quarantined
+until halt; this experiment does not implement rollback, retry, or recovery
+from partial setup or teardown.
 
 ### Observable lifecycle
 
@@ -192,9 +203,12 @@ The strict proof transcript consists of exactly these 25 structured records:
 25. `kernel.scheduler_test.passed`
 
 Only static roles, generations, aggregate ownership, transition sequences,
-ticks, permission labels, lifecycle states, and booleans may be reported. The
-transcript never emits physical or virtual addresses, frame pointers, registers,
-canaries, fault flags, private markers, user payloads, or arbitrary user bytes.
+ticks, permission labels, lifecycle states, booleans, and the fixed non-secret
+RIP/RSP fields required by the standard contained `kernel.exception` record may
+be reported. That record reports a null `fault_address`. The transcript never
+emits physical addresses, arbitrary task addresses, frame pointers, general
+registers, canaries, fault flags, private markers, user payloads, or arbitrary
+user bytes.
 
 ## Required invariants
 
@@ -211,7 +225,9 @@ canaries, fault flags, private markers, user payloads, or arbitrary user bytes.
   continuity without reading the faulting task's private pages.
 - TS, selectors, IF, CR3, and TSS state are restored to their declared terminal
   values before feature storage is reclaimed.
-- Every feature-owned byte is cleared and every accounting value restored.
+- Every allocator-owned user, page-table, and privilege-stack byte is cleared;
+  inactive ownership/address metadata is scrubbed; and every accounting value
+  is restored on the successful lifecycle.
 - Serial diagnostics remain output-only and disclose no private task state.
 
 ## Non-goals
@@ -249,6 +265,18 @@ bug, or exploits shared hardware state remains outside the claim. NMI is masked
 and only the BSP runs, so bytewise TSS updates do not establish an SMP-safe TSS
 policy.
 
+The terminal peer-completion path deliberately resumes a saved kernel stack
+without unwinding the abandoned Rust interrupt-gate frames. Those frames hold
+no destructors, RAII guards, or lasting borrows; preserving that invariant is a
+requirement until this feature-only continuation is replaced. Kernel interrupt
+entry also reloads FS and GS under the current base-zero, no-TLS model. The
+experiment does not establish preservation for future TLS, per-CPU GS, or other
+extended processor state.
+
+Setup and teardown failures halt rather than attempt recovery. Any allocation
+still recorded as owned remains quarantined, so the failure path favors
+non-reuse over availability but does not prove leak-free rollback.
+
 The scheduler roles are kernel-authored test labels, not authenticated human,
 machine, AI, or service identities. ADR 0014 already established equivalent
 human/machine mechanism; this proof is deliberately role-neutral and makes no
@@ -256,20 +284,20 @@ new semantic-control claim.
 
 ## Acceptance evidence
 
-Architecture-neutral tests must exhaustively cover scheduler capacity, empty
+Architecture-neutral tests cover scheduler capacity, empty
 selection, duplicate/stale/nil identities, invalid states, atomic failure,
 round-robin order, counter exhaustion, current-task rules, fault removal,
 completion, context attachment/withdrawal, and destructive task cleanup. Frame
-layout, pointer bounds, selector/flags gates, TSS RSP0 byte updates, and every
-one-field fault-predicate mutation require host tests where meaningful.
+layout, pointer bounds, selector/flags gates, TSS RSP0 byte updates, and
+one-field mutations of every expected-fault predicate also have host tests.
 
-`make scheduler-smoke` must build and inspect the normal image first, boot the
-feature under QEMU, require debug-exit status 33, and accept only the exact
+`make scheduler-smoke` builds and inspects the normal image first, boots the
+feature under QEMU, requires debug-exit status 33, and accepts only the exact
 25-record lifecycle. Its verifier rejects missing, duplicate, reordered,
 unknown, malformed, unstructured, error, fatal, address-, pointer-, register-,
-canary-, payload-, or private-shaped content. Tick values may vary but must be
-strictly increasing and the final summary must be derived from the preceding
-records.
+canary-, payload-, or private-shaped content outside the fixed exception RIP
+and RSP. Tick values may vary but must be strictly increasing and the final
+summary is derived from the preceding records.
 
 Normal-image inspection must reject every feature gate, user payload entry,
 context trampoline, fixture label, private marker, event namespace, and test
@@ -279,9 +307,32 @@ the same exact feature lifecycle in the dedicated VirtualBox VM
 `Anomalous Dev [Threshold]`, and restoration of a normal interactive image that
 remains running afterward.
 
+The implementation checkpoint is `8e0f85d`. On 2026-09-09, `make check`
+passed 3 `anomalous-abi` tests, 214 base kernel tests, 220 kernel tests with
+`scheduler_test`, 26 `xtask` tests, target and host Clippy with warnings denied,
+format checking, and shell-script syntax checks. The complete QEMU regression
+matrix—normal, fault, circle, control, memory, interrupt, shell, and normal-image
+exclusion—also passed.
+
+The strict QEMU scheduler run accepted exactly 25 records, observed PIT ticks 1
+and 2, contained the fixed `#UD` at RIP `0x00007000000010a5`, resumed the peer,
+and restored all 65,112 initial free frames and every feature accounting value.
+The exact 512 MiB VirtualBox VM reproduced the 25-record lifecycle at PIT ticks
+2 and 3 and restored all 130,665 initial free frames. Its exception RFLAGS
+differed from QEMU only by the architecturally permitted Resume Flag (`RF`);
+the exact matcher accepted that declared variance. Neither trace contained an
+error, fatal record, or private marker.
+
+After acceptance, the normal image was rebuilt and launched in the same
+VirtualBox VM. It reported `boot.ready` and `bootstrap_shell.ready` with 130,683
+free frames and no error or fatal record, and it remains running. These results
+accept only the bounded mechanism and successful cleanup described here; they
+do not convert the experiment into a production scheduler or general recovery
+facility.
+
 ## Consequences
 
-If the evidence succeeds, Anomalous gains a small reusable scheduler state
+Anomalous gains a small reusable scheduler state
 machine plus its first end-to-end proof that real timer preemption, private saved
 contexts, address-space switches, and one exact user-fault containment path can
 compose without losing ownership or peer progress. The mechanism remains useful
@@ -316,4 +367,3 @@ one exact fixture `#UD` predicate.
 Those policies multiply queue and ownership states before the context-switch
 mechanism is independently established. Two one-task circles are the narrowest
 test of isolation across preemption and fault.
-

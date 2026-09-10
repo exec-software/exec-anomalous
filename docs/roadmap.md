@@ -110,15 +110,28 @@ accepted the same 28 records and restored 130,667. Strict normal-image exclusion
 passed before the ordinary image was restored, observed running, and reported
 130,683 free frames.
 
+**Bounded scheduling and fault-containment slice implemented and accepted:**
+ADR 0015 adds a fixed round-robin scheduler table and binds exactly two
+allocator-backed task contexts to distinct private roots and 16 KiB privilege
+stacks. Two real PIT IRQ0 deliveries preempt each task once. The faulting task
+then resumes and executes one exact `ud2`; only the complete expected fault
+predicate terminates that task, after which the peer resumes and completes.
+QEMU and the exact VirtualBox VM each passed the strict 25-record lifecycle,
+restoring 65,112 and 130,665 initial free frames respectively. Every established
+QEMU regression and normal-image exclusion passed before the ordinary
+VirtualBox image was restored and left running at `bootstrap_shell.ready` with
+130,683 free frames.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
-BSP-only. There is still no scheduler, preemption, general process or vessel,
+BSP-only outside the fixed feature proof. There is still no production
+scheduler, general preemption or admission policy, process or vessel runtime,
 stable syscall/IPC ABI, authenticated identity, semantic control plane,
 supervision, DMA isolation, or IOMMU policy.
 
-- Generalize the fixed proof into arbitrary user address spaces, threads,
-  preemption, and bounded IPC.
+- Generalize the fixed proofs into arbitrary user address spaces, tasks, and
+  bounded IPC with an explicit production scheduling and preemption policy.
 - Define production sigil issuance, transfer, attenuation, and revocation beyond
   the fixed fixture tables.
 - Launch, supervise, crash, and restart an unprivileged vessel.

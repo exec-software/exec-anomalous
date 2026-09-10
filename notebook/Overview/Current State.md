@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
 date: 2026-09-09
-tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, circle, ring3]
+tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, circle, ring3, scheduler]
 status: active
 domain: foundations
 ---
@@ -93,14 +93,29 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   composite authorized calls and complete occupied-record validation, made
   sigil allocators fail closed, and derived receiver and final accounting from
   the lifecycle before the final emulator evidence was generated.
+- ADR 0015's feature-only scheduler admits two allocator-backed tasks with
+  private roots, distinct privilege stacks, and exact saved contexts. Two real
+  PIT IRQ0 deliveries preempt them once each; one exact resumed-task `#UD`
+  faults only that task, and the peer then resumes and completes.
+- The strict QEMU scheduler proof accepted exactly 25 records at PIT ticks 1
+  and 2, restored all 65,112 initial free frames, and restored every task,
+  circle, context, queue, lease, bound-lease, and mapping count. The exact
+  512 MiB VirtualBox VM reproduced the lifecycle at ticks 2 and 3 and restored
+  all 130,665 initial free frames.
+- Independent scheduler reviews hardened complete frame/snapshot validation,
+  static unexpected-exception diagnostics, privilege-stack and address-space
+  ownership, normal-image exclusion, malformed/mutated transcript rejection,
+  and successful-path scrubbing. Partial setup or teardown remains terminal and
+  quarantines any ownership not conclusively withdrawn.
 - The normal image passed feature exclusion, was restored to the dedicated VM
   with 130,683 free frames, reported `bootstrap_shell.ready` without an error or
   fatal record, and remains running. At the earlier interrupt acceptance
   checkpoint, this image also corrected `versiom` with Backspace plus `n`,
   accepted the resulting `version` through IRQ1, and emitted the next prompt.
-- On 2026-09-09, `make check` passed 3 `anomalous-abi` tests, 193 kernel tests,
-  22 `xtask` tests, and target Clippy with warnings denied. Fresh smoke, fault,
-  circle, control, memory, interrupt, shell, and normal-exclusion gates all
+- On 2026-09-09, the latest `make check` passed 3 `anomalous-abi` tests, 214
+  base kernel tests, 220 scheduler-feature kernel tests, 26 `xtask` tests, and
+  host and target Clippy with warnings denied. Fresh smoke, fault, circle,
+  control, memory, interrupt, shell, scheduler, and normal-exclusion gates all
   passed.
 - Independent final review closed fatal serial-boundary, strict transcript,
   empty-IRQ reset, protocol-byte handling, exact PIT-write coverage, and complete
@@ -115,7 +130,9 @@ the bounded-memory implementation checkpoint is `9d37fd0`; its authority
 hardening checkpoint is `1eb2a61`; and its acceptance checkpoint is `da3e639`.
 ADR 0013 was proposed and backed up at `1787d1b` before implementation.
 The accepted ADR 0014 implementation checkpoint is `7663420`; final
-sequence-state invariant hardening is in pushed checkpoint `ba5f513`.
+sequence-state invariant hardening is in pushed checkpoint `ba5f513`. ADR 0015
+was proposed at `488a68f`; its reviewed implementation checkpoint is
+`8e0f85d`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -166,17 +183,18 @@ its fail-closed handoff boundary.
 
 ## Not implemented
 
-The kernel does not yet have a heap or general-purpose allocator, scheduler,
-general user address spaces, process isolation, general IPC, filesystem,
-package manager, or secure user shell. It has no general task/circle runtime or
-vessel supervisor. It also has no ACPI/APIC topology, SMP interrupt routing,
-calibrated or wall-clock time, deadlines, preemption, or user-space device/input
-model. Outside fixed test features, Rust code executes with kernel privilege and
-exceptions are fatal rather than recoverable. NMI remains masked, and the fixed
-exception stacks have no guard pages. The legacy interrupt backend, provisional
-keyboard layout, and bootstrap interpreter are bring-up aids, not production
-platform support, a full input stack, or Canticle. The boot image is integrity-
-checked but not cryptographically verified.
+The kernel does not yet have a heap or general-purpose allocator, production
+scheduler, general user address spaces, process isolation, general IPC,
+filesystem, package manager, or secure user shell. It has no general task/circle
+runtime or vessel supervisor. It also has no ACPI/APIC topology, SMP interrupt
+routing, calibrated or wall-clock time, deadlines, general preemption policy,
+or user-space device/input model. Outside fixed test features, Rust code
+executes with kernel privilege and exceptions are fatal rather than recoverable.
+NMI remains masked, and the fixed exception and scheduler privilege stacks have
+no guard pages. The legacy interrupt backend, provisional keyboard layout, and
+bootstrap interpreter are bring-up aids, not production platform support, a
+full input stack, or Canticle. The boot image is integrity-checked but not
+cryptographically verified.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -202,8 +220,12 @@ A working dependency sketch, not yet an accepted plan:
 5. define task, circle, IPC, and sigil primitives
    (**fixed allocator-backed ring-3 proof implemented and accepted in ADR 0014;
    general facilities remain open**);
-6. expose semantic rites through one versioned invocation path;
-7. place a shell projection and machine client over that same path.
+6. prove bounded preemption, private saved contexts, and one task-local fault
+   with peer continuation
+   (**fixed two-task PIT proof implemented and accepted in ADR 0015; production
+   scheduling, supervision, and general recovery remain open**);
+7. expose semantic rites through one versioned invocation path;
+8. place a shell projection and machine client over that same path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
@@ -252,6 +274,30 @@ circle or vessel runtime, authenticated identity system, semantic rite path,
 Canticle, or exec-hag. The role fixtures provide synthetic attribution, not
 authentication.
 
+## Bounded preemption and user-fault containment accepted
+
+ADR 0015 accepts the next fixed mechanism proof. An architecture-neutral
+round-robin table composes ready, running, suspended, faulted, and exited task
+transitions. The x86-64 harness binds two contexts to separate one-task circles,
+private roots, and allocator-owned 16 KiB privilege stacks. Exactly two real
+PIT IRQ0 deliveries preempt each task once. The first task then resumes and
+executes one exact `ud2`; the kernel faults only that task and resumes the peer,
+which verifies private continuity and completes.
+
+`make check` passed 3 ABI tests, 214 base kernel tests, 220 scheduler-feature
+kernel tests, and 26 verifier tests plus warning-denied Clippy. The strict
+25-record QEMU proof observed ticks 1 and 2 and restored 65,112 free frames. The
+exact VirtualBox VM reproduced it at ticks 2 and 3 and restored 130,665. All
+prior QEMU regressions and normal-image exclusion passed before the ordinary VM
+image was restored and left running at `bootstrap_shell.ready` with 130,683
+free frames.
+
+This is not a production scheduler, general preemption or fault policy, stable
+context/syscall ABI, authenticated human/AI control path, vessel supervisor,
+SMP implementation, extended-state switch, or denial-of-service boundary.
+Successful teardown is complete; setup or teardown inconsistency is terminal
+and leaves any unresolved ownership quarantined until halt.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -281,4 +327,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 Interrupt Time and Input Log.md`](../Development/2026-09-09%20Interrupt%20Time%20and%20Input%20Log.md) — implementation, human/AI authority split, and acceptance evidence
 - [`docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md`](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) — accepted fixed one-task-circle, local-sigil, and copied-IPC proof
 - [`notebook/Development/2026-09-09 Task Circle IPC and Sigil Log.md`](../Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) — implementation, review, and acceptance evidence for ADR 0014
+- [`docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md`](../../docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md) — accepted fixed preemption, saved-context, and exact user-fault proof
+- [`notebook/Development/2026-09-09 Bounded Scheduling and Fault Containment Log.md`](../Development/2026-09-09%20Bounded%20Scheduling%20and%20Fault%20Containment%20Log.md) — implementation, review, emulator evidence, and claim boundary for ADR 0015
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants
