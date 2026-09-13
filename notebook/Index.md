@@ -30,6 +30,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Eidolon and Ny Integration Log](Development/2026-09-09%20Eidolon%20and%20Ny%20Integration%20Log.md) | Ny SDK, codec-oracle, interpreted NIL, and cross-route integration evidence |
 | [Bounded Vessel Supervision and Restart Log](Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) | Accepted blocked-task, supervision-observation, safe checkpoint, and destructive replacement proof |
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
+| [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Proposed composition of scheduling, restart supervision, native rites, and fixed human/machine shell projections |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
