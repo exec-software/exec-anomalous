@@ -25,3 +25,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0018](0018-prove-bounded-vessel-supervision-and-restart.md) | Accepted | Prove bounded vessel supervision and restart |
 | [0019](0019-define-first-supervised-vessel-rite-abi.md) | Accepted | Define the first supervised-vessel rite ABI |
 | [0020](0020-compose-a-fixed-supervised-shell-vessel.md) | Accepted | Compose a fixed supervised shell vessel |
+| [0021](0021-prove-bounded-private-shell-session-ingress.md) | Proposed | Prove bounded private shell-session ingress and waiting |

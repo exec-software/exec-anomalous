@@ -31,6 +31,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Bounded Vessel Supervision and Restart Log](Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) | Accepted blocked-task, supervision-observation, safe checkpoint, and destructive replacement proof |
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
+| [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Proposed bounded private semantic input and lost-wake-safe session contract |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
