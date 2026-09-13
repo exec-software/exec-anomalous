@@ -367,6 +367,153 @@ const expected_supervision_serial_events: &[&str] = &[
     "kernel.supervision_test.released",
     "kernel.supervision_test.passed",
 ];
+const shell_vessel_event_prefix: &str = "kernel.shell_vessel_test.";
+const shell_vessel_failed_event: &str = "kernel.shell_vessel_test.failed";
+const shell_vessel_user_code_address: u64 = 0x0000_7000_0000_1000;
+const shell_vessel_user_stack_top: u64 = 0x0000_7000_0000_6000;
+const shell_vessel_user_data_selector: u64 = 0x002b;
+const shell_vessel_user_code_selector: u64 = 0x0033;
+const shell_vessel_user_flags: u64 = 0x0202;
+const shell_vessel_fault_resume_flag: u64 = 1 << 16;
+const shell_vessel_private_output: &[u8] = b"Anomalous ready.\n";
+const shell_vessel_private_source: &[u8] = b"echo Anomalous ready.\n";
+const shell_vessel_private_markers: [u64; 16] = [
+    0x8f12_c6a4_7bd9_30e1,
+    0x17e4_b9c2_6a5d_803f,
+    0xa55a_c33c_96e1_7b4d,
+    0x6d31_a8f2_c47b_950e,
+    0xe20c_759a_13bf_486d,
+    0x4b9e_d170_a62c_f835,
+    0x91c4_7a2e_6315_b8d0,
+    0x2f6d_a905_c37e_184b,
+    0xa27d_183f_54c6_90e1,
+    0x3b7e_ba16_d48f_295c,
+    0xb38e_2940_65d7_a1f2,
+    0x4c8f_cb27_e590_3a6d,
+    0xc49f_3a51_76e8_b203,
+    0x5da0_dc38_f6a1_4b7e,
+    0xd5a0_4b62_87f9_c314,
+    0x6eb1_ed49_07b2_5c8f,
+];
+const shell_vessel_forbidden_symbols: &[&str] = &[
+    "run_shell_vessel_test",
+    "x86_64_shell_vessel_rite_gate_entry",
+    "x86_64_shell_vessel_rite_gate_dispatch",
+    "x86_64_shell_vessel_rite_dispatch",
+    "x86_64_shell_vessel_generation_1_start",
+    "x86_64_shell_vessel_generation_1_console_return",
+    "x86_64_shell_vessel_generation_1_input_return",
+    "x86_64_shell_vessel_generation_1_ready_return",
+    "x86_64_shell_vessel_generation_1_fault_instruction",
+    "x86_64_shell_vessel_generation_1_end",
+    "x86_64_shell_vessel_generation_2_start",
+    "x86_64_shell_vessel_generation_2_console_return",
+    "x86_64_shell_vessel_generation_2_input_return",
+    "x86_64_shell_vessel_generation_2_exit_return",
+    "x86_64_shell_vessel_generation_2_completion_return",
+    "x86_64_shell_vessel_generation_2_end",
+    "x86_64_shell_vessel_supervisor_start",
+    "x86_64_shell_vessel_supervisor_fault_return",
+    "x86_64_shell_vessel_supervisor_completion_return",
+    "x86_64_shell_vessel_supervisor_complete_return",
+    "x86_64_shell_vessel_supervisor_end",
+    "x86_64_shell_vessel_enter",
+    "x86_64_shell_vessel_resume_kernel",
+    "dispatch_shell_vessel_timer_interrupt",
+    "contain_expected_shell_vessel_exception",
+    "shell_vessel_user_interrupt_frame_is_valid",
+];
+const shell_vessel_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.shell_vessel_test.",
+    b"fixed_supervised_shell",
+    b"shell_vessel_fixture",
+    b"supervisor_fixture",
+    b"await_fault",
+    b"restart_checkpoint",
+    shell_vessel_private_output,
+    b"s ready.",
+    shell_vessel_private_source,
+    b"echo Ano",
+    b"malous r",
+    b"eady.\n",
+    &shell_vessel_private_markers[0].to_le_bytes(),
+    &shell_vessel_private_markers[1].to_le_bytes(),
+    &shell_vessel_private_markers[2].to_le_bytes(),
+    &shell_vessel_private_markers[3].to_le_bytes(),
+    &shell_vessel_private_markers[4].to_le_bytes(),
+    &shell_vessel_private_markers[5].to_le_bytes(),
+    &shell_vessel_private_markers[6].to_le_bytes(),
+    &shell_vessel_private_markers[7].to_le_bytes(),
+    &shell_vessel_private_markers[8].to_le_bytes(),
+    &shell_vessel_private_markers[9].to_le_bytes(),
+    &shell_vessel_private_markers[10].to_le_bytes(),
+    &shell_vessel_private_markers[11].to_le_bytes(),
+    &shell_vessel_private_markers[12].to_le_bytes(),
+    &shell_vessel_private_markers[13].to_le_bytes(),
+    &shell_vessel_private_markers[14].to_le_bytes(),
+    &shell_vessel_private_markers[15].to_le_bytes(),
+];
+const shell_vessel_private_fields: &[&str] = &[
+    "address",
+    "body",
+    "buffer",
+    "canary",
+    "content",
+    "exit_body",
+    "handle",
+    "input",
+    "mailbox",
+    "marker",
+    "payload",
+    "physical",
+    "pointer",
+    "private",
+    "register",
+    "secret",
+    "sigil_ref",
+    "text",
+    "trace",
+];
+const expected_shell_vessel_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.shell_vessel_test.ready",
+    "kernel.shell_vessel_test.vessel.generation.created",
+    "kernel.shell_vessel_test.supervisor.ready",
+    "kernel.shell_vessel_test.task.dispatched",
+    "kernel.shell_vessel_test.rite.console.committed",
+    "kernel.shell_vessel_test.rite.input.empty",
+    "kernel.shell_vessel_test.task.preempted",
+    "kernel.shell_vessel_test.task.dispatched",
+    "kernel.shell_vessel_test.supervisor.blocked",
+    "kernel.shell_vessel_test.interrupts.masked",
+    "kernel.shell_vessel_test.task.resumed",
+    "kernel.exception",
+    "kernel.shell_vessel_test.vessel.generation.faulted",
+    "kernel.shell_vessel_test.task.resumed",
+    "kernel.shell_vessel_test.observation.consumed",
+    "kernel.shell_vessel_test.restart.requested",
+    "kernel.shell_vessel_test.vessel.generation.withdrawn",
+    "kernel.shell_vessel_test.vessel.generation.created",
+    "kernel.shell_vessel_test.task.dispatched",
+    "kernel.shell_vessel_test.rite.console.committed",
+    "kernel.shell_vessel_test.rite.input.empty",
+    "kernel.shell_vessel_test.rite.task.exited",
+    "kernel.shell_vessel_test.vessel.generation.completed",
+    "kernel.shell_vessel_test.task.resumed",
+    "kernel.shell_vessel_test.observation.consumed",
+    "kernel.shell_vessel_test.supervisor.completed",
+    "kernel.shell_vessel_test.vessel.generation.withdrawn",
+    "kernel.shell_vessel_test.supervisor.withdrawn",
+    "kernel.shell_vessel_test.released",
+    "kernel.shell_vessel_test.passed",
+];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
 const memory_frame_size: u64 = 4096;
@@ -504,6 +651,11 @@ struct scheduler_fault_address {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct supervision_fault_address {
+    instruction_pointer: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct shell_vessel_fault_address {
     instruction_pointer: u64,
 }
 
@@ -688,6 +840,33 @@ fn run() -> Result<(), String> {
             verify_supervision_transcript(&transcript, fault_address)?;
             println!(
                 "supervision transcript proves one bounded vessel restart: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("shell-vessel-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["shell_vessel_test"])?;
+            let root = repository_root()?;
+            let fault_address =
+                resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
+            run_qemu_shell_vessel_smoke(&image, fault_address)
+        }
+        Some("verify-shell-vessel-transcript") => {
+            let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
+                "verify-shell-vessel-transcript requires one log path".to_string()
+            })?;
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            build_image(&["shell_vessel_test"])?;
+            let fault_address =
+                resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            verify_shell_vessel_transcript(&transcript, fault_address)?;
+            println!(
+                "shell-vessel transcript proves fixed supervised rite composition: {}",
                 path.display()
             );
             Ok(())
@@ -1098,6 +1277,37 @@ fn supervision_fault_address_from_symbols(
     })
 }
 
+fn resolve_shell_vessel_fault_address(
+    root: &Path,
+    elf: &Path,
+) -> Result<shell_vessel_fault_address, String> {
+    let template_start = symbol_u64(root, elf, "x86_64_shell_vessel_generation_1_start")?;
+    let fault_instruction = symbol_u64(
+        root,
+        elf,
+        "x86_64_shell_vessel_generation_1_fault_instruction",
+    )?;
+    shell_vessel_fault_address_from_symbols(template_start, fault_instruction)
+}
+
+fn shell_vessel_fault_address_from_symbols(
+    template_start: u64,
+    fault_instruction: u64,
+) -> Result<shell_vessel_fault_address, String> {
+    let offset = fault_instruction
+        .checked_sub(template_start)
+        .filter(|offset| *offset < circle_page_size)
+        .ok_or_else(|| {
+            "shell-vessel fault instruction is outside its one-page payload template".to_string()
+        })?;
+    let instruction_pointer = shell_vessel_user_code_address
+        .checked_add(offset)
+        .ok_or_else(|| "shell-vessel fault instruction runtime address overflowed".to_string())?;
+    Ok(shell_vessel_fault_address {
+        instruction_pointer,
+    })
+}
+
 fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
@@ -1115,6 +1325,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_rite_symbols_absent(&symbol_listing)?;
     verify_scheduler_symbols_absent(&symbol_listing)?;
     verify_supervision_symbols_absent(&symbol_listing)?;
+    verify_shell_vessel_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
 
@@ -1124,6 +1335,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_rite_bytes_absent(&bytes)?;
     verify_scheduler_bytes_absent(&bytes)?;
     verify_supervision_bytes_absent(&bytes)?;
+    verify_shell_vessel_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)
 }
@@ -1278,6 +1490,39 @@ fn verify_supervision_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains supervision-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_shell_vessel_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("shell_vessel_test")
+            || shell_vessel_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines shell-vessel-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_shell_vessel_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in shell_vessel_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains shell-vessel-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -1548,6 +1793,23 @@ fn run_qemu_supervision_smoke(
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_supervision_smoke_output(status, transcript, fault_address)
+    })
+}
+
+fn run_qemu_shell_vessel_smoke(
+    image: &Path,
+    fault_address: shell_vessel_fault_address,
+) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
+        verify_shell_vessel_smoke_output(status, transcript, fault_address)
     })
 }
 
@@ -4652,6 +4914,934 @@ fn require_supervision_header(
     require_control_header(record, event, event_fields)
 }
 
+fn verify_shell_vessel_smoke_output(
+    status: ExitStatus,
+    transcript: &str,
+    fault_address: shell_vessel_fault_address,
+) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report shell-vessel-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_shell_vessel_transcript(transcript, fault_address)
+}
+
+fn verify_shell_vessel_transcript(
+    transcript: &str,
+    fault_address: shell_vessel_fault_address,
+) -> Result<(), String> {
+    let lowercase_transcript = transcript.to_ascii_lowercase();
+    for private in [shell_vessel_private_output, shell_vessel_private_source] {
+        let private = core::str::from_utf8(private)
+            .map_err(|_| "shell-vessel private probe is not UTF-8".to_string())?;
+        if lowercase_transcript.contains(&private.to_ascii_lowercase()) {
+            return Err("shell-vessel transcript exposed private source or output".into());
+        }
+    }
+    let normalized_transcript = lowercase_transcript.replace('_', "");
+    for marker in shell_vessel_private_markers {
+        if normalized_transcript.contains(&format!("{marker:016x}")) {
+            return Err("shell-vessel transcript exposed a private fixture marker".into());
+        }
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "shell-vessel transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == shell_vessel_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "shell-vessel transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "shell-vessel transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(shell_vessel_event_prefix) {
+            for field in record.keys() {
+                if shell_vessel_field_is_private(field) {
+                    return Err(format!(
+                        "shell-vessel event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_shell_vessel_serial_events {
+        return Err(format!(
+            "shell-vessel lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_shell_vessel_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_scheduler_boot_records(&records[..8])?;
+    let vessel = &records[8..];
+    validate_shell_vessel_ready(&vessel[0])?;
+    validate_shell_vessel_created(&vessel[1], 1, 1, false, 1)?;
+    validate_shell_vessel_supervisor_ready(&vessel[2])?;
+    validate_shell_vessel_dispatch(&vessel[3], "shell_vessel_fixture", Some(1), 0)?;
+    validate_shell_vessel_console(&vessel[4], 1, "fixed_human_source", false)?;
+    validate_shell_vessel_input_empty(&vessel[5], 1)?;
+    let tick = validate_shell_vessel_preemption(&vessel[6])?;
+    if tick == 0 {
+        return Err("shell-vessel PIT tick must be positive".into());
+    }
+    validate_shell_vessel_dispatch(&vessel[7], "supervisor_fixture", None, 1)?;
+    validate_shell_vessel_blocked(&vessel[8])?;
+    validate_shell_vessel_masked(&vessel[9])?;
+    validate_shell_vessel_resume(&vessel[10], "shell_vessel_fixture", Some(1), 2, 0)?;
+    validate_shell_vessel_invalid_opcode(&vessel[11], fault_address)?;
+    validate_shell_vessel_faulted(&vessel[12])?;
+    validate_shell_vessel_resume(&vessel[13], "supervisor_fixture", None, 3, 1)?;
+    validate_shell_vessel_observation(&vessel[14], 1, 1, "invalid_instruction_fault")?;
+    validate_shell_vessel_restart(&vessel[15])?;
+    validate_shell_vessel_withdrawn(&vessel[16], 1, "invalid_instruction_fault")?;
+    validate_shell_vessel_created(&vessel[17], 2, 2, true, 0)?;
+    validate_shell_vessel_dispatch(&vessel[18], "shell_vessel_fixture", Some(2), 4)?;
+    validate_shell_vessel_console(&vessel[19], 2, "machine_direct", true)?;
+    validate_shell_vessel_input_empty(&vessel[20], 2)?;
+    validate_shell_vessel_task_exit(&vessel[21])?;
+    validate_shell_vessel_completed(&vessel[22])?;
+    validate_shell_vessel_resume(&vessel[23], "supervisor_fixture", None, 5, 2)?;
+    validate_shell_vessel_observation(&vessel[24], 2, 2, "successful_exit")?;
+    validate_shell_vessel_supervisor_completed(&vessel[25])?;
+    validate_shell_vessel_withdrawn(&vessel[26], 2, "successful_exit")?;
+    validate_shell_vessel_supervisor_withdrawn(&vessel[27])?;
+    validate_shell_vessel_released(&records[4], &vessel[28])?;
+    validate_shell_vessel_passed(&vessel[29])
+}
+
+fn shell_vessel_field_is_private(field: &str) -> bool {
+    shell_vessel_private_fields.iter().any(|probe| {
+        if *probe == "text" {
+            field.split('_').any(|component| component == *probe)
+        } else {
+            field.contains(probe)
+        }
+    })
+}
+
+fn validate_shell_vessel_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.ready";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "arch",
+            "policy",
+            "supervision_capacity",
+            "relationships",
+            "circles",
+            "tasks",
+            "queue_capacity",
+            "restart_budget",
+            "observation_capacity",
+            "scheduler_gate_vector",
+            "rite_gate_vector",
+            "rite_grant",
+            "transport_limit",
+            "timer_vector",
+            "master_mask",
+            "slave_mask",
+            "privilege_stack_pages",
+            "data_frames",
+            "table_frames",
+            "free_frame_delta",
+            "ts_set",
+            "fpu_state_saved",
+            "nmi_masked",
+            "bsp_only",
+        ],
+    )?;
+    require_string(record, event, "arch", "x86_64")?;
+    require_string(record, event, "policy", "fixed_supervised_shell")?;
+    for (field, expected) in [
+        ("supervision_capacity", 1),
+        ("relationships", 1),
+        ("circles", 2),
+        ("tasks", 2),
+        ("queue_capacity", 2),
+        ("restart_budget", 1),
+        ("observation_capacity", 1),
+        ("scheduler_gate_vector", 242),
+        ("rite_gate_vector", 243),
+        ("rite_grant", 7),
+        ("transport_limit", 4056),
+        ("timer_vector", 32),
+        ("master_mask", 254),
+        ("slave_mask", 255),
+        ("privilege_stack_pages", 4),
+        ("data_frames", 14),
+        ("table_frames", 8),
+        ("free_frame_delta", 22),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "ts_set", true)?;
+    require_bool(record, event, "fpu_state_saved", false)?;
+    require_bool(record, event, "nmi_masked", true)?;
+    require_bool(record, event, "bsp_only", true)
+}
+
+fn validate_shell_vessel_created(
+    record: &structured_record,
+    incarnation: u64,
+    identity_generation: u64,
+    replacement: bool,
+    restart_budget_remaining: u64,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.vessel.generation.created";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "circle_generation",
+            "task_generation",
+            "state",
+            "mappings",
+            "privilege_stack_pages",
+            "context_attached",
+            "storage_zero",
+            "replacement",
+            "restart_budget_remaining",
+            "rite_grant",
+            "rite_sequence_start",
+            "transport_zero",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", "shell_vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(record, event, "circle_generation", identity_generation)?;
+    require_number(record, event, "task_generation", identity_generation)?;
+    require_string(record, event, "state", "ready")?;
+    require_number(record, event, "mappings", 3)?;
+    require_number(record, event, "privilege_stack_pages", 4)?;
+    require_bool(record, event, "context_attached", true)?;
+    require_bool(record, event, "storage_zero", true)?;
+    require_bool(record, event, "replacement", replacement)?;
+    require_number(
+        record,
+        event,
+        "restart_budget_remaining",
+        restart_budget_remaining,
+    )?;
+    require_number(record, event, "rite_grant", 7)?;
+    require_number(record, event, "rite_sequence_start", 1)?;
+    require_bool(record, event, "transport_zero", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_shell_vessel_supervisor_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.supervisor.ready";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "circle_generation",
+            "task_generation",
+            "state",
+            "mappings",
+            "privilege_stack_pages",
+            "context_attached",
+            "initial_if",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "circle_generation", 1)?;
+    require_number(record, event, "task_generation", 1)?;
+    require_string(record, event, "state", "ready")?;
+    require_number(record, event, "mappings", 3)?;
+    require_number(record, event, "privilege_stack_pages", 4)?;
+    require_bool(record, event, "context_attached", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_shell_vessel_dispatch(
+    record: &structured_record,
+    role: &str,
+    incarnation: Option<u64>,
+    dispatch: u64,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.task.dispatched";
+    let fields_with_incarnation = [
+        "role",
+        "incarnation",
+        "dispatch",
+        "kind",
+        "state",
+        "root_selected",
+        "stack_selected",
+        "initial_if",
+    ];
+    let fields_without_incarnation = [
+        "role",
+        "dispatch",
+        "kind",
+        "state",
+        "root_selected",
+        "stack_selected",
+        "initial_if",
+    ];
+    require_shell_vessel_header(
+        record,
+        event,
+        if incarnation.is_some() {
+            &fields_with_incarnation
+        } else {
+            &fields_without_incarnation
+        },
+    )?;
+    require_string(record, event, "role", role)?;
+    if let Some(incarnation) = incarnation {
+        require_number(record, event, "incarnation", incarnation)?;
+    }
+    require_number(record, event, "dispatch", dispatch)?;
+    require_string(record, event, "kind", "initial")?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "root_selected", true)?;
+    require_bool(record, event, "stack_selected", true)?;
+    require_bool(record, event, "initial_if", false)
+}
+
+fn validate_shell_vessel_console(
+    record: &structured_record,
+    incarnation: u64,
+    projection: &str,
+    semantic_equal: bool,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.rite.console.committed";
+    let generation_1_fields = ["incarnation", "sequence", "status", "bytes", "projection"];
+    let generation_2_fields = [
+        "incarnation",
+        "sequence",
+        "status",
+        "bytes",
+        "projection",
+        "semantic_equal",
+    ];
+    require_shell_vessel_header(
+        record,
+        event,
+        if incarnation == 1 {
+            &generation_1_fields
+        } else {
+            &generation_2_fields
+        },
+    )?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(record, event, "sequence", 1)?;
+    require_string(record, event, "status", "ok")?;
+    require_number(
+        record,
+        event,
+        "bytes",
+        shell_vessel_private_output.len() as u64,
+    )?;
+    require_string(record, event, "projection", projection)?;
+    if incarnation == 2 {
+        require_bool(record, event, "semantic_equal", semantic_equal)?;
+    }
+    Ok(())
+}
+
+fn validate_shell_vessel_input_empty(
+    record: &structured_record,
+    incarnation: u64,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.rite.input.empty";
+    require_shell_vessel_header(
+        record,
+        event,
+        &["incarnation", "sequence", "status", "state_unchanged"],
+    )?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(record, event, "sequence", 2)?;
+    require_string(record, event, "status", "would_block")?;
+    require_bool(record, event, "state_unchanged", true)
+}
+
+fn validate_shell_vessel_preemption(record: &structured_record) -> Result<u64, String> {
+    let event = "kernel.shell_vessel_test.task.preempted";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "incarnation",
+            "preemption",
+            "tick",
+            "state",
+            "frame_retained",
+            "eoi_sent",
+        ],
+    )?;
+    require_string(record, event, "role", "shell_vessel_fixture")?;
+    require_number(record, event, "incarnation", 1)?;
+    require_number(record, event, "preemption", 0)?;
+    require_string(record, event, "state", "suspended")?;
+    require_bool(record, event, "frame_retained", true)?;
+    require_bool(record, event, "eoi_sent", true)?;
+    required_number(record, event, "tick")
+}
+
+fn validate_shell_vessel_blocked(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.supervisor.blocked";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "block",
+            "wait",
+            "state",
+            "frame_retained",
+            "vessel_resumed",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "block", 0)?;
+    require_string(record, event, "wait", "await_fault")?;
+    require_string(record, event, "state", "blocked")?;
+    require_bool(record, event, "frame_retained", true)?;
+    require_bool(record, event, "vessel_resumed", true)
+}
+
+fn validate_shell_vessel_masked(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.interrupts.masked";
+    require_shell_vessel_header(record, event, &["master_mask", "slave_mask", "if_enabled"])?;
+    require_number(record, event, "master_mask", 255)?;
+    require_number(record, event, "slave_mask", 255)?;
+    require_bool(record, event, "if_enabled", false)
+}
+
+fn validate_shell_vessel_resume(
+    record: &structured_record,
+    role: &str,
+    incarnation: Option<u64>,
+    dispatch: u64,
+    resume: u64,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.task.resumed";
+    let fields_with_incarnation = [
+        "role",
+        "incarnation",
+        "dispatch",
+        "resume",
+        "state",
+        "context_preserved",
+        "frame_owned",
+    ];
+    let fields_without_incarnation = [
+        "role",
+        "dispatch",
+        "resume",
+        "state",
+        "context_preserved",
+        "frame_owned",
+    ];
+    require_shell_vessel_header(
+        record,
+        event,
+        if incarnation.is_some() {
+            &fields_with_incarnation
+        } else {
+            &fields_without_incarnation
+        },
+    )?;
+    require_string(record, event, "role", role)?;
+    if let Some(incarnation) = incarnation {
+        require_number(record, event, "incarnation", incarnation)?;
+    }
+    require_number(record, event, "dispatch", dispatch)?;
+    require_number(record, event, "resume", resume)?;
+    require_string(record, event, "state", "running")?;
+    require_bool(record, event, "context_preserved", true)?;
+    require_bool(record, event, "frame_owned", true)
+}
+
+fn validate_shell_vessel_invalid_opcode(
+    record: &structured_record,
+    fault_address: shell_vessel_fault_address,
+) -> Result<(), String> {
+    let event = "kernel.exception";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "vector",
+            "kind",
+            "error_code",
+            "instruction_pointer",
+            "stack_pointer",
+            "stack_segment",
+            "stack_switched",
+            "code_segment",
+            "flags",
+            "origin",
+            "disposition",
+            "fault_address",
+        ],
+    )?;
+    require_number(record, event, "vector", 6)?;
+    require_string(record, event, "kind", "invalid_opcode")?;
+    require_canonical_hex(record, event, "error_code", 0)?;
+    require_canonical_hex(
+        record,
+        event,
+        "instruction_pointer",
+        fault_address.instruction_pointer,
+    )?;
+    require_canonical_hex(record, event, "stack_pointer", shell_vessel_user_stack_top)?;
+    require_canonical_selector(
+        record,
+        event,
+        "stack_segment",
+        shell_vessel_user_data_selector,
+    )?;
+    require_bool(record, event, "stack_switched", true)?;
+    require_canonical_selector(
+        record,
+        event,
+        "code_segment",
+        shell_vessel_user_code_selector,
+    )?;
+    let flags = required_canonical_hex(record, event, "flags")?;
+    if flags != shell_vessel_user_flags
+        && flags != shell_vessel_user_flags | shell_vessel_fault_resume_flag
+    {
+        return Err(format!(
+            "event `{event}` field `flags` is {flags:#x}; expected IF plus optional RF"
+        ));
+    }
+    require_string(record, event, "origin", "user")?;
+    require_string(record, event, "disposition", "contained_test")?;
+    match record.get("fault_address") {
+        Some(json_scalar::null) => Ok(()),
+        _ => Err(format!(
+            "event `{event}` field `fault_address` must be null for #UD"
+        )),
+    }
+}
+
+fn validate_shell_vessel_faulted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.vessel.generation.faulted";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "state",
+            "outcome",
+            "event_sequence",
+            "vector",
+            "error_code",
+            "observation_published",
+            "supervisor_woken",
+            "frame_retained",
+        ],
+    )?;
+    require_string(record, event, "role", "shell_vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", 1)?;
+    require_string(record, event, "state", "faulted")?;
+    require_string(record, event, "outcome", "invalid_instruction_fault")?;
+    require_number(record, event, "event_sequence", 1)?;
+    require_number(record, event, "vector", 6)?;
+    require_number(record, event, "error_code", 0)?;
+    require_bool(record, event, "observation_published", true)?;
+    require_bool(record, event, "supervisor_woken", true)?;
+    require_bool(record, event, "frame_retained", true)
+}
+
+fn validate_shell_vessel_observation(
+    record: &structured_record,
+    event_sequence: u64,
+    incarnation: u64,
+    outcome: &str,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.observation.consumed";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "event_sequence",
+            "incarnation",
+            "outcome",
+            "single_use",
+            "pending",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "event_sequence", event_sequence)?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_string(record, event, "outcome", outcome)?;
+    require_bool(record, event, "single_use", true)?;
+    require_bool(record, event, "pending", false)
+}
+
+fn validate_shell_vessel_restart(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.restart.requested";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "restart_sequence",
+            "incarnation",
+            "block",
+            "wait",
+            "state",
+            "restart_budget_remaining",
+            "scheduler_empty",
+            "kernel_continuation_restored",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "restart_sequence", 1)?;
+    require_number(record, event, "incarnation", 1)?;
+    require_number(record, event, "block", 1)?;
+    require_string(record, event, "wait", "restart_checkpoint")?;
+    require_string(record, event, "state", "blocked")?;
+    require_number(record, event, "restart_budget_remaining", 0)?;
+    require_bool(record, event, "scheduler_empty", true)?;
+    require_bool(record, event, "kernel_continuation_restored", true)
+}
+
+fn validate_shell_vessel_withdrawn(
+    record: &structured_record,
+    incarnation: u64,
+    outcome: &str,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.vessel.generation.withdrawn";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "incarnation",
+            "circle_generation",
+            "task_generation",
+            "outcome",
+            "context_withdrawn",
+            "root_withdrawn",
+            "storage_wiped",
+            "privilege_stack_wiped",
+            "task_identity_stale",
+            "circle_identity_stale",
+            "channel_retired",
+            "transport_wiped",
+        ],
+    )?;
+    require_string(record, event, "role", "shell_vessel_fixture")?;
+    require_number(record, event, "incarnation", incarnation)?;
+    require_number(record, event, "circle_generation", incarnation)?;
+    require_number(record, event, "task_generation", incarnation)?;
+    require_string(record, event, "outcome", outcome)?;
+    for field in [
+        "context_withdrawn",
+        "root_withdrawn",
+        "storage_wiped",
+        "privilege_stack_wiped",
+        "task_identity_stale",
+        "circle_identity_stale",
+        "channel_retired",
+        "transport_wiped",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_shell_vessel_task_exit(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.rite.task.exited";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "incarnation",
+            "sequence",
+            "status",
+            "state",
+            "returned_from_user",
+            "reply_copied",
+            "iret_to_exited_vessel",
+            "supervisor_selected",
+        ],
+    )?;
+    require_number(record, event, "incarnation", 2)?;
+    require_number(record, event, "sequence", 3)?;
+    require_string(record, event, "status", "ok")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "returned_from_user", true)?;
+    require_bool(record, event, "reply_copied", false)?;
+    require_bool(record, event, "iret_to_exited_vessel", false)?;
+    require_bool(record, event, "supervisor_selected", true)
+}
+
+fn validate_shell_vessel_completed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.vessel.generation.completed";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "supervision_generation",
+            "incarnation",
+            "state",
+            "outcome",
+            "event_sequence",
+            "completion_gate",
+            "observation_published",
+            "supervisor_woken",
+        ],
+    )?;
+    require_string(record, event, "role", "shell_vessel_fixture")?;
+    require_number(record, event, "supervision_generation", 1)?;
+    require_number(record, event, "incarnation", 2)?;
+    require_string(record, event, "state", "exited")?;
+    require_string(record, event, "outcome", "successful_exit")?;
+    require_number(record, event, "event_sequence", 2)?;
+    require_bool(record, event, "completion_gate", true)?;
+    require_bool(record, event, "observation_published", true)?;
+    require_bool(record, event, "supervisor_woken", true)
+}
+
+fn validate_shell_vessel_supervisor_completed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.supervisor.completed";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "state",
+            "completion_gate",
+            "vessel_completed",
+            "kernel_continuation_restored",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "completion_gate", true)?;
+    require_bool(record, event, "vessel_completed", true)?;
+    require_bool(record, event, "kernel_continuation_restored", true)
+}
+
+fn validate_shell_vessel_supervisor_withdrawn(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.supervisor.withdrawn";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "role",
+            "context_withdrawn",
+            "root_withdrawn",
+            "storage_wiped",
+            "privilege_stack_wiped",
+            "relationship_detached",
+        ],
+    )?;
+    require_string(record, event, "role", "supervisor_fixture")?;
+    for field in [
+        "context_withdrawn",
+        "root_withdrawn",
+        "storage_wiped",
+        "privilege_stack_wiped",
+        "relationship_detached",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_shell_vessel_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.released";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "active_endpoints",
+            "active_sigils",
+            "active_bindings",
+            "active_lineages",
+            "active_supervisions",
+            "supervision_children",
+            "active_leases",
+            "bound_leases",
+            "scheduler_depth",
+            "attached_contexts",
+            "active_rite_channels",
+            "observation_cleared",
+            "wait_cleared",
+            "relationship_cleared",
+            "channels_retired",
+            "transport_wiped",
+            "scratch_wiped",
+            "kernel_cr3_restored",
+            "tss_rsp0_restored",
+            "ts_restored",
+        ],
+    )?;
+    let initial_free = required_number(record, event, "initial_free_frames")?;
+    if initial_free < 22 {
+        return Err("shell-vessel proof reported insufficient initial free frames".into());
+    }
+    require_number(
+        memory_ready,
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free,
+    )?;
+    require_number(record, event, "free_frames", initial_free)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_endpoints",
+        "active_sigils",
+        "active_bindings",
+        "active_lineages",
+        "active_supervisions",
+        "supervision_children",
+        "active_leases",
+        "bound_leases",
+        "scheduler_depth",
+        "attached_contexts",
+        "active_rite_channels",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    for field in [
+        "observation_cleared",
+        "wait_cleared",
+        "relationship_cleared",
+        "channels_retired",
+        "transport_wiped",
+        "scratch_wiped",
+        "kernel_cr3_restored",
+        "tss_rsp0_restored",
+        "ts_restored",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_shell_vessel_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.shell_vessel_test.passed";
+    require_shell_vessel_header(
+        record,
+        event,
+        &[
+            "dispatches",
+            "preemptions",
+            "resumes",
+            "blocks",
+            "wakes",
+            "observations",
+            "faults",
+            "restarts",
+            "completions",
+            "rite_calls",
+            "console_commits",
+            "would_block",
+            "terminal_exits",
+            "sequence_reset",
+            "clean_replacement",
+            "supervisor_continued",
+        ],
+    )?;
+    for (field, expected) in [
+        ("dispatches", 6),
+        ("preemptions", 1),
+        ("resumes", 3),
+        ("blocks", 2),
+        ("wakes", 2),
+        ("observations", 2),
+        ("faults", 1),
+        ("restarts", 1),
+        ("completions", 1),
+        ("rite_calls", 5),
+        ("console_commits", 2),
+        ("would_block", 2),
+        ("terminal_exits", 1),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "sequence_reset", true)?;
+    require_bool(record, event, "clean_replacement", true)?;
+    require_bool(record, event, "supervisor_continued", true)
+}
+
+fn require_shell_vessel_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    require_control_header(record, event, event_fields)
+}
+
 fn verify_rite_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
@@ -5882,6 +7072,8 @@ Usage:\n\
   cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
   cargo xtask supervision-smoke prove one bounded vessel restart\n\
   cargo xtask verify-supervision-transcript LOG verify a captured supervision log\n\
+  cargo xtask shell-vessel-smoke prove fixed supervised shell-vessel rite composition\n\
+  cargo xtask verify-shell-vessel-transcript LOG verify a captured shell-vessel log\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -5903,6 +7095,10 @@ mod tests {
     const test_supervision_fault_address: supervision_fault_address = supervision_fault_address {
         instruction_pointer: 0x0000_7000_0000_1080,
     };
+    const test_shell_vessel_fault_address: shell_vessel_fault_address =
+        shell_vessel_fault_address {
+            instruction_pointer: 0x0000_7000_0000_1080,
+        };
 
     fn verify_test_circle_transcript(transcript: &str) -> Result<(), String> {
         verify_circle_transcript(transcript, test_circle_fault_addresses)
@@ -5914,6 +7110,10 @@ mod tests {
 
     fn verify_test_supervision_transcript(transcript: &str) -> Result<(), String> {
         verify_supervision_transcript(transcript, test_supervision_fault_address)
+    }
+
+    fn verify_test_shell_vessel_transcript(transcript: &str) -> Result<(), String> {
+        verify_shell_vessel_transcript(transcript, test_shell_vessel_fault_address)
     }
 
     fn valid_circle_transcript() -> String {
@@ -6065,6 +7265,50 @@ mod tests {
             r#"{"schema":1,"event":"kernel.supervision_test.supervisor.withdrawn","level":"info","role":"supervisor_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"relationship_detached":true}"#,
             r#"{"schema":1,"event":"kernel.supervision_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_leases":0,"bound_leases":0,"scheduler_depth":0,"attached_contexts":0,"active_endpoints":0,"active_sigils":0,"active_bindings":0,"active_lineages":0,"active_supervisions":0,"supervision_children":0,"observation_cleared":true,"wait_cleared":true,"relationship_cleared":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
             r#"{"schema":1,"event":"kernel.supervision_test.passed","level":"info","dispatches":6,"preemptions":1,"resumes":3,"blocks":2,"wakes":2,"observations":2,"faults":1,"restarts":1,"completions":1,"clean_replacement":true,"supervisor_continued":true}"#,
+        ]
+        .join("\n")
+    }
+
+    fn valid_shell_vessel_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.ready","level":"info","arch":"x86_64","policy":"fixed_supervised_shell","supervision_capacity":1,"relationships":1,"circles":2,"tasks":2,"queue_capacity":2,"restart_budget":1,"observation_capacity":1,"scheduler_gate_vector":242,"rite_gate_vector":243,"rite_grant":7,"transport_limit":4056,"timer_vector":32,"master_mask":254,"slave_mask":255,"privilege_stack_pages":4,"data_frames":14,"table_frames":8,"free_frame_delta":22,"ts_set":true,"fpu_state_saved":false,"nmi_masked":true,"bsp_only":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.created","level":"info","role":"shell_vessel_fixture","supervision_generation":1,"incarnation":1,"circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"storage_zero":true,"replacement":false,"restart_budget_remaining":1,"rite_grant":7,"rite_sequence_start":1,"transport_zero":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.supervisor.ready","level":"info","role":"supervisor_fixture","supervision_generation":1,"circle_generation":1,"task_generation":1,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.dispatched","level":"info","role":"shell_vessel_fixture","incarnation":1,"dispatch":0,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.rite.console.committed","level":"info","incarnation":1,"sequence":1,"status":"ok","bytes":17,"projection":"fixed_human_source"}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.rite.input.empty","level":"info","incarnation":1,"sequence":2,"status":"would_block","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.preempted","level":"info","role":"shell_vessel_fixture","incarnation":1,"preemption":0,"tick":3,"state":"suspended","frame_retained":true,"eoi_sent":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.dispatched","level":"info","role":"supervisor_fixture","dispatch":1,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.supervisor.blocked","level":"info","role":"supervisor_fixture","supervision_generation":1,"block":0,"wait":"await_fault","state":"blocked","frame_retained":true,"vessel_resumed":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.interrupts.masked","level":"info","master_mask":255,"slave_mask":255,"if_enabled":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.resumed","level":"info","role":"shell_vessel_fixture","incarnation":1,"dispatch":2,"resume":0,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.exception","level":"info","vector":6,"kind":"invalid_opcode","error_code":"0x0000000000000000","instruction_pointer":"0x0000700000001080","stack_pointer":"0x0000700000006000","stack_segment":"0x002b","stack_switched":true,"code_segment":"0x0033","flags":"0x0000000000000202","origin":"user","disposition":"contained_test","fault_address":null}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.faulted","level":"info","role":"shell_vessel_fixture","supervision_generation":1,"incarnation":1,"state":"faulted","outcome":"invalid_instruction_fault","event_sequence":1,"vector":6,"error_code":0,"observation_published":true,"supervisor_woken":true,"frame_retained":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.resumed","level":"info","role":"supervisor_fixture","dispatch":3,"resume":1,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.observation.consumed","level":"info","role":"supervisor_fixture","supervision_generation":1,"event_sequence":1,"incarnation":1,"outcome":"invalid_instruction_fault","single_use":true,"pending":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.restart.requested","level":"info","role":"supervisor_fixture","supervision_generation":1,"restart_sequence":1,"incarnation":1,"block":1,"wait":"restart_checkpoint","state":"blocked","restart_budget_remaining":0,"scheduler_empty":true,"kernel_continuation_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.withdrawn","level":"info","role":"shell_vessel_fixture","incarnation":1,"circle_generation":1,"task_generation":1,"outcome":"invalid_instruction_fault","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"task_identity_stale":true,"circle_identity_stale":true,"channel_retired":true,"transport_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.created","level":"info","role":"shell_vessel_fixture","supervision_generation":1,"incarnation":2,"circle_generation":2,"task_generation":2,"state":"ready","mappings":3,"privilege_stack_pages":4,"context_attached":true,"storage_zero":true,"replacement":true,"restart_budget_remaining":0,"rite_grant":7,"rite_sequence_start":1,"transport_zero":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.dispatched","level":"info","role":"shell_vessel_fixture","incarnation":2,"dispatch":4,"kind":"initial","state":"running","root_selected":true,"stack_selected":true,"initial_if":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.rite.console.committed","level":"info","incarnation":2,"sequence":1,"status":"ok","bytes":17,"projection":"machine_direct","semantic_equal":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.rite.input.empty","level":"info","incarnation":2,"sequence":2,"status":"would_block","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.rite.task.exited","level":"info","incarnation":2,"sequence":3,"status":"ok","state":"exited","returned_from_user":true,"reply_copied":false,"iret_to_exited_vessel":false,"supervisor_selected":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.completed","level":"info","role":"shell_vessel_fixture","supervision_generation":1,"incarnation":2,"state":"exited","outcome":"successful_exit","event_sequence":2,"completion_gate":true,"observation_published":true,"supervisor_woken":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.task.resumed","level":"info","role":"supervisor_fixture","dispatch":5,"resume":2,"state":"running","context_preserved":true,"frame_owned":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.observation.consumed","level":"info","role":"supervisor_fixture","supervision_generation":1,"event_sequence":2,"incarnation":2,"outcome":"successful_exit","single_use":true,"pending":false}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.supervisor.completed","level":"info","role":"supervisor_fixture","state":"exited","completion_gate":true,"vessel_completed":true,"kernel_continuation_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.vessel.generation.withdrawn","level":"info","role":"shell_vessel_fixture","incarnation":2,"circle_generation":2,"task_generation":2,"outcome":"successful_exit","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"task_identity_stale":true,"circle_identity_stale":true,"channel_retired":true,"transport_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.supervisor.withdrawn","level":"info","role":"supervisor_fixture","context_withdrawn":true,"root_withdrawn":true,"storage_wiped":true,"privilege_stack_wiped":true,"relationship_detached":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_endpoints":0,"active_sigils":0,"active_bindings":0,"active_lineages":0,"active_supervisions":0,"supervision_children":0,"active_leases":0,"bound_leases":0,"scheduler_depth":0,"attached_contexts":0,"active_rite_channels":0,"observation_cleared":true,"wait_cleared":true,"relationship_cleared":true,"channels_retired":true,"transport_wiped":true,"scratch_wiped":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.shell_vessel_test.passed","level":"info","dispatches":6,"preemptions":1,"resumes":3,"blocks":2,"wakes":2,"observations":2,"faults":1,"restarts":1,"completions":1,"rite_calls":5,"console_commits":2,"would_block":2,"terminal_exits":1,"sequence_reset":true,"clean_replacement":true,"supervisor_continued":true}"#,
         ]
         .join("\n")
     }
@@ -6566,6 +7810,191 @@ mod tests {
             r#""event":"kernel.supervision_test.failed","level":"fatal""#,
         );
         assert!(verify_test_supervision_transcript(&failure).is_err());
+    }
+
+    #[test]
+    fn shell_vessel_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_shell_vessel_transcript();
+        assert_eq!(expected_shell_vessel_serial_events.len(), 38);
+        assert_eq!(transcript.lines().count(), 38);
+        verify_test_shell_vessel_transcript(&transcript)
+            .expect("valid composed shell-vessel lifecycle");
+
+        let first_console = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.shell_vessel_test.rite.console.committed""#)
+                    && line.contains(r#""incarnation":1"#)
+            })
+            .expect("generation-1 console record");
+        let duplicate = transcript.replacen(
+            first_console,
+            &format!("{first_console}\n{first_console}"),
+            1,
+        );
+        assert!(verify_test_shell_vessel_transcript(&duplicate).is_err());
+        assert!(
+            verify_test_shell_vessel_transcript(&transcript.replacen(first_console, "", 1))
+                .is_err()
+        );
+
+        let restart = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.shell_vessel_test.restart.requested""#))
+            .expect("restart record");
+        let replacement = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.shell_vessel_test.vessel.generation.created""#)
+                    && line.contains(r#""incarnation":2"#)
+            })
+            .expect("replacement record");
+        let reordered = transcript
+            .replacen(restart, "__restart__", 1)
+            .replacen(replacement, restart, 1)
+            .replacen("__restart__", replacement, 1);
+        assert!(verify_test_shell_vessel_transcript(&reordered).is_err());
+
+        let resumed_flags = transcript.replace(
+            r#""flags":"0x0000000000000202""#,
+            r#""flags":"0x0000000000010202""#,
+        );
+        verify_test_shell_vessel_transcript(&resumed_flags)
+            .expect("RF is permitted on the processor-pushed fault frame");
+    }
+
+    #[test]
+    fn shell_vessel_transcript_rejects_mutated_or_private_evidence() {
+        for (original, replacement) in [
+            (
+                r#""policy":"fixed_supervised_shell""#,
+                r#""policy":"priority""#,
+            ),
+            (r#""rite_grant":7"#, r#""rite_grant":6"#),
+            (r#""transport_limit":4056"#, r#""transport_limit":4055"#),
+            (
+                r#""projection":"fixed_human_source""#,
+                r#""projection":"machine_direct""#,
+            ),
+            (r#""bytes":17"#, r#""bytes":16"#),
+            (r#""semantic_equal":true"#, r#""semantic_equal":false"#),
+            (r#""status":"would_block""#, r#""status":"ok""#),
+            (r#""preemption":0,"tick":3"#, r#""preemption":0,"tick":0"#),
+            (r#""dispatch":5,"resume":2"#, r#""dispatch":6,"resume":2"#),
+            (
+                r#""instruction_pointer":"0x0000700000001080""#,
+                r#""instruction_pointer":"0x0000700000001081""#,
+            ),
+            (r#""stack_segment":"0x002b""#, r#""stack_segment":"0x0010""#),
+            (r#""code_segment":"0x0033""#, r#""code_segment":"0x0008""#),
+            (r#""reply_copied":false"#, r#""reply_copied":true"#),
+            (
+                r#""iret_to_exited_vessel":false"#,
+                r#""iret_to_exited_vessel":true"#,
+            ),
+            (
+                r#""supervisor_selected":true"#,
+                r#""supervisor_selected":false"#,
+            ),
+            (
+                r#""replacement":true,"restart_budget_remaining":0,"rite_grant":7,"rite_sequence_start":1"#,
+                r#""replacement":true,"restart_budget_remaining":0,"rite_grant":7,"rite_sequence_start":2"#,
+            ),
+            (r#""active_rite_channels":0"#, r#""active_rite_channels":1"#),
+            (r#""channels_retired":true"#, r#""channels_retired":false"#),
+            (r#""rite_calls":5"#, r#""rite_calls":4"#),
+            (r#""sequence_reset":true"#, r#""sequence_reset":false"#),
+        ] {
+            let transcript = valid_shell_vessel_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_test_shell_vessel_transcript(&transcript.replacen(original, replacement, 1))
+                    .is_err(),
+                "accepted shell-vessel mutation {original} -> {replacement}"
+            );
+        }
+
+        let private_field = valid_shell_vessel_transcript().replace(
+            r#""policy":"fixed_supervised_shell""#,
+            r#""policy":"fixed_supervised_shell","trace_id":"forbidden""#,
+        );
+        assert!(verify_test_shell_vessel_transcript(&private_field).is_err());
+
+        let private_marker = valid_shell_vessel_transcript().replace(
+            r#""policy":"fixed_supervised_shell""#,
+            &format!(
+                r#""policy":"fixed_supervised_shell","evidence":"{:#018x}""#,
+                shell_vessel_private_markers[0]
+            ),
+        );
+        assert!(verify_test_shell_vessel_transcript(&private_marker).is_err());
+
+        for private in [
+            String::from_utf8(shell_vessel_private_output.to_vec()).expect("UTF-8 output probe"),
+            String::from_utf8(shell_vessel_private_source.to_vec()).expect("UTF-8 source probe"),
+        ] {
+            let disclosure = format!("{}\n{private}", valid_shell_vessel_transcript());
+            assert!(verify_test_shell_vessel_transcript(&disclosure).is_err());
+        }
+
+        let unstructured = format!("{}\nleak", valid_shell_vessel_transcript());
+        assert!(verify_test_shell_vessel_transcript(&unstructured).is_err());
+        let malformed = format!("{}\n{{\"schema\":1", valid_shell_vessel_transcript());
+        assert!(verify_test_shell_vessel_transcript(&malformed).is_err());
+        let unknown = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.shell_vessel_test.unknown\",\"level\":\"info\"}}",
+            valid_shell_vessel_transcript()
+        );
+        assert!(verify_test_shell_vessel_transcript(&unknown).is_err());
+        let failure = valid_shell_vessel_transcript().replace(
+            r#""event":"kernel.shell_vessel_test.passed","level":"info""#,
+            r#""event":"kernel.shell_vessel_test.failed","level":"fatal""#,
+        );
+        assert!(verify_test_shell_vessel_transcript(&failure).is_err());
+        let non_info =
+            valid_shell_vessel_transcript().replacen(r#""level":"info""#, r#""level":"debug""#, 1);
+        assert!(verify_test_shell_vessel_transcript(&non_info).is_err());
+        let wrong_schema =
+            valid_shell_vessel_transcript().replacen(r#""schema":1"#, r#""schema":2"#, 1);
+        assert!(verify_test_shell_vessel_transcript(&wrong_schema).is_err());
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_shell_vessel_symbols_and_private_bytes() {
+        verify_shell_vessel_symbols_absent("kernel_main T 1000").expect("normal symbols");
+        assert!(
+            verify_shell_vessel_symbols_absent(
+                "_ZN17anomalous_kernel4arch6x86_6417shell_vessel_test3run T 1000"
+            )
+            .is_err()
+        );
+        for symbol in shell_vessel_forbidden_symbols {
+            assert!(verify_shell_vessel_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        verify_shell_vessel_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for bytes in shell_vessel_forbidden_binary_strings {
+            assert!(verify_shell_vessel_bytes_absent(bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn linked_shell_vessel_symbols_define_the_exact_runtime_fault_address() {
+        assert_eq!(
+            shell_vessel_fault_address_from_symbols(0x102000, 0x102080)
+                .expect("bounded shell-vessel payload symbols"),
+            test_shell_vessel_fault_address
+        );
+        assert!(shell_vessel_fault_address_from_symbols(0x102000, 0x101fff).is_err());
+        assert!(shell_vessel_fault_address_from_symbols(0x102000, 0x103000).is_err());
+        assert!(shell_vessel_fault_address_from_symbols(0, u64::MAX).is_err());
+
+        let wrong_expectation = shell_vessel_fault_address {
+            instruction_pointer: test_shell_vessel_fault_address.instruction_pointer + 1,
+        };
+        assert!(
+            verify_shell_vessel_transcript(&valid_shell_vessel_transcript(), wrong_expectation)
+                .is_err()
+        );
     }
 
     #[test]

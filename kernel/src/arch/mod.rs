@@ -8,15 +8,22 @@ pub use x86_64::run_control_test;
 pub use x86_64::run_fault_test;
 #[cfg(all(feature = "memory_test", not(test)))]
 pub use x86_64::run_memory_test;
-#[cfg(all(feature = "rite_test", not(test)))]
+#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
 pub use x86_64::run_rite_test;
 #[cfg(all(
     feature = "scheduler_test",
     not(feature = "supervision_test"),
+    not(feature = "shell_vessel_test"),
     not(test)
 ))]
 pub use x86_64::run_scheduler_test;
-#[cfg(all(feature = "supervision_test", not(test)))]
+#[cfg(all(feature = "shell_vessel_test", not(test)))]
+pub use x86_64::run_shell_vessel_test;
+#[cfg(all(
+    feature = "supervision_test",
+    not(feature = "shell_vessel_test"),
+    not(test)
+))]
 pub use x86_64::run_supervision_test;
 pub use x86_64::{
     disable_external_interrupts, enable_external_interrupts, external_interrupts_enabled,

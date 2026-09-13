@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke fault-smoke image interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke smoke supervision-smoke virtualbox
+.PHONY: check circle-smoke clean control-smoke fault-smoke image interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -27,6 +27,9 @@ scheduler-smoke:
 supervision-smoke:
 	cargo xtask supervision-smoke
 
+shell-vessel-smoke:
+	cargo xtask shell-vessel-smoke
+
 memory-smoke:
 	cargo xtask memory-smoke
 
@@ -51,6 +54,7 @@ check:
 	cargo test --package kernel --lib --features rite_test
 	cargo test --package kernel --lib --features scheduler_test
 	cargo test --package kernel --lib --features supervision_test
+	cargo test --package kernel --lib --features shell_vessel_test
 	cargo test --package kernel --lib --features memory_test
 	cargo test --package kernel --lib --features interrupt_test
 	cargo test --package xtask

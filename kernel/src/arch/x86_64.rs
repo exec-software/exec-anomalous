@@ -12,15 +12,20 @@ mod interrupts;
 #[cfg(all(feature = "memory_test", not(test)))]
 mod memory_test;
 mod paging;
-#[cfg(all(feature = "rite_test", not(test)))]
+#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
 mod rite_test;
-#[cfg(any(feature = "scheduler_test", feature = "supervision_test"))]
-#[cfg_attr(
-    all(feature = "scheduler_test", feature = "supervision_test"),
-    allow(dead_code)
-)]
+#[cfg(any(feature = "rite_test", feature = "shell_vessel_test"))]
+mod rite_transport;
+#[cfg(any(
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
+#[cfg_attr(feature = "shell_vessel_test", allow(dead_code))]
 mod scheduler_test;
-#[cfg(feature = "supervision_test")]
+#[cfg(feature = "shell_vessel_test")]
+mod shell_vessel_test;
+#[cfg(all(feature = "supervision_test", not(feature = "shell_vessel_test")))]
 mod supervision_test;
 
 #[cfg(feature = "interrupt_test")]
@@ -55,22 +60,35 @@ global_asm!(
     include_str!("x86_64/control_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "rite_test", not(test)))]
+#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
 global_asm!(
     include_str!("x86_64/rite_test_entry.S"),
     options(att_syntax)
 );
 #[cfg(all(
-    any(feature = "scheduler_test", feature = "supervision_test"),
+    any(
+        feature = "scheduler_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test"
+    ),
     not(test)
 ))]
 global_asm!(
     include_str!("x86_64/scheduler_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "supervision_test", not(test)))]
+#[cfg(all(
+    feature = "supervision_test",
+    not(feature = "shell_vessel_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/supervision_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "shell_vessel_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/shell_vessel_test_entry.S"),
     options(att_syntax)
 );
 
@@ -198,7 +216,7 @@ pub fn run_memory_test() {
     memory_test::run()
 }
 
-#[cfg(all(feature = "rite_test", not(test)))]
+#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
 pub fn run_rite_test(screen: crate::console::screen_console) {
     rite_test::run(screen)
 }
@@ -206,15 +224,25 @@ pub fn run_rite_test(screen: crate::console::screen_console) {
 #[cfg(all(
     feature = "scheduler_test",
     not(feature = "supervision_test"),
+    not(feature = "shell_vessel_test"),
     not(test)
 ))]
 pub fn run_scheduler_test() {
     scheduler_test::run()
 }
 
-#[cfg(all(feature = "supervision_test", not(test)))]
+#[cfg(all(
+    feature = "supervision_test",
+    not(feature = "shell_vessel_test"),
+    not(test)
+))]
 pub fn run_supervision_test() {
     supervision_test::run()
+}
+
+#[cfg(all(feature = "shell_vessel_test", not(test)))]
+pub fn run_shell_vessel_test(screen: crate::console::screen_console) {
+    shell_vessel_test::run(screen)
 }
 
 #[cfg(feature = "smoke_test")]

@@ -8,7 +8,8 @@ pub(super) const interrupt_gate_attributes: u8 = 0x8e;
     test,
     feature = "circle_test",
     feature = "control_test",
-    feature = "rite_test"
+    feature = "rite_test",
+    feature = "shell_vessel_test"
 ))]
 pub(super) const user_interrupt_gate_attributes: u8 = 0xee;
 

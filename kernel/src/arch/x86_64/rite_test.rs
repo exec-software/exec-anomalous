@@ -9,6 +9,10 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::address_space::{address_space, mapping_evidence};
+use super::rite_transport::{
+    call_size, clear_and_verify_bytes, copy_admitted_body, decode_exit_payload, payload_span_fits,
+    read_call, reply_size, rite_scratch, scratch_is_zero, transport_payload_limit, write_reply,
+};
 use super::{descriptors, paging};
 use crate::circle::{circle_child_kind, circle_mapping_capacity, circle_table};
 use crate::console::{screen_console, serial_port};
@@ -30,9 +34,6 @@ const rite_gate_vector: u64 = 0xf3;
 const sanitized_flags: u64 = 0x2;
 const cr0_task_switched: u64 = 1 << 3;
 const status_completed: u64 = 0x40;
-const call_size: usize = mem::size_of::<rite_call>();
-const reply_size: usize = mem::size_of::<rite_reply>();
-const transport_payload_limit: u32 = page_size as u32 - call_size as u32;
 const call_count: usize = 9;
 const returning_call_count: usize = call_count - 1;
 const private_console_text: [u8; 16] = *b"NOX7Q9M4R2X6P8ZK";
@@ -147,7 +148,7 @@ struct rite_context {
     mailbox_alias: u64,
     active_root: u64,
     transition_stack_top: u64,
-    scratch: [u8; page_size as usize],
+    scratch: rite_scratch,
     console_copy: [u8; private_console_text.len()],
     observations: [rite_observation; call_count],
     observation_count: usize,
@@ -928,7 +929,9 @@ unsafe extern "C" fn x86_64_rite_gate_dispatch(frame: *mut rite_gate_frame) {
     let reply_copies_before = context.reply_copy_count;
     match dispatch_gate(context) {
         Ok(gate_action::return_to_user(reply)) => {
-            if write_reply(context.mailbox_alias, reply).is_err() {
+            // SAFETY: The active task space retains exclusive ownership of its
+            // live identity-mapped mailbox alias through this gate dispatch.
+            if unsafe { write_reply(context.mailbox_alias, reply) }.is_err() {
                 fail("rite_reply_copy_failed");
             }
             context.reply_copy_count += 1;
@@ -1055,7 +1058,9 @@ fn dispatch_gate(context: &mut rite_context) -> Result<gate_action, &'static str
     if context.observation_count != index {
         return Err("rite_observation_order_invalid");
     }
-    let call = read_call(context.mailbox_alias)?;
+    // SAFETY: The active task space retains exclusive ownership of its live,
+    // identity-mapped mailbox alias through this gate dispatch.
+    let call = unsafe { read_call(context.mailbox_alias) }?;
     validate_fixture_call(phase, &call)?;
 
     let before_copies = context.body_copy_count;
@@ -1127,7 +1132,7 @@ fn complete_admitted(
     tasks: &mut task_table,
     screen: &mut screen_console,
     mailbox: u64,
-    scratch: &mut [u8; page_size as usize],
+    scratch: &mut rite_scratch,
     console_copy: &mut [u8; private_console_text.len()],
     body_copy_count: &mut usize,
     body_bytes_copied: &mut usize,
@@ -1141,7 +1146,7 @@ fn complete_admitted(
         | gate_phase::display_overclaim
         | gate_phase::idle => Err("rite_unexpected_admission"),
         gate_phase::transport_limit => {
-            if payload_span_fits(admission.payload_size()) {
+            if payload_span_fits(user_mailbox_address, admission.payload_size()) {
                 return Err("rite_transport_limit_not_exceeded");
             }
             let reply = admission
@@ -1150,13 +1155,18 @@ fn complete_admitted(
             Ok((reply, false))
         }
         gate_phase::invalid_text => {
-            copy_admitted_body(
-                mailbox,
-                admission.payload_size(),
-                scratch,
-                body_copy_count,
-                body_bytes_copied,
-            )?;
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for `user_mailbox_address`.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    user_mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
             let invalid = core::str::from_utf8(
                 &scratch[..usize::try_from(admission.payload_size())
                     .map_err(|_| "rite_text_length_invalid")?],
@@ -1174,13 +1184,18 @@ fn complete_admitted(
             Ok((reply, false))
         }
         gate_phase::console_write => {
-            copy_admitted_body(
-                mailbox,
-                admission.payload_size(),
-                scratch,
-                body_copy_count,
-                body_bytes_copied,
-            )?;
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for `user_mailbox_address`.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    user_mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
             let length = usize::try_from(admission.payload_size())
                 .map_err(|_| "rite_console_length_invalid")?;
             let text = core::str::from_utf8(&scratch[..length])
@@ -1221,13 +1236,18 @@ fn complete_admitted(
             Ok((reply, false))
         }
         gate_phase::invalid_exit => {
-            copy_admitted_body(
-                mailbox,
-                admission.payload_size(),
-                scratch,
-                body_copy_count,
-                body_bytes_copied,
-            )?;
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for `user_mailbox_address`.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    user_mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
             let payload = decode_exit_payload(scratch)?;
             if payload.has_supported_body() {
                 return Err("rite_invalid_exit_was_supported");
@@ -1241,13 +1261,18 @@ fn complete_admitted(
             Ok((reply, false))
         }
         gate_phase::task_exit => {
-            copy_admitted_body(
-                mailbox,
-                admission.payload_size(),
-                scratch,
-                body_copy_count,
-                body_bytes_copied,
-            )?;
+            // SAFETY: `mailbox` is the active task space's exclusively owned,
+            // identity-mapped alias for `user_mailbox_address`.
+            unsafe {
+                copy_admitted_body(
+                    mailbox,
+                    user_mailbox_address,
+                    admission.payload_size(),
+                    scratch,
+                    body_copy_count,
+                    body_bytes_copied,
+                )
+            }?;
             let payload = decode_exit_payload(scratch)?;
             if !payload.has_supported_body() || payload.code != expected_exit_code {
                 return Err("rite_exit_body_invalid");
@@ -1379,150 +1404,6 @@ fn validate_reply(phase: gate_phase, reply: rite_reply) -> Result<(), &'static s
         return Err("rite_reply_invalid");
     }
     Ok(())
-}
-
-fn read_call(mailbox: u64) -> Result<rite_call, &'static str> {
-    let mut bytes = [0_u8; call_size];
-    read_mailbox_bytes(mailbox, 0, &mut bytes)?;
-    let mut trace = [0_u8; 16];
-    trace.copy_from_slice(&bytes[24..40]);
-    Ok(rite_call {
-        header_size: u16::from_le_bytes([bytes[0], bytes[1]]),
-        operation: rite_operation::from_raw(u16::from_le_bytes([bytes[2], bytes[3]])),
-        payload_kind: rite_payload_kind::from_raw(u16::from_le_bytes([bytes[4], bytes[5]])),
-        reserved: u16::from_le_bytes([bytes[6], bytes[7]]),
-        rights_present: u64::from_le_bytes([
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
-        ]),
-        payload_size: u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
-        payload_limit: u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
-        trace_id: id_128::from_bytes(trace),
-    })
-}
-
-fn write_reply(mailbox: u64, reply: rite_reply) -> Result<(), &'static str> {
-    if !reply.has_supported_header() {
-        return Err("rite_reply_header_invalid");
-    }
-    let mut bytes = [0_u8; reply_size];
-    bytes[0..2].copy_from_slice(&reply.header_size.to_le_bytes());
-    bytes[2..4].copy_from_slice(&reply.status.raw().to_le_bytes());
-    bytes[4..6].copy_from_slice(&reply.payload_kind.raw().to_le_bytes());
-    bytes[6..8].copy_from_slice(&reply.reserved.to_le_bytes());
-    bytes[8..12].copy_from_slice(&reply.payload_size.to_le_bytes());
-    bytes[12..16].copy_from_slice(&reply.reserved_2.to_le_bytes());
-    bytes[16..24].copy_from_slice(&reply.sequence.to_le_bytes());
-    bytes[24..40].copy_from_slice(&reply.trace_id.bytes);
-    write_mailbox_bytes(mailbox, 0, &bytes)
-}
-
-fn copy_admitted_body(
-    mailbox: u64,
-    payload_size: u32,
-    scratch: &mut [u8; page_size as usize],
-    copy_count: &mut usize,
-    bytes_copied: &mut usize,
-) -> Result<(), &'static str> {
-    if !scratch_is_zero(scratch) || !payload_span_fits(payload_size) {
-        return Err("rite_body_copy_preflight_failed");
-    }
-    let length = usize::try_from(payload_size).map_err(|_| "rite_body_size_invalid")?;
-    read_mailbox_bytes(mailbox, call_size, &mut scratch[..length])?;
-    *copy_count = copy_count
-        .checked_add(1)
-        .ok_or("rite_body_copy_count_overflow")?;
-    *bytes_copied = bytes_copied
-        .checked_add(length)
-        .ok_or("rite_body_byte_count_overflow")?;
-    Ok(())
-}
-
-fn payload_span_fits(payload_size: u32) -> bool {
-    let Ok(length) = usize::try_from(payload_size) else {
-        return false;
-    };
-    let Some(end) = call_size.checked_add(length) else {
-        return false;
-    };
-    let Some(virtual_end) = user_mailbox_address.checked_add(end as u64) else {
-        return false;
-    };
-    end <= page_size as usize
-        && paging::is_canonical(user_mailbox_address)
-        && paging::is_canonical(virtual_end.saturating_sub(1))
-        && virtual_end <= user_mailbox_address + page_size
-}
-
-fn read_mailbox_bytes(
-    mailbox: u64,
-    offset: usize,
-    destination: &mut [u8],
-) -> Result<(), &'static str> {
-    if !mailbox_span_fits(mailbox, offset, destination.len()) {
-        return Err("rite_mailbox_read_out_of_bounds");
-    }
-    let base = usize::try_from(mailbox).map_err(|_| "rite_mailbox_alias_invalid")?;
-    for (index, byte) in destination.iter_mut().enumerate() {
-        // SAFETY: The fixed alias and checked extent remain allocator-owned,
-        // mapped readable, and mutation-excluded for this entire copy.
-        *byte = unsafe { ptr::read_volatile((base as *const u8).add(offset + index)) };
-    }
-    compiler_fence(Ordering::SeqCst);
-    Ok(())
-}
-
-fn write_mailbox_bytes(mailbox: u64, offset: usize, source: &[u8]) -> Result<(), &'static str> {
-    if !mailbox_span_fits(mailbox, offset, source.len()) {
-        return Err("rite_mailbox_write_out_of_bounds");
-    }
-    let base = usize::try_from(mailbox).map_err(|_| "rite_mailbox_alias_invalid")?;
-    for (index, byte) in source.iter().copied().enumerate() {
-        // SAFETY: The fixed alias and checked extent remain allocator-owned,
-        // mapped writable, and mutation-excluded for this entire copy.
-        unsafe { ptr::write_volatile((base as *mut u8).add(offset + index), byte) };
-    }
-    compiler_fence(Ordering::SeqCst);
-    Ok(())
-}
-
-fn mailbox_span_fits(mailbox: u64, offset: usize, length: usize) -> bool {
-    let Some(end) = offset.checked_add(length) else {
-        return false;
-    };
-    mailbox & (page_size - 1) == 0
-        && end <= page_size as usize
-        && usize::try_from(mailbox).is_ok()
-        && mailbox
-            .checked_add(page_size)
-            .is_some_and(|limit| limit <= memory::address_limit)
-}
-
-fn decode_exit_payload(
-    scratch: &[u8; page_size as usize],
-) -> Result<rite_exit_payload, &'static str> {
-    if mem::size_of::<rite_exit_payload>() != 8 {
-        return Err("rite_exit_layout_invalid");
-    }
-    Ok(rite_exit_payload {
-        code: i32::from_le_bytes([scratch[0], scratch[1], scratch[2], scratch[3]]),
-        reserved: u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]),
-    })
-}
-
-fn scratch_is_zero(bytes: &[u8]) -> bool {
-    bytes.iter().all(|byte| *byte == 0)
-}
-
-fn clear_and_verify_bytes(bytes: &mut [u8]) -> bool {
-    for byte in bytes.iter_mut() {
-        // SAFETY: The caller exclusively owns the complete mutable slice.
-        unsafe { ptr::write_volatile(byte, 0) };
-    }
-    compiler_fence(Ordering::SeqCst);
-    bytes.iter().all(|byte| {
-        // SAFETY: The same exclusive slice remains live through verification.
-        unsafe { ptr::read_volatile(byte) == 0 }
-    })
 }
 
 fn maskable_interrupts_are_disabled() -> bool {

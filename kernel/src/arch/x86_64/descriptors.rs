@@ -4,7 +4,8 @@ use core::ptr;
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "rite_test"
+    feature = "rite_test",
+    feature = "shell_vessel_test"
 ))]
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -14,7 +15,8 @@ pub const kernel_code_selector: u16 = 0x08;
         test,
         feature = "circle_test",
         feature = "control_test",
-        feature = "rite_test"
+        feature = "rite_test",
+        feature = "shell_vessel_test"
     )),
     allow(dead_code)
 )]
@@ -24,7 +26,8 @@ pub const user_data_selector: u16 = 0x2b;
         test,
         feature = "circle_test",
         feature = "control_test",
-        feature = "rite_test"
+        feature = "rite_test",
+        feature = "shell_vessel_test"
     )),
     allow(dead_code)
 )]
@@ -38,7 +41,12 @@ const user_data_descriptor: u64 = 0x00cf_f200_0000_ffff;
 const user_code_descriptor: u64 = 0x00af_fa00_0000_ffff;
 const descriptor_count: usize = 7;
 const exception_stack_size: usize = 16 * 1024;
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
 pub(super) const privilege_stack_size: usize = exception_stack_size;
 
 #[derive(Clone, Copy)]
@@ -173,7 +181,8 @@ pub fn initialize() -> descriptor_state {
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "rite_test"
+    feature = "rite_test",
+    feature = "shell_vessel_test"
 ))]
 pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
     // SAFETY: The caller holds the complete privilege-transition exclusion
@@ -192,7 +201,12 @@ pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
 /// The caller must own the bootstrap processor with maskable interrupts and NMI
 /// excluded, and `stack_top` must identify live supervisor-writable storage
 /// for every privilege transition until another stack is selected.
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
 pub(super) unsafe fn select_privilege_stack_top(stack_top: u64) -> bool {
     if !privilege_stack_top_is_valid(stack_top) {
         return false;
@@ -211,7 +225,12 @@ pub(super) unsafe fn select_privilege_stack_top(stack_top: u64) -> bool {
 /// The caller must meet [`select_privilege_stack_top`]'s exclusion contract
 /// and must have stopped every task that could still enter through the old
 /// stack selection.
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
 pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
     // SAFETY: The fixed stack remains resident and writable for the whole boot;
     // the caller excludes privilege transitions during the packed update.
@@ -243,7 +262,12 @@ fn stack_top(stack: *const aligned_stack) -> u64 {
     stack as usize as u64 + exception_stack_size as u64
 }
 
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
 fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
     let Some(stack_base) = stack_top.checked_sub(exception_stack_size as u64) else {
         return false;
@@ -257,7 +281,8 @@ fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "rite_test"
+    feature = "rite_test",
+    feature = "shell_vessel_test"
 ))]
 unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
     let mut bytes = [0_u8; mem::size_of::<u64>()];
@@ -274,7 +299,12 @@ unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
     u64::from_ne_bytes(bytes)
 }
 
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "shell_vessel_test"
+))]
 unsafe fn write_privilege_stack_top(tss: *mut task_state_segment, stack_top: u64) {
     let rsp0 = tss
         .cast::<u8>()
