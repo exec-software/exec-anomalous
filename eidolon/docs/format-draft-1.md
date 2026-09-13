@@ -137,3 +137,20 @@ Any violation fails the complete decode with a structured exception. The
 reference API currently materializes the whole checked trace; a future
 streaming decoder must preserve the same never-publish-before-verification rule
 while applying an explicit retained-frame budget.
+
+Ny's current interpreted implementation applies a stricter local profile of
+1 MiB each for a frame, encoded payload, input container, and total decoded
+output. This is not a draft-1 wire restriction or an RSS guarantee; it is an
+empirical gate around the current generic-value VM representation.
+
+## P6 input profile
+
+The host encoders accept the binary P6 PPM subset emitted by QEMU
+`screendump`. The file begins with the magic `P6` at byte zero; leading
+whitespace or a leading comment is rejected. Width and height are unsigned
+ASCII decimal tokens, `maxval` is exactly `255`, and the raster contains exactly
+`width * height * 3` bytes. ASCII whitespace and `#` line comments are accepted
+between header tokens. The complete header, including the one-byte whitespace
+separator or complete CRLF pair immediately before the raster, is at most 4096
+bytes. An LF may therefore end at byte offset 4096; a CRLF that would extend to
+offset 4097 is rejected.

@@ -104,11 +104,11 @@ Ny compilation did not use `--no-typecheck`.
 
 During the same toolchain iteration, `nyinterpreter` gained real whole-file
 `array<u8>` reads and writes plus interpreter argument access. Eidolon has not
-yet claimed that work as a file codec: its current public slice intentionally
+yet claimed that work as a file codec: that public slice intentionally
 uses range-checked `i32` logical octets around pointer buffers, and complete
 file/frame records are still absent. The next falsifiable step is to emit and
 consume one complete draft-1 container through the Ny byte APIs, then compare
-the file itself and decoded PPM raster against Python. The current compiler used
+the file itself and decoded PPM raster against Python. The compiler used
 for this run has LLVM disabled, so native behavior remains unobserved.
 
 ## Integration audit and resource hardening
@@ -151,9 +151,200 @@ There is no `bin/` indirection or retired runtime alias.
 `make -C eidolon check` then passed all 26 codec tests using that activation;
 the six Ny differential tests also passed independently through the SDK-local
 compiler and interpreter. This closes the refresh and interpreter integration
-gates. The current Eidolon Ny slice still intentionally tests textual and
-binary NIL execution rather than claiming native codec parity or optimized
+gates. At that checkpoint, the Eidolon Ny slice still intentionally tested
+textual and binary NIL execution rather than claiming native codec parity or optimized
 inline assembly; those remain explicit next stages.
+
+## Complete interpreted file path observed 2026-09-13
+
+The next Ny slice now reaches the filesystem without relaxing the codec's
+security posture. `format.ny` encodes and validates complete experimental
+draft-1 file and frame records. `ppm.ny` parses the strict P6 subset, including
+comments, exact raster length, and an inclusive 4096-byte complete-header
+budget. `cli.ny` exposes three real commands:
+
+- `encode OUTPUT.eidolon FRAME.ppm [...]` reads every explicitly selected frame
+  through a bounded no-follow regular-file operation and atomically replaces
+  one container only after the complete encode succeeds;
+- `inspect INPUT.eidolon` validates the complete trace and emits stable
+  path-free key/value geometry, timing, mode-count, and CRC evidence; and
+- `decode-frame INPUT.eidolon INDEX OUTPUT.ppm` validates every declared frame
+  before atomically publishing one canonical P6 file with no-replace semantics.
+
+The single-frame decode projection is deliberate. The Python oracle can stage
+and rename a complete output directory, but Ny does not yet expose an atomic
+directory transaction. Repeating atomic file writes and calling the batch
+failure-atomic would be false, so the CLI makes one publication the unit of one
+invocation.
+
+Observed development command while the replacement SDK was being prepared:
+
+```sh
+NY_COMPILER=/tmp/ny-io-gate-build-20260913/bin/nycompiler \
+NY_INTERPRETER=/tmp/ny-io-gate-build-20260913/bin/nyinterpreter \
+NY_STDLIB=/home/execute/exec/code/exec-ny/code/nystdlib/src \
+PYTHONDONTWRITEBYTECODE=1 \
+python3 -m unittest discover -s tests -v
+```
+
+At that development checkpoint, the hardened suite contained 51 tests: 34
+Python oracle/CLI tests, nine Ny file/format integration tests, and eight
+tile-route tests. The complete CLI
+harness independently compiles textual and binary NIL and proves byte-identical
+multi-frame containers, exact PPM output for every selected frame, exact mode
+histograms, full-width unsigned decode timing, full-u32 encode timing with a
+greater-than-`INT32_MAX` timestamp product, and equal rejection of CRC, mode,
+timestamp, zero/max geometry and frame counts, flags, duration, uncompressed
+size, maximum payload size, truncated headers, and trailing data. PPM evidence
+also fixes magic at byte zero, preserves semantic geometry/maxval categories for
+decimal overflow, and aligns the exact 4096-byte comment/separator boundary.
+Security cases cover exact descriptor-sized reads, short-read races,
+post-read metadata mutation, growth, nonblocking FIFO and no-follow symlink
+refusal, path/basename/fragment-redacted failures, preservation of existing and
+dangling outputs, path-neutral staging names, injected-failure cleanup, and
+refusal to replace an encode destination symlink or FIFO while preserving
+ordinary regular-file replacement. Cleanup is best effort: host cleanup
+failure as well as uncatchable termination can orphan private staged bytes, so
+the output parent requires an explicit retention sweep.
+
+A restrictive-umask regression exposed that `tempfile`'s requested mode is
+still filtered by the caller umask: under `umask 0777`, encode previously
+published a mode-000 container and decode created an unusable mode-000 staging
+directory. The POSIX oracle now applies `fchmod(0600)` to the still-open encode
+descriptor, `chmod(0700)` to the decode staging directory immediately after
+creation, and `chmod(0600)` to every staged PPM. A subprocess regression runs
+both commands under `umask 0777`, verifies exact final modes and content, and
+finds no staging orphan. Injected fchmod, directory/frame chmod, write/sync,
+and publication failures exercise the ordinary cleanup paths.
+
+The in-memory `src/main.ny` plus `src/codec.ny` corpus now matches the same
+parsed oracle through LLVM JIT and AOT as well as textual and binary NIL. This
+is concrete native evidence for structs, enums, word arrays, pointers,
+allocation, indexing, CRC, and tile modes. It is not full native CLI evidence:
+byte-specialized arrays, secure file calls, complete records, and PPM
+publication have not crossed that route. A native returned-struct lifetime leak
+also remains open, so repeated production use is not yet safe even though the
+bounded native corpus completes correctly.
+
+### Interpreter memory profile and corrected local gate
+
+The codec still uses range-checked `i32` logical octets internally, but the VM
+stores them as generic values and creates several transient whole-buffer
+arrays. Logical bytes therefore do not bound resident memory. GNU
+`/usr/bin/time -v` on the 2026-09-13 textual-NIL development build measured:
+
+| Operation | Logical data | Maximum RSS |
+| --- | ---: | ---: |
+| Encode 320×200, one patterned RGB8 frame | 192,000-byte raster; 193,392-byte container | 119,384 KiB |
+| Encode 640×480, one patterned RGB8 frame | 921,600-byte raster; 927,692-byte container | 477,748 KiB |
+| Inspect that 640×480 trace | 927,692-byte container | 477,200 KiB |
+| Decode that 640×480 trace to PPM | 921,615-byte PPM | 624,612 KiB |
+
+The earlier 16/32/64 MiB logical profile could thus authorize unsafe multi-GiB
+RSS. Frame, payload, container, and aggregate decoded limits are now 1 MiB each.
+That empirical gate retains one practical 640×480 default-tile framebuffer but
+is explicitly not an RSS guarantee or production-size promise. A
+byte-specialized array representation, fewer full-buffer copies, and accurate
+VM allocation accounting are required before raising it. Exact `array<u8>`
+conversion remains confined to the secure I/O boundary.
+
+### Compiler defects exposed by the vertical slice
+
+The first strict CLI compile found two Ny front-end resolution defects. Both
+were repaired in Ny during the same integration iteration; the temporary
+workarounds and exact diagnostics remain here as regression evidence.
+
+The parser confused a field-bounded comparison with generic arguments. The
+minimal source shape was:
+
+```ny
+struct token_result
+    start: i32
+    finish: i32
+end struct
+
+fn consume(values: array<i32>, item: token_result)
+    let mut offset = item.start
+    while offset < item.finish
+        let value = values[offset]
+        offset = offset + 1
+    end while
+end fn
+```
+
+The strict compiler reported the first loop-body line with:
+
+```text
+Expected '>' after generic arguments
+Unexpected generic arguments not followed by call or struct init
+```
+
+Copying `item.finish` to `end_offset` and using the equivalent bounded
+`while offset != end_offset` initially avoided the ambiguity. Ny's parser was
+then repaired to use bounded type-grammar lookahead rather than an arbitrary
+forward `>` search; the natural comparison above was restored and all 33 tests
+in the then-current Eidolon suite remained green.
+
+The second defect appeared when multiple modules declared same-named helpers.
+Both a source-qualified `ppm::status_code(image.status)` call and an unqualified
+call inside `ppm` emitted `CALL format__status_code` in textual NIL. Similarly,
+a local `format.failed_encode` resolved to the private helper in `codec`, which
+the type checker then reported as returning `codec::encoded_payload` where
+`format::encoded_trace` was required. Unique names (`ppm_status_code`,
+`trace_status_code`, and `failed_trace_*`) provided the safe temporary
+workaround. Ny's unqualified-alias precedence was then repaired so an imported
+name from another module cannot outrank the current module's qualified
+declaration. The exact reproducer now prints the expected value through textual
+and binary NIL. Eidolon keeps the unique helper names because they communicate
+ownership clearly, not because the compiler still requires them. These cases
+should remain compiler regressions; allowing project correctness to depend on
+declaration order would make machine-authored multi-module code especially
+fragile.
+
+## Committed SDK activation and final evidence — 2026-09-13
+
+Ny was committed and pushed before the project SDK was rebuilt. The activated
+SDK has this reproducible identity:
+
+- Ny revision: `3090713791df857ccd37e1407ad96e2262dba5c8`
+- immutable generation and manifest SHA-256:
+  `6837b05c8a99fbd4c12e8323b883299da37151564d96288d26632dd437623467`
+- manifest source state: `worktree_dirty=false`
+- compiler SHA-256:
+  `af227f3e88584e80c21f22cc6ff210273e03fdd7823dd37a615cad548ecefa5a`
+- interpreter SHA-256:
+  `3a60d1594a34fea1a7ccc82003959227937d9c3e22a215839be2e4f60dab58b9`
+- assembler SHA-256:
+  `9d328c1e810ca26c0516929951b0ca4ce27ecb9bfb651f6b82b9a2e9f813cc07`
+- linker SHA-256:
+  `5dbda4f73efc063089da26889d57a2dc363c8d6ea79474a088886ee3377ae69d`
+- language-server SHA-256:
+  `2adb445271f1c3b6686e3f03942c6c85f386e2b3a8e0dfad3e0e22375fdffa42`
+- debugger SHA-256:
+  `d079718bd3fc248db9f551059bb0e4c500dcf4fae1c4b946039cb6f2471fdd1f`
+- schema-tool SHA-256:
+  `3649e5681c537cb4e42362ec9a53b07eab117317679b486ec71883573bdadf0c`
+- agent-tool SHA-256:
+  `99a81708a595590632eebd6d2d0fc48a8d1052587eaa918141f64d5275652cd8`
+
+The SDK root contains exactly the eight public tools plus `nylib`, `nystd`,
+`docs`, `manifest.json`, and `LICENSE`; it has no `bin/` indirection or retired
+runtime alias. Packaging strictly compiled 15 logical standard-library modules
+and built 17 documentation pages. The SDK builder's clean Release/LLVM run
+passed all **173/173** Ny tests before activation.
+
+Final Eidolon commands pinned `NY_COMPILER`, `NY_INTERPRETER`, and `NY_STDLIB`
+to that one activated generation. The complete suite passed **54/54**: 34
+independent Python reference tests, nine Ny file/format integration tests,
+eight Ny tile-route tests, and three fail-closed tool/stdlib resolver tests.
+The focused Ny selection passed **20/20**. The isolated LLVM JIT and AOT codec
+oracles passed **2/2 with zero skips**, and `make ny-cli` produced both checked
+textual and binary NIL for the four-module file CLI.
+
+This activation establishes reproducible interpreted file/PPM behavior and
+native in-memory codec behavior. It still does not establish a native file CLI,
+streaming I/O, multi-output transaction, SIMD/inline-assembly path, or native
+aggregate lifetime management; those remain the next production gates.
 
 ## Conformance transcript idea
 

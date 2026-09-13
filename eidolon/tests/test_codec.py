@@ -5,13 +5,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
+from reference.cli import _atomic_write, _decode
 from reference.codec import (
+    _read_regular_file,
     file_header,
     file_header_prefix,
     frame_header,
@@ -68,6 +73,100 @@ def _replace_first_frame_payload(encoded: bytes, payload: bytes) -> bytes:
 
 
 class codec_tests(unittest.TestCase):
+    def test_regular_reader_uses_exact_size_and_rejects_oversize(self) -> None:
+        content = b"one stable snapshot"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.bin"
+            path.write_bytes(content)
+            self.assertEqual(
+                _read_regular_file(path, len(content), "test input"), content
+            )
+            with self.assertRaisesRegex(eidolon_error, "configured byte limit"):
+                _read_regular_file(path, len(content) - 1, "test input")
+
+    def test_regular_reader_rejects_same_size_metadata_mutation(self) -> None:
+        content = b"metadata must remain stable"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.bin"
+            path.write_bytes(content)
+            original_read = os.read
+            mutated = False
+
+            def read_then_touch(descriptor: int, count: int) -> bytes:
+                nonlocal mutated
+                chunk = original_read(descriptor, count)
+                if not mutated:
+                    mutated = True
+                    information = path.stat()
+                    os.utime(
+                        path,
+                        ns=(
+                            information.st_atime_ns,
+                            information.st_mtime_ns + 1_000_000_000,
+                        ),
+                    )
+                return chunk
+
+            with mock.patch("reference.codec.os.read", side_effect=read_then_touch):
+                with self.assertRaisesRegex(eidolon_error, "changed while being read"):
+                    _read_regular_file(path, len(content), "test input")
+
+    def test_regular_reader_rejects_growth_after_exact_read(self) -> None:
+        content = b"bounded before allocation"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.bin"
+            path.write_bytes(content)
+            original_read = os.read
+            mutated = False
+
+            def read_then_grow(descriptor: int, count: int) -> bytes:
+                nonlocal mutated
+                chunk = original_read(descriptor, count)
+                if not mutated:
+                    mutated = True
+                    with path.open("ab") as output:
+                        output.write(b"x")
+                return chunk
+
+            with mock.patch("reference.codec.os.read", side_effect=read_then_grow):
+                with self.assertRaisesRegex(eidolon_error, "changed while being read"):
+                    _read_regular_file(path, len(content), "test input")
+
+    @unittest.skipUnless(os.name == "posix", "short-read mutation uses POSIX handles")
+    def test_regular_reader_rejects_short_read_after_initial_metadata(self) -> None:
+        content = b"the initial size cannot become stale"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.bin"
+            path.write_bytes(content)
+            original_read = os.read
+            mutated = False
+
+            def truncate_then_read(descriptor: int, count: int) -> bytes:
+                nonlocal mutated
+                if not mutated:
+                    mutated = True
+                    path.write_bytes(b"")
+                return original_read(descriptor, count)
+
+            with mock.patch("reference.codec.os.read", side_effect=truncate_then_read):
+                with self.assertRaisesRegex(eidolon_error, "changed while being read"):
+                    _read_regular_file(path, len(content), "test input")
+
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "O_NOFOLLOW"),
+        "final-component no-follow test requires POSIX O_NOFOLLOW",
+    )
+    def test_regular_reader_rejects_symlink_without_following(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "private-target.bin"
+            target.write_bytes(b"private pixels")
+            link = root / "input-link.bin"
+            link.symlink_to(target)
+            with self.assertRaisesRegex(eidolon_error, "cannot open"):
+                _read_regular_file(link, 1024, "test input")
+            self.assertEqual(target.read_bytes(), b"private pixels")
+
     def test_crc32c_standard_vector(self) -> None:
         self.assertEqual(crc32c(b"123456789"), 0xE3069283)
 
@@ -307,6 +406,92 @@ class codec_tests(unittest.TestCase):
             with self.assertRaisesRegex(eidolon_error, "header exceeds"):
                 read_ppm(path)
 
+    def test_ppm_decimal_overflow_retains_semantic_error_category(self) -> None:
+        cases = (
+            ("width", b"P6\n2147483648 1\n255\n", "width is zero or exceeds"),
+            ("height", b"P6\n1 2147483648\n255\n", "height is zero or exceeds"),
+            ("maximum", b"P6\n1 1\n2147483648\n", "8-bit PPM samples"),
+            ("mixed", b"P6\n2147483648x 1\n255\n", "non-decimal"),
+            (
+                "width-and-maximum",
+                b"P6\n2147483648 1\n256\n",
+                "8-bit PPM samples",
+            ),
+            (
+                "width-and-maximum-overflow",
+                b"P6\n2147483648 1\n2147483648\n",
+                "8-bit PPM samples",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, header, diagnostic in cases:
+                with self.subTest(case=name):
+                    path = root / f"{name}.ppm"
+                    path.write_bytes(header)
+                    with self.assertRaisesRegex(eidolon_error, diagnostic):
+                        read_ppm(path)
+
+    def test_ppm_header_limit_includes_complete_raster_separator(self) -> None:
+        prefix = b"P6\n1 1\n"
+        padding = b" " * (4095 - len(prefix) - len(b"255"))
+        with tempfile.TemporaryDirectory() as directory:
+            accepted = Path(directory) / "accepted.ppm"
+            accepted.write_bytes(prefix + padding + b"255\n\x01\x02\x03")
+            self.assertEqual(read_ppm(accepted), (1, 1, b"\x01\x02\x03"))
+
+            rejected = Path(directory) / "rejected.ppm"
+            rejected.write_bytes(prefix + padding + b"255\r\n\x01\x02\x03")
+            with self.assertRaisesRegex(eidolon_error, "header exceeds"):
+                read_ppm(rejected)
+
+    def test_ppm_magic_starts_at_zero_and_short_headers_are_bounded(self) -> None:
+        cases = (
+            ("leading-space", b" P6\n1 1\n255\n\x01\x02\x03", "only binary P6"),
+            ("leading-comment", b"# no\nP6\n1 1\n255\n\x01\x02\x03", "only binary P6"),
+            ("empty", b"", "truncated PPM header"),
+            ("one-byte", b"P", "truncated PPM header"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, content, diagnostic in cases:
+                with self.subTest(case=name):
+                    path = root / f"{name}.ppm"
+                    path.write_bytes(content)
+                    with self.assertRaisesRegex(eidolon_error, diagnostic):
+                        read_ppm(path)
+
+    def test_ppm_unterminated_comment_limit_has_exact_status(self) -> None:
+        prefix = b"P6\n#"
+        below_limit = prefix + b"x" * (4095 - len(prefix))
+        at_limit = prefix + b"x" * (4096 - len(prefix))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            short = root / "short-comment.ppm"
+            short.write_bytes(below_limit)
+            with self.assertRaisesRegex(eidolon_error, "unterminated PPM header comment"):
+                read_ppm(short)
+
+            exact = root / "exact-comment.ppm"
+            exact.write_bytes(at_limit)
+            with self.assertRaisesRegex(eidolon_error, "header exceeds"):
+                read_ppm(exact)
+
+    def test_ppm_whitespace_eof_distinguishes_limit_from_over_limit(self) -> None:
+        exact_content = b"P6" + b" " * 4094
+        over_content = exact_content + b" "
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exact = root / "exact-whitespace.ppm"
+            exact.write_bytes(exact_content)
+            with self.assertRaisesRegex(eidolon_error, "truncated PPM header"):
+                read_ppm(exact)
+
+            over = root / "over-whitespace.ppm"
+            over.write_bytes(over_content)
+            with self.assertRaisesRegex(eidolon_error, "header exceeds"):
+                read_ppm(over)
+
     @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO test requires POSIX")
     def test_ppm_rejects_special_files_without_blocking(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -332,7 +517,240 @@ class codec_tests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(rejected.returncode, 2)
+            self.assertEqual(rejected.stdout, "")
             self.assertNotIn(str(private_path), rejected.stderr)
+            self.assertNotIn(private_path.name, rejected.stderr)
+            self.assertNotIn(private_path.stem, rejected.stderr)
+            self.assertNotIn("sensitive-frame-trace", rejected.stderr)
+
+    def test_atomic_write_staging_is_private_and_cleans_up_failures(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            destination = root / "sensitive-window-title.eidolon"
+            observed_sources: list[Path] = []
+
+            def reject_publish(source: str | Path, target: str | Path) -> None:
+                observed_sources.append(Path(source))
+                self.assertEqual(Path(target), destination)
+                if os.name == "posix":
+                    self.assertEqual(
+                        stat.S_IMODE(Path(source).stat().st_mode), 0o600
+                    )
+                raise OSError(5, "injected publication failure")
+
+            with mock.patch("reference.cli.os.replace", side_effect=reject_publish):
+                with self.assertRaises(OSError):
+                    _atomic_write(destination, b"private framebuffer bytes")
+            self.assertEqual(len(observed_sources), 1)
+            staging = observed_sources[0]
+            self.assertTrue(staging.name.startswith(".eidolon-write-"))
+            self.assertNotIn(destination.name, staging.name)
+            self.assertNotIn(destination.stem, staging.name)
+            self.assertFalse(staging.exists())
+            self.assertFalse(destination.exists())
+
+            if os.name == "posix":
+                for operation in ("fchmod", "fsync"):
+                    with self.subTest(failure=operation):
+                        failure = OSError(5, f"injected {operation} failure")
+                        with mock.patch(
+                            f"reference.cli.os.{operation}", side_effect=failure
+                        ):
+                            with self.assertRaises(OSError):
+                                _atomic_write(
+                                    destination, b"private framebuffer bytes"
+                                )
+                        self.assertFalse(destination.exists())
+                        self.assertEqual(
+                            list(root.glob(".eidolon-write-*")), []
+                        )
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "special output test requires POSIX")
+    def test_cli_encode_rejects_symlink_and_fifo_output_without_disclosure(
+        self,
+    ) -> None:
+        width, height, frames, _ = _fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "private-frame-input.ppm"
+            write_ppm(source, width, height, frames[0])
+            protected = root / "protected-private-target.eidolon"
+            protected.write_bytes(b"must remain unchanged")
+            symlink = root / "sensitive-output-link.eidolon"
+            symlink.symlink_to(protected)
+            fifo = root / "sensitive-output-pipe.eidolon"
+            os.mkfifo(fifo)
+
+            for destination in (symlink, fifo):
+                with self.subTest(destination=destination.name):
+                    rejected = subprocess.run(
+                        [
+                            sys.executable,
+                            "-m",
+                            "reference.cli",
+                            "encode",
+                            str(destination),
+                            str(source),
+                        ],
+                        cwd=eidolon_root,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(rejected.returncode, 2)
+                    self.assertEqual(rejected.stdout, "")
+                    self.assertIn("not a regular file", rejected.stderr)
+                    for path in (source, destination, protected):
+                        self.assertNotIn(str(path), rejected.stderr)
+                        self.assertNotIn(path.name, rejected.stderr)
+                        self.assertNotIn(path.stem, rejected.stderr)
+
+            self.assertTrue(symlink.is_symlink())
+            self.assertEqual(protected.read_bytes(), b"must remain unchanged")
+            self.assertTrue(stat.S_ISFIFO(fifo.lstat().st_mode))
+
+            regular = root / "replaceable-regular-output.eidolon"
+            regular.write_bytes(b"old")
+            _atomic_write(regular, b"new complete trace")
+            self.assertEqual(regular.read_bytes(), b"new complete trace")
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(regular.stat().st_mode), 0o600)
+
+    def test_decode_staging_is_private_and_cleans_up_failures(self) -> None:
+        width, height, frames, _ = _fixture()
+        encoded = encode_trace(width, height, frames)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "private-source.eidolon"
+            source.write_bytes(encoded)
+            destination = root / "sensitive-decoded-frames"
+            observed_sources: list[Path] = []
+
+            def reject_publish(staging: str | Path, target: str | Path) -> None:
+                observed_sources.append(Path(staging))
+                self.assertEqual(Path(target), destination)
+                if os.name == "posix":
+                    self.assertEqual(
+                        stat.S_IMODE(Path(staging).stat().st_mode), 0o700
+                    )
+                    for frame_path in Path(staging).glob("frame-*.ppm"):
+                        self.assertEqual(
+                            stat.S_IMODE(frame_path.stat().st_mode), 0o600
+                        )
+                raise OSError(5, "injected publication failure")
+
+            arguments = SimpleNamespace(input=source, output=destination)
+            with mock.patch("reference.cli.os.replace", side_effect=reject_publish):
+                with self.assertRaises(OSError):
+                    _decode(arguments)
+            self.assertEqual(len(observed_sources), 1)
+            staging = observed_sources[0]
+            self.assertTrue(staging.name.startswith(".eidolon-decode-"))
+            self.assertNotIn(destination.name, staging.name)
+            self.assertNotIn(destination.stem, staging.name)
+            self.assertFalse(staging.exists())
+            self.assertFalse(destination.exists())
+
+            if os.name == "posix":
+                permission_failures = (
+                    (OSError(5, "injected directory chmod failure"),),
+                    (
+                        None,
+                        OSError(5, "injected frame chmod failure"),
+                    ),
+                )
+                for side_effects in permission_failures:
+                    with self.subTest(chmod_calls=len(side_effects)):
+                        with mock.patch(
+                            "reference.cli.os.chmod", side_effect=side_effects
+                        ):
+                            with self.assertRaises(OSError):
+                                _decode(arguments)
+                        self.assertFalse(destination.exists())
+                        self.assertEqual(
+                            list(root.glob(".eidolon-decode-*")), []
+                        )
+
+            with mock.patch(
+                "reference.cli.write_ppm",
+                side_effect=OSError(5, "injected PPM write failure"),
+            ):
+                with self.assertRaises(OSError):
+                    _decode(arguments)
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(root.glob(".eidolon-decode-*")), [])
+
+    @unittest.skipUnless(os.name == "posix", "umask mode contract requires POSIX")
+    def test_cli_publication_ignores_restrictive_umask_and_leaves_no_staging(
+        self,
+    ) -> None:
+        width, height, frames, _ = _fixture()
+
+        def set_restrictive_umask() -> None:
+            os.umask(0o777)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs: list[Path] = []
+            for index, pixels in enumerate(frames):
+                source = root / f"private-input-{index}.ppm"
+                write_ppm(source, width, height, pixels)
+                inputs.append(source)
+
+            encoded = root / "private-trace.eidolon"
+            encoded_result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "reference.cli",
+                    "encode",
+                    str(encoded),
+                    *(str(path) for path in inputs),
+                    "--tile-width",
+                    "4",
+                    "--tile-height",
+                    "2",
+                ],
+                cwd=eidolon_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                preexec_fn=set_restrictive_umask,
+            )
+            self.assertEqual(encoded_result.returncode, 0, encoded_result.stderr)
+            self.assertEqual(encoded_result.stderr, "")
+            self.assertEqual(stat.S_IMODE(encoded.stat().st_mode), 0o600)
+            self.assertEqual(list(root.glob(".eidolon-write-*")), [])
+
+            output = root / "private-decoded-frames"
+            decoded_result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "reference.cli",
+                    "decode",
+                    str(encoded),
+                    str(output),
+                ],
+                cwd=eidolon_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                preexec_fn=set_restrictive_umask,
+            )
+            self.assertEqual(decoded_result.returncode, 0, decoded_result.stderr)
+            self.assertEqual(decoded_result.stderr, "")
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+            decoded_paths = sorted(output.glob("frame-*.ppm"))
+            self.assertEqual(len(decoded_paths), len(frames))
+            for path, pixels in zip(decoded_paths, frames):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertEqual(read_ppm(path)[2], pixels)
+            self.assertEqual(list(root.glob(".eidolon-decode-*")), [])
 
     def test_cli_encode_inspect_decode(self) -> None:
         width, height, frames, _ = _fixture()

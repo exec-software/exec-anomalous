@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from reference.codec import (
     crc32c,
@@ -53,6 +55,11 @@ scalar_names = {
     "TEMPORAL_KEY_STATUS",
 }
 
+llvm_unavailable_markers = (
+    "native backend (llvm) is not compiled",
+    "llvm native codegen disabled",
+)
+
 
 def _fixture() -> tuple[int, int, list[bytes]]:
     document = json.loads(fixture_path.read_text(encoding="utf-8"))
@@ -65,22 +72,67 @@ def _fixture() -> tuple[int, int, list[bytes]]:
 
 def _resolve_tool(environment_name: str, executable_name: str) -> Path | None:
     configured = os.environ.get(environment_name)
-    candidates = [] if configured is None else [Path(configured)]
-    candidates.extend(
-        (
-            eidolon_root / "sdk" / executable_name,
-            eidolon_root.parent.parent
-            / "exec-ny"
-            / "build"
-            / "cmake"
-            / "bin"
-            / executable_name,
-        )
+    if configured is not None:
+        try:
+            candidate = Path(configured).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(
+                f"{environment_name} does not name an executable regular file"
+            ) from error
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise RuntimeError(
+                f"{environment_name} does not name an executable regular file"
+            )
+        return candidate
+
+    candidates = (
+        eidolon_root / "sdk" / executable_name,
+        eidolon_root.parent.parent
+        / "exec-ny"
+        / "build"
+        / "cmake"
+        / "bin"
+        / executable_name,
     )
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate.resolve()
     return None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+class ny_codec_tool_resolution_tests(unittest.TestCase):
+    def test_explicit_tool_path_never_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eidolon-codec-tool-") as directory:
+            root = Path(directory)
+            executable = root / "nycompiler"
+            executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            executable.chmod(0o700)
+
+            for configured in ("", str(root), str(root / "missing")):
+                with self.subTest(configured=configured):
+                    with mock.patch.dict(
+                        os.environ, {"NY_RESOLVER_TEST": configured}, clear=False
+                    ):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "NY_RESOLVER_TEST"
+                        ):
+                            _resolve_tool("NY_RESOLVER_TEST", "nycompiler")
+
+            with mock.patch.dict(
+                os.environ, {"NY_RESOLVER_TEST": str(executable)}, clear=False
+            ):
+                self.assertEqual(
+                    _resolve_tool("NY_RESOLVER_TEST", "nycompiler"),
+                    executable.resolve(),
+                )
 
 
 def _parse_evidence(stdout: str) -> dict[str, int | bytes | tuple[int, ...]]:
@@ -172,6 +224,91 @@ def _run_ny_route(
     return _parse_evidence(completed.stdout)
 
 
+def _llvm_is_unavailable(completed: subprocess.CompletedProcess[str]) -> bool:
+    diagnostic = (completed.stdout + "\n" + completed.stderr).lower()
+    return any(marker in diagnostic for marker in llvm_unavailable_markers)
+
+
+def _run_native_routes(
+    compiler: Path, directory: Path
+) -> tuple[
+    dict[str, int | bytes | tuple[int, ...]] | None,
+    dict[str, int | bytes | tuple[int, ...]] | None,
+    str | None,
+]:
+    sources = (
+        str(eidolon_root / "src" / "main.ny"),
+        str(eidolon_root / "src" / "codec.ny"),
+    )
+    jit_output = directory / "eidolon-jit.nil"
+    jit = subprocess.run(
+        [
+            str(compiler),
+            "--no-stdlib",
+            "--native",
+            "--jit",
+            "--quiet",
+            "--output",
+            str(jit_output),
+            *sources,
+        ],
+        cwd=eidolon_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if _llvm_is_unavailable(jit):
+        return None, None, "nycompiler was built without a usable LLVM backend"
+    if jit.returncode != 0 or jit.stderr:
+        raise AssertionError(
+            "Ny LLVM JIT failed: "
+            f"exit={jit.returncode} stdout={jit.stdout!r} stderr={jit.stderr!r}"
+        )
+    jit_evidence = _parse_evidence(jit.stdout)
+
+    output_base = directory / "eidolon-aot"
+    executable = output_base.with_suffix(".exe") if os.name == "nt" else output_base
+    aot = subprocess.run(
+        [
+            str(compiler),
+            "--no-stdlib",
+            "--native",
+            "--quiet",
+            "--output",
+            str(output_base),
+            *sources,
+        ],
+        cwd=eidolon_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if _llvm_is_unavailable(aot):
+        return jit_evidence, None, "nycompiler AOT backend is unavailable"
+    if aot.returncode != 0 or aot.stdout or aot.stderr:
+        raise AssertionError(
+            "Ny LLVM AOT compile failed: "
+            f"exit={aot.returncode} stdout={aot.stdout!r} stderr={aot.stderr!r}"
+        )
+    completed = subprocess.run(
+        [str(executable)],
+        cwd=eidolon_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if completed.returncode != 0 or completed.stderr:
+        raise AssertionError(
+            "Ny LLVM AOT executable failed: "
+            f"exit={completed.returncode} stdout={completed.stdout!r} "
+            f"stderr={completed.stderr!r}"
+        )
+    return jit_evidence, _parse_evidence(completed.stdout), None
+
+
 class ny_codec_tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -181,14 +318,34 @@ class ny_codec_tests(unittest.TestCase):
             raise unittest.SkipTest(
                 "a project SDK or sibling Ny build is required for Ny conformance"
             )
+        print(
+            "Ny codec toolchain: "
+            f"nycompiler={compiler} sha256={_sha256(compiler)}; "
+            f"nyinterpreter={interpreter} sha256={_sha256(interpreter)}"
+        )
         temporary = tempfile.TemporaryDirectory(prefix="eidolon-ny-")
         cls.addClassCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         cls.text_evidence = _run_ny_route(compiler, interpreter, directory, False)
         cls.binary_evidence = _run_ny_route(compiler, interpreter, directory, True)
+        (
+            cls.jit_evidence,
+            cls.aot_evidence,
+            cls.native_skip_reason,
+        ) = _run_native_routes(compiler, directory)
 
     def test_text_and_binary_nil_are_identical(self) -> None:
         self.assertEqual(self.text_evidence, self.binary_evidence)
+
+    def test_llvm_jit_matches_the_interpreted_oracle(self) -> None:
+        if self.jit_evidence is None:
+            self.skipTest(self.native_skip_reason or "LLVM JIT unavailable")
+        self.assertEqual(self.jit_evidence, self.binary_evidence)
+
+    def test_llvm_aot_matches_the_interpreted_oracle(self) -> None:
+        if self.aot_evidence is None:
+            self.skipTest(self.native_skip_reason or "LLVM AOT unavailable")
+        self.assertEqual(self.aot_evidence, self.binary_evidence)
 
     def test_crc32c_matches_oracle(self) -> None:
         evidence = self.binary_evidence

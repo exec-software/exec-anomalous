@@ -161,30 +161,70 @@ def _require_u64(value: int, label: str) -> None:
 
 
 def _read_regular_file(path: Path, maximum_bytes: int, label: str) -> bytes:
-    """Read at most *maximum_bytes*, rejecting special files and growth races."""
+    """Read one stable regular-file snapshot within *maximum_bytes*.
 
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    POSIX opens fail closed without following the final path component. Python's
+    standard library does not expose the equivalent Windows reparse-point flag;
+    callers on Windows receive the exact-read and metadata-stability checks but
+    not the same no-follow guarantee.
+    """
+
+    if maximum_bytes < 0:
+        raise eidolon_error(f"{label} has an invalid configured byte limit")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    if os.name == "posix":
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise eidolon_error(f"{label} no-follow reads are unavailable")
+        flags |= os.O_NOFOLLOW
     try:
         descriptor = os.open(path, flags)
     except OSError as error:
         raise eidolon_error(f"cannot open {label}: {error.strerror}") from error
     try:
-        information = os.fstat(descriptor)
-        if not stat.S_ISREG(information.st_mode):
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
             raise eidolon_error(f"{label} is not a regular file")
-        if information.st_size > maximum_bytes:
+        if before.st_size < 0 or before.st_size > maximum_bytes:
             raise eidolon_error(f"{label} exceeds its configured byte limit")
-        with os.fdopen(descriptor, "rb") as stream:
-            descriptor = -1
-            data = stream.read(maximum_bytes + 1)
+
+        data = bytearray(before.st_size)
+        offset = 0
+        while offset < len(data):
+            chunk = os.read(descriptor, len(data) - offset)
+            if not chunk:
+                raise eidolon_error(f"{label} changed while being read")
+            data[offset : offset + len(chunk)] = chunk
+            offset += len(chunk)
+        if os.read(descriptor, 1):
+            raise eidolon_error(f"{label} changed while being read")
+
+        after = os.fstat(descriptor)
+        before_snapshot = (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
+        after_snapshot = (
+            after.st_dev,
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        )
+        if not stat.S_ISREG(after.st_mode) or after_snapshot != before_snapshot:
+            raise eidolon_error(f"{label} changed while being read")
     except OSError as error:
         raise eidolon_error(f"cannot read {label}: {error.strerror}") from error
     finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-    if len(data) > maximum_bytes:
-        raise eidolon_error(f"{label} grew beyond its configured byte limit")
-    return data
+        os.close(descriptor)
+    return bytes(data)
 
 
 class _byte_reader:
@@ -803,6 +843,10 @@ def read_ppm(
     maximum_file_bytes = limits.max_frame_bytes + ppm_header_limit
     data = _read_regular_file(source, maximum_file_bytes, "PPM input")
 
+    if len(data) < 2:
+        raise eidolon_error("truncated PPM header")
+    if data[:2] != b"P6":
+        raise eidolon_error("only binary P6 PPM input is supported")
     offset = 0
     magic, offset = _ppm_token(data, offset)
     width_text, offset = _ppm_token(data, offset)
@@ -827,6 +871,11 @@ def read_ppm(
     if not 1 <= height <= limits.max_height:
         raise eidolon_error("PPM height is zero or exceeds the decoder limit")
     expected = _frame_size(width, height, limits)
+    # The mandatory raster separator is part of the bounded header. A
+    # one-byte separator may end exactly at the limit; a CRLF pair must also
+    # fit completely within it.
+    if offset >= ppm_header_limit:
+        raise eidolon_error("PPM header exceeds the 4096-byte limit")
     if offset >= len(data) or data[offset] not in b" \t\r\n\v\f":
         raise eidolon_error("PPM maxval is not followed by a raster separator")
     if (
@@ -837,6 +886,8 @@ def read_ppm(
         offset += 2
     else:
         offset += 1
+    if offset > ppm_header_limit:
+        raise eidolon_error("PPM header exceeds the 4096-byte limit")
     pixels = data[offset:]
     if len(pixels) != expected:
         raise eidolon_error(

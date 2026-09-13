@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -25,18 +26,41 @@ from .codec import (
 
 def _atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        destination = path.lstat()
+    except FileNotFoundError:
+        destination = None
+    except OSError as error:
+        raise eidolon_error("cannot inspect encode destination") from error
+    if destination is not None and not stat.S_ISREG(destination.st_mode):
+        raise eidolon_error("encode destination is not a regular file")
+
     descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+        prefix=".eidolon-write-", suffix=".tmp", dir=path.parent
     )
     temporary = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "wb") as output:
+        if os.name == "posix":
+            os.fchmod(descriptor, 0o600)
+        output_stream = os.fdopen(descriptor, "wb")
+        descriptor = -1
+        with output_stream as output:
             output.write(data)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        if descriptor >= 0:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            # Preserve the publication failure. Retention policy must also
+            # handle rare cleanup failures and uncatchable termination.
+            pass
         raise
 
 
@@ -100,11 +124,23 @@ def _decode(arguments: argparse.Namespace) -> int:
         raise eidolon_error("decode destination already exists")
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(
-        tempfile.mkdtemp(prefix=f".{arguments.output.name}.", dir=arguments.output.parent)
+        tempfile.mkdtemp(prefix=".eidolon-decode-", dir=arguments.output.parent)
     )
     try:
+        if os.name == "posix":
+            os.chmod(staging, 0o700)
+    except BaseException:
+        try:
+            staging.rmdir()
+        except OSError:
+            pass
+        raise
+    try:
         for index, frame in enumerate(trace.frames):
-            write_ppm(staging / f"frame-{index:06d}.ppm", trace.width, trace.height, frame.pixels)
+            frame_path = staging / f"frame-{index:06d}.ppm"
+            write_ppm(frame_path, trace.width, trace.height, frame.pixels)
+            if os.name == "posix":
+                os.chmod(frame_path, 0o600)
         os.replace(staging, arguments.output)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)

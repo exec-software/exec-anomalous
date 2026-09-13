@@ -14,11 +14,38 @@ headers and payloads, decoded-frame CRC32C, contiguous frame indexes, and
 trailing-data rejection. Tests mutate framing, payloads, modes, runs, lengths,
 and resource limits.
 
-The reference CLI accepts only regular PPM and container input files. Reads are
-bounded on the opened descriptor rather than trusting a prior path-size check,
-so a growing file cannot make the process read beyond its configured byte
-budget. Aggregate frame and encoded-payload limits are checked before the
-corresponding allocations or buffer growth.
+The reference CLI accepts only regular PPM and container input files. On POSIX,
+reads open the final path component with `O_NOFOLLOW`, verify the opened file's
+type and size, read exactly the initial descriptor size, require immediate EOF,
+and compare device, inode, size, modification time, and change time after the
+read. This rejects final-component symlinks, short reads, growth, and observed
+same-size mutation without trusting a prior path lookup. Python's standard
+library does not expose the corresponding Windows reparse-point open flag, so
+the Python oracle retains exact-read and post-metadata checks there but cannot
+claim the POSIX no-follow guarantee. The Ny runtime has a native Windows
+reparse-point implementation.
+
+The Python oracle's 1 GiB default container limit is likewise a logical input
+budget, not a resident-memory guarantee. Its exact snapshot read currently
+materializes a `bytearray` and then an immutable `bytes`, briefly duplicating
+the input before decode allocations; a near-limit file can exhaust memory.
+Production callers must use a measured lower limit or a future streaming
+reader rather than treating the oracle default as safe allocation authority.
+
+The interpreted Ny CLI uses the stricter SDK
+`read_regular_bytes(path, maximum_bytes)` boundary. It opens once in
+nonblocking/no-follow mode, verifies the opened descriptor is a regular file,
+and reads at most the caller's limit plus one growth-detection byte. It rejects
+FIFO/device input and every observed symlink or reparse point. Runtime errors
+and the CLI projection omit caller paths. The portable codec stores logical
+octets in generic VM value slots and creates transient copies. Its empirically
+conservative interpreter profile therefore caps each frame, payload, container,
+and total decoded output at 1 MiB. Those logical-byte checks do not bound RSS.
+On the 2026-09-13 development build, a patterned 640-by-480 single-frame trace
+used 477,748 KiB peak RSS to encode, 477,200 KiB to inspect, and 624,612 KiB to
+decode to PPM. A byte-specialized array representation and accurate VM
+allocation accounting remain required before larger production limits can be
+claimed safely.
 
 These checks reduce parser and accidental-corruption risk. Python memory safety
 does not establish production isolation, and CRC32C provides no authenticity.
@@ -59,18 +86,49 @@ failure it retains the last verified frame, discards candidate state, and
 reports the failing frame and check without logging pixel contents.
 
 Output creation should be failure-atomic. The reference CLI writes an encoded
-file through a same-directory temporary followed by atomic replacement. Decode
-builds a new staging directory and renames it only after every output PPM has
-been written; it rejects a destination path, including a dangling symlink,
-that exists before publication. These portable publication steps assume the
-output parent is not concurrently writable by an untrusted principal; a future
-vessel needs an exclusive transaction or platform no-replace primitive at that
-boundary.
+file through a same-directory temporary followed by atomic replacement. Before
+staging, encode uses `lstat` and permits only an absent destination or an
+existing regular file; it refuses symlinks, FIFOs, sockets, devices, and
+directories without replacing the namespace entry. On POSIX it applies
+`fchmod(0600)` to the open staging descriptor before writing, so a successful
+replacement publishes a fresh private inode even under a restrictive or
+permissive caller umask. Python `lstat` does not provide a universal no-reparse
+guarantee for every Windows reparse tag, and Windows does not expose the same
+POSIX mode contract, so those platform limitations apply to publication as
+well as input. Decode immediately normalizes its POSIX staging directory to
+mode 0700 and each staged PPM to mode 0600, then renames the directory only
+after every output has been written. It rejects a destination path, including
+a dangling symlink, that exists before publication. These portable publication
+steps assume the output parent is not concurrently writable by an untrusted
+principal; a future vessel needs an exclusive transaction or platform
+no-replace primitive at that boundary.
+
+Python staging names use path-neutral `.eidolon-write-*` and
+`.eidolon-decode-*` prefixes rather than embedding the caller's basename.
+Cleanup is best effort; tests observe removal on ordinary injected publication
+and permission/write failures, but host cleanup failure, SIGKILL, power loss,
+or a crash can still leave a mode-0600 temporary file or mode-0700 decode
+directory containing mode-0600 private framebuffers. The caller therefore owns
+retention cleanup in the output parent; this prototype does not claim
+crash-recovery garbage collection.
+
+The Ny CLI uses `write_bytes_atomic(path, content, replace)`, whose runtime
+creates an exclusive no-follow same-directory temporary, completes and syncs
+the write, and atomically publishes it. `encode` permits replacement of a
+regular destination but rejects a destination symlink/reparse point.
+`decode-frame` sets `replace=false`, so an existing file, directory, or dangling
+symlink remains untouched. The Ny command validates the entire container before
+selecting and publishing one requested frame. It intentionally does not offer
+the Python CLI's multi-file decode command yet: publishing many PPMs requires an
+atomic directory transaction that the Ny SDK does not currently expose.
+Its path-neutral `.ny-write-*` staging file can likewise survive an uncatchable
+termination and must be covered by the caller's retention policy.
 
 ## Required future evidence
 
-- Differential decode and byte-for-byte deterministic encode between the
-  Python oracle and Ny interpreter route.
+- The observed interpreter differential and atomic-publication cases remain in
+  every future corpus: byte-for-byte deterministic encode, complete decode,
+  no-follow input, no-replace output, and path-redacted failure.
 - The same conformance vectors through Ny's native route.
 - Mutation and coverage-guided fuzzing under explicit memory and time budgets.
 - Measured peak memory, decode time, compression ratio, and frame latency on

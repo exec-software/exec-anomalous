@@ -1,6 +1,9 @@
-.PHONY: check check-ny clean decode encode inspect sdk test
+.PHONY: check check-ny check-ny-native clean decode encode inspect ny-cli sdk test test-reference
 
 python ?= python3
+NY_COMPILER ?= sdk/nycompiler
+NY_INTERPRETER ?= sdk/nyinterpreter
+NY_STDLIB ?= sdk/nystd
 
 check: test check-ny
 	PYTHONPYCACHEPREFIX=build/pycache $(python) -m py_compile reference/*.py tests/*.py
@@ -9,15 +12,40 @@ check: test check-ny
 test:
 	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest discover -s tests -v
 
+test-reference:
+	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest -v tests.test_codec
+
 sdk:
 	./tools/refresh_ny_sdk.sh
 
 check-ny:
-	test -x sdk/nycompiler
-	test -x sdk/nyinterpreter
-	NY_COMPILER=sdk/nycompiler NY_INTERPRETER=sdk/nyinterpreter \
+	test -x "$(NY_COMPILER)"
+	test -x "$(NY_INTERPRETER)"
+	test -d "$(NY_STDLIB)"
+	NY_COMPILER="$(NY_COMPILER)" NY_INTERPRETER="$(NY_INTERPRETER)" \
+		NY_STDLIB="$(NY_STDLIB)" \
 		PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest discover \
-		-s tests -p 'test_ny_codec.py' -v
+		-s tests -p 'test_ny*.py' -v
+
+check-ny-native:
+	test -x "$(NY_COMPILER)"
+	test -x "$(NY_INTERPRETER)"
+	NY_COMPILER="$(NY_COMPILER)" NY_INTERPRETER="$(NY_INTERPRETER)" \
+		PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest -v \
+		tests.test_ny_codec.ny_codec_tests.test_llvm_jit_matches_the_interpreted_oracle \
+		tests.test_ny_codec.ny_codec_tests.test_llvm_aot_matches_the_interpreted_oracle
+
+ny-cli:
+	test -x "$(NY_COMPILER)"
+	test -x "$(NY_INTERPRETER)"
+	test -d "$(NY_STDLIB)"
+	mkdir -p build/ny
+	"$(NY_COMPILER)" --no-stdlib --sdk-path "$(NY_STDLIB)" --no-bundle --quiet \
+		--output build/ny/eidolon-cli.text.nil \
+		src/cli.ny src/format.ny src/ppm.ny src/codec.ny
+	"$(NY_COMPILER)" --no-stdlib --sdk-path "$(NY_STDLIB)" --no-bundle --quiet \
+		--emit-binary-nil --output build/ny/eidolon-cli.binary.nil \
+		src/cli.ny src/format.ny src/ppm.ny src/codec.ny
 
 encode:
 	@echo 'usage: python3 -m reference.cli encode OUTPUT.eidolon FRAME.ppm [...]'

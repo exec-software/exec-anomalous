@@ -7,20 +7,25 @@ pointers, native compilation, and eventually constrained SIMD assembly all
 have observable correctness criteria here.
 
 The dependency-free Python implementation remains the independent reference
-oracle. Ny now has a checked, portable in-memory vertical slice in
-`src/codec.ny`: it encodes and decodes clipped raw, solid, pixel-RLE,
-unchanged, and XOR-RLE tile records, computes CRC32C, enforces local geometry
-and record bounds, and reports typed status values. Its conformance entry point
-is compiled without `--no-typecheck` and run through both textual and binary
-NIL under `nyinterpreter`; Python compares every encoded byte, decoded pixel,
-mode decision, and rejection status.
+oracle. Ny now implements the complete interpreted draft-1 data path:
+`src/codec.ny` owns tile coding, `src/format.ny` owns file and frame records,
+`src/ppm.ny` owns strict P6 parsing and emission, and `src/cli.ny` connects
+bounded regular-file reads and atomic output to real process arguments. The
+sources compile without `--no-typecheck` and run through both textual and
+binary NIL under `nyinterpreter`; Python compares complete container bytes,
+decoded PPM pixels, mode counts, and rejection statuses.
 
-This is not yet the complete product codec. The slice uses checked `i32` values
-as logical octets around pointer-backed scratch/output buffers. It does not yet
-encode the file and frame headers, expose a PPM/file CLI, establish native
-octet and aggregate layout, or provide an optimized assembly path. The
-[feature ledger](docs/ny-feature-ledger.md) records those boundaries and the
-evidence needed to close them.
+This is a complete interpreted milestone, not yet the final product codec. The
+portable implementation still uses checked `i32` values as logical octets
+inside the codec, with exact `array<u8>` conversion at file boundaries. Its
+interpreter profile caps each frame, payload, container, and total decoded
+output at 1 MiB. These are logical-byte acceptance limits, not RSS limits:
+generic VM values and transient arrays make current memory use much larger.
+The profile still accepts one 640-by-480 RGB8 frame with default tiles. Native
+byte/file CLI behavior, a multi-output atomic directory transaction, streaming
+handles, and an optimized assembly path remain open. The
+[feature ledger](docs/ny-feature-ledger.md) records the measurements and the
+evidence needed to close those boundaries.
 
 Eidolon is host-side development tooling today. It is not linked into
 Threshold or the kernel, and no current Anomalous boot path parses the format.
@@ -32,7 +37,7 @@ sequence of equally sized screenshots:
 
 ```sh
 cd eidolon
-make test
+make test-reference
 python3 -m reference.cli encode trace.eidolon frame-000.ppm frame-001.ppm
 python3 -m reference.cli inspect trace.eidolon
 python3 -m reference.cli decode trace.eidolon decoded-frames
@@ -45,15 +50,40 @@ budget, frame index, and trailing byte before returning a trace. See the
 [draft format](docs/format-draft-1.md) and
 [security and privacy contract](docs/security-and-privacy.md).
 
-With a refreshed project SDK, exercise the Ny oracle comparison as well:
+Refresh the project SDK before running the Ny or complete test suites, then
+exercise the Ny oracle comparison as well:
 
 ```sh
+make sdk
 make check-ny
+make check-ny-native
+make test
 ```
 
 The test harness invokes `nycompiler` and `nyinterpreter` directly. It never
 uses Python to produce the result attributed to Ny; Python only computes the
-independent expected bytes and checks the Ny transcript.
+independent expected bytes and checks the Ny transcript. `check-ny` includes
+the JIT/AOT tests; `check-ny-native` isolates those two routes. They report
+skipped only when `nycompiler` explicitly identifies an LLVM-disabled build.
+
+Build both inspectable Ny CLI routes and invoke either artifact directly:
+
+```sh
+make ny-cli
+sdk/nyinterpreter --no-ai build/ny/eidolon-cli.text.nil -- \
+    encode trace.eidolon frame-000.ppm frame-001.ppm
+sdk/nyinterpreter --no-ai build/ny/eidolon-cli.binary.nil -- \
+    inspect trace.eidolon
+sdk/nyinterpreter --no-ai build/ny/eidolon-cli.binary.nil -- \
+    decode-frame trace.eidolon 1 frame-000001.ppm
+```
+
+`encode` validates every input before atomically replacing one output
+container. `inspect` is read-only. `decode-frame` validates the complete trace
+before atomically publishing one requested canonical P6 file and refuses any
+pre-existing output entry. Selecting one output per invocation is intentional:
+Ny does not yet expose the directory transaction needed to promise all-or-none
+publication of many PPM files.
 
 ## Project-local Ny SDK
 
@@ -96,11 +126,13 @@ no incomplete generation becomes active.
 1. Keep the Python oracle and golden vector deterministic and hostile-input
    tested. **Active and checked.**
 2. Implement an in-memory Ny encoder and decoder and cross-check every result
-   against the oracle through `nyinterpreter`. **First tile-payload slice
-   complete for textual and binary NIL.**
-3. Extend the Ny slice through complete file/frame records, byte streams, and a
-   PPM/file CLI, then validate both interpreted NIL and native compilation
-   routes against P6 inputs from QEMU.
+   against the oracle through `nyinterpreter`. **The tile-payload slice now
+   passes textual NIL, binary NIL, LLVM JIT, and LLVM AOT against one parsed
+   oracle; native struct lifetime cleanup remains open.**
+3. Extend the Ny slice through complete file/frame records and a PPM/file CLI.
+   **Complete for textual and binary interpreted NIL with bounded no-follow
+   input and atomic single-file output; the byte/file CLI remains interpreted,
+   and native and streaming routes remain.**
 4. Measure the existing unchanged/XOR temporal modes on Anomalous traces, then
    add predictors only where named-corpus evidence justifies their complexity.
 5. Add an optional, CPU-gated optimized CRC or transform only after the portable
