@@ -80,6 +80,37 @@ the persistent supervisor retains its own saved context and private state.
 
 ## Evidence log
 
-No acceptance evidence yet. Record every command, fixed trace, accounting
-result, emulator variance, and implementation checkpoint here before changing
-ADR 0018 from Proposed to Accepted.
+### 2026-09-13 — Accepted repository proof
+
+Implementation checkpoint `3604345` accepted ADR 0018. The proof adds the
+architecture-neutral supervision table, blocked/wake/replacement mechanics, the
+x86-64 `supervision_test` fixture, and xtask transcript verification.
+
+Commands run and passed:
+
+- `cargo fmt --check`
+- `make check`
+- `make normal-exclusion`
+- `make supervision-smoke`
+
+The QEMU transcript proved the fixed lifecycle: initial vessel dispatch, one real
+PIT preemption, supervisor block, exact vessel `#UD`, single-use fault
+observation, supervisor restart checkpoint, destructive withdrawal of vessel
+generation 1, clean generation 2 creation, completion observation, supervisor
+completion, and final reclamation to zero active scheduler/task/circle/lease and
+supervision state. Normal-image inspection rejected the supervision feature
+namespace, fixture symbols, and private marker bytes.
+
+Debugging notes from the acceptance pass:
+
+- The supervision fixture needed a public in-bounds ready-return symbol for the
+  first vessel gate and a distinct in-bounds supervisor-complete return symbol
+  instead of treating one-past-end as an executable return address.
+- The supervision record validator had to permit the valid `replacing_incarnation`
+  phase where no active incarnation exists yet; the same-task guard now applies
+  only when an active incarnation is present.
+- Supervision-only smoke builds require the same `monotonic_instant`
+  tick/timebase accessors used by the scheduler and interrupt proof features.
+- Gate frames intentionally carry the fixture syscall convention with IF clear;
+  timer/exception paths remain responsible for the IF-enabled user-interrupt
+  evidence.

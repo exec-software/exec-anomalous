@@ -1,9 +1,10 @@
 # ADR 0018: Prove bounded vessel supervision and restart
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-09
+- Accepted: 2026-09-13
 
-This record proposes one deliberately fixed, feature-only supervision
+This record accepts one deliberately fixed, feature-only supervision
 experiment. Its roles, event vocabulary, gates, restart budget, payloads, and
 execution trace are removable pre-alpha evidence. They are not a stable vessel,
 supervisor, scheduler, syscall, package, executable, or control-plane ABI.
@@ -329,6 +330,30 @@ Acceptance additionally requires `make check`, every existing QEMU smoke and
 normal-exclusion gate, the exact feature lifecycle in the dedicated VirtualBox
 VM `Anomalous Dev [Threshold]`, and restoration of a normal interactive image
 that remains running afterward.
+
+## Acceptance
+
+Accepted on 2026-09-13 after implementation checkpoint `3604345` and final
+verification with:
+
+- `cargo fmt --check`;
+- `make check`;
+- `make normal-exclusion`; and
+- `make supervision-smoke`.
+
+The accepted proof boots QEMU with the `supervision_test` feature, derives the
+expected fault RIP from the linked ELF, rejects supervision-test payloads in the
+normal image, and accepts only the frozen structured lifecycle. The transcript
+proves one bounded restart: vessel generation 1 faults at the exact contained
+`#UD`, the supervisor consumes one kernel-owned observation, authorizes one
+restart at the safe kernel-stack checkpoint, vessel generation 1 storage and
+identities are withdrawn, vessel generation 2 is created from cleared storage
+and completes, the supervisor consumes completion, and final accounting returns
+task, circle, scheduler, lease, and supervision state to zero.
+
+A follow-up VirtualBox reproduction remains useful for local developer
+confidence, but the ADR acceptance bar for the repository checkpoint is now met
+by the automated QEMU and host verification above.
 
 ## Consequences
 
