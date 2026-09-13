@@ -132,10 +132,28 @@ private-path redaction on failure, and dangling output-symlink refusal.
 conformance evidence) completed 1,000 randomized small-frame round trips and
 5,000 malformed-input decodes without an unexpected exception.
 
-No `eidolon/sdk` activation existed during this audit, so the refresh path and
-SDK-local `make check-ny` remain to be observed after the Ny worktree is clean.
-The sibling-build interpreter evidence is current; native and optimized routes
-remain open.
+## Vendored SDK activation observed
+
+On 2026-09-13, `make -C eidolon sdk` built and activated clean Ny revision
+`7ecb2568ff742850284280c8782e36c1df62a82e`. The build detected LLVM 18.1.3
+and passed all 124 registered Ny CTests before publication. The immutable
+generation is
+`18302cceefd3c36994274bc91591678fa6881ca3e15e96b6c968875e6a97c505`;
+`eidolon/sdk` points to it under `.sdk/versions`.
+
+The manifest records a clean source tree, 63 standard-library source files,
+15 strictly checked logical modules, 77 binary library artifacts, and 17 HTML
+documentation pages. The SDK root contains `nycompiler`, `nyinterpreter`,
+`nyassembler`, `nylinker`, `nylsp`, `nydebugger`, `nyschema`, and `nyagent`
+directly, followed by `nylib`, `nystd`, `docs`, `manifest.json`, and `LICENSE`.
+There is no `bin/` indirection or retired runtime alias.
+
+`make -C eidolon check` then passed all 26 codec tests using that activation;
+the six Ny differential tests also passed independently through the SDK-local
+compiler and interpreter. This closes the refresh and interpreter integration
+gates. The current Eidolon Ny slice still intentionally tests textual and
+binary NIL execution rather than claiming native codec parity or optimized
+inline assembly; those remain explicit next stages.
 
 ## Conformance transcript idea
 
