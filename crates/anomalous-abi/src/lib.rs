@@ -85,6 +85,251 @@ pub mod invocation_flags {
     pub const request_compensation: u32 = 1 << 3;
 }
 
+/// Rights requested by a first-wave kernel rite.
+///
+/// These bits describe kernel-granted surfaces rather than ambient process
+/// authority. A shell vessel and a display-manager vessel should receive
+/// different subsets even when both use the same transport.
+pub mod rite_rights {
+    /// Write bounded UTF-8 text or structured events to the visible console.
+    pub const console_write: u64 = 1 << 0;
+    /// Consume bounded physical-input events from the kernel input source.
+    pub const input_read: u64 = 1 << 1;
+    /// Terminate the calling task with an explicit status.
+    pub const task_exit: u64 = 1 << 2;
+    /// Yield the current task without transferring ownership or authority.
+    pub const task_yield: u64 = 1 << 3;
+    /// Submit bounded display updates to a framebuffer/display vessel surface.
+    pub const display_update: u64 = 1 << 4;
+
+    /// The initial text-shell vessel grant: prompt/output, keyboard input, and
+    /// explicit exit. Display update is deliberately separate.
+    pub const shell_minimum: u64 = console_write | input_read | task_exit;
+
+    /// The initial display-manager vessel grant: display updates plus input.
+    /// Console text remains a separate diagnostic/debugging authority.
+    pub const display_manager_minimum: u64 = display_update | input_read | task_exit;
+
+    pub const known: u64 = console_write | input_read | task_exit | task_yield | display_update;
+}
+
+/// First-wave kernel operations available to supervised shell/display vessels.
+///
+/// A transparent integer wrapper keeps unknown operation numbers ordinary data.
+/// The kernel must reject unknown operations without interpreting payload bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_operation(u16);
+
+impl rite_operation {
+    /// Write bounded text or structured output to a granted console surface.
+    pub const console_write: Self = Self(1);
+    /// Read one bounded input delivery, returning would-block when unavailable.
+    pub const input_read: Self = Self(2);
+    /// Exit the current task with a small status code.
+    pub const task_exit: Self = Self(3);
+    /// Cooperatively yield the current task.
+    pub const task_yield: Self = Self(4);
+    /// Submit a bounded display update to the display substrate.
+    pub const display_update: Self = Self(5);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn required_right(self) -> Option<u64> {
+        match self.0 {
+            1 => Some(rite_rights::console_write),
+            2 => Some(rite_rights::input_read),
+            3 => Some(rite_rights::task_exit),
+            4 => Some(rite_rights::task_yield),
+            5 => Some(rite_rights::display_update),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        self.required_right().is_some()
+    }
+}
+
+/// Kernel rite payload classification. The actual payload bytes remain bounded
+/// by [`rite_call::payload_size`] and are interpreted only after operation,
+/// rights, and schema checks succeed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_payload_kind(u16);
+
+impl rite_payload_kind {
+    pub const none: Self = Self(0);
+    pub const utf8_text: Self = Self(1);
+    pub const structured_event: Self = Self(2);
+    pub const input_request: Self = Self(3);
+    pub const exit_status: Self = Self(4);
+    pub const display_patch: Self = Self(5);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        matches!(self.0, 0..=5)
+    }
+}
+
+/// Status returned by a kernel rite boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_status(u16);
+
+impl rite_status {
+    pub const ok: Self = Self(0);
+    pub const would_block: Self = Self(1);
+    pub const denied: Self = Self(2);
+    pub const bad_operation: Self = Self(3);
+    pub const bad_payload: Self = Self(4);
+    pub const limit_exceeded: Self = Self(5);
+    pub const interrupted: Self = Self(6);
+    pub const faulted: Self = Self(7);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        matches!(self.0, 0..=7)
+    }
+}
+
+/// Fixed call prefix for the first supervised-vessel kernel boundary.
+///
+/// The prefix is deliberately smaller than the semantic-control invocation
+/// envelope. It identifies one low-level kernel rite after a vessel has already
+/// been launched with explicit sigils/rights. Variable payload bytes, when any,
+/// immediately follow this header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_call {
+    pub header_size: u16,
+    pub operation: rite_operation,
+    pub payload_kind: rite_payload_kind,
+    pub reserved: u16,
+    pub rights_present: u64,
+    pub payload_size: u32,
+    pub payload_limit: u32,
+    pub trace_id: id_128,
+}
+
+impl rite_call {
+    #[must_use]
+    pub const fn new(
+        operation: rite_operation,
+        payload_kind: rite_payload_kind,
+        rights_present: u64,
+        payload_size: u32,
+        payload_limit: u32,
+        trace_id: id_128,
+    ) -> Self {
+        Self {
+            header_size: size_of::<Self>() as u16,
+            operation,
+            payload_kind,
+            reserved: 0,
+            rights_present,
+            payload_size,
+            payload_limit,
+            trace_id,
+        }
+    }
+
+    #[must_use]
+    pub const fn validate_prefix(&self) -> rite_status {
+        if self.header_size as usize != size_of::<Self>() || self.reserved != 0 {
+            return rite_status::bad_payload;
+        }
+        if !self.operation.is_known() {
+            return rite_status::bad_operation;
+        }
+        if !self.payload_kind.is_known() || self.rights_present & !rite_rights::known != 0 {
+            return rite_status::bad_payload;
+        }
+        let Some(required) = self.operation.required_right() else {
+            return rite_status::bad_operation;
+        };
+        if self.rights_present & required == 0 {
+            return rite_status::denied;
+        }
+        if self.payload_size > self.payload_limit {
+            return rite_status::limit_exceeded;
+        }
+        rite_status::ok
+    }
+}
+
+/// Fixed reply prefix for a kernel rite call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_reply {
+    pub header_size: u16,
+    pub status: rite_status,
+    pub payload_kind: rite_payload_kind,
+    pub reserved: u16,
+    pub payload_size: u32,
+    pub sequence: u64,
+    pub trace_id: id_128,
+}
+
+impl rite_reply {
+    #[must_use]
+    pub const fn new(
+        status: rite_status,
+        payload_kind: rite_payload_kind,
+        payload_size: u32,
+        sequence: u64,
+        trace_id: id_128,
+    ) -> Self {
+        Self {
+            header_size: size_of::<Self>() as u16,
+            status,
+            payload_kind,
+            reserved: 0,
+            payload_size,
+            sequence,
+            trace_id,
+        }
+    }
+
+    #[must_use]
+    pub const fn has_supported_header(&self) -> bool {
+        self.header_size as usize == size_of::<Self>()
+            && self.status.is_known()
+            && self.payload_kind.is_known()
+            && self.reserved == 0
+    }
+}
+
 /// Fixed prefix for a typed invocation sent by a human or machine client.
 ///
 /// Variable-length schema and payload bytes immediately follow this header.
@@ -188,5 +433,80 @@ mod tests {
 
         assert_eq!(invocation.kind.raw(), u16::MAX);
         assert!(!invocation.has_supported_header());
+    }
+
+    #[test]
+    fn rite_layouts_are_deliberate_and_allocation_free() {
+        assert_eq!(size_of::<rite_operation>(), 2);
+        assert_eq!(size_of::<rite_payload_kind>(), 2);
+        assert_eq!(size_of::<rite_status>(), 2);
+        assert_eq!(size_of::<rite_call>(), 40);
+        assert_eq!(size_of::<rite_reply>(), 40);
+    }
+
+    #[test]
+    fn rite_call_accepts_only_known_authorized_bounded_prefixes() {
+        let call = rite_call::new(
+            rite_operation::console_write,
+            rite_payload_kind::utf8_text,
+            rite_rights::console_write,
+            12,
+            128,
+            id_128::from_bytes([7; 16]),
+        );
+        assert_eq!(call.validate_prefix(), rite_status::ok);
+
+        let mut mutation = call;
+        mutation.operation = rite_operation::from_raw(u16::MAX);
+        assert_eq!(mutation.validate_prefix(), rite_status::bad_operation);
+
+        mutation = call;
+        mutation.rights_present = 0;
+        assert_eq!(mutation.validate_prefix(), rite_status::denied);
+
+        mutation = call;
+        mutation.payload_size = 129;
+        assert_eq!(mutation.validate_prefix(), rite_status::limit_exceeded);
+
+        mutation = call;
+        mutation.payload_kind = rite_payload_kind::from_raw(u16::MAX);
+        assert_eq!(mutation.validate_prefix(), rite_status::bad_payload);
+
+        mutation = call;
+        mutation.rights_present = rite_rights::known | (1 << 63);
+        assert_eq!(mutation.validate_prefix(), rite_status::bad_payload);
+    }
+
+    #[test]
+    fn shell_and_display_manager_grants_are_separate() {
+        assert_ne!(
+            rite_rights::shell_minimum,
+            rite_rights::display_manager_minimum
+        );
+        assert_eq!(rite_rights::shell_minimum & rite_rights::display_update, 0);
+        assert_eq!(
+            rite_rights::display_manager_minimum & rite_rights::console_write,
+            0
+        );
+    }
+
+    #[test]
+    fn rite_reply_rejects_unknown_status_and_reserved_bits() {
+        let reply = rite_reply::new(
+            rite_status::would_block,
+            rite_payload_kind::none,
+            0,
+            9,
+            id_128::from_bytes([8; 16]),
+        );
+        assert!(reply.has_supported_header());
+
+        let mut mutation = reply;
+        mutation.status = rite_status::from_raw(u16::MAX);
+        assert!(!mutation.has_supported_header());
+
+        mutation = reply;
+        mutation.reserved = 1;
+        assert!(!mutation.has_supported_header());
     }
 }
