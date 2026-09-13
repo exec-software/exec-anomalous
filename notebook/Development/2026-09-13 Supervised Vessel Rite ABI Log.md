@@ -53,6 +53,24 @@ All attempts, including rejections, consume a monotonic sequence. The channel
 issues u64::MAX once and then reports terminal internal exhaustion instead of
 wrapping.
 
+## Native architecture checkpoint
+
+The end target is x86-64, with a native x64 kernel and native fixed-width rite
+transport. Required 32-bit x86 compatibility is a future user-space
+compatibility-veil concern: Win32/NT pointer widths, handles, PE loading, and
+calling conventions must terminate at that translator and become ordinary
+native rites. No IA-32 kernel target is implied.
+
+An ABI audit found that the original rite_reply relied on four bytes of
+implicit x86-64 alignment padding before sequence. That is unsuitable for a
+kernel/user copy boundary and would also make the layout target-dependent.
+The prefix now names those bytes as an explicit zero-required u32, and
+compile-time size/offset assertions pin the call, reply, and exit layouts.
+
+The x86-64 feature gate must remain client-neutral: it recovers an exact task
+incarnation and trusted grant from kernel state, regardless of whether the
+eventual caller projection is a person-facing shell, an AI client, or exec-hag.
+
 ## Observed evidence
 
 - `cargo test --package anomalous-abi` passed 8 tests.

@@ -21,6 +21,13 @@ become a supervised user-space vessel rather than a graphics policy engine
 inside the kernel. Both need a shared, typed, capability-explicit boundary that
 works for people and machines.
 
+The native kernel and rite transport target is x86-64. Required 32-bit x86
+application compatibility, including future Win32 support, belongs in a
+versioned user-space compatibility veil that translates foreign pointer widths,
+calling conventions, handles, and object models into the same fixed-width
+native rites. It does not create an IA-32 kernel target or let a foreign ABI
+become the kernel's control surface.
+
 ## Decision
 
 Add a transport-free `rite` prefix to `anomalous-abi`. A rite is the smallest
@@ -67,9 +74,9 @@ compatibility enter the picture.
 
 The cost is committing to another pre-alpha ABI surface that must be guarded
 carefully. The current implementation remains transport-free: the ABI crate is
-consumed by an architecture-neutral kernel admission module, but there is no x86
-gate, loader, general syscall table, compositor, package resolver, or userland
-shell accepted by this decision.
+consumed by an architecture-neutral kernel admission module, but there is no
+x86-64 rite gate, loader, general syscall table, compositor, package resolver,
+compatibility veil, or userland shell accepted by this decision.
 
 The admission module holds a kernel-owned grant and monotonic, non-copyable
 sequence for one exact task incarnation. It enforces an independent 4 KiB cap,
@@ -89,10 +96,11 @@ so content validation remains operation-specific.
 
 Before acceptance, the repository needs a kernel proof that a ring-3 vessel can
 invoke at least `console_write`, `input_read` with `would_block`, and `task_exit`
-through a fixed feature-only gate. The proof must show exact rights checks,
-size limits, unknown operation rejection, no private payload leakage in serial
-telemetry, and normal-image exclusion of all feature-only gate and fixture
-payloads.
+through a fixed feature-only x86-64 gate. The proof must show exact rights
+checks, size limits, unknown operation rejection, no private payload leakage in
+serial telemetry, and normal-image exclusion of all feature-only gate and
+fixture payloads. Every copied prefix must have a padding-free, compile-time
+checked layout; all reserved reply bytes must be written as zero.
 
 Host tests must also prove the allocation-free ABI layout, known/unknown value
 behavior, shell/display grant separation, and failure ordering: operation and
@@ -111,6 +119,13 @@ helper alone never permits execution.
 The semantic envelope is for higher-level intent, preview, and commit flows. The
 kernel still needs a narrower internal boundary for simple operations after a
 vessel has already been admitted with explicit rights.
+
+### Make IA-32 or a foreign application ABI native to the kernel
+
+That would couple the substrate to legacy pointer widths, calling conventions,
+and object models. A compatibility veil can preserve Windows and other 32-bit
+application behavior while translating into one x86-64-native, client-neutral
+rite boundary.
 
 ### Add a POSIX-like syscall table now
 

@@ -328,6 +328,10 @@ pub struct rite_reply {
     pub payload_kind: rite_payload_kind,
     pub reserved: u16,
     pub payload_size: u32,
+    /// Explicit wire-layout reservation. This closes the native x86-64
+    /// alignment gap before the sequence field; it must remain zero on both
+    /// sides of the boundary.
+    pub reserved_2: u32,
     pub sequence: u64,
     pub trace_id: id_128,
 }
@@ -347,6 +351,7 @@ impl rite_reply {
             payload_kind,
             reserved: 0,
             payload_size,
+            reserved_2: 0,
             sequence,
             trace_id,
         }
@@ -358,8 +363,27 @@ impl rite_reply {
             && self.status.is_known()
             && self.payload_kind.is_known()
             && self.reserved == 0
+            && self.reserved_2 == 0
     }
 }
+
+const _: () = {
+    assert!(size_of::<rite_exit_payload>() == 8);
+    assert!(core::mem::offset_of!(rite_exit_payload, code) == 0);
+    assert!(core::mem::offset_of!(rite_exit_payload, reserved) == 4);
+
+    assert!(size_of::<rite_call>() == 40);
+    assert!(core::mem::offset_of!(rite_call, rights_present) == 8);
+    assert!(core::mem::offset_of!(rite_call, payload_size) == 16);
+    assert!(core::mem::offset_of!(rite_call, payload_limit) == 20);
+    assert!(core::mem::offset_of!(rite_call, trace_id) == 24);
+
+    assert!(size_of::<rite_reply>() == 40);
+    assert!(core::mem::offset_of!(rite_reply, payload_size) == 8);
+    assert!(core::mem::offset_of!(rite_reply, reserved_2) == 12);
+    assert!(core::mem::offset_of!(rite_reply, sequence) == 16);
+    assert!(core::mem::offset_of!(rite_reply, trace_id) == 24);
+};
 
 /// Fixed prefix for a typed invocation sent by a human or machine client.
 ///
@@ -550,6 +574,10 @@ mod tests {
 
         mutation = reply;
         mutation.reserved = 1;
+        assert!(!mutation.has_supported_header());
+
+        mutation = reply;
+        mutation.reserved_2 = 1;
         assert!(!mutation.has_supported_header());
     }
 }
