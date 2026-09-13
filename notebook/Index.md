@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-09
+date: 2026-09-13
 tags: [index, anomalous, operating-system, rust]
 status: active
 domain: operating-system
@@ -56,22 +56,21 @@ the notebook may contain incomplete ideas and must label them accordingly.
 
 ## Status at a glance
 
-> **Phase:** Milestone 1 kernel foundations are in progress; the fixed
-> first-circle, bounded bootstrap memory, interrupt/time/input, and fixed
-> task/circle/sigil/IPC and two-task scheduling slices are accepted, while
-> Canticle remains a proposed user-space design.
+> **Phase:** Kernel foundations are in progress. The fixed first-circle,
+> bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
+> supervision, and native x86-64 rite-gate slices are accepted; Canticle remains
+> a proposed user-space design.
 >
-> **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox,
-> emits `boot.ready`, and both emulators reproduced returning PIT/keyboard IRQs
-> and the exact fixed authority, copied-IPC, preemption, contained-fault, and
-> peer-continuation lifecycles. The scheduler proof accepted 25 records and
-> restored 65,112 free frames in QEMU and 130,665 in the dedicated VirtualBox
-> VM. Its normal image is restored and running at `bootstrap_shell.ready` with
-> 130,683 free frames and no error or fatal record.
+> **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox. The
+> latest fixed rite proof passed a strict 20-record QEMU lifecycle with nine
+> ordered ring-3 calls, restored all 65,116 initial free frames and zero
+> active/data/table accounting, exposed no private payload in serial, and
+> remained excluded from the normal image. Every established QEMU regression and
+> `make check` passed at checkpoint `7d3a872`.
 >
-> **Open:** production scheduling policy, general process and vessel primitives,
-> authenticated semantic IPC, user-space input, and conformance experiments for
-> the proposed Canticle language model.
+> **Open:** production scheduling and supervision policy, general process and
+> vessel runtimes, authenticated semantic IPC, a normal-image rite transport,
+> user-space input, and conformance experiments for Canticle.
 >
 > **Blocking:** no project blocker; many required kernel facilities are not yet
 > implemented.

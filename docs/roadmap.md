@@ -122,19 +122,46 @@ QEMU regression and normal-image exclusion passed before the ordinary
 VirtualBox image was restored and left running at `bootstrap_shell.ready` with
 130,683 free frames.
 
+**Bounded vessel supervision and restart implemented and accepted:** ADR 0018
+adds a fixed-capacity supervision relationship, one persistent supervisor task,
+and one restartable vessel generation at a time. The feature-only x86-64 proof
+blocks and resumes the supervisor around exact kernel-owned observations,
+withdraws a faulted first generation at a safe kernel-stack checkpoint, creates
+a cleared second generation, consumes its successful-exit observation, and
+restores all scheduler, supervision, task, circle, mapping, and allocator
+accounting. It is not a service loader, package lifecycle, general vessel
+manager, or production restart policy.
+
+**Bounded native rite boundary implemented and accepted:** ADR 0019 defines
+client-neutral, fixed-width call/reply prefixes and a task-bound admission core,
+then proves them through a removable x86-64 `rite_test` image. One fixed mailbox
+carries nine ordered ring-3 calls: six payload-free rejection paths, a 16-byte
+`console_write` commit, empty `input_read` as `would_block`, and terminal
+`task_exit` without reply copy or `iretq`. The one-page transport caps the body
+at 4,056 bytes beneath the independent 4 KiB kernel policy.
+
+The strict QEMU verifier accepted exactly 20 records, restored all 65,116 initial
+free frames and zero active/data/table accounting, and excluded the private
+payload from serial. `make check`, every established QEMU regression,
+`make rite-smoke`, and normal-image exclusion passed. The proof is one BSP-only
+shell-task fixture modeling a future vessel; it is not composed with the
+supervision proof, does not move the production shell out of ring 0, and does not
+create a normal-image or stable syscall ABI.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
-BSP-only outside the fixed feature proof. There is still no production
+BSP-only outside the fixed feature proofs. There is still no production
 scheduler, general preemption or admission policy, process or vessel runtime,
-stable syscall/IPC ABI, authenticated identity, semantic control plane,
-supervision, DMA isolation, or IOMMU policy.
+stable syscall/IPC ABI, authenticated identity, semantic control plane, general
+supervision policy, DMA isolation, or IOMMU policy.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
 - Define production sigil issuance, transfer, attenuation, and revocation beyond
   the fixed fixture tables.
-- Launch, supervise, crash, and restart an unprivileged vessel.
+- Generalize the fixed supervision proof into production vessel launch, crash,
+  restart, upgrade, and service-lifecycle policy.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 
@@ -180,7 +207,10 @@ important state depends only on color, depth, animation, or pixels.
 ## Milestone 6 — Compatibility veils
 
 - Prove a Linux application tier first and publish its syscall/API coverage.
-- Explore Windows API translation and isolated virtualization independently.
+- Explore Windows API translation and isolated virtualization independently;
+  terminate IA-32 execution plus 32-bit Win32 ABI pointer widths, handles,
+  and calling conventions in a user-space compatibility veil that translates
+  into x86-64 native rites.
 - Complete technical and licensing feasibility work before selecting a macOS
   execution tier.
 - Integrate foreign windows, files, notifications, and lifecycle controls via

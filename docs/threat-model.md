@@ -142,6 +142,14 @@ isolation. Controls include explicit compatibility tiers, separate circles or
 virtual machines, narrow semantic bridges, immutable base images, origin labels,
 fuzzing, and technical plus legal gates for each platform.
 
+The native kernel and rite transport target is x86-64. A future user-space
+compatibility veil for IA-32 machine code and the 32-bit Win32 ABI must parse
+32-bit pointers, handles, PE/NT structures, and foreign calling
+conventions inside its own user-space isolation boundary. It may translate only
+validated, copied values into fixed-width native rites; raw foreign pointers or
+handles cannot become kernel authority. Supporting 32-bit applications does not
+create an IA-32 kernel target.
+
 ### Human interface and observability
 
 Threats include deceptive depth or color cues, inaccessible consent,
@@ -310,6 +318,60 @@ preemption; the separate fixed experiment below does not add a general user-copy
 or IPC ABI, vessel or supervisor, authenticated identity, DMA isolation, IOMMU
 policy, denial-of-service containment, or microarchitectural isolation.
 
+### Accepted fixed x86-64 rite-gate experiment
+
+ADR 0019 accepts one feature-only x86-64 proof while leaving the normal image
+unchanged. A fixed ring-3 shell-task fixture models a future supervised vessel,
+but this experiment creates no supervision relationship. Future human-facing
+shells, AI clients, and exec-hag must all arrive at the same kernel-selected task
+incarnation, trusted grant, admission order, and reply semantics; a client label
+cannot change authority.
+
+The threats at this boundary include forged caller rights, stale task
+incarnations, unknown operation values, size overflow, time-of-check/time-of-use
+changes, uninitialized ABI padding, payload reads before admission, diagnostic
+exfiltration, and returning to a task after it has exited. The transport accepts
+no arbitrary user pointer. It copies one fixed 40-byte request prefix from a
+one-page RW+NX mailbox, performs architecture-neutral structural, rights,
+incarnation, and kernel-policy length admission, and only then copies an admitted
+body once into zero-initialized kernel storage. Its 4,056-byte body cap is
+narrower than the kernel's independent 4 KiB rite policy because the call prefix
+occupies the rest of the test mailbox. Request, reply, and exit-body layouts have
+compile-time checked offsets without implicit padding, and all reserved reply
+bytes are written as zero.
+
+The nine-call QEMU sequence rejects an unknown operation, a missing console
+right, a display-right overclaim, a 4,057-byte transport overflow, invalid
+UTF-8, and a nonzero exit reservation. It then proves a 16-byte
+`console_write` commit through `screen_console`, empty `input_read` through the
+no-commit `would_block` path, and terminal `task_exit`. All six failures return
+payload-free replies. The terminal success copies no reply and consumes the
+saved kernel continuation instead of returning through `iretq` to the exited
+task.
+
+The strict verifier accepted exactly 20 structured records and rejects omitted,
+duplicated, reordered, malformed, unknown, unstructured, error, fatal, selected
+field-mutated, and private-sentinel evidence. Serial reports only fixed operation
+classes, statuses, sequences, and aggregate lifecycle facts; it does not echo
+the private console body, trace identities, registers, addresses, or arbitrary
+mailbox bytes. Runtime checks the complete gate frame and every reply, while
+host tests cover the ABI layout, grant split, admission ordering, transcript
+mutations, and normal-image exclusion.
+
+Successful teardown restores kernel CR3 and `CR0.TS`, clears the active gate
+context, transition stack, continuation cells, mailbox, code, user stack, and
+private page tables, destroys the task and circle, retires the channel, and
+restores all 65,116 initial free frames with zero active/data/table accounting.
+The full established QEMU regression matrix, `make check`, `make rite-smoke`,
+and normal-image exclusion passed before acceptance.
+
+This reduces the tested risks only inside one serialized BSP fixture: IF is
+clear, NMI is masked, and no concurrent writer exists. It does not prove mailbox
+TOCTOU resistance under preemption or SMP, a general user-copy primitive,
+nonempty input delivery, blocking, scheduling, composition with ADR 0018
+supervision, a user-space shell, authenticated clients, DMA/IOMMU isolation,
+denial-of-service containment, or production security.
+
 ### Fixed bounded scheduler experiment
 
 ADR 0015's `scheduler_test` image admits exactly two allocator-backed tasks in
@@ -401,9 +463,11 @@ during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
-limitations, not deferred documentation. ADR 0014's fixed tables and feature
-gate and ADR 0015's fixed scheduler harness are not a general ABI, production
-scheduler, vessel, authentication service, or DMA boundary. The kernel-private
+limitations, not deferred documentation. ADRs 0014, 0015, 0018, and 0019
+provide only fixed feature proofs; their tables, schedulers, supervision
+relationship, and rite gate are not a
+general ABI, production scheduler, vessel runtime, authentication service, or
+DMA boundary. The kernel-private
 PS/2 decoder, provisional layout adapter, and ring-0 bootstrap shell are
 development aids rather than a complete input stack or user-isolation boundary.
 

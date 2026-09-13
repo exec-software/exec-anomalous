@@ -15,9 +15,9 @@ AI is a normal participant in computing.
 
 > **Project status: post-milestone-0 bring-up, pre-alpha research.** The
 > repository boots its own x86-64 loader and Rust kernel into a bounded
-> bootstrap command environment. It now has a bounded bootstrap frame manager,
-> returning legacy-PC interrupt proof, and private interrupt-fed keyboard path,
-> but no general process isolation, scheduler, filesystem, package manager,
+> bootstrap command environment. It now has bounded feature proofs for memory,
+> interrupts, scheduling, supervision, and a first native rite gate, but no
+> general process runtime, production scheduler, filesystem, package manager,
 > compatibility layer, or production security. Do not use it for production or
 > sensitive workloads.
 
@@ -67,6 +67,10 @@ The repository produces a bootable 16 MiB disk image:
   and final masks 255/255. NMI, APIC routing, scheduling, and general timers
   remain outside this slice.
 - The experimental **invocation** header begins the typed control-plane ABI.
+- Allocation-free `rite_call` and `rite_reply` prefixes, a task-bound
+  architecture-neutral admission core, and one fixed feature-only x86-64 gate
+  now prove a narrower kernel/user operation boundary. The gate remains absent
+  from normal images and is not a stable syscall surface or production ABI.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell that drains interrupt-fed PS/2 transitions through a separate
   provisional US ASCII adapter. It supports the read-only `help`, `version`,
@@ -122,6 +126,9 @@ make smoke       # boot headlessly and require the boot.ready event
 make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make circle-smoke # prove the fixed three-generation ring-3 boundary
 make control-smoke # prove task-local authority and attributable copied IPC
+make rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
+make scheduler-smoke # prove bounded preemption and contained user failure
+make supervision-smoke # prove one bounded supervised-vessel restart
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
 make interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
 make normal-exclusion # reject enumerated feature-test symbols and payload markers
@@ -129,6 +136,12 @@ make shell-smoke # inject keyboard commands and verify command-text redaction
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
 ~~~
+
+`make rite-smoke` builds the fixed x86-64 proof accepted by ADR 0019. Its
+strict 20-record QEMU transcript covers nine ordered ring-3 calls, six
+payload-free rejections, two commits, one empty-input `would_block`, terminal
+exit without `iretq`, and exact teardown. The gate, fixture, private marker,
+helpers, and event namespace remain absent from the normal image.
 
 The VirtualBox target creates a dedicated VM named
 **Anomalous Dev [Threshold]** by default. Override it with
@@ -185,15 +198,20 @@ splitting, globbing, executable search, and general `eval`. See the
 ## Compatibility objective
 
 Running Linux, Windows, and macOS applications is a long-term research
-objective, not a current capability or unconditional promise. The work will be
-tiered across source portability, ABI or API personalities, translation, and
-deeply integrated virtualization. Compatibility logic belongs in isolated
-user-space veils rather than the kernel.
+objective, not a current capability or unconditional promise. The native kernel
+and rite transport target is x86-64. The work will be tiered across source
+portability, ABI or API personalities, translation, and deeply integrated
+virtualization. Compatibility logic belongs in isolated user-space veils rather
+than the kernel.
 
-Linux is the most practical first personality. Windows will likely combine
-user-space API translation with virtualization. macOS is the hardest target
-technically and legally; any work must respect Apple licensing, signing, and
-intellectual-property constraints.
+Linux is the most practical first personality. Required IA-32 machine-code
+execution, including applications using the 32-bit Win32 ABI, will terminate in
+a compatibility veil that translates foreign pointer widths, handles, PE/NT
+object conventions, and calling conventions into the same fixed-width native
+rites; it does not imply an IA-32 kernel. Windows will likely combine
+user-space API translation with virtualization. macOS is
+the hardest target technically and legally; any work must respect Apple
+licensing, signing, and intellectual-property constraints.
 
 ## Native artifacts and packages
 

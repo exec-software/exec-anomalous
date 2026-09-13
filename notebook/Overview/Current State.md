@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-09
-tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, circle, ring3, scheduler]
+date: 2026-09-13
+tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
 ---
@@ -107,20 +107,39 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   ownership, normal-image exclusion, malformed/mutated transcript rejection,
   and successful-path scrubbing. Partial setup or teardown remains terminal and
   quarantines any ownership not conclusively withdrawn.
-- The normal image passed feature exclusion, was restored to the dedicated VM
-  with 130,683 free frames, reported `bootstrap_shell.ready` without an error or
-  fatal record, and remains running. At the earlier interrupt acceptance
-  checkpoint, this image also corrected `versiom` with Backspace plus `n`,
-  accepted the resulting `version` through IRQ1, and emitted the next prompt.
-- On 2026-09-09, the latest `make check` passed 3 `anomalous-abi` tests, 214
-  base kernel tests, 220 scheduler-feature kernel tests, 26 `xtask` tests, and
-  host and target Clippy with warnings denied. Fresh smoke, fault, circle,
-  control, memory, interrupt, shell, scheduler, and normal-exclusion gates all
-  passed.
-- Independent final review closed fatal serial-boundary, strict transcript,
-  empty-IRQ reset, protocol-byte handling, exact PIT-write coverage, and complete
-  feature-helper exclusion gaps before the final QEMU and VirtualBox evidence
-  was regenerated.
+- ADR 0018's accepted feature-only proof preserves one user-space supervisor
+  while one vessel generation faults. The supervisor consumes one kernel-owned
+  observation, authorizes one destructive restart at a safe kernel-stack
+  checkpoint, and observes a cleared replacement generation complete. It
+  restores scheduler, supervision, task, circle, mapping, and allocator
+  accounting.
+- ADR 0019's accepted feature-only x86-64 rite proof admits one fixed ring-3
+  shell-task fixture through DPL-3 vector `0xf3`. Nine ordered calls cover six
+  rejections, a 16-byte `console_write` commit, empty `input_read` as
+  `would_block`, and terminal `task_exit` without reply copy or `iretq`.
+- The strict rite verifier accepted exactly 20 structured records, exposed no
+  private console sentinel, restored all 65,116 initial free frames, zeroed
+  active/data/table accounting, and proved the gate namespace, helpers, fixture,
+  and private marker absent from the normal image.
+- For ADR 0019 acceptance, normal-image exclusion rebuilt and inspected the
+  ordinary image and proved the rite gate, namespace, helpers, fixture, and
+  private marker absent. This slice did not run VirtualBox.
+- At an earlier accepted checkpoint, the ordinary image was restored to the
+  dedicated VirtualBox VM with 130,683 free frames and was observed at
+  `bootstrap_shell.ready` without an error or fatal record. At the earlier
+  interrupt acceptance checkpoint, it also corrected `versiom` with Backspace
+  plus `n`, accepted the resulting `version` through IRQ1, and emitted the next
+  prompt.
+- On 2026-09-13, `make check` passed 8 `anomalous-abi` tests and eight kernel
+  configurations (the rite-feature configuration ran 235 tests), plus 31
+  `xtask` tests, formatting, script syntax, and host plus x86-64 target Clippy
+  with warnings denied. Fresh smoke, fault, circle, control, memory, interrupt,
+  shell, scheduler, supervision, rite, and
+  normal-exclusion gates all passed.
+- The earlier interrupt/scheduler final review closed fatal serial-boundary,
+  strict transcript, empty-IRQ reset, protocol-byte handling, exact PIT-write,
+  and complete feature-helper exclusion gaps before that QEMU and VirtualBox
+  evidence was regenerated.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -132,7 +151,11 @@ ADR 0013 was proposed and backed up at `1787d1b` before implementation.
 The accepted ADR 0014 implementation checkpoint is `7663420`; final
 sequence-state invariant hardening is in pushed checkpoint `ba5f513`. ADR 0015
 was proposed at `488a68f`; its reviewed implementation checkpoint is
-`8e0f85d`.
+`8e0f85d`, with acceptance at `a5911d9`. ADR 0018's implementation checkpoint
+is `3604345` and its acceptance checkpoint is `f1e52bd`. ADR 0019 was proposed
+at `fedba98`; its architecture-neutral admission checkpoint is `cddda58`, its
+wire-layout hardening checkpoint is `9977014`, and its accepted gate checkpoint
+is `7d3a872`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -186,8 +209,9 @@ its fail-closed handoff boundary.
 The kernel does not yet have a heap or general-purpose allocator, production
 scheduler, general user address spaces, process isolation, general IPC,
 filesystem, package manager, or secure user shell. It has no general task/circle
-runtime or vessel supervisor. It also has no ACPI/APIC topology, SMP interrupt
-routing, calibrated or wall-clock time, deadlines, general preemption policy,
+runtime or production vessel supervisor. It also has no ACPI/APIC topology,
+SMP interrupt routing, calibrated or wall-clock time, deadlines, general
+preemption policy,
 or user-space device/input model. Outside fixed test features, Rust code
 executes with kernel privilege and exceptions are fatal rather than recoverable.
 NMI remains masked, and the fixed exception and scheduler privilege stacks have
@@ -223,9 +247,15 @@ A working dependency sketch, not yet an accepted plan:
 6. prove bounded preemption, private saved contexts, and one task-local fault
    with peer continuation
    (**fixed two-task PIT proof implemented and accepted in ADR 0015; production
-   scheduling, supervision, and general recovery remain open**);
-7. expose semantic rites through one versioned invocation path;
-8. place a shell projection and machine client over that same path.
+   scheduling and general recovery remain open**);
+7. prove one persistent supervisor can observe failure and replace a vessel
+   (**fixed one-restart proof implemented and accepted in ADR 0018; production
+   service lifecycle and policy remain open**);
+8. define fixed-width rites, task-bound admission, and one native x86-64 gate
+   (**fixed shell-task proof implemented and accepted in ADR 0019; the gate is
+   absent from normal images and no stable semantic invocation path exists**);
+9. place a shell projection and machine client over the same versioned semantic
+   path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
@@ -298,6 +328,43 @@ SMP implementation, extended-state switch, or denial-of-service boundary.
 Successful teardown is complete; setup or teardown inconsistency is terminal
 and leaves any unresolved ownership quarantined until halt.
 
+## Bounded vessel supervision and restart accepted
+
+ADR 0018 accepts one fixed relationship between a persistent supervisor fixture
+and one restartable vessel generation. A real PIT preemption lets the supervisor
+block before generation 1 resumes and faults at one exact `#UD`. The supervisor
+consumes that kernel-owned observation, authorizes one replacement at the saved
+kernel-stack checkpoint, observes generation 2 complete, and then exits. The
+proof withdraws each generation in dependency order and returns supervision,
+scheduler, task, circle, mapping, context, and allocator accounting to zero.
+
+This is not a general vessel manager, loader, package lifecycle, health check,
+restart policy, authenticated operator, or stable supervision ABI.
+
+## Fixed x86-64 rite gate accepted
+
+ADR 0019 accepts allocation-free, fixed-width rite prefixes, a task-bound
+architecture-neutral admission core, and one removable x86-64 proof gate. The
+fixed shell-task fixture models a future supervised vessel but creates no
+supervision relationship. Its RX code, RW+NX mailbox, RW+NX stack, fixed
+`0xf3` gate, exact running task, and kernel-selected `shell_minimum` grant admit
+no arbitrary pointer or client-label authority.
+
+The 20-record QEMU lifecycle covers nine calls in order: unknown operation,
+missing console right, display-right overclaim, transport overflow, invalid
+UTF-8, successful 16-byte screen commit, empty-input `would_block`, invalid exit
+reservation, and terminal exit. Six failures carry no reply payload. Terminal
+success copies no reply and does not `iretq` into the exited task. Teardown
+restored all 65,116 initial free frames and zero active/data/table accounting.
+
+The proof is BSP-only with IF clear and NMI masked. It does not prove concurrent
+mailbox mutation, general user-copy, scheduling, nonempty input delivery,
+composition with ADR 0018 supervision, a user-space shell, authenticated
+human/AI identity, or a production/stable syscall ABI. The native kernel and
+rite transport target remains x86-64; future IA-32 machine-code and 32-bit Win32
+ABI support belongs in a user-space compatibility veil that translates into
+fixed-width native rites.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -329,4 +396,8 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 Task Circle IPC and Sigil Log.md`](../Development/2026-09-09%20Task%20Circle%20IPC%20and%20Sigil%20Log.md) — implementation, review, and acceptance evidence for ADR 0014
 - [`docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md`](../../docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md) — accepted fixed preemption, saved-context, and exact user-fault proof
 - [`notebook/Development/2026-09-09 Bounded Scheduling and Fault Containment Log.md`](../Development/2026-09-09%20Bounded%20Scheduling%20and%20Fault%20Containment%20Log.md) — implementation, review, emulator evidence, and claim boundary for ADR 0015
+- [`docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md`](../../docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md) — accepted fixed supervision and one-restart proof
+- [`notebook/Development/2026-09-09 Bounded Vessel Supervision and Restart Log.md`](../Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) — supervision implementation, evidence, and claim boundary
+- [`docs/adr/0019-define-first-supervised-vessel-rite-abi.md`](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) — accepted fixed-width rite boundary and feature-only x86-64 proof
+- [`notebook/Development/2026-09-13 Supervised Vessel Rite ABI Log.md`](../Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) — rite ABI, admission, gate evidence, and claim boundary
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

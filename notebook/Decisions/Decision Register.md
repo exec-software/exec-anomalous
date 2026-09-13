@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Decision Register"
-date: 2026-09-09
-tags: [decisions, adr, architecture, shell]
+date: 2026-09-13
+tags: [decisions, adr, architecture, shell, vessels, rites, x86-64]
 status: active
 domain: architecture
 ---
@@ -26,6 +26,8 @@ there and link it here.
 | [0013](../../docs/adr/0013-prove-bounded-interrupt-time-and-input-delivery.md) | Prove bounded returning IRQ, time, and private physical-input delivery | Future platform backends must preserve typed source generations, same-timebase ordering, explicit loss and controlled resynchronization, bounded IRQ work, output-only diagnostics, and the separation between hardware input and authenticated human/AI semantic authority. |
 | [0014](../../docs/adr/0014-prove-fixed-attributable-sigil-gated-ipc.md) | Prove fixed attributable sigil-gated IPC | General task, circle, sigil, and IPC work must preserve kernel-derived provenance, task-local authority, copied-message immutability, fail-closed generational records, and destructive cleanup without treating the feature gate or synthetic roles as ABI or authentication. |
 | [0015](../../docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md) | Prove bounded preemption and user-fault containment | Production scheduling must preserve inseparable task/root/context/TSS-stack ownership, exact frame validation, static unexpected-fault diagnostics, peer progress after contained task failure, and successful destructive cleanup without treating the two-tick harness as policy or ABI. |
+| [0018](../../docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md) | Prove bounded vessel supervision and restart | Production supervision must preserve kernel-owned observations, exact generational identity, safe kernel-stack replacement checkpoints, destructive withdrawal, restart budgets, and complete cleanup without treating the fixed relationship as a service runtime or stable ABI. |
+| [0019](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) | Define and prove the first supervised-vessel rite shape | Future native clients use the same fixed-width, task-bound rites on x86-64; IA-32 execution and the 32-bit Win32 ABI terminate in a user-space veil, while the accepted gate remains a removable one-task proof rather than a normal-image syscall ABI. |
 
 ## Proposed directions, not yet accepted
 
@@ -34,8 +36,10 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0006](../../docs/adr/0006-reliquary-and-covenant.md),
 [0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md),
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
-and [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md)
-remain proposed. Experiments may explore them, but notes must not report them as
+[0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md),
+[0016](../../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
+and [0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md) remain
+proposed. Experiments may explore them, but notes must not report them as
 implemented or irreversible commitments.
 
 ## Open decisions for the shell path
@@ -49,6 +53,8 @@ implemented or irreversible commitments.
 | What is the minimum trustworthy external-input proof? | Returning interrupts, device bytes, time, layout, and semantic authority become dangerous if collapsed into one path. | Prove bounded PIC/PIT/8042 delivery, exact loss, IRQ1 containment, bounded device reinitialization with fresh source generation, private physical records, separate layout, final masking, and no AI or serial-input bypass. | accepted and demonstrated in ADR 0013 |
 | What is the minimum trustworthy task-to-kernel IPC proof? | A host-only model cannot prove that ring-3 registers or memory fail to forge provenance or authority. | Bind fixed task/circle/sigil/IPC tables to allocator-owned one-shot ring-3 tasks, task-local bindings, copied FIFO messages, destructive replacement, and exact cleanup without claiming scheduling or stable ABI. | accepted and demonstrated in ADR 0014 |
 | What is the minimum trustworthy scheduling proof? | Cooperative one-shot tasks cannot show that real preemption, multiple saved contexts, and task-local failure compose safely. | Use exactly two one-task circles, real PIT preemption, distinct allocator-owned privilege stacks, one exact contained user `#UD`, peer continuation, strict teardown, and no general scheduling claim. | accepted and demonstrated in ADR 0015 |
+| What is the minimum trustworthy supervision proof? | A faulted task cannot simply be reset without preserving stale state or erasing its active stack. | Preserve one supervisor, consume one exact kernel observation, replace one vessel generation at a safe kernel-stack checkpoint, and prove clean completion and teardown. | accepted and demonstrated in ADR 0018 |
+| What is the minimum native rite-gate proof? | A host-only prefix cannot show that ring-3 state fails to forge task identity or rights, or that terminal exit avoids returning to dead state. | Use one fixed x86-64 shell-task fixture and mailbox for exact rejection, commit, would-block, terminal-return, privacy, and teardown evidence without claiming a stable syscall ABI. | accepted and demonstrated in ADR 0019 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

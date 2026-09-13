@@ -23,4 +23,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0016](0016-adopt-ny-as-anomalous-implementation-language.md) | Proposed | Adopt Ny as the Anomalous implementation language |
 | [0017](0017-eidolon-lossless-framebuffer-traces.md) | Proposed | Build Eidolon lossless framebuffer traces |
 | [0018](0018-prove-bounded-vessel-supervision-and-restart.md) | Accepted | Prove bounded vessel supervision and restart |
-| [0019](0019-define-first-supervised-vessel-rite-abi.md) | Proposed | Define the first supervised-vessel rite ABI |
+| [0019](0019-define-first-supervised-vessel-rite-abi.md) | Accepted | Define the first supervised-vessel rite ABI |
