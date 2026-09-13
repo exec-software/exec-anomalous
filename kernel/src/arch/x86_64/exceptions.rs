@@ -15,6 +15,8 @@ const architectural_exception_count: usize = 32;
 pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(all(feature = "control_test", not(test)))]
 pub(super) const control_gate_vector: usize = 0xf1;
+#[cfg(all(feature = "rite_test", not(test)))]
+pub(super) const rite_gate_vector: usize = 0xf3;
 #[cfg(all(
     any(feature = "scheduler_test", feature = "supervision_test"),
     not(test)
@@ -149,6 +151,8 @@ unsafe extern "C" {
     fn x86_64_circle_report_entry();
     #[cfg(all(feature = "control_test", not(test)))]
     fn x86_64_control_gate_entry();
+    #[cfg(all(feature = "rite_test", not(test)))]
+    fn x86_64_rite_gate_entry();
     #[cfg(all(
         any(feature = "scheduler_test", feature = "supervision_test"),
         not(test)
@@ -236,6 +240,23 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
             idt::install_gate(
                 control_gate_vector,
                 x86_64_control_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
+    #[cfg(all(feature = "rite_test", not(test)))]
+    {
+        // SAFETY: The feature-local vector is distinct from architectural,
+        // PIC, and prior proof gates. The resident entry is a DPL-3 interrupt
+        // gate installed during the exclusive single-BSP initialization.
+        let installed = unsafe {
+            idt::install_gate(
+                rite_gate_vector,
+                x86_64_rite_gate_entry as *const () as usize as u64,
                 code_selector,
                 0,
                 idt::user_interrupt_gate_attributes,

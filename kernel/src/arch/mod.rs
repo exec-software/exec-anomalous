@@ -8,6 +8,8 @@ pub use x86_64::run_control_test;
 pub use x86_64::run_fault_test;
 #[cfg(all(feature = "memory_test", not(test)))]
 pub use x86_64::run_memory_test;
+#[cfg(all(feature = "rite_test", not(test)))]
+pub use x86_64::run_rite_test;
 #[cfg(all(
     feature = "scheduler_test",
     not(feature = "supervision_test"),

@@ -1,16 +1,31 @@
 use core::mem;
 use core::ptr;
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "rite_test"
+))]
 use core::sync::atomic::{Ordering, compiler_fence};
 
 pub const kernel_code_selector: u16 = 0x08;
 #[cfg_attr(
-    not(any(test, feature = "circle_test", feature = "control_test")),
+    not(any(
+        test,
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test"
+    )),
     allow(dead_code)
 )]
 pub const user_data_selector: u16 = 0x2b;
 #[cfg_attr(
-    not(any(test, feature = "circle_test", feature = "control_test")),
+    not(any(
+        test,
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test"
+    )),
     allow(dead_code)
 )]
 pub const user_code_selector: u16 = 0x33;
@@ -154,7 +169,12 @@ pub fn initialize() -> descriptor_state {
 /// The caller must own the bootstrap processor with maskable interrupts and
 /// NMI excluded so no privilege transition can observe a partial bytewise
 /// update of the packed, naturally unaligned RSP0 field.
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "rite_test"
+))]
 pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
     // SAFETY: The caller holds the complete privilege-transition exclusion
     // contract and the TSS remains resident for the lifetime of the kernel.
@@ -198,7 +218,11 @@ pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
     unsafe { select_privilege_stack_top(stack_top(ptr::addr_of!(privilege_stack))) }
 }
 
-#[cfg(any(feature = "circle_test", feature = "control_test"))]
+#[cfg(any(
+    feature = "circle_test",
+    feature = "control_test",
+    feature = "rite_test"
+))]
 pub fn wipe_privilege_stack() -> bool {
     let stack = ptr::addr_of_mut!(privilege_stack).cast::<u8>();
     for offset in 0..exception_stack_size {
@@ -229,7 +253,12 @@ fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
         && super::paging::is_canonical(stack_base)
 }
 
-#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
+#[cfg(any(
+    test,
+    feature = "scheduler_test",
+    feature = "supervision_test",
+    feature = "rite_test"
+))]
 unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
     let mut bytes = [0_u8; mem::size_of::<u64>()];
     let rsp0 = tss

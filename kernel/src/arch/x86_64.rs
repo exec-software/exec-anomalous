@@ -12,6 +12,8 @@ mod interrupts;
 #[cfg(all(feature = "memory_test", not(test)))]
 mod memory_test;
 mod paging;
+#[cfg(all(feature = "rite_test", not(test)))]
+mod rite_test;
 #[cfg(any(feature = "scheduler_test", feature = "supervision_test"))]
 #[cfg_attr(
     all(feature = "scheduler_test", feature = "supervision_test"),
@@ -51,6 +53,11 @@ global_asm!(
 #[cfg(all(feature = "control_test", not(test)))]
 global_asm!(
     include_str!("x86_64/control_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "rite_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/rite_test_entry.S"),
     options(att_syntax)
 );
 #[cfg(all(
@@ -189,6 +196,11 @@ pub fn run_control_test() {
 #[cfg(all(feature = "memory_test", not(test)))]
 pub fn run_memory_test() {
     memory_test::run()
+}
+
+#[cfg(all(feature = "rite_test", not(test)))]
+pub fn run_rite_test(screen: crate::console::screen_console) {
+    rite_test::run(screen)
 }
 
 #[cfg(all(

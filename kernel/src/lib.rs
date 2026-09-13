@@ -166,6 +166,17 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     arch::run_circle_test();
     #[cfg(all(feature = "control_test", not(test)))]
     arch::run_control_test();
+    #[cfg(all(feature = "rite_test", not(test)))]
+    {
+        let screen = if let Some(framebuffer) = framebuffer {
+            // SAFETY: Boot drawing released its temporary canvas, and this
+            // terminal feature takes the only live screen ownership.
+            unsafe { console::screen_console::with_framebuffer(framebuffer) }
+        } else {
+            console::screen_console::with_vga_text()
+        };
+        arch::run_rite_test(screen);
+    }
     #[cfg(all(feature = "memory_test", not(test)))]
     arch::run_memory_test();
 

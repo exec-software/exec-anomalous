@@ -140,6 +140,61 @@ const control_private_fields: &[&str] = &[
     "register",
     "sigil_ref",
 ];
+const rite_event_prefix: &str = "kernel.rite_test.";
+const rite_failed_event: &str = "kernel.rite_test.failed";
+const rite_private_sentinel_text: &str = "NOX7Q9M4R2X6P8ZK";
+const rite_private_sentinel: [u8; 16] = *b"NOX7Q9M4R2X6P8ZK";
+const rite_forbidden_symbols: &[&str] = &[
+    "run_rite_test",
+    "x86_64_rite_gate_entry",
+    "x86_64_rite_gate_dispatch",
+    "x86_64_rite_test_user_start",
+    "x86_64_rite_test_user_end",
+    "x86_64_enter_rite_task",
+    "x86_64_resume_rite_task",
+];
+const rite_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.rite_test.",
+    &rite_private_sentinel,
+    b"NOX7Q9M4",
+    b"R2X6P8ZK",
+];
+const rite_private_fields: &[&str] = &[
+    "address",
+    "body",
+    "content",
+    "exit_body",
+    "input",
+    "payload",
+    "pointer",
+    "private",
+    "register",
+    "secret",
+    "text",
+    "trace",
+];
+const expected_rite_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.rite_test.ready",
+    "kernel.rite_test.task.entered",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.console.committed",
+    "kernel.rite_test.input.empty",
+    "kernel.rite_test.call.rejected",
+    "kernel.rite_test.task.exited",
+    "kernel.rite_test.released",
+    "kernel.rite_test.passed",
+];
 const scheduler_event_prefix: &str = "kernel.scheduler_test.";
 const scheduler_failed_event: &str = "kernel.scheduler_test.failed";
 const scheduler_user_code_address: u64 = 0x0000_7000_0000_1000;
@@ -558,6 +613,27 @@ fn run() -> Result<(), String> {
             verify_control_transcript(&transcript)?;
             println!(
                 "control transcript proves the exact attributable sigil-gated IPC lifecycle: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("rite-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["rite_test"])?;
+            run_qemu_rite_smoke(&image)
+        }
+        Some("verify-rite-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-rite-transcript requires one log path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            verify_rite_transcript(&transcript)?;
+            println!(
+                "rite transcript proves the fixed x86-64 ring-3 rite lifecycle: {}",
                 path.display()
             );
             Ok(())
@@ -1036,6 +1112,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
     verify_circle_symbols_absent(&symbol_listing)?;
     verify_control_symbols_absent(&symbol_listing)?;
+    verify_rite_symbols_absent(&symbol_listing)?;
     verify_scheduler_symbols_absent(&symbol_listing)?;
     verify_supervision_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
@@ -1044,6 +1121,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
+    verify_rite_bytes_absent(&bytes)?;
     verify_scheduler_bytes_absent(&bytes)?;
     verify_supervision_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
@@ -1101,6 +1179,39 @@ fn verify_control_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains control-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_rite_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("rite_test")
+            || rite_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines rite-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_rite_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in rite_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains rite-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -1392,6 +1503,18 @@ fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, verify_control_smoke_output)
+}
+
+fn run_qemu_rite_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, verify_rite_smoke_output)
 }
 
 fn run_qemu_scheduler_smoke(
@@ -4529,6 +4652,262 @@ fn require_supervision_header(
     require_control_header(record, event, event_fields)
 }
 
+fn verify_rite_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report rite-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_rite_transcript(transcript)
+}
+
+fn verify_rite_transcript(transcript: &str) -> Result<(), String> {
+    if transcript
+        .to_ascii_uppercase()
+        .contains(rite_private_sentinel_text)
+    {
+        return Err("rite smoke transcript exposed the private console sentinel".into());
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "rite smoke transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == rite_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "rite smoke transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "rite smoke transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(rite_event_prefix) {
+            for field in record.keys() {
+                if rite_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "rite event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_rite_serial_events {
+        return Err(format!(
+            "rite lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_rite_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_control_boot_records(&records[..7])?;
+    let rites = &records[7..];
+    validate_rite_ready(&rites[0])?;
+    validate_rite_task_entered(&rites[1])?;
+    for (record, sequence, status) in [
+        (&rites[2], 1, "bad_operation"),
+        (&rites[3], 2, "denied"),
+        (&rites[4], 3, "denied"),
+        (&rites[5], 4, "limit_exceeded"),
+        (&rites[6], 5, "bad_payload"),
+        (&rites[9], 8, "bad_payload"),
+    ] {
+        validate_rite_rejection(record, sequence, status)?;
+    }
+    validate_rite_console_commit(&rites[7])?;
+    validate_rite_input_empty(&rites[8])?;
+    validate_rite_task_exit(&rites[10])?;
+    validate_rite_released(&records[4], &rites[11])?;
+    validate_rite_passed(&rites[12])
+}
+
+fn validate_rite_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.ready";
+    require_rite_header(
+        record,
+        event,
+        &["arch", "vector", "grant", "transport_limit"],
+    )?;
+    require_string(record, event, "arch", "x86_64")?;
+    require_number(record, event, "vector", 243)?;
+    require_number(record, event, "grant", 7)?;
+    require_number(record, event, "transport_limit", 4056)
+}
+
+fn validate_rite_task_entered(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.task.entered";
+    require_rite_header(
+        record,
+        event,
+        &[
+            "origin",
+            "mappings",
+            "code_permissions",
+            "mailbox_permissions",
+            "stack_permissions",
+            "guards_absent",
+        ],
+    )?;
+    require_string(record, event, "origin", "user")?;
+    require_number(record, event, "mappings", 3)?;
+    require_string(record, event, "code_permissions", "user_rx")?;
+    require_string(record, event, "mailbox_permissions", "user_rw_nx")?;
+    require_string(record, event, "stack_permissions", "user_rw_nx")?;
+    require_bool(record, event, "guards_absent", true)
+}
+
+fn validate_rite_rejection(
+    record: &structured_record,
+    sequence: u64,
+    status: &str,
+) -> Result<(), String> {
+    let event = "kernel.rite_test.call.rejected";
+    require_rite_header(record, event, &["sequence", "status", "state_unchanged"])?;
+    require_number(record, event, "sequence", sequence)?;
+    require_string(record, event, "status", status)?;
+    require_bool(record, event, "state_unchanged", true)
+}
+
+fn validate_rite_console_commit(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.console.committed";
+    require_rite_header(record, event, &["sequence", "status", "bytes"])?;
+    require_number(record, event, "sequence", 6)?;
+    require_string(record, event, "status", "ok")?;
+    require_number(record, event, "bytes", rite_private_sentinel.len() as u64)
+}
+
+fn validate_rite_input_empty(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.input.empty";
+    require_rite_header(record, event, &["sequence", "status", "state_unchanged"])?;
+    require_number(record, event, "sequence", 7)?;
+    require_string(record, event, "status", "would_block")?;
+    require_bool(record, event, "state_unchanged", true)
+}
+
+fn validate_rite_task_exit(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.task.exited";
+    require_rite_header(
+        record,
+        event,
+        &[
+            "sequence",
+            "status",
+            "state",
+            "returned_from_user",
+            "reply_copied",
+            "iret",
+        ],
+    )?;
+    require_number(record, event, "sequence", 9)?;
+    require_string(record, event, "status", "ok")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "returned_from_user", true)?;
+    require_bool(record, event, "reply_copied", false)?;
+    require_bool(record, event, "iret", false)
+}
+
+fn validate_rite_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.rite_test.released";
+    require_rite_header(
+        record,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "channel_retired",
+            "mailbox_wiped",
+            "transition_stack_wiped",
+        ],
+    )?;
+    let initial_free_frames = required_number(record, event, "initial_free_frames")?;
+    if initial_free_frames == 0 {
+        return Err("rite proof reported zero initial free frames".into());
+    }
+    require_number(
+        memory_ready,
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free_frames,
+    )?;
+    require_number(record, event, "free_frames", initial_free_frames)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    for field in ["channel_retired", "mailbox_wiped", "transition_stack_wiped"] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_rite_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.rite_test.passed";
+    require_rite_header(
+        record,
+        event,
+        &["calls", "rejections", "commits", "would_block", "terminal"],
+    )?;
+    require_number(record, event, "calls", 9)?;
+    require_number(record, event, "rejections", 6)?;
+    require_number(record, event, "commits", 2)?;
+    require_number(record, event, "would_block", 1)?;
+    require_bool(record, event, "terminal", true)
+}
+
+fn require_rite_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    require_control_header(record, event, event_fields)
+}
+
 fn verify_control_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
     if status.code() != Some(qemu_success_status) {
         return Err(format!(
@@ -5497,6 +5876,8 @@ Usage:\n\
   cargo xtask circle-smoke prove fixed ring-3 isolation and replacement\n\
   cargo xtask control-smoke prove attributable sigil-gated copied IPC\n\
   cargo xtask verify-control-transcript LOG verify a captured control log\n\
+  cargo xtask rite-smoke prove the fixed x86-64 ring-3 rite lifecycle\n\
+  cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask scheduler-smoke prove bounded preemption and user-fault containment\n\
   cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
   cargo xtask supervision-smoke prove one bounded vessel restart\n\
@@ -5588,6 +5969,32 @@ mod tests {
             r#"{"schema":1,"event":"kernel.control_test.receiver.exited","level":"info","state":"exited","returned_from_user":true}"#,
             r#"{"schema":1,"event":"kernel.control_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_bindings":0,"active_sigils":0,"active_lineages":0,"active_endpoints":0,"queue_cleared":true,"transition_stack_wiped":true}"#,
             r#"{"schema":1,"event":"kernel.control_test.passed","level":"info","producer_runs":2,"messages":2,"denials":3,"coequal":true}"#,
+        ]
+        .join("\n")
+    }
+
+    fn valid_rite_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.ready","level":"info","arch":"x86_64","vector":243,"grant":7,"transport_limit":4056}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.task.entered","level":"info","origin":"user","mappings":3,"code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":1,"status":"bad_operation","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":2,"status":"denied","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":3,"status":"denied","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":4,"status":"limit_exceeded","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":5,"status":"bad_payload","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.console.committed","level":"info","sequence":6,"status":"ok","bytes":16}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.input.empty","level":"info","sequence":7,"status":"would_block","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.call.rejected","level":"info","sequence":8,"status":"bad_payload","state_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.task.exited","level":"info","sequence":9,"status":"ok","state":"exited","returned_from_user":true,"reply_copied":false,"iret":false}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"channel_retired":true,"mailbox_wiped":true,"transition_stack_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.rite_test.passed","level":"info","calls":9,"rejections":6,"commits":2,"would_block":1,"terminal":true}"#,
         ]
         .join("\n")
     }
@@ -5876,6 +6283,95 @@ mod tests {
         }
         for bytes in control_forbidden_binary_strings {
             assert!(verify_control_bytes_absent(bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn rite_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_rite_transcript();
+        verify_rite_transcript(&transcript).expect("valid rite lifecycle");
+
+        let console = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.rite_test.console.committed""#))
+            .expect("console commit record");
+        let duplicate = transcript.replacen(console, &format!("{console}\n{console}"), 1);
+        assert!(verify_rite_transcript(&duplicate).is_err());
+        assert!(verify_rite_transcript(&transcript.replacen(console, "", 1)).is_err());
+
+        let input = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.rite_test.input.empty""#))
+            .expect("input empty record");
+        let reordered = transcript
+            .replacen(console, "__console__", 1)
+            .replacen(input, console, 1)
+            .replacen("__console__", input, 1);
+        assert!(verify_rite_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn rite_transcript_rejects_mutated_or_private_evidence() {
+        for (original, replacement) in [
+            (r#""vector":243"#, r#""vector":242"#),
+            (r#""grant":7"#, r#""grant":15"#),
+            (r#""transport_limit":4056"#, r#""transport_limit":4055"#),
+            (r#""status":"bad_operation""#, r#""status":"denied""#),
+            (r#""sequence":1"#, r#""sequence":0"#),
+            (r#""state_unchanged":true"#, r#""state_unchanged":false"#),
+            (r#""bytes":16"#, r#""bytes":15"#),
+            (r#""status":"would_block""#, r#""status":"ok""#),
+            (r#""reply_copied":false"#, r#""reply_copied":true"#),
+            (r#""iret":false"#, r#""iret":true"#),
+            (r#""active_tasks":0"#, r#""active_tasks":1"#),
+            (r#""channel_retired":true"#, r#""channel_retired":false"#),
+            (r#""calls":9"#, r#""calls":8"#),
+        ] {
+            let transcript = valid_rite_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_rite_transcript(&transcript.replacen(original, replacement, 1)).is_err()
+            );
+        }
+
+        let trace = valid_rite_transcript()
+            .replace(r#""vector":243"#, r#""vector":243,"trace_id":"forbidden""#);
+        assert!(verify_rite_transcript(&trace).is_err());
+
+        let private_boot = valid_rite_transcript().replace(
+            r#""arch":"x86_64""#,
+            r#""arch":"x86_64","payload":"secret""#,
+        );
+        assert!(verify_rite_transcript(&private_boot).is_err());
+
+        let sentinel = format!("{}\n{rite_private_sentinel_text}", valid_rite_transcript());
+        assert!(verify_rite_transcript(&sentinel).is_err());
+
+        let unknown = format!(
+            "{}\n{}",
+            valid_rite_transcript(),
+            r#"{"schema":1,"event":"kernel.rite_test.unknown","level":"info"}"#
+        );
+        assert!(verify_rite_transcript(&unknown).is_err());
+        let unstructured = format!("{}\nleak", valid_rite_transcript());
+        assert!(verify_rite_transcript(&unstructured).is_err());
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_rite_symbols_and_private_bytes() {
+        assert!(verify_rite_symbols_absent("kernel_main T 1000").is_ok());
+        assert!(
+            verify_rite_symbols_absent(
+                "_ZN17anomalous_kernel4arch6x86_649rite_test3run17h1234567890abcdefE t 1000"
+            )
+            .is_err()
+        );
+        for symbol in rite_forbidden_symbols {
+            assert!(verify_rite_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        assert!(verify_rite_bytes_absent(b"ordinary normal kernel").is_ok());
+        for bytes in rite_forbidden_binary_strings {
+            assert!(verify_rite_bytes_absent(bytes).is_err());
         }
     }
 
