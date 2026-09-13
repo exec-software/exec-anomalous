@@ -30,10 +30,13 @@ check-ny:
 check-ny-native:
 	test -x "$(NY_COMPILER)"
 	test -x "$(NY_INTERPRETER)"
+	test -d "$(NY_STDLIB)"
 	NY_COMPILER="$(NY_COMPILER)" NY_INTERPRETER="$(NY_INTERPRETER)" \
-		PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest -v \
+	NY_STDLIB="$(NY_STDLIB)" \
+	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest -v \
 		tests.test_ny_codec.ny_codec_tests.test_llvm_jit_matches_the_interpreted_oracle \
-		tests.test_ny_codec.ny_codec_tests.test_llvm_aot_matches_the_interpreted_oracle
+		tests.test_ny_codec.ny_codec_tests.test_llvm_aot_matches_the_interpreted_oracle \
+		tests.test_ny_native_cli
 
 ny-cli:
 	test -x "$(NY_COMPILER)"
