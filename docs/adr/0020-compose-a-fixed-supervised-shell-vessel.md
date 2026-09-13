@@ -1,9 +1,10 @@
 # ADR 0020: Compose a fixed supervised shell vessel
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-13
+- Accepted: 2026-09-13
 
-This record proposes one deliberately fixed, feature-only composition proof.
+This record accepts one deliberately fixed, feature-only composition proof.
 It is not a user-space shell, Canticle implementation, stable syscall ABI,
 service manager, package lifecycle, or production scheduling policy.
 
@@ -15,11 +16,11 @@ authorize destructive replacement at a safe kernel-stack checkpoint, and
 observe the replacement's clean completion. ADR 0019 separately proved a
 fixed native rite gate for a single ring-3 shell-task fixture.
 
-Those mechanisms have not yet been exercised together. In particular, the
-repository does not show that a scheduled vessel may use the rite boundary,
-survive preemption, be faulted without losing its supervisor, receive a fresh
-task-bound rite channel after destructive restart, and terminate through a
-rite without returning to dead user state.
+Before this decision, those mechanisms had not been exercised together. In
+particular, the repository had not shown that a scheduled vessel could use the
+rite boundary, survive preemption, be faulted without losing its supervisor,
+receive a fresh task-bound rite channel after destructive restart, and
+terminate through a rite without returning to dead user state.
 
 Anomalous also requires human and machine clients to reach the same semantics
 without maintaining separate authority models. The smallest honest experiment
@@ -29,10 +30,10 @@ syntax, AST, or exec-hag contract is chosen.
 
 ## Decision
 
-Add a removable `shell_vessel_test` feature and `make shell-vessel-smoke`
-proof. It reuses the accepted architecture-neutral scheduler, supervision,
-task, circle, and rite-admission mechanisms plus the accepted 22-qword x86-64
-saved-context shape. It does not change `anomalous-abi`.
+This decision adds a removable `shell_vessel_test` feature and
+`make shell-vessel-smoke` proof. It reuses the accepted architecture-neutral
+scheduler, supervision, task, circle, and rite-admission mechanisms plus the
+accepted 22-qword x86-64 saved-context shape. It does not change `anomalous-abi`.
 
 The feature owns one persistent `supervisor_fixture` and two destructive
 incarnations of one `shell_vessel_fixture`. Each incarnation receives exactly
@@ -94,12 +95,14 @@ The proof must execute this bounded order:
    observe empty input, and submit an exact zero-status `task_exit`.
 8. Complete `task_exit` as one terminal composition: finish rite admission,
    mark the scheduled task exited, publish `successful_exit`, wake the exact
-   blocked supervisor, construct but do not copy the success reply, and return
-   the rite gate to the supervisor's selected frame. The exited vessel must
-   receive no reply and must never be the target of `iretq`.
-9. Let the supervisor consume the completion observation and complete through
-   its single-use kernel continuation. Restore kernel processor state, retire
-   the second channel, clear and withdraw both remaining tasks and circles,
+   blocked supervisor, construct but do not copy the success reply, consume the
+   exact completion observation, and select the supervisor's validated frame.
+   The exited vessel must receive no reply and must never be the target of
+   `iretq`.
+9. Let the resumed supervisor validate its wake and continuity, then complete
+   through its single-use kernel continuation. Restore kernel processor state,
+   retire the second channel, clear and withdraw both remaining tasks and
+   circles,
    release every lease and relationship, verify initial accounting, emit the
    deferred structured transcript, and terminate the proof.
 
@@ -128,7 +131,7 @@ addresses, registers, canaries, and private markers are forbidden from serial.
 
 ## Consequences
 
-This proof would establish the first end-to-end skeleton of a restartable
+This proof establishes the first end-to-end skeleton of a restartable
 ring-3 shell vessel: native rites, scheduling, containment, supervision, fresh
 authority after replacement, human/machine semantic convergence, and terminal
 exit all compose without moving policy-rich shell behavior into ring 0.
@@ -177,6 +180,67 @@ Before acceptance, the repository must provide:
 Acceptance must record exact observed counts and limitations. A passing fixed
 fixture does not justify claims about a general shell language, production
 service runtime, stable ABI, or physical input.
+
+## Acceptance
+
+Accepted on 2026-09-13 at implementation checkpoint `8da910a` after:
+
+- `make check` passed eight `anomalous-abi` tests; kernel configurations
+  with 235 default, 240 circle, 235 control, 240 rite, 241 scheduler, 241
+  supervision, 246 shell-vessel, 235 memory, and 235 interrupt tests; 35
+  `xtask` tests; formatting; script syntax; and warning-denied host and
+  x86-64 target Clippy;
+- `make smoke`, `make fault-smoke`, `make circle-smoke`,
+  `make control-smoke`, `make rite-smoke`, `make scheduler-smoke`,
+  `make supervision-smoke`, `make memory-smoke`,
+  `make interrupt-smoke`, and `make shell-smoke` passed their established
+  bounded QEMU checks;
+- `make normal-exclusion` rejected the feature namespace, gate and runtime
+  symbols, symbols for all three copied fixtures, role and wait labels,
+  complete and split private source/output probes, and all private stack and
+  trace markers in the ordinary image; and
+- independent review found no actionable defect in the gate-frame construction,
+  terminal transition, clearing order, feature precedence, or copied-blob
+  relocation boundary.
+
+`make shell-vessel-smoke` exited QEMU through debug status 33 and its strict
+verifier accepted exactly 38 schema-1 information records: eight normal boot
+records followed by 30 composition records. The observed lifecycle contained
+six dispatches, one real PIT preemption at positive tick 11, three resumes, two
+blocks, two wakes, two single-use observations, one ELF-derived contained
+`#UD`, one destructive restart, and one clean completion.
+
+Generation 1 issued `console_write` at sequence 1 and empty
+`input_read` at sequence 2. Generation 2 received a fresh channel, restarted
+at sequence 1 for its console rite, observed the same `would_block` input
+result at sequence 2, and issued terminal `task_exit` at sequence 3. Both
+console commits carried 17 private bytes through the same operation, payload,
+rights, bounds, and result semantics. The verifier observed only
+`fixed_human_source`, `machine_direct`, and `semantic_equal=true`; source,
+output, trace identities, mailbox bytes, and private markers were absent from
+serial.
+
+Terminal exit entered from user state, finished the rite, marked the task
+exited, published `successful_exit`, woke and selected the supervisor, copied
+no reply, and never targeted the exited vessel with `iretq`. Teardown retired
+both channels; wiped transport, scratch, user, stack, privilege-stack,
+transition-stack, and page-table storage; restored kernel CR3, TSS RSP0, and
+`CR0.TS`; returned every active object and scheduler count to zero; and
+restored all 65,102 initially free frames.
+
+This evidence remains one fixed, single-BSP, NMI-masked experiment with
+fail-stop error handling and no hostile concurrent mailbox writer. It does not
+implement Canticle, a shell loop, nonempty input, a production vessel/service
+runtime, a stable ABI, authenticated human or machine identity, SMP, APIC,
+DMA/IOMMU isolation, or a normal-image rite gate. VirtualBox was deliberately
+not run for this acceptance.
+
+The kernel and native rite boundary remain x86-64. IA-32 machine-code execution
+and the 32-bit Win32 ABI remain versioned, isolated user-space
+compatibility-veil work. Foreign pointers, handles, PE/NT structures, object
+conventions, and calling conventions must be validated and copied before
+translation into fixed-width native rites. This decision adds neither an IA-32
+kernel target nor a second foreign kernel control surface.
 
 ## Alternatives considered
 

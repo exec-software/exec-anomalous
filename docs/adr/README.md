@@ -24,4 +24,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0017](0017-eidolon-lossless-framebuffer-traces.md) | Proposed | Build Eidolon lossless framebuffer traces |
 | [0018](0018-prove-bounded-vessel-supervision-and-restart.md) | Accepted | Prove bounded vessel supervision and restart |
 | [0019](0019-define-first-supervised-vessel-rite-abi.md) | Accepted | Define the first supervised-vessel rite ABI |
-| [0020](0020-compose-a-fixed-supervised-shell-vessel.md) | Proposed | Compose a fixed supervised shell vessel |
+| [0020](0020-compose-a-fixed-supervised-shell-vessel.md) | Accepted | Compose a fixed supervised shell vessel |

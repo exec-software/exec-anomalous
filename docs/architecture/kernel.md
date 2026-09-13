@@ -5,10 +5,12 @@
 This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine and
 the bounded feature experiments accepted by ADRs 0011 through 0015 are
-implemented, as are ADR 0018's fixed supervision/restart proof and ADR 0019's
-fixed native rite-gate proof. General address spaces, production scheduling,
-multitask circles, a stable external control ABI, authenticated principals, and
-production vessel supervision remain designs.
+implemented, as are ADR 0018's fixed supervision/restart proof, ADR 0019's
+fixed native rite-gate proof, and ADR 0020's fixed composition of rites,
+scheduling, failure containment, and one-restart supervision. General address
+spaces, production scheduling, multitask circles, a stable external control
+ABI, authenticated principals, and production vessel supervision remain
+designs.
 
 ## Diagnostic fault spine
 
@@ -460,12 +462,80 @@ the mailbox and transition stack, restored kernel CR3 and `CR0.TS`, and cleared
 and released user and page-table storage. `make check`, every established QEMU
 smoke gate, `make rite-smoke`, and normal-image exclusion passed.
 
-This is a serialized, BSP-only proof with IF clear and NMI masked. It does not
-exercise concurrent mailbox mutation, preemption, SMP, general user-copy,
-nonempty input delivery, general blocking, composition with ADR 0018
-supervision, a user-space shell, or a production rite/syscall surface. Its
+Standing alone, the ADR 0019 image is a serialized, BSP-only proof with IF
+clear and NMI masked. It does not exercise concurrent mailbox mutation,
+preemption, SMP, general user-copy, nonempty input delivery, general blocking,
+or composition with ADR 0018 supervision. ADR 0020 separately composes the
+accepted mechanisms under another fixed feature, as described below. Neither
+proof is a user-space shell or production rite/syscall surface. ADR 0019's
 nonlocal completion remains valid only while abandoned Rust frames contain no
 destructors, RAII guards, or lasting borrows.
+
+## Accepted fixed supervised shell-vessel composition
+
+ADR 0020 adds the removable `shell_vessel_test` image without changing the
+normal kernel or `anomalous-abi`. It reuses the accepted 22-qword scheduled
+context, allocator-owned task spaces and privilege stacks, fixed supervision
+relationship, and architecture-neutral rite admission. Shared x86-64 transport
+code now performs explicit little-endian prefix decode/reply encode, checked
+one-page spans, volatile admitted-body copy, fixed exit decoding, and verified
+scratch clearing for both rite proof images.
+
+One persistent supervisor owns a fixed relationship across two destructive
+shell-vessel incarnations. Each incarnation receives an exact task-bound
+`shell_minimum` channel. Generation 1 validates one compiled human source,
+derives a 17-byte private console body, commits `console_write` at sequence
+one, observes empty `input_read` at sequence two, survives one real PIT
+preemption, and reaches an exact contained `#UD`. Only after the supervisor
+consumes that observation and the original kernel stack is restored does the
+kernel retire the channel and clear and withdraw the faulted generation.
+
+Generation 2 receives fresh task/circle identities and a fresh channel at
+sequence one. Before issuing a rite, it must observe zeroed reused mailbox and
+stack storage. Its machine-direct console call must equal the first
+incarnation's operation, payload kind, declared right, bounds, body, and result
+while using a distinct private trace. It observes the same empty-input result,
+then submits a zero-status `task_exit` at sequence three.
+
+Terminal exit is one bounded one-way transition: rite completion marks the
+scheduled task exited, commits a `successful_exit` supervision publication,
+wakes the exact blocked supervisor, consumes the observation, and makes the
+feature gate select the supervisor's saved frame. The success reply is
+constructed but never copied; the exited vessel is never an `iretq` target.
+Both Rust dispatchers return before assembly pivots to another saved frame, so
+no live Rust automatic or borrow is abandoned by the frame selection.
+
+The strict QEMU verifier accepted debug-exit status 33 and exactly 38 schema-1
+information records: eight boot records plus 30 fixed composition records. It
+observed six dispatches, PIT tick 11, one contained ELF-derived fault, one
+restart, five rites with fresh sequence after replacement, two equal private
+console commits, two empty-input results, one terminal exit, two observations,
+and full supervisor continuity. Teardown retired both channels, wiped scratch,
+transport, user, privilege-stack, transition-stack, and page-table storage,
+returned all active counts to zero, and restored all 65,102 initial free
+frames.
+
+Serial contains no console source or output, trace, mailbox byte, register,
+root, address, or private marker. The verifier rejects exact lifecycle,
+terminal-return, disclosure, and release mutations. Normal-image inspection
+excludes the feature namespace, gate/runtime and fixture symbols, private
+source/output probes including split instruction fragments, and every private
+marker.
+
+This demonstrates only that the fixed mechanisms compose on one BSP with NMI
+masked and no hostile concurrent mailbox writer. It does not provide nonempty
+input, general blocking, arbitrary launch, a shell parser/session, Canticle,
+authenticated clients, production scheduling or supervision, SMP, APIC,
+DMA/IOMMU isolation, or a stable normal-image ABI. Failures outside the exact
+success path remain terminal and may quarantine ownership rather than attempt
+unsafe rollback.
+
+The kernel and native rite boundary remain x86-64. IA-32 execution and 32-bit
+Win32 ABI details terminate in a future user-space compatibility veil, where
+foreign pointers, handles, PE/NT structures, object conventions, and calling
+conventions must be validated before translation to fixed-width native rites.
+The composition adds no IA-32 kernel target and no second foreign control
+surface.
 
 ## Deliberate limits
 
@@ -487,8 +557,9 @@ The kernel foundation, including its bounded feature proofs, does not:
 
 The fixed experiments are not a general task model, production scheduler,
 syscall surface, IPC transport, loader, or production supervisor/vessel runtime.
-ADRs 0014, 0015, 0018, and 0019 establish reusable bounded lifecycle,
-authority, copied-message, saved-context, switching, supervision, and rite
-mechanisms plus narrow hardware-boundary evidence; later decisions must still
-define general circles, task admission and policy, user-copy behavior, blocking,
+ADRs 0014, 0015, 0018, 0019, and 0020 establish reusable bounded lifecycle,
+authority, copied-message, saved-context, switching, supervision, rite, and
+fixed composition mechanisms plus narrow hardware-boundary evidence; later
+decisions must still define general circles, task admission and policy,
+user-copy behavior, blocking,
 production supervision, and stable control semantics.

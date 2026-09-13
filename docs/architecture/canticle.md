@@ -6,11 +6,15 @@ Canticle is a proposed language and shell architecture. Its surface syntax,
 type details, and encoding are not accepted or stable. The requirements that
 human and machine clients share authorization, that authority cannot be minted
 by a client, and that material effects remain inspectable carry forward
-regardless of the final syntax. The kernel currently has only a bounded
-bootstrap interpreter; no current component implements the Canticle grammar,
-type system, machine form, or security properties described here. This document
-is a design target and a basis for incremental tests, not a production-security
-claim.
+regardless of the final syntax. The normal kernel currently has only a bounded
+bootstrap interpreter. ADR 0020 separately accepts a removable fixed x86-64
+shell-vessel fixture that projects one exact human source and one machine-direct
+request onto equal low-level console rite semantics across restart. It has no
+Canticle lexer, parser, AST, resolver, type/effect checker, session, machine
+encoding, or authenticated semantic path. No current component implements the
+Canticle grammar, type system, machine form, or security properties described
+here. This document is a design target and a basis for incremental tests, not a
+production-security claim.
 
 [ADR 0010](../adr/0010-canticle-secure-semantic-command-language.md) proposes
 the language-level decision. Changes to its privilege boundary, stable syntax,
@@ -52,7 +56,8 @@ boundary.
 ### Kernel bootstrap interpreter
 
 The bring-up environment temporarily runs in ring 0 because Anomalous does not
-yet have circles, IPC, or vessel launch. Its implementation-bound commands are
+yet have general circles, production IPC, or arbitrary vessel launch. Its
+implementation-bound commands are
 exactly:
 
 ```text
@@ -78,6 +83,12 @@ environment is viable, while a narrowly bounded recovery console may remain as
 a separately specified mechanism.
 
 ### Canticle shell vessel
+
+ADR 0020 proves only that a fixed ring-3 shell-shaped fixture can compose
+task-bound rites, preemption, fault containment, destructive restart, and
+terminal supervisor wake. Its `fixed_human_source` and `machine_direct` labels
+describe test projections below this language; they do not define source
+syntax, an AST, a machine encoding, a session model, or semantic authorization.
 
 The real shell will be an unprivileged vessel inside a circle. It owns editing,
 completion, parsing, type checking, session bindings, history policy, and value
@@ -652,8 +663,10 @@ veils without constraining the native system model.
 4. Define the first observation rite schemas and a mock control plane; prove
    that source and machine AST submissions produce the same bound program,
    required-sigil set, result, and safe error.
-5. After circles, IPC, and vessel supervision exist, launch the parser and
-   session runtime as an unprivileged Canticle shell vessel.
+5. After general vessel launch, IPC, nonempty input/blocking, and production
+   supervision policy exist, launch the parser and session runtime as an
+   unprivileged Canticle shell vessel. ADR 0020 supplies only the fixed
+   low-level composition evidence beneath this step.
 6. Add preview and commit against the real policy path, including stale-plan,
    denial, cancellation, idempotent retry, partial-effect, and redaction tests.
 7. Add governed Reliquary modules, semantic completion, accessible renderers,

@@ -16,9 +16,10 @@ AI is a normal participant in computing.
 > **Project status: post-milestone-0 bring-up, pre-alpha research.** The
 > repository boots its own x86-64 loader and Rust kernel into a bounded
 > bootstrap command environment. It now has bounded feature proofs for memory,
-> interrupts, scheduling, supervision, and a first native rite gate, but no
-> general process runtime, production scheduler, filesystem, package manager,
-> compatibility layer, or production security. Do not use it for production or
+> interrupts, scheduling, supervision, a first native rite gate, and one fixed
+> composed shell-vessel proof, but no general process runtime, production
+> scheduler, filesystem, package manager, compatibility layer, or production
+> security. Do not use it for production or
 > sensitive workloads.
 
 ## What boots today
@@ -71,6 +72,12 @@ The repository produces a bootable 16 MiB disk image:
   architecture-neutral admission core, and one fixed feature-only x86-64 gate
   now prove a narrower kernel/user operation boundary. The gate remains absent
   from normal images and is not a stable syscall surface or production ABI.
+- A separate `shell_vessel_test` image composes that rite boundary with real
+  PIT scheduling and one-restart supervision. Fixed human-source and
+  machine-direct projections commit identical console semantics across
+  destructive replacement; terminal exit wakes and selects the supervisor
+  without replying or returning to the exited vessel. This is a removable
+  mechanism proof, not Canticle or a production shell/runtime.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell that drains interrupt-fed PS/2 transitions through a separate
   provisional US ASCII adapter. It supports the read-only `help`, `version`,
@@ -127,6 +134,7 @@ make fault-smoke # trigger and verify an exactly attributed invalid opcode
 make circle-smoke # prove the fixed three-generation ring-3 boundary
 make control-smoke # prove task-local authority and attributable copied IPC
 make rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
+make shell-vessel-smoke # compose rites, scheduling, restart, and terminal wake
 make scheduler-smoke # prove bounded preemption and contained user failure
 make supervision-smoke # prove one bounded supervised-vessel restart
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
@@ -142,6 +150,14 @@ strict 20-record QEMU transcript covers nine ordered ring-3 calls, six
 payload-free rejections, two commits, one empty-input `would_block`, terminal
 exit without `iretq`, and exact teardown. The gate, fixture, private marker,
 helpers, and event namespace remain absent from the normal image.
+
+`make shell-vessel-smoke` builds the composed proof accepted by ADR 0020.
+Its strict 38-record QEMU transcript covers five rites across two destructive
+incarnations, one real PIT preemption, one contained `#UD`, fresh channel
+sequence after restart, equal fixed human/machine console semantics, terminal
+supervisor selection, and exact reclamation. Private source, output, traces, and
+markers stay out of serial, and the complete feature stays out of the normal
+image.
 
 The VirtualBox target creates a dedicated VM named
 **Anomalous Dev [Threshold]** by default. Override it with
@@ -182,9 +198,12 @@ cargo xtask --help
 ## Bootstrap shell and Canticle
 
 The current ring-0 command loop is intentionally a bring-up instrument, not a
-secure shell or stable language implementation. It has no files, network,
-scripts, variables, dynamic evaluation, or privileged commands and will move
-out of the normal kernel path once Anomalous can launch isolated vessels.
+secure shell or stable language implementation. ADR 0020 now proves a fixed
+ring-3 shell-vessel-shaped lifecycle, but that fixture has no parser, session,
+machine encoding, authenticated semantic path, or physical input. The ring-0
+interpreter has no files, network, scripts, variables, dynamic evaluation, or
+privileged commands and will move out of the normal kernel path once Anomalous
+can launch isolated vessels.
 
 **Canticle** is the proposed native command language for the eventual
 unprivileged shell vessel. Its human source and deterministic machine AST map

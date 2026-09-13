@@ -28,6 +28,7 @@ there and link it here.
 | [0015](../../docs/adr/0015-prove-bounded-preemption-and-user-fault-containment.md) | Prove bounded preemption and user-fault containment | Production scheduling must preserve inseparable task/root/context/TSS-stack ownership, exact frame validation, static unexpected-fault diagnostics, peer progress after contained task failure, and successful destructive cleanup without treating the two-tick harness as policy or ABI. |
 | [0018](../../docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md) | Prove bounded vessel supervision and restart | Production supervision must preserve kernel-owned observations, exact generational identity, safe kernel-stack replacement checkpoints, destructive withdrawal, restart budgets, and complete cleanup without treating the fixed relationship as a service runtime or stable ABI. |
 | [0019](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) | Define and prove the first supervised-vessel rite shape | Future native clients use the same fixed-width, task-bound rites on x86-64; IA-32 execution and the 32-bit Win32 ABI terminate in a user-space veil, while the accepted gate remains a removable one-task proof rather than a normal-image syscall ABI. |
+| [0020](../../docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md) | Compose a fixed supervised shell vessel | Production shell-vessel work must preserve exact task-bound rite channels across scheduling, destructive restart, terminal supervisor wake, coequal client semantics, privacy-safe evidence, and complete reclamation without treating the fixed projections as Canticle or a stable ABI. |
 
 ## Proposed directions, not yet accepted
 
@@ -42,12 +43,6 @@ and [0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md) remain
 proposed. Experiments may explore them, but notes must not report them as
 implemented or irreversible commitments.
 
-[ADR 0020](../../docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md)
-proposes the next bounded kernel experiment: compose scheduling, one-restart
-supervision, and native rites around fixed human-source and machine-direct shell
-projections. It remains proposed until the strict x86-64, privacy, exclusion,
-teardown, and regression evidence passes.
-
 ## Open decisions for the shell path
 
 | Question | Why it matters | Evidence needed | Status |
@@ -61,7 +56,7 @@ teardown, and regression evidence passes.
 | What is the minimum trustworthy scheduling proof? | Cooperative one-shot tasks cannot show that real preemption, multiple saved contexts, and task-local failure compose safely. | Use exactly two one-task circles, real PIT preemption, distinct allocator-owned privilege stacks, one exact contained user `#UD`, peer continuation, strict teardown, and no general scheduling claim. | accepted and demonstrated in ADR 0015 |
 | What is the minimum trustworthy supervision proof? | A faulted task cannot simply be reset without preserving stale state or erasing its active stack. | Preserve one supervisor, consume one exact kernel observation, replace one vessel generation at a safe kernel-stack checkpoint, and prove clean completion and teardown. | accepted and demonstrated in ADR 0018 |
 | What is the minimum native rite-gate proof? | A host-only prefix cannot show that ring-3 state fails to forge task identity or rights, or that terminal exit avoids returning to dead state. | Use one fixed x86-64 shell-task fixture and mailbox for exact rejection, commit, would-block, terminal-return, privacy, and teardown evidence without claiming a stable syscall ABI. | accepted and demonstrated in ADR 0019 |
-| What is the minimum shell-vessel composition proof? | Separate scheduler, supervision, and rite images cannot show that preemption, destructive restart, channel lifetime, coequal projections, and terminal supervisor wake compose. | Run two exact shell-vessel incarnations around one real PIT and contained fault; require fresh rite sequence, equal human/machine console semantics, no return to the exited replacement, strict privacy, and complete reclamation. | proposed in ADR 0020 |
+| What is the minimum shell-vessel composition proof? | Separate scheduler, supervision, and rite images cannot show that preemption, destructive restart, channel lifetime, coequal projections, and terminal supervisor wake compose. | Run two exact shell-vessel incarnations around one real PIT and contained fault; require fresh rite sequence, equal human/machine console semantics, no return to the exited replacement, strict privacy, and complete reclamation. | accepted and demonstrated in ADR 0020 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

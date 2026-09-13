@@ -143,10 +143,34 @@ at 4,056 bytes beneath the independent 4 KiB kernel policy.
 The strict QEMU verifier accepted exactly 20 records, restored all 65,116 initial
 free frames and zero active/data/table accounting, and excluded the private
 payload from serial. `make check`, every established QEMU regression,
-`make rite-smoke`, and normal-image exclusion passed. The proof is one BSP-only
-shell-task fixture modeling a future vessel; it is not composed with the
-supervision proof, does not move the production shell out of ring 0, and does not
-create a normal-image or stable syscall ABI.
+`make rite-smoke`, and normal-image exclusion passed. Standing alone, the proof
+is one BSP-only shell-task fixture modeling a future vessel; it does not move
+the production shell out of ring 0 or create a normal-image or stable syscall
+ABI.
+
+**Fixed supervised shell-vessel composition implemented and accepted:** ADR
+0020 composes the accepted scheduler, one-restart supervision relationship, and
+native rite boundary in a separate removable x86-64 image. Generation 1 projects
+one exact human source to a private 17-byte console rite, observes empty input,
+is preempted by the PIT, and faults at one exact `#UD`. After safe destructive
+withdrawal, generation 2 starts a fresh task-bound channel at sequence one,
+constructs the same console semantics directly, observes the same empty-input
+result, and exits through a terminal rite that selects the awakened supervisor
+without copying a reply or returning to the exited vessel.
+
+The strict QEMU verifier accepted debug-exit status 33 and exactly 38
+information records, including five rites, PIT tick 11, one restart, two equal
+console commits, two observations, and full reclamation of all 65,102 initial
+free frames. Privacy/mutation verification, normal-image exclusion, every
+established QEMU regression, host tests, and warning-denied x86-64 Clippy
+passed. VirtualBox was not run for this acceptance.
+
+This proves only the fixed low-level composition. It does not add Canticle,
+nonempty user-space input or blocking, arbitrary vessel launch, a service
+manager, authenticated semantic clients, production scheduler/supervision
+policy, or a normal-image/stable ABI. The native target remains x86-64; IA-32
+machine code and 32-bit Win32 ABI translation remain isolated user-space
+compatibility-veil work.
 
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
@@ -160,8 +184,10 @@ supervision policy, DMA isolation, or IOMMU policy.
   bounded IPC with an explicit production scheduling and preemption policy.
 - Define production sigil issuance, transfer, attenuation, and revocation beyond
   the fixed fixture tables.
-- Generalize the fixed supervision proof into production vessel launch, crash,
-  restart, upgrade, and service-lifecycle policy.
+- Generalize the fixed supervision and rite composition into production vessel
+  launch, crash, restart, upgrade, terminal-exit, and service-lifecycle policy.
+- Define nonempty typed input and blocking semantics before moving a real shell
+  session out of ring 0.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

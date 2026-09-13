@@ -124,18 +124,31 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
 - For ADR 0019 acceptance, normal-image exclusion rebuilt and inspected the
   ordinary image and proved the rite gate, namespace, helpers, fixture, and
   private marker absent. This slice did not run VirtualBox.
+- ADR 0020 now accepts the first composed feature-only shell-vessel skeleton.
+  Across one destructive restart, two ring-3 incarnations use fresh task-bound
+  rite channels while a persistent supervisor survives one real PIT preemption
+  and one exact contained `#UD`.
+- The fixed human-source and machine-direct projections each commit the same
+  private 17-byte console semantics and observe empty input. Generation 2 exits
+  terminally through the rite gate, which copies no reply and selects the
+  awakened supervisor rather than returning to the exited vessel.
+- The strict composition verifier accepted exactly 38 information records,
+  restored all 65,102 initial free frames and zero active object, authority,
+  supervision, scheduler, context, mapping, and rite-channel accounting, exposed
+  no private fixture data, and proved the entire feature absent from the normal
+  image. This acceptance did not run VirtualBox.
 - At an earlier accepted checkpoint, the ordinary image was restored to the
   dedicated VirtualBox VM with 130,683 free frames and was observed at
   `bootstrap_shell.ready` without an error or fatal record. At the earlier
   interrupt acceptance checkpoint, it also corrected `versiom` with Backspace
   plus `n`, accepted the resulting `version` through IRQ1, and emitted the next
   prompt.
-- On 2026-09-13, `make check` passed 8 `anomalous-abi` tests and eight kernel
-  configurations (the rite-feature configuration ran 235 tests), plus 31
-  `xtask` tests, formatting, script syntax, and host plus x86-64 target Clippy
-  with warnings denied. Fresh smoke, fault, circle, control, memory, interrupt,
-  shell, scheduler, supervision, rite, and
-  normal-exclusion gates all passed.
+- On 2026-09-13, the ADR 0020 acceptance run passed 8 `anomalous-abi`
+  tests; kernel configurations with 235 default, 240 circle, 235 control, 240
+  rite, 241 scheduler, 241 supervision, 246 shell-vessel, 235 memory, and 235
+  interrupt tests; and 35 `xtask` tests. Formatting, script syntax,
+  warning-denied host and x86-64 target Clippy, every established bounded QEMU
+  smoke gate, the new shell-vessel proof, and normal exclusion all passed.
 - The earlier interrupt/scheduler final review closed fatal serial-boundary,
   strict transcript, empty-IRQ reset, protocol-byte handling, exact PIT-write,
   and complete feature-helper exclusion gaps before that QEMU and VirtualBox
@@ -155,7 +168,8 @@ was proposed at `488a68f`; its reviewed implementation checkpoint is
 is `3604345` and its acceptance checkpoint is `f1e52bd`. ADR 0019 was proposed
 at `fedba98`; its architecture-neutral admission checkpoint is `cddda58`, its
 wire-layout hardening checkpoint is `9977014`, and its accepted gate checkpoint
-is `7d3a872`.
+is `7d3a872`. ADR 0020 was proposed at `e7af116`; its reviewed, accepted
+composition implementation checkpoint is `8da910a`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -254,8 +268,12 @@ A working dependency sketch, not yet an accepted plan:
 8. define fixed-width rites, task-bound admission, and one native x86-64 gate
    (**fixed shell-task proof implemented and accepted in ADR 0019; the gate is
    absent from normal images and no stable semantic invocation path exists**);
-9. place a shell projection and machine client over the same versioned semantic
-   path.
+9. compose one fixed human source projection and one machine-direct projection
+   over the same low-level rite and supervised lifecycle
+   (**implemented and accepted in ADR 0020; this is not Canticle or a semantic
+   command encoding**);
+10. place a real shell projection and machine client over the same versioned
+    semantic path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
@@ -365,6 +383,36 @@ rite transport target remains x86-64; future IA-32 machine-code and 32-bit Win32
 ABI support belongs in a user-space compatibility veil that translates into
 fixed-width native rites.
 
+## Fixed supervised shell-vessel composition accepted
+
+ADR 0020 accepts a removable x86-64 proof that composes the previously separate
+scheduler, supervision, and rite mechanisms. Generation 1 projects one exact
+compiled human source into `console_write`, observes empty input, survives a
+real PIT preemption, then faults at one ELF-derived `ud2`. Its persistent
+supervisor consumes the observation and reaches the safe kernel-stack restart
+checkpoint before the kernel retires the old rite channel and destructively
+withdraws the generation.
+
+Generation 2 proves zeroed storage reuse and starts a fresh task-bound channel
+at sequence one. Its fixed machine-direct request matches the first
+generation’s operation, payload kind, declared right, bounds, body, and result.
+After the same empty-input result, zero-status `task_exit` completes the
+scheduled task, publishes and consumes the supervision result, wakes the
+supervisor, copies no reply, and never restores the exited vessel.
+
+The QEMU proof exited with debug status 33 and emitted exactly 38 schema-1
+information records. It observed PIT tick 11, five rites, two private 17-byte
+console commits, one restart, one terminal exit, two retired channels, complete
+storage clearing, and restoration of all 65,102 initial free frames. The
+verifier rejects lifecycle and terminal mutations, private disclosure, and
+release-accounting changes; normal-image exclusion rejects the complete feature.
+
+This remains a fixed, single-BSP, NMI-masked mechanism proof. It adds no
+Canticle parser, shell loop, physical input, authenticated semantic identity,
+general loader or vessel runtime, production policy, SMP support, stable ABI,
+or normal-image gate. The kernel remains x86-64-native; IA-32 machine code and
+the 32-bit Win32 ABI remain user-space compatibility-veil responsibilities.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -400,4 +448,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-09 Bounded Vessel Supervision and Restart Log.md`](../Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) — supervision implementation, evidence, and claim boundary
 - [`docs/adr/0019-define-first-supervised-vessel-rite-abi.md`](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) — accepted fixed-width rite boundary and feature-only x86-64 proof
 - [`notebook/Development/2026-09-13 Supervised Vessel Rite ABI Log.md`](../Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) — rite ABI, admission, gate evidence, and claim boundary
+- [`docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md`](../../docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md) — accepted fixed scheduler, supervision, and rite composition proof
+- [`notebook/Development/2026-09-13 Supervised Shell Vessel Composition Log.md`](../Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) — implementation, QEMU evidence, review, and claim boundary
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

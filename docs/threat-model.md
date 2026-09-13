@@ -365,12 +365,63 @@ restores all 65,116 initial free frames with zero active/data/table accounting.
 The full established QEMU regression matrix, `make check`, `make rite-smoke`,
 and normal-image exclusion passed before acceptance.
 
-This reduces the tested risks only inside one serialized BSP fixture: IF is
-clear, NMI is masked, and no concurrent writer exists. It does not prove mailbox
-TOCTOU resistance under preemption or SMP, a general user-copy primitive,
-nonempty input delivery, blocking, scheduling, composition with ADR 0018
-supervision, a user-space shell, authenticated clients, DMA/IOMMU isolation,
-denial-of-service containment, or production security.
+Standing alone, ADR 0019 reduces the tested risks only inside one serialized
+BSP fixture: IF is clear, NMI is masked, and no concurrent writer exists. It
+does not prove mailbox TOCTOU resistance under preemption or SMP, a general
+user-copy primitive, nonempty input delivery, blocking, scheduling, or
+composition with ADR 0018 supervision. ADR 0020 separately tests that fixed
+composition, but neither result establishes a user-space shell, authenticated
+clients, DMA/IOMMU isolation, denial-of-service containment, or production
+security.
+
+### Accepted fixed supervised shell-vessel composition experiment
+
+ADR 0020 composes the scheduler, one-restart supervision relationship, and
+task-bound rite boundary in one removable x86-64 image. The threats added by
+composition include stale channel authority after destructive replacement,
+fixture continuity data colliding with legal rite payload space, a
+time-of-check/time-of-use window across real preemption, publication or wake
+without terminal task completion, reply copy or `iretq` after exit, supervisor
+frame substitution, private projection disclosure, and incomplete reclamation.
+
+The fixed controls bind each channel to one exact running task incarnation and
+retire it before identity or storage withdrawal. A replacement receives a new
+channel whose sequence restarts at one only after the old task, circle, mappings,
+user pages, page tables, and privilege stack are cleared and invalidated.
+Transport owns the complete mailbox page; preemption/fault continuity markers
+live in a separate fixed stack region. IF is clear throughout every rite gate,
+and the proof masks IRQ1 before user execution, so the admitted prefix/body has
+no concurrent fixture writer inside the tested BSP model.
+
+Terminal exit uses the admitted task identity for an infallible bounded commit
+that marks the scheduled vessel exited, publishes `successful_exit`, and wakes
+the exact supervisor. Exact observation consumption and validated selection of
+the supervisor frame follow under the same gate exclusion; any mismatch takes a
+static fail-stop path. The success reply is never copied and the dead frame is
+never restored; no rollback is attempted.
+
+The 38-record QEMU proof includes one real PIT preemption, one exact contained
+`#UD`, one restart, five rites, two private console commits with equal fixed
+human/machine semantics, two empty-input results, one terminal exit, and two
+single-use observations. It restores every initial frame and reports zero active
+task, circle, mapping, authority, supervision, scheduler, context, and channel
+state. The strict verifier rejects lifecycle, terminal, release, and privacy
+mutations. Serial forbids source, output, trace values, mailbox content,
+registers, roots, addresses, canaries, and private markers; normal-image
+inspection excludes the complete feature.
+
+This narrows only the fixed successful composition. The kernel, firmware,
+emulator, fixtures, supervisor identity aliases, and all ring-0 code remain
+trusted. One BSP runs with NMI masked; there is no hostile SMP writer, IOMMU/DMA
+confinement, microarchitectural isolation, authenticated principal, fairness,
+deadline, cancellation, general blocking/input queue, production recovery
+policy, or rollback from partial teardown. The fixed projection is not Canticle
+or an exec-hag protocol.
+
+The native boundary remains x86-64. IA-32 and 32-bit Win32 execution must remain
+inside a versioned user-space compatibility veil that validates foreign pointer
+widths, handles, PE/NT structures, object conventions, and calling conventions
+before translating them into fixed-width native rites.
 
 ### Fixed bounded scheduler experiment
 
@@ -463,11 +514,11 @@ during the mode transition and after kernel entry; the installed NMI gate and
 stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
-limitations, not deferred documentation. ADRs 0014, 0015, 0018, and 0019
-provide only fixed feature proofs; their tables, schedulers, supervision
-relationship, and rite gate are not a
-general ABI, production scheduler, vessel runtime, authentication service, or
-DMA boundary. The kernel-private
+limitations, not deferred documentation. ADRs 0014, 0015, 0018, 0019, and
+0020 provide only fixed feature proofs; their tables, schedulers, supervision
+relationship, rite gates, and shell-vessel composition fixture are not a
+general ABI, production scheduler, vessel runtime, authentication service,
+semantic shell, or DMA boundary. The kernel-private
 PS/2 decoder, provisional layout adapter, and ring-0 bootstrap shell are
 development aids rather than a complete input stack or user-isolation boundary.
 

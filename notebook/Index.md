@@ -30,7 +30,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Eidolon and Ny Integration Log](Development/2026-09-09%20Eidolon%20and%20Ny%20Integration%20Log.md) | Ny SDK, codec-oracle, interpreted NIL, and cross-route integration evidence |
 | [Bounded Vessel Supervision and Restart Log](Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) | Accepted blocked-task, supervision-observation, safe checkpoint, and destructive replacement proof |
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
-| [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Proposed composition of scheduling, restart supervision, native rites, and fixed human/machine shell projections |
+| [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -59,19 +59,20 @@ the notebook may contain incomplete ideas and must label them accordingly.
 
 > **Phase:** Kernel foundations are in progress. The fixed first-circle,
 > bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
-> supervision, and native x86-64 rite-gate slices are accepted; Canticle remains
-> a proposed user-space design.
+> supervision, native x86-64 rite-gate, and supervised shell-vessel composition
+> slices are accepted; Canticle remains a proposed user-space design.
 >
-> **Observed:** Threshold boots the Rust kernel through QEMU and VirtualBox. The
-> latest fixed rite proof passed a strict 20-record QEMU lifecycle with nine
-> ordered ring-3 calls, restored all 65,116 initial free frames and zero
-> active/data/table accounting, exposed no private payload in serial, and
-> remained excluded from the normal image. Every established QEMU regression and
-> `make check` passed at checkpoint `7d3a872`.
+> **Observed:** The latest composition proof passed an exact 38-record QEMU
+> lifecycle at checkpoint `8da910a`: five task-bound rites across destructive
+> restart, one real PIT preemption, one contained fault, fresh channel sequence,
+> equal fixed human/machine console semantics, terminal supervisor selection,
+> complete clearing, and restoration of all 65,102 initial free frames. The full
+> host and QEMU regression matrix and normal-image exclusion passed.
 >
-> **Open:** production scheduling and supervision policy, general process and
-> vessel runtimes, authenticated semantic IPC, a normal-image rite transport,
-> user-space input, and conformance experiments for Canticle.
+> **Open:** a real shell/session language and evaluator, nonempty user-space
+> input and blocking, production scheduling and supervision policy, general
+> process/vessel launch, authenticated semantic control, and a normal-image rite
+> transport.
 >
-> **Blocking:** no project blocker; many required kernel facilities are not yet
-> implemented.
+> **Blocking:** no project blocker; many required kernel and user-space
+> facilities are not yet implemented.
