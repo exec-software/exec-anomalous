@@ -12,6 +12,7 @@ mod input;
 mod interrupt_test;
 mod ipc;
 mod memory;
+mod rite;
 mod scheduler;
 mod shell;
 mod sigil;

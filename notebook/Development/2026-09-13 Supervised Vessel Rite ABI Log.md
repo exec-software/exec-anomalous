@@ -28,10 +28,40 @@ The minimum grants are intentionally separate:
 This is not yet a syscall gate. It is the shared wire/layout contract that a
 feature-only x86-64 proof can consume next.
 
-## Evidence to collect
+## Kernel admission slice
 
-- `cargo test --package anomalous-abi`
-- `make check`
+Added an architecture-neutral kernel rite module around the ABI prefix. One
+non-copyable channel binds a trusted rights grant and reply sequence to an exact
+generational task identity. Caller-declared rights may narrow that grant but
+cannot add authority, and a stale vessel incarnation is denied.
+
+The module admits no payload pointer or bytes. It produces a non-copyable,
+sanitized guard for later operation-specific preflight, or a fixed payload-free
+rejection. Admission and completion query the real task table for the exact
+running incarnation. The guard exclusively borrows its channel, while a
+kernel-owned pending marker survives even deliberate forget; dropping,
+forgetting, or finding the task stale makes continuation terminal. This prevents
+a later call from overtaking a pending operation.
+
+Prefix admission enforces checked envelope length, a kernel-owned 4 KiB maximum,
+exact zero-length input and yield requests, an exact eight-byte task-exit size,
+and typed console/display metadata shapes. It does not validate UTF-8, task-exit
+reserved bytes, or display-patch contents because no payload bytes enter this
+layer. Structured console events remain rejected until their schema exists.
+
+All attempts, including rejections, consume a monotonic sequence. The channel
+issues u64::MAX once and then reports terminal internal exhaustion instead of
+wrapping.
+
+## Observed evidence
+
+- `cargo test --package anomalous-abi` passed 8 tests.
+- `cargo test --package kernel --lib rite::tests` passed 12 focused tests.
+- `make check` passed every configured host suite and warning-denied Clippy.
+- `make normal-exclusion` built and inspected the ordinary image successfully.
+
+## Remaining acceptance evidence
+
 - Future `rite-smoke` QEMU proof with no private payload leakage
 - Future normal-image exclusion for feature-only rite gate payloads
 
@@ -41,3 +71,18 @@ Unknown operation numbers are data and fail as `bad_operation`, not undefined
 behavior. Unknown payload kinds or rights bits fail as `bad_payload`. Missing
 rights fail as `denied`. Claimed payload length greater than the caller-supplied
 limit fails as `limit_exceeded` before any payload interpretation.
+
+Kernel admission freezes the next validation order: exact header, known
+operation, known structural metadata, declared operation right, trusted
+incarnation and grant, operation/payload-prefix compatibility, then checked
+bounds. The caller's `payload_limit` is a declaration rather than a security
+limit; per-operation kernel caps remain authoritative. The architecture gate
+must still safely copy once into fixed kernel storage and validate copied
+content. The admission guard then rechecks live task state. A successful
+non-input rite can enter only a unit-returning, infallible bounded commit
+callback. Its reply is constructed only after that callback returns. Input
+would-block and
+all error outcomes use separate no-commit completion paths, so no callback may
+produce an effect and then downgrade the result. The ABI helper's declaration
+checks and the kernel's authoritative admission policy are intentionally
+layered; an ABI-level success is never execution authority.

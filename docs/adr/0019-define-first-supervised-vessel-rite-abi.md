@@ -43,6 +43,12 @@ fields, unknown rights bits, and oversized payload claims fail before payload
 interpretation. Missing rights fail as `denied`. Empty input queues should return
 `would_block` rather than spinning or implicitly blocking.
 
+The `rights_present` field is a caller declaration, not authority. It may narrow
+the trusted grant recovered by the kernel for one request, but every declared
+bit must be a subset of that grant and the operation's required bit must appear
+in both. Grants and reply sequences bind to an exact task incarnation; a
+replacement vessel receives a fresh grant and sequence.
+
 Define two initial grants without merging policy:
 
 - `shell_minimum = console_write | input_read | task_exit`; and
@@ -60,9 +66,24 @@ contract to prove before richer Canticle, packages, compositor policy, or foreig
 compatibility enter the picture.
 
 The cost is committing to another pre-alpha ABI surface that must be guarded
-carefully. The current implementation therefore keeps it in the ABI crate only:
-no x86 gate, loader, general syscall table, compositor, package resolver, or
-userland shell is accepted by this decision.
+carefully. The current implementation remains transport-free: the ABI crate is
+consumed by an architecture-neutral kernel admission module, but there is no x86
+gate, loader, general syscall table, compositor, package resolver, or userland
+shell accepted by this decision.
+
+The admission module holds a kernel-owned grant and monotonic, non-copyable
+sequence for one exact task incarnation. It enforces an independent 4 KiB cap,
+checked envelope length, and operation/payload-prefix compatibility. It returns
+either a payload-free rejection or a non-copyable prepared guard containing only
+sanitized metadata. Admission and completion both query the kernel task table
+for the exact running incarnation. The guard exclusively borrows the channel
+and persists a pending marker. Fallible body validation and execution preflight
+must finish before completion.
+Successful non-input operations then expose only an infallible, unit-returning
+commit path that constructs the reply afterward; input would-block and all
+errors use no-commit paths. An abandoned, forgotten, stale, or miscompleted guard
+closes the channel. The module never receives a payload pointer or payload bytes,
+so content validation remains operation-specific.
 
 ## Acceptance evidence required
 
@@ -77,6 +98,11 @@ Host tests must also prove the allocation-free ABI layout, known/unknown value
 behavior, shell/display grant separation, and failure ordering: operation and
 header validation before payload interpretation, rights before execution, and
 size checks before copying.
+
+The ABI helper validates only the self-consistency of a caller declaration. The
+kernel admission layer owns authoritative grant, liveness, metadata-shape, and
+size policy, including its documented error precedence; success from the ABI
+helper alone never permits execution.
 
 ## Alternatives considered
 

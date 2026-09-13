@@ -192,6 +192,29 @@ impl rite_payload_kind {
     }
 }
 
+/// Fixed payload for an explicit task-exit rite.
+///
+/// The reserved field gives this pre-alpha payload an exact, extensible shape.
+/// It must remain zero until a later ABI revision assigns it meaning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_exit_payload {
+    pub code: i32,
+    pub reserved: u32,
+}
+
+impl rite_exit_payload {
+    #[must_use]
+    pub const fn new(code: i32) -> Self {
+        Self { code, reserved: 0 }
+    }
+
+    #[must_use]
+    pub const fn has_supported_body(&self) -> bool {
+        self.reserved == 0
+    }
+}
+
 /// Status returned by a kernel rite boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]
@@ -236,8 +259,12 @@ pub struct rite_call {
     pub operation: rite_operation,
     pub payload_kind: rite_payload_kind,
     pub reserved: u16,
+    /// Caller-declared rights used to narrow a request. The kernel must compare
+    /// these bits with a trusted vessel grant; this field confers no authority.
     pub rights_present: u64,
     pub payload_size: u32,
+    /// Caller-declared request bound. A kernel-owned per-operation cap remains
+    /// authoritative even when this value is larger.
     pub payload_limit: u32,
     pub trace_id: id_128,
 }
@@ -264,6 +291,10 @@ impl rite_call {
         }
     }
 
+    /// Validate the fixed caller declaration only.
+    ///
+    /// Success does not authorize execution. The kernel must still match the
+    /// caller's exact incarnation and compare rights_present with trusted state.
     #[must_use]
     pub const fn validate_prefix(&self) -> rite_status {
         if self.header_size as usize != size_of::<Self>() || self.reserved != 0 {
@@ -440,12 +471,13 @@ mod tests {
         assert_eq!(size_of::<rite_operation>(), 2);
         assert_eq!(size_of::<rite_payload_kind>(), 2);
         assert_eq!(size_of::<rite_status>(), 2);
+        assert_eq!(size_of::<rite_exit_payload>(), 8);
         assert_eq!(size_of::<rite_call>(), 40);
         assert_eq!(size_of::<rite_reply>(), 40);
     }
 
     #[test]
-    fn rite_call_accepts_only_known_authorized_bounded_prefixes() {
+    fn rite_call_accepts_only_known_declared_bounded_prefixes() {
         let call = rite_call::new(
             rite_operation::console_write,
             rite_payload_kind::utf8_text,
@@ -488,6 +520,17 @@ mod tests {
             rite_rights::display_manager_minimum & rite_rights::console_write,
             0
         );
+    }
+
+    #[test]
+    fn rite_exit_payload_has_an_exact_reserved_shape() {
+        let payload = rite_exit_payload::new(-7);
+        assert_eq!(payload.code, -7);
+        assert!(payload.has_supported_body());
+
+        let mut mutation = payload;
+        mutation.reserved = 1;
+        assert!(!mutation.has_supported_body());
     }
 
     #[test]
