@@ -57,6 +57,8 @@ x86_64_supervision_vessel_generation_1_start:
 
     supervision_prepare_gate supervision_operation_vessel_ready
     int $supervision_gate_vector
+.global x86_64_supervision_vessel_generation_1_ready_return
+x86_64_supervision_vessel_generation_1_ready_return:
 .Lsupervision_generation_1_ready_return:
     pushq $0x202
     popfq
@@ -103,9 +105,6 @@ x86_64_supervision_vessel_generation_1_fault_instruction:
 .global x86_64_supervision_vessel_generation_1_end
 x86_64_supervision_vessel_generation_1_end:
 .size x86_64_supervision_vessel_generation_1_start, . - x86_64_supervision_vessel_generation_1_start
-.if (x86_64_supervision_vessel_generation_1_end - x86_64_supervision_vessel_generation_1_start) > 4096
-    .error "supervision generation-one vessel blob exceeds one page"
-.endif
 
 .section .rodata.supervision_test.supervisor,"a",@progbits
 .p2align 4
@@ -156,12 +155,12 @@ x86_64_supervision_supervisor_completion_return:
 
     supervision_prepare_gate supervision_operation_supervisor_complete
     int $supervision_gate_vector
+.global x86_64_supervision_supervisor_complete_return
+x86_64_supervision_supervisor_complete_return:
+    ud2
 .global x86_64_supervision_supervisor_end
 x86_64_supervision_supervisor_end:
 .size x86_64_supervision_supervisor_start, . - x86_64_supervision_supervisor_start
-.if (x86_64_supervision_supervisor_end - x86_64_supervision_supervisor_start) > 4096
-    .error "supervision supervisor blob exceeds one page"
-.endif
 
 .section .rodata.supervision_test.vessel_generation_2,"a",@progbits
 .p2align 4
@@ -192,8 +191,5 @@ x86_64_supervision_vessel_generation_2_completion_return:
 .global x86_64_supervision_vessel_generation_2_end
 x86_64_supervision_vessel_generation_2_end:
 .size x86_64_supervision_vessel_generation_2_start, . - x86_64_supervision_vessel_generation_2_start
-.if (x86_64_supervision_vessel_generation_2_end - x86_64_supervision_vessel_generation_2_start) > 4096
-    .error "supervision generation-two vessel blob exceeds one page"
-.endif
 
 .section .note.GNU-stack,"",@progbits

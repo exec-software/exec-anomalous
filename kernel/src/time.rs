@@ -24,7 +24,12 @@ impl timebase_id {
     }
 
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "scheduler_test"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "scheduler_test",
+        feature = "supervision_test"
+    ))]
     pub(crate) const fn generation(self) -> u32 {
         self.generation
     }
@@ -60,13 +65,23 @@ impl monotonic_instant {
     }
 
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "scheduler_test"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "scheduler_test",
+        feature = "supervision_test"
+    ))]
     pub(crate) const fn timebase(self) -> timebase_id {
         self.timebase
     }
 
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "scheduler_test"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "scheduler_test",
+        feature = "supervision_test"
+    ))]
     pub(crate) const fn tick(self) -> u64 {
         self.tick
     }
@@ -78,7 +93,12 @@ impl monotonic_instant {
 
     /// Compare two points only when they came from the same timebase.
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "scheduler_test"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "scheduler_test",
+        feature = "supervision_test"
+    ))]
     pub(crate) fn ticks_since(self, earlier: Self) -> Option<u64> {
         if self.saturated
             || earlier.saturated

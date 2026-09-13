@@ -629,11 +629,7 @@ const fn critical_section_available(state: u8, was_enabled: bool) -> bool {
     state == initialization_ready && was_enabled
 }
 
-#[cfg(any(
-    test,
-    feature = "scheduler_test",
-    feature = "supervision_test"
-))]
+#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
 const fn scheduler_timer_master_mask() -> u8 {
     pic_all_masked & !pic_timer_mask
 }

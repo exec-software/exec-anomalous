@@ -241,7 +241,8 @@ const supervision_forbidden_symbols: &[&str] = &[
     "x86_64_supervision_gate_entry",
     "x86_64_supervision_gate_dispatch",
     "x86_64_supervision_vessel_generation_1_start",
-    "x86_64_supervision_vessel_fault_instruction",
+    "x86_64_supervision_vessel_generation_1_ready_return",
+    "x86_64_supervision_vessel_generation_1_fault_instruction",
     "x86_64_supervision_vessel_generation_1_end",
     "x86_64_supervision_vessel_generation_2_start",
     "x86_64_supervision_vessel_generation_2_completion_return",
@@ -249,6 +250,7 @@ const supervision_forbidden_symbols: &[&str] = &[
     "x86_64_supervision_supervisor_start",
     "x86_64_supervision_supervisor_fault_return",
     "x86_64_supervision_supervisor_completion_return",
+    "x86_64_supervision_supervisor_complete_return",
     "x86_64_supervision_supervisor_end",
     "x86_64_supervision_enter",
     "x86_64_supervision_resume_kernel",
@@ -273,8 +275,7 @@ const supervision_forbidden_binary_strings: &[&[u8]] = &[
     &supervision_private_markers[8].to_le_bytes(),
 ];
 const supervision_private_fields: &[&str] = &[
-    "address", "pointer", "register", "canary", "marker", "mailbox", "payload", "private",
-    "secret",
+    "address", "pointer", "register", "canary", "marker", "mailbox", "payload", "private", "secret",
 ];
 const expected_supervision_serial_events: &[&str] = &[
     "boot.kernel.enter",
@@ -994,15 +995,11 @@ fn resolve_supervision_fault_address(
     root: &Path,
     elf: &Path,
 ) -> Result<supervision_fault_address, String> {
-    let template_start = symbol_u64(
-        root,
-        elf,
-        "x86_64_supervision_vessel_generation_1_start",
-    )?;
+    let template_start = symbol_u64(root, elf, "x86_64_supervision_vessel_generation_1_start")?;
     let fault_instruction = symbol_u64(
         root,
         elf,
-        "x86_64_supervision_vessel_fault_instruction",
+        "x86_64_supervision_vessel_generation_1_fault_instruction",
     )?;
     supervision_fault_address_from_symbols(template_start, fault_instruction)
 }
@@ -3860,18 +3857,9 @@ fn verify_supervision_transcript(
     validate_supervision_invalid_opcode(&supervision[9], fault_address)?;
     validate_supervision_faulted(&supervision[10])?;
     validate_supervision_resume(&supervision[11], "supervisor_fixture", None, 3, 1)?;
-    validate_supervision_observation(
-        &supervision[12],
-        1,
-        1,
-        "invalid_instruction_fault",
-    )?;
+    validate_supervision_observation(&supervision[12], 1, 1, "invalid_instruction_fault")?;
     validate_supervision_restart_requested(&supervision[13])?;
-    validate_supervision_vessel_withdrawn(
-        &supervision[14],
-        1,
-        "invalid_instruction_fault",
-    )?;
+    validate_supervision_vessel_withdrawn(&supervision[14], 1, "invalid_instruction_fault")?;
     validate_supervision_vessel_created(&supervision[15], 2, 2, true, 0)?;
     validate_supervision_dispatch(&supervision[16], "vessel_fixture", Some(2), 4)?;
     validate_supervision_completed(&supervision[17])?;
@@ -3966,12 +3954,7 @@ fn validate_supervision_vessel_created(
     require_string(record, event, "role", "vessel_fixture")?;
     require_number(record, event, "supervision_generation", 1)?;
     require_number(record, event, "incarnation", incarnation)?;
-    require_number(
-        record,
-        event,
-        "circle_generation",
-        identity_generation,
-    )?;
+    require_number(record, event, "circle_generation", identity_generation)?;
     require_number(record, event, "task_generation", identity_generation)?;
     require_string(record, event, "state", "ready")?;
     require_number(record, event, "mappings", 3)?;
@@ -4201,12 +4184,7 @@ fn validate_supervision_invalid_opcode(
         "instruction_pointer",
         fault_address.instruction_pointer,
     )?;
-    require_canonical_hex(
-        record,
-        event,
-        "stack_pointer",
-        supervision_user_stack_top,
-    )?;
+    require_canonical_hex(record, event, "stack_pointer", supervision_user_stack_top)?;
     require_canonical_selector(
         record,
         event,
@@ -6002,6 +5980,96 @@ mod tests {
             r#""event":"kernel.scheduler_test.failed","level":"fatal""#,
         );
         assert!(verify_test_scheduler_transcript(&failure).is_err());
+    }
+
+    #[test]
+    fn supervision_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_supervision_transcript();
+        verify_test_supervision_transcript(&transcript).expect("valid supervision lifecycle");
+
+        let fault_resume = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.supervision_test.task.resumed""#)
+                    && line.contains(r#""incarnation":1"#)
+            })
+            .expect("faulted vessel resume record");
+        let duplicate =
+            transcript.replacen(fault_resume, &format!("{fault_resume}\n{fault_resume}"), 1);
+        assert!(verify_test_supervision_transcript(&duplicate).is_err());
+        assert!(
+            verify_test_supervision_transcript(&transcript.replacen(fault_resume, "", 1)).is_err()
+        );
+
+        let restart = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.supervision_test.restart.requested""#))
+            .expect("restart record");
+        let replacement = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.supervision_test.vessel.generation.created""#)
+                    && line.contains(r#""incarnation":2"#)
+            })
+            .expect("replacement record");
+        let reordered = transcript
+            .replacen(restart, "__restart__", 1)
+            .replacen(replacement, restart, 1)
+            .replacen("__restart__", replacement, 1);
+        assert!(verify_test_supervision_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn supervision_transcript_rejects_mutated_or_private_evidence() {
+        for (original, replacement) in [
+            (r#""policy":"fixed_supervision""#, r#""policy":"priority""#),
+            (r#""restart_budget":1"#, r#""restart_budget":2"#),
+            (r#""dispatch":5,"resume":2"#, r#""dispatch":6,"resume":2"#),
+            (
+                r#""instruction_pointer":"0x0000700000001080""#,
+                r#""instruction_pointer":"0x0000700000001081""#,
+            ),
+            (
+                r#""clean_replacement":true"#,
+                r#""clean_replacement":false"#,
+            ),
+            (
+                r#""supervisor_continued":true"#,
+                r#""supervisor_continued":false"#,
+            ),
+        ] {
+            let mutated = valid_supervision_transcript().replacen(original, replacement, 1);
+            assert!(
+                verify_test_supervision_transcript(&mutated).is_err(),
+                "accepted supervision mutation {original} -> {replacement}"
+            );
+        }
+
+        let private_field = valid_supervision_transcript().replace(
+            r#""policy":"fixed_supervision""#,
+            r#""policy":"fixed_supervision","private_address":"0x0000000000000000""#,
+        );
+        assert!(verify_test_supervision_transcript(&private_field).is_err());
+        let private_marker = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.supervision_test.note\",\"level\":\"info\",\"value\":\"{:#018x}\"}}",
+            valid_supervision_transcript(),
+            supervision_private_markers[0]
+        );
+        assert!(verify_test_supervision_transcript(&private_marker).is_err());
+        let unstructured = format!("{}\nleak", valid_supervision_transcript());
+        assert!(verify_test_supervision_transcript(&unstructured).is_err());
+        let malformed = format!("{}\n{{\"schema\":1", valid_supervision_transcript());
+        assert!(verify_test_supervision_transcript(&malformed).is_err());
+        let unknown = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.supervision_test.unknown\",\"level\":\"info\"}}",
+            valid_supervision_transcript()
+        );
+        assert!(verify_test_supervision_transcript(&unknown).is_err());
+        let failure = valid_supervision_transcript().replace(
+            r#""event":"kernel.supervision_test.passed","level":"info""#,
+            r#""event":"kernel.supervision_test.failed","level":"fatal""#,
+        );
+        assert!(verify_test_supervision_transcript(&failure).is_err());
     }
 
     #[test]

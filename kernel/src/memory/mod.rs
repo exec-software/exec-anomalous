@@ -8,7 +8,7 @@ use crate::boot_omen::memory_region;
     any(
         feature = "memory_test",
         feature = "control_test",
-        feature = "scheduler_test"
+        any(feature = "scheduler_test", feature = "supervision_test")
     )
 ))]
 use core::sync::atomic::compiler_fence;
@@ -18,7 +18,10 @@ use core::{
     ptr,
     sync::atomic::{AtomicU8, Ordering},
 };
-#[cfg(any(not(test), all(test, feature = "scheduler_test")))]
+#[cfg(any(
+    not(test),
+    all(test, any(feature = "scheduler_test", feature = "supervision_test"))
+))]
 use physical::frame_allocator;
 use physical::{frame_accounting, frame_error, physical_range};
 
@@ -37,13 +40,13 @@ pub(crate) enum memory_error {
     no_free_frames,
     already_initialized,
     #[cfg(any(
-        all(test, feature = "scheduler_test"),
+        all(test, any(feature = "scheduler_test", feature = "supervision_test")),
         all(
             not(test),
             any(
                 feature = "memory_test",
                 feature = "control_test",
-                feature = "scheduler_test"
+                any(feature = "scheduler_test", feature = "supervision_test")
             )
         )
     ))]
@@ -61,13 +64,13 @@ impl memory_error {
             Self::no_free_frames => "no_free_frames",
             Self::already_initialized => "already_initialized",
             #[cfg(any(
-                all(test, feature = "scheduler_test"),
+                all(test, any(feature = "scheduler_test", feature = "supervision_test")),
                 all(
                     not(test),
                     any(
                         feature = "memory_test",
                         feature = "control_test",
-                        feature = "scheduler_test"
+                        any(feature = "scheduler_test", feature = "supervision_test")
                     )
                 )
             ))]
@@ -110,7 +113,7 @@ const allocator_ready: u8 = 2;
 #[cfg(any(
     feature = "memory_test",
     feature = "control_test",
-    feature = "scheduler_test"
+    any(feature = "scheduler_test", feature = "supervision_test")
 ))]
 const allocator_borrowed: u8 = 3;
 
@@ -331,7 +334,7 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
     any(
         feature = "memory_test",
         feature = "control_test",
-        feature = "scheduler_test"
+        any(feature = "scheduler_test", feature = "supervision_test")
     )
 ))]
 pub(crate) fn with_frame_allocator<R>(
@@ -355,7 +358,7 @@ pub(crate) fn with_frame_allocator<R>(
     Ok(result)
 }
 
-#[cfg(all(test, feature = "scheduler_test"))]
+#[cfg(all(test, any(feature = "scheduler_test", feature = "supervision_test")))]
 pub(crate) fn with_frame_allocator<R>(
     _operation: impl FnOnce(&mut frame_allocator<'static>) -> R,
 ) -> Result<R, memory_error> {
@@ -374,7 +377,7 @@ pub(crate) fn with_frame_allocator<R>(
     any(
         feature = "memory_test",
         feature = "control_test",
-        feature = "scheduler_test"
+        any(feature = "scheduler_test", feature = "supervision_test")
     )
 ))]
 pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
@@ -412,7 +415,7 @@ pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
     true
 }
 
-#[cfg(all(test, feature = "scheduler_test"))]
+#[cfg(all(test, any(feature = "scheduler_test", feature = "supervision_test")))]
 pub(crate) unsafe fn clear_and_verify(_range: physical_range) -> bool {
     false
 }

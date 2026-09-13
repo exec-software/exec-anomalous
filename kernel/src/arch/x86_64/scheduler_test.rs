@@ -837,17 +837,16 @@ pub(super) fn contain_expected_user_exception(
 }
 
 pub(super) fn scheduler_is_active() -> bool {
-    !active_runtime.load(Ordering::Acquire).is_null()
-        || {
-            #[cfg(feature = "supervision_test")]
-            {
-                super::supervision_test::supervision_is_active()
-            }
-            #[cfg(not(feature = "supervision_test"))]
-            {
-                false
-            }
+    !active_runtime.load(Ordering::Acquire).is_null() || {
+        #[cfg(feature = "supervision_test")]
+        {
+            super::supervision_test::supervision_is_active()
         }
+        #[cfg(not(feature = "supervision_test"))]
+        {
+            false
+        }
+    }
 }
 
 pub(super) fn reject_unexpected_exception() -> ! {
@@ -1523,11 +1522,7 @@ pub(super) fn read_mailbox_word(base: u64, offset: u64) -> Option<u64> {
     Some(unsafe { ptr::read_volatile(address as usize as *const u64) })
 }
 
-pub(super) fn write_mailbox_word(
-    base: u64,
-    offset: u64,
-    value: u64,
-) -> Result<(), &'static str> {
+pub(super) fn write_mailbox_word(base: u64, offset: u64, value: u64) -> Result<(), &'static str> {
     let address = base
         .checked_add(offset)
         .ok_or("mailbox_word_address_invalid")?;

@@ -382,11 +382,7 @@ fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
     !frame.is_null() && (frame as usize) & (mem::align_of::<exception_frame>() - 1) == 0
 }
 
-#[cfg(any(
-    test,
-    feature = "scheduler_test",
-    feature = "supervision_test"
-))]
+#[cfg(any(test, feature = "scheduler_test", feature = "supervision_test"))]
 fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
     frame.error_code == 0
         && frame.flags & (1 << 1) != 0

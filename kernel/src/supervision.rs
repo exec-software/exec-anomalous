@@ -14,9 +14,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::circle::{circle_child_kind, circle_error, circle_table};
-use crate::identity::{
-    circle_id, next_generation, supervision_id, task_id, task_identity,
-};
+use crate::identity::{circle_id, next_generation, supervision_id, task_id, task_identity};
 use crate::task::{task_error, task_state, task_table};
 
 /// ADR 0018 deliberately proves exactly one live relationship.
@@ -387,11 +385,7 @@ impl supervision_record {
         }
     }
 
-    fn new(
-        generation: u64,
-        supervisor: task_identity,
-        incarnation: task_identity,
-    ) -> Self {
+    fn new(generation: u64, supervisor: task_identity, incarnation: task_identity) -> Self {
         Self {
             generation,
             active: active_record,
@@ -463,24 +457,26 @@ impl supervision_record {
             || self.restart_budget_remaining > restart_budget
             || self.restarts_used > restart_budget
             || self.restart_budget_remaining + self.restarts_used != restart_budget
-            || !sequence_state_is_valid(
-                self.next_event_sequence,
-                self.event_sequence_exhausted,
-            )
-            || !sequence_state_is_valid(
-                self.next_restart_sequence,
-                self.restart_sequence_exhausted,
-            )
-            || supervisor.task() == self.incarnation().map(task_identity::task).unwrap_or(supervisor.task())
+            || !sequence_state_is_valid(self.next_event_sequence, self.event_sequence_exhausted)
+            || !sequence_state_is_valid(self.next_restart_sequence, self.restart_sequence_exhausted)
         {
             return false;
         }
 
         let incarnation = self.incarnation();
+        if incarnation.is_some_and(|value| value.task() == supervisor.task()) {
+            return false;
+        }
         let retired = self.retired_incarnation();
         let observation = self.pending_observation();
         let owner_expected = phase != supervision_phase::supervisor_withdrawn;
-        if self.owner_attached != if owner_expected { owner_attached } else { owner_detached } {
+        if self.owner_attached
+            != if owner_expected {
+                owner_attached
+            } else {
+                owner_detached
+            }
+        {
             return false;
         }
 
@@ -538,21 +534,18 @@ impl supervision_record {
                     && self.observation.is_clear()
                     && self.restarts_used == 1
             }
-            supervision_phase::completion_observation_pending => {
-                observation.is_some_and(|value| {
-                    retired.is_none()
-                        && incarnation == Some(value.incarnation())
-                        && value.outcome() == supervision_outcome::successful_exit
-                        && sequence_was_issued(
-                            value.event_sequence(),
-                            self.next_event_sequence,
-                            self.event_sequence_exhausted,
-                        )
-                        && self.restarts_used == 1
-                })
-            }
-            supervision_phase::incarnation_withdrawn
-            | supervision_phase::supervisor_withdrawn => {
+            supervision_phase::completion_observation_pending => observation.is_some_and(|value| {
+                retired.is_none()
+                    && incarnation == Some(value.incarnation())
+                    && value.outcome() == supervision_outcome::successful_exit
+                    && sequence_was_issued(
+                        value.event_sequence(),
+                        self.next_event_sequence,
+                        self.event_sequence_exhausted,
+                    )
+                    && self.restarts_used == 1
+            }),
+            supervision_phase::incarnation_withdrawn | supervision_phase::supervisor_withdrawn => {
                 incarnation.is_none()
                     && self.incarnation.is_clear()
                     && retired.is_none()
@@ -701,8 +694,7 @@ impl supervision_table {
         circles
             .attach_child(supervisor.circle(), circle_child_kind::supervision)
             .map_err(supervision_error::circle)?;
-        self.records[slot] =
-            supervision_record::new(generation.get(), supervisor, incarnation);
+        self.records[slot] = supervision_record::new(generation.get(), supervisor, incarnation);
         Ok(supervision_id::from_parts(slot, generation))
     }
 
@@ -717,7 +709,9 @@ impl supervision_table {
         let record = self.record(identity)?;
         Ok(supervision_snapshot {
             identity,
-            supervisor: record.supervisor().ok_or(supervision_error::corrupt_record)?,
+            supervisor: record
+                .supervisor()
+                .ok_or(supervision_error::corrupt_record)?,
             active_incarnation: record.incarnation(),
             retired_incarnation: record.retired_incarnation(),
             phase: record.phase().ok_or(supervision_error::corrupt_record)?,
@@ -819,11 +813,8 @@ impl supervision_table {
         }
         require_task(tasks, stored_incarnation, task_state::running, Some(true))?;
         require_task(tasks, supervisor, task_state::blocked, Some(true))?;
-        let sequence = issued_sequence(
-            record.next_event_sequence,
-            record.event_sequence_exhausted,
-        )
-        .ok_or(supervision_error::event_sequence_exhausted)?;
+        let sequence = issued_sequence(record.next_event_sequence, record.event_sequence_exhausted)
+            .ok_or(supervision_error::event_sequence_exhausted)?;
         let observation = supervision_observation {
             event_sequence: sequence.issued,
             incarnation: stored_incarnation,
@@ -1033,10 +1024,7 @@ impl supervision_table {
         }
 
         circles
-            .detach_child(
-                stored_supervisor.circle(),
-                circle_child_kind::supervision,
-            )
+            .detach_child(stored_supervisor.circle(), circle_child_kind::supervision)
             .map_err(supervision_error::circle)?;
         self.records[slot].owner_attached = owner_detached;
         self.records[slot].phase = supervision_phase::supervisor_withdrawn as u8;
@@ -1174,7 +1162,10 @@ fn task_is_stale(tasks: &task_table, identity: task_identity) -> bool {
 }
 
 fn circle_is_stale(circles: &circle_table, identity: circle_id) -> bool {
-    matches!(circles.validate(identity), Err(circle_error::stale_identity))
+    matches!(
+        circles.validate(identity),
+        Err(circle_error::stale_identity)
+    )
 }
 
 fn is_exact_next_incarnation(retired: task_identity, replacement: task_identity) -> bool {
@@ -1233,10 +1224,19 @@ const fn sequence_state_is_valid(next: u64, exhausted: u8) -> bool {
 }
 
 const fn sequence_was_issued(issued: u64, next: u64, exhausted: u8) -> bool {
-    issued != 0
-        && ((exhausted == sequence_exhausted && issued == u64::MAX && next == u64::MAX)
-            || (exhausted == sequence_available
-                && issued.checked_add(1).is_some_and(|value| value == next)))
+    if issued == 0 {
+        return false;
+    }
+    if exhausted == sequence_exhausted && issued == u64::MAX && next == u64::MAX {
+        return true;
+    }
+    if exhausted != sequence_available {
+        return false;
+    }
+    match issued.checked_add(1) {
+        Some(value) => value == next,
+        None => false,
+    }
 }
 
 fn volatile_zero_and_verify<T>(value: &mut T) -> bool {
