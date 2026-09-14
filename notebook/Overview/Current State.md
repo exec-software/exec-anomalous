@@ -461,10 +461,12 @@ documentation tests passed. The complete `make check` matrix, every established
 QEMU smoke target, and normal-image exclusion also passed. No VirtualBox run was
 required because the accepted crate is not linked into boot or kernel code.
 
-The remaining integration boundary is explicit: the kernel has no nonempty
-input-reply transaction or general wait/wake mechanism, the host has no
+The remaining integration boundary is explicit: the kernel has no accepted
+nonempty semantic-session reply or exact nonterminal wake, the host has no
 authenticated semantic router, and no real shell runtime consumes this model.
-ADR 0010 and Canticle remain Proposed.
+ADR 0022 now proposes the bounded native mechanism proof while keeping physical
+input, source authentication, and focus policy separate. ADR 0010 and Canticle
+remain Proposed.
 
 ## Interactive proof implemented
 
@@ -476,11 +478,13 @@ The first vertical slice now:
 - renders human output while emitting privacy-limited structured outcomes; and
 - runs through an automated injected-keyboard QEMU test.
 
-The next foundational bridge must connect a versioned nonempty kernel reply and
-general wait/wake transaction to an authenticated session router without
-enlarging the current rite proof. Canticle syntax, a parser, formatter, canonical
-AST, and effect-free round-trip vectors remain separate proposed language work;
-the real shell still waits for an isolated user-space runtime.
+ADR 0022 proposes the next foundational bridge: a separate versioned semantic-
+session rite, copy-before-consume nonempty reply, owned pending read, and exact
+task-local wake. Its publisher remains a kernel-authored fixture so the proof
+does not claim authentication or focus policy. Canticle syntax, a parser,
+formatter, canonical AST, and effect-free round-trip vectors remain separate
+proposed language work; the real shell still waits for an isolated user-space
+runtime and authenticated session router.
 
 ## Evidence pointers
 
@@ -506,4 +510,6 @@ the real shell still waits for an isolated user-space runtime.
 - [`notebook/Development/2026-09-13 Supervised Shell Vessel Composition Log.md`](../Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) — implementation, QEMU evidence, review, and claim boundary
 - [`docs/adr/0021-prove-bounded-private-shell-session-ingress.md`](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md) — accepted host-only private semantic input and lost-wake-safe waiting proof
 - [`notebook/Development/2026-09-13 Private Shell Session Ingress Log.md`](../Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) — implementation, host evidence, review, and deferred kernel boundary
+- [`docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md`](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md) — proposed versioned semantic-session reply and exact nonterminal wake proof
+- [`notebook/Development/2026-09-13 Native Session Input and Exact Wake Log.md`](../Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) — proposal rationale, intended proof, security boundary, and required evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

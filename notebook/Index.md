@@ -32,6 +32,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
 | [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
+| [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Proposed versioned native reply, owned pending read, and exact scheduler-wake proof |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -61,7 +62,8 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > **Phase:** Kernel foundations are in progress. The fixed first-circle,
 > bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
 > supervision, native x86-64 rite-gate, supervised shell-vessel composition, and
-> host-only private shell-session ingress slices are accepted; Canticle remains
+> host-only private shell-session ingress slices are accepted; the native
+> session-input and exact-wake bridge is proposed in ADR 0022; Canticle remains
 > a proposed user-space design.
 >
 > **Observed:** At implementation checkpoint `a2c72b2`, `anomalous-session`
@@ -73,8 +75,9 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > established QEMU smoke target; and normal-image exclusion. VirtualBox was not
 > run or required because the slice changes no boot or kernel code.
 >
-> **Open:** Canticle and a real evaluator, a kernel nonempty-input reply plus
-> general wait/wake bridge, an authenticated semantic router, production
+> **Open:** implementation and acceptance of ADR 0022's bounded native
+> session-input and exact-wake bridge, Canticle and a real evaluator, an
+> authenticated semantic router, production
 > scheduling and supervision policy, general process/vessel launch, and a real
 > shell runtime over a normal-image rite transport.
 >
