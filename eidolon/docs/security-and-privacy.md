@@ -32,20 +32,48 @@ the input before decode allocations; a near-limit file can exhaust memory.
 Production callers must use a measured lower limit or a future streaming
 reader rather than treating the oracle default as safe allocation authority.
 
-The interpreted Ny CLI uses the stricter SDK
-`read_regular_bytes(path, maximum_bytes)` boundary. It opens once in
+The Ny CLI uses the stricter SDK `read_regular_bytes(path, maximum_bytes)`
+boundary on interpreted, JIT/AOT, and standalone native routes. It opens once in
 nonblocking/no-follow mode, verifies the opened descriptor is a regular file,
 and reads at most the caller's limit plus one growth-detection byte. It rejects
 FIFO/device input and every observed symlink or reparse point. Runtime errors
 and the CLI projection omit caller paths. The portable codec stores logical
 octets in generic VM value slots and creates transient copies. Its empirically
-conservative interpreter profile therefore caps each frame, payload, container,
-and total decoded output at 1 MiB. Those logical-byte checks do not bound RSS.
+conservative profile in `src/limits.ny` therefore caps each frame, payload,
+container, and total decoded output at 1 MiB for both public codec calls and the
+CLI. Source order places guarded encode checks for geometry, frame size, tile
+count, and worst-case payload capacity before later pixel scans and explicit
+output allocation. It similarly places decode checks for geometry, frame size,
+claimed payload length, and minimum tile-header bytes before later payload
+scans and explicit frame allocation. Low-allocation conformance probes exercise
+the expected early statuses with a one-element backing object and oversized
+claims. This is code-order and guarded-input evidence, not allocator telemetry;
+the status alone does not measure or exclude hidden runtime allocations. The
+public P6 parser separately rejects an input extent above the maximum frame plus
+the bounded 4096-byte header before scanning caller-provided octets. These
+logical-byte checks do not bound RSS.
 On the 2026-09-13 development build, a patterned 640-by-480 single-frame trace
 used 477,748 KiB peak RSS to encode, 477,200 KiB to inspect, and 624,612 KiB to
 decode to PPM. A byte-specialized array representation and accurate VM
 allocation accounting remain required before larger production limits can be
 claimed safely.
+
+Strict P6 parsing accepts the draft's single whitespace separator and its CRLF
+spelling without treating an image byte as header whitespace. Once width and
+height establish the exact RGB8 raster length, a CR followed by LF consumes
+only CR when the remaining bytes are exactly one raster; the LF is then the
+first pixel byte. Otherwise the valid CRLF pair is consumed together. The same
+rule is implemented by the Python oracle and Ny parser, under the same bounded
+header scan, and is exercised on every executable route.
+
+Serialized native lowering also fails closed at two metadata boundaries. Binary
+NIL v1 remains executable by `nyinterpreter`, but it does not serialize the
+struct and enum schemas Eidolon requires, so `nyassembler` rejects it rather
+than guessing layouts; standalone builds consume lossless textual NIL. A
+compiler-generated defensive fallthrough in a non-void function is represented
+as `RET $ny.generated.nonvoid-fallthrough`, preserved by both NIL readers, and
+traps in interpreter or native execution if reached instead of returning a
+synthetic zero, null, or aggregate value.
 
 These checks reduce parser and accidental-corruption risk. Python memory safety
 does not establish production isolation, and CRC32C provides no authenticity.
@@ -126,12 +154,15 @@ termination and must be covered by the caller's retention policy.
 
 ## Required future evidence
 
-- The observed interpreter differential and atomic-publication cases remain in
+- The observed five-route differential and atomic-publication cases remain in
   every future corpus: byte-for-byte deterministic encode, complete decode,
-  no-follow input, no-replace output, and path-redacted failure.
-- The same conformance vectors through Ny's native route.
+  no-follow input, no-replace output, and path-redacted failure through textual
+  and binary NIL interpretation, LLVM JIT/AOT, and standalone textual NIL
+  assembly and linking.
 - Mutation and coverage-guided fuzzing under explicit memory and time budgets.
-- Measured peak memory, decode time, compression ratio, and frame latency on
-  named Anomalous traces.
+- Bounded streaming decode and publication with measured peak memory, decode
+  time, compression ratio, mode histograms, and frame latency on named
+  Anomalous traces.
 - Capability and disclosure tests before any system capture rite exists.
-- CPU feature gating and oracle equivalence before optimized assembly can run.
+- CPU feature gating and oracle equivalence before SIMD or optimized inline
+  assembly can run.

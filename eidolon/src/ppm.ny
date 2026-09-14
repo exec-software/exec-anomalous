@@ -60,6 +60,18 @@ pub fn ppm_status_code(status: ppm_status) -> i32
     return 255
 end fn
 
+# This checks only whether a caller-provided input extent can contain a legal
+# profile-bounded PPM. Oversized input is a raster-length failure: the parser
+# has not inspected enough bytes to claim that the header itself is too large.
+pub fn input_extent_status(length: i32) -> ppm_status
+    let maximum_input_extent = (format::maximum_frame_bytes() as i64) +
+        (header_limit as i64)
+    if length < 0 || length as i64 > maximum_input_extent then
+        return ppm_status.invalid_raster_length
+    end if
+    return ppm_status.ok
+end fn
+
 fn empty_i32_array() -> array<i32>
     let values: array<i32> = []
     return values
@@ -174,6 +186,10 @@ end fn
     privacy="No token, path, comment, or pixel is emitted on failure"
 )
 pub fn parse_ppm(values: array<i32>) -> ppm_image
+    let extent_status = input_extent_status(values.len())
+    if ppm_status_code(extent_status) != 0 then
+        return failed_image(extent_status)
+    end if
     if not contains_only_octets(values) then
         return failed_image(ppm_status.invalid_octet)
     end if
@@ -230,16 +246,21 @@ pub fn parse_ppm(values: array<i32>) -> ppm_image
         return failed_image(ppm_status.invalid_geometry)
     end if
 
+    let frame_bytes = width * height * 3
     let mut raster_offset = maximum_token.finish
-    # The mandatory separator is part of the bounded header. A one-byte LF
-    # may end at offset 4096; a CRLF must fit completely within that extent.
+    # The mandatory separator is part of the bounded header. One whitespace
+    # byte may end at offset 4096; a CRLF must fit within that extent.
     if raster_offset >= header_limit then
         return failed_image(ppm_status.header_too_large)
     end if
     if raster_offset >= values.len() || not is_whitespace(values[raster_offset]) then
         return failed_image(ppm_status.truncated_header)
     end if
-    if values[raster_offset] == 13 && raster_offset + 1 < values.len() && values[raster_offset + 1] == 10 then
+    # CR is also a complete one-byte separator. A following LF belongs to the
+    # raster when consuming only CR leaves the exact declared byte count.
+    if values[raster_offset] == 13 && raster_offset + 1 < values.len() &&
+        values[raster_offset + 1] == 10 &&
+        values.len() - (raster_offset + 1) != frame_bytes then
         raster_offset = raster_offset + 2
     else
         raster_offset = raster_offset + 1
@@ -248,7 +269,6 @@ pub fn parse_ppm(values: array<i32>) -> ppm_image
         return failed_image(ppm_status.header_too_large)
     end if
 
-    let frame_bytes = width * height * 3
     if values.len() - raster_offset != frame_bytes then
         return failed_image(ppm_status.invalid_raster_length)
     end if

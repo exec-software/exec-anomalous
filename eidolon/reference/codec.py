@@ -878,10 +878,14 @@ def read_ppm(
         raise eidolon_error("PPM header exceeds the 4096-byte limit")
     if offset >= len(data) or data[offset] not in b" \t\r\n\v\f":
         raise eidolon_error("PPM maxval is not followed by a raster separator")
+    # CR is itself a valid one-byte separator, so a following LF may be the
+    # first raster octet. Prefer that interpretation when it leaves the exact
+    # declared raster; otherwise treat the pair as the accepted CRLF separator.
     if (
         data[offset] == ord("\r")
         and offset + 1 < len(data)
         and data[offset + 1] == ord("\n")
+        and len(data) - (offset + 1) != expected
     ):
         offset += 2
     else:

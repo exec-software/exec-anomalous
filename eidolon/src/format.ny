@@ -1,51 +1,45 @@
 module format
 
 import codec
+import limits
 
-# Eidolon's Ny route intentionally uses range-checked i32 logical octets.
-# These limits are lower than the Python oracle's host defaults because every
-# logical octet currently expands into a general VM value, and transient arrays
-# multiply that cost. These logical-byte checks do not bound process RSS. The
-# 1 MiB profile below is an empirically conservative interpreter gate that still
-# admits one 640x480 RGB8 frame; wire values remain draft-1 compatible.
-pub const max_width: i32 = 4096
-pub const max_height: i32 = 4096
-pub const max_tile_edge: i32 = 256
-pub const max_frames: i32 = 4096
-pub const max_tiles_per_frame: i32 = 1048576
-pub const max_frame_bytes: i32 = 1048576
-pub const max_payload_bytes: i32 = 1048576
-pub const max_container_bytes: i32 = 1048576
-pub const max_total_decoded_bytes: i32 = 1048576
-
-# Cross-module constant loads are not yet an interpreter contract. Public
-# accessors keep one source of truth while exercising ordinary module calls.
+# The maximum_* compatibility accessors remain stable while `limits` owns the
+# values shared by the public tile codec, container codec, PPM parser, and CLI.
+# The former public max_* constants were centralized during the pre-alpha API.
 pub fn maximum_width() -> i32
-    return max_width
+    return limits::maximum_width()
 end fn
 
 pub fn maximum_height() -> i32
-    return max_height
+    return limits::maximum_height()
+end fn
+
+pub fn maximum_tile_edge() -> i32
+    return limits::maximum_tile_edge()
 end fn
 
 pub fn maximum_frames() -> i32
-    return max_frames
+    return limits::maximum_frames()
+end fn
+
+pub fn maximum_tiles_per_frame() -> i32
+    return limits::maximum_tiles_per_frame()
 end fn
 
 pub fn maximum_frame_bytes() -> i32
-    return max_frame_bytes
+    return limits::maximum_frame_bytes()
 end fn
 
 pub fn maximum_payload_bytes() -> i32
-    return max_payload_bytes
+    return limits::maximum_payload_bytes()
 end fn
 
 pub fn maximum_container_bytes() -> i32
-    return max_container_bytes
+    return limits::maximum_container_bytes()
 end fn
 
 pub fn maximum_total_decoded_bytes() -> i32
-    return max_total_decoded_bytes
+    return limits::maximum_total_decoded_bytes()
 end fn
 
 pub enum trace_status
@@ -268,18 +262,19 @@ fn frame_magic_matches(values: array<i32>, offset: i32) -> bool
 end fn
 
 fn geometry_is_valid(width: i32, height: i32, tile_width: i32, tile_height: i32) -> bool
-    if width < 1 || width > max_width || height < 1 || height > max_height then
+    if width < 1 || width > maximum_width() || height < 1 || height > maximum_height() then
         return false
     end if
-    if tile_width < 1 || tile_width > max_tile_edge || tile_height < 1 || tile_height > max_tile_edge then
+    if tile_width < 1 || tile_width > maximum_tile_edge() ||
+        tile_height < 1 || tile_height > maximum_tile_edge() then
         return false
     end if
-    if height > max_frame_bytes / width / 3 then
+    if height > maximum_frame_bytes() / width / 3 then
         return false
     end if
     let columns = (width + tile_width - 1) / tile_width
     let rows = (height + tile_height - 1) / tile_height
-    if columns < 1 || rows < 1 || rows > max_tiles_per_frame / columns then
+    if columns < 1 || rows < 1 || rows > maximum_tiles_per_frame() / columns then
         return false
     end if
     return true
@@ -374,7 +369,7 @@ pub fn encode_trace(
     if not geometry_is_valid(width, height, tile_width, tile_height) then
         return failed_trace_encode(trace_status.invalid_geometry)
     end if
-    if frame_count < 1 || frame_count > max_frames then
+    if frame_count < 1 || frame_count > maximum_frames() then
         return failed_trace_encode(trace_status.invalid_frame_count)
     end if
     if duration < 1 || duration > 4294967295 || keyframe_interval < 1 ||
@@ -384,8 +379,18 @@ pub fn encode_trace(
     end if
 
     let frame_bytes = width * height * 3
-    if frame_count > max_total_decoded_bytes / frame_bytes then
+    if frame_count > maximum_total_decoded_bytes() / frame_bytes then
         return failed_trace_encode(trace_status.invalid_frame_count)
+    end if
+    # geometry_is_valid bounds the frame and tile count. Use i64 for the
+    # remaining header multiplication and addition before comparing budgets.
+    let tile_columns = (width + tile_width - 1) / tile_width
+    let tile_rows = (height + tile_height - 1) / tile_height
+    let tile_count = tile_columns * tile_rows
+    let maximum_payload_capacity = (frame_bytes as i64) +
+        (tile_count as i64) * 5
+    if maximum_payload_capacity > maximum_payload_bytes() as i64 then
+        return failed_trace_encode(trace_status.payload_too_large)
     end if
     if flat_pixels.len() != frame_bytes * frame_count then
         return failed_trace_encode(trace_status.invalid_frame_length)
@@ -424,15 +429,19 @@ pub fn encode_trace(
             tile_width,
             tile_height
         )
-        if codec::status_code(payload.status) != 0 then
+        let payload_status = codec::status_code(payload.status)
+        if payload_status != 0 then
             codec::release_encoded(payload)
+            if payload_status == 13 then
+                return failed_trace_encode(trace_status.payload_too_large)
+            end if
             return failed_trace_encode(trace_status.tile_payload_invalid)
         end if
-        if payload.length < 0 || payload.length > max_payload_bytes then
+        if payload.length < 0 || payload.length > maximum_payload_bytes() then
             codec::release_encoded(payload)
             return failed_trace_encode(trace_status.payload_too_large)
         end if
-        if output.len() > max_container_bytes - 44 - payload.length then
+        if output.len() > maximum_container_bytes() - 44 - payload.length then
             codec::release_encoded(payload)
             return failed_trace_encode(trace_status.container_too_large)
         end if
@@ -473,7 +482,7 @@ end fn
     privacy="Failures are status-only; container bytes, pixels, and paths are never logged"
 )
 pub fn decode_trace(data: array<i32>) -> decoded_trace
-    if data.len() > max_container_bytes then
+    if data.len() > maximum_container_bytes() then
         return failed_trace_decode(trace_status.container_too_large)
     end if
     if not contains_only_octets(data) then
@@ -511,10 +520,10 @@ pub fn decode_trace(data: array<i32>) -> decoded_trace
     if timebase_numerator == 0 || timebase_denominator == 0 then
         return failed_trace_decode(trace_status.invalid_timebase)
     end if
-    if frame_count_64 < 1 || frame_count_64 > max_frames as i64 then
+    if frame_count_64 < 1 || frame_count_64 > maximum_frames() as i64 then
         return failed_trace_decode(trace_status.invalid_frame_count)
     end if
-    if width_64 > max_width as i64 || height_64 > max_height as i64 then
+    if width_64 > maximum_width() as i64 || height_64 > maximum_height() as i64 then
         return failed_trace_decode(trace_status.invalid_geometry)
     end if
     let width = width_64 as i32
@@ -524,7 +533,7 @@ pub fn decode_trace(data: array<i32>) -> decoded_trace
     end if
     let frame_count = frame_count_64 as i32
     let frame_bytes = width * height * 3
-    if frame_count > max_total_decoded_bytes / frame_bytes then
+    if frame_count > maximum_total_decoded_bytes() / frame_bytes then
         return failed_trace_decode(trace_status.invalid_frame_count)
     end if
     let tile_columns = (width + tile_width - 1) / tile_width
@@ -594,7 +603,7 @@ pub fn decode_trace(data: array<i32>) -> decoded_trace
             return failed_trace_decode(trace_status.invalid_uncompressed_size)
         end if
         let payload_size_64 = read_u32_le(data, offset + 28)
-        if payload_size_64 > max_payload_bytes as i64 then
+        if payload_size_64 > maximum_payload_bytes() as i64 then
             return failed_trace_decode(trace_status.payload_too_large)
         end if
         let payload_size = payload_size_64 as i32

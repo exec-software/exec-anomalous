@@ -2,6 +2,7 @@ module eidolon.tests.format_timing_probe
 
 import codec
 import format
+import ppm
 import ny.lang.core.*
 import ny.lang.io.console
 import ny.lang.io.file
@@ -46,6 +47,14 @@ fn main() -> i32
         4294967295,
         120
     )
+    let empty_pixels: array<i32> = []
+    let payload_capacity_status = format::encode_trace(
+        empty_pixels, 1, 513, 256, 1, 1, 1, 1, 1, 120
+    )
+    let maximum_ppm_extent = format::maximum_frame_bytes() +
+        ppm::maximum_header_bytes()
+    let ppm_extent_at_limit = ppm::input_extent_status(maximum_ppm_extent)
+    let ppm_extent_over_limit = ppm::input_extent_status(maximum_ppm_extent + 1)
     report("status", format::trace_status_code(encoded.status))
     report("maximum_frame_bytes", format::maximum_frame_bytes())
     report("maximum_payload_bytes", format::maximum_payload_bytes())
@@ -54,7 +63,26 @@ fn main() -> i32
         "maximum_total_decoded_bytes",
         format::maximum_total_decoded_bytes()
     )
+    report(
+        "payload_capacity_status",
+        format::trace_status_code(payload_capacity_status.status)
+    )
+    report(
+        "ppm_input_extent_at_limit_status",
+        ppm::ppm_status_code(ppm_extent_at_limit)
+    )
+    report(
+        "ppm_input_extent_over_limit_status",
+        ppm::ppm_status_code(ppm_extent_over_limit)
+    )
     if format::trace_status_code(encoded.status) != 0 then
+        return 1
+    end if
+    if format::trace_status_code(payload_capacity_status.status) != 23 then
+        return 1
+    end if
+    if ppm::ppm_status_code(ppm_extent_at_limit) != 0 ||
+        ppm::ppm_status_code(ppm_extent_over_limit) != 8 then
         return 1
     end if
     if not publish(ny::lang::system::arg(0), encoded.data) then

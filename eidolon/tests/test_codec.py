@@ -445,6 +445,20 @@ class codec_tests(unittest.TestCase):
             with self.assertRaisesRegex(eidolon_error, "header exceeds"):
                 read_ppm(rejected)
 
+    def test_ppm_distinguishes_cr_separator_from_crlf_by_raster_size(self) -> None:
+        pixels = b"\n\x02\x03"
+        documents = {
+            "cr": b"P6\n1 1\n255\r" + pixels,
+            "crlf": b"P6\n1 1\n255\r\n" + pixels,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, content in documents.items():
+                with self.subTest(separator=name):
+                    path = root / f"{name}.ppm"
+                    path.write_bytes(content)
+                    self.assertEqual(read_ppm(path), (1, 1, pixels))
+
     def test_ppm_magic_starts_at_zero_and_short_headers_are_bounded(self) -> None:
         cases = (
             ("leading-space", b" P6\n1 1\n255\n\x01\x02\x03", "only binary P6"),

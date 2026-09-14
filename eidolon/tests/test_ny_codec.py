@@ -53,6 +53,11 @@ scalar_names = {
     "UNKNOWN_MODE_STATUS",
     "TRAILING_STATUS",
     "TEMPORAL_KEY_STATUS",
+    "ENCODE_FRAME_BUDGET_STATUS",
+    "ENCODE_CAPACITY_BUDGET_STATUS",
+    "DECODE_FRAME_BUDGET_STATUS",
+    "DECODE_PAYLOAD_BUDGET_STATUS",
+    "DECODE_MINIMUM_HEADER_STATUS",
 }
 
 llvm_unavailable_markers = (
@@ -209,6 +214,7 @@ def _run_ny_route(
             str(output),
             str(eidolon_root / "src" / "main.ny"),
             str(eidolon_root / "src" / "codec.ny"),
+            str(eidolon_root / "src" / "limits.ny"),
         )
     )
     subprocess.run(command, cwd=eidolon_root, check=True, capture_output=True, text=True)
@@ -239,6 +245,7 @@ def _run_native_routes(
     sources = (
         str(eidolon_root / "src" / "main.ny"),
         str(eidolon_root / "src" / "codec.ny"),
+        str(eidolon_root / "src" / "limits.ny"),
     )
     jit_output = directory / "eidolon-jit.nil"
     jit = subprocess.run(
@@ -398,6 +405,14 @@ class ny_codec_tests(unittest.TestCase):
         self.assertEqual(evidence["UNKNOWN_MODE_STATUS"], 5)
         self.assertEqual(evidence["TRAILING_STATUS"], 12)
         self.assertEqual(evidence["TEMPORAL_KEY_STATUS"], 10)
+
+    def test_public_codec_rejects_resource_claims_before_large_work(self) -> None:
+        evidence = self.binary_evidence
+        self.assertEqual(evidence["ENCODE_FRAME_BUDGET_STATUS"], 13)
+        self.assertEqual(evidence["ENCODE_CAPACITY_BUDGET_STATUS"], 13)
+        self.assertEqual(evidence["DECODE_FRAME_BUDGET_STATUS"], 13)
+        self.assertEqual(evidence["DECODE_PAYLOAD_BUDGET_STATUS"], 13)
+        self.assertEqual(evidence["DECODE_MINIMUM_HEADER_STATUS"], 4)
 
 
 if __name__ == "__main__":

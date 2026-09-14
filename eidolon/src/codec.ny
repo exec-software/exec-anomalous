@@ -1,5 +1,7 @@
 module codec
 
+import limits
+
 # This first production-shaped slice deliberately represents an octet as an
 # i32 constrained to 0..255. The current route proves byte values and draft-1
 # layout in memory; it does not claim a native u8 layout or file ABI.
@@ -26,6 +28,7 @@ pub enum codec_status
     temporal_in_key
     missing_previous
     trailing_data
+    resource_limit
 end enum
 
 struct tile_shape
@@ -74,6 +77,7 @@ pub fn status_code(status: codec_status) -> i32
         codec_status.temporal_in_key -> return 10
         codec_status.missing_previous -> return 11
         codec_status.trailing_data -> return 12
+        codec_status.resource_limit -> return 13
     end match
     return 255
 end fn
@@ -115,18 +119,16 @@ fn geometry_is_valid(width: i32, height: i32, tile_width: i32, tile_height: i32)
     if width < 1 || height < 1 || tile_width < 1 || tile_height < 1 then
         return false
     end if
-    if width > 4096 || height > 4096 then
+    if width > limits::maximum_width() || height > limits::maximum_height() then
         return false
     end if
-    if tile_width > 256 || tile_height > 256 then
-        return false
-    end if
-    if height > 16777216 / width / 3 then
+    if tile_width > limits::maximum_tile_edge() ||
+        tile_height > limits::maximum_tile_edge() then
         return false
     end if
     let columns = (width + tile_width - 1) / tile_width
     let rows = (height + tile_height - 1) / tile_height
-    if rows > 1048576 / columns then
+    if rows > limits::maximum_tiles_per_frame() / columns then
         return false
     end if
     return true
@@ -350,6 +352,16 @@ pub fn encode_frame_payload(
         return failed_encode(codec_status.invalid_geometry)
     end if
     let expected_size = frame_size(width, height)
+    if expected_size > limits::maximum_frame_bytes() then
+        return failed_encode(codec_status.resource_limit)
+    end if
+    let columns = tile_columns(width, tile_width)
+    let rows = tile_rows(height, tile_height)
+    let tile_count = columns * rows
+    let capacity = expected_size + tile_count * 5
+    if capacity > limits::maximum_payload_bytes() then
+        return failed_encode(codec_status.resource_limit)
+    end if
     if frame.len() != expected_size then
         return failed_encode(codec_status.invalid_frame_length)
     end if
@@ -363,10 +375,6 @@ pub fn encode_frame_payload(
         return failed_encode(codec_status.invalid_octet)
     end if
 
-    let columns = tile_columns(width, tile_width)
-    let rows = tile_rows(height, tile_height)
-    let tile_count = columns * rows
-    let capacity = expected_size + tile_count * 5
     let output = allocate<i32>(capacity)
     let modes = allocate<i32>(tile_count)
     let mut output_offset: i32 = 0
@@ -485,14 +493,25 @@ pub fn decode_frame_payload(
     if not geometry_is_valid(width, height, tile_width, tile_height) then
         return failed_decode(codec_status.invalid_geometry)
     end if
-    if payload_length < 0 || payload_length > 33554432 then
+    let expected_size = frame_size(width, height)
+    if expected_size > limits::maximum_frame_bytes() then
+        return failed_decode(codec_status.resource_limit)
+    end if
+    if payload_length < 0 then
+        return failed_decode(codec_status.truncated)
+    end if
+    if payload_length > limits::maximum_payload_bytes() then
+        return failed_decode(codec_status.resource_limit)
+    end if
+    let columns = tile_columns(width, tile_width)
+    let tile_count = columns * tile_rows(height, tile_height)
+    if payload_length < tile_count * 5 then
         return failed_decode(codec_status.truncated)
     end if
     if not pointer_contains_only_octets(payload, payload_length) then
         return failed_decode(codec_status.invalid_octet)
     end if
 
-    let expected_size = frame_size(width, height)
     if not key_frame && previous.len() != expected_size then
         return failed_decode(codec_status.missing_previous)
     end if
@@ -500,8 +519,6 @@ pub fn decode_frame_payload(
         return failed_decode(codec_status.invalid_octet)
     end if
 
-    let columns = tile_columns(width, tile_width)
-    let tile_count = columns * tile_rows(height, tile_height)
     let pixels = allocate<i32>(expected_size)
     let modes = allocate<i32>(tile_count)
     let mut payload_offset: i32 = 0
@@ -798,6 +815,23 @@ pub fn run_conformance() -> i32
     let unknown_mode_result = decode_frame_payload(unknown_mode, unknown_mode_values.len(), no_previous, true, 1, 1, 1, 1)
     let trailing_result = decode_frame_payload(trailing, trailing_values.len(), no_previous, true, 1, 1, 1, 1)
     let temporal_key_result = decode_frame_payload(temporal_key, temporal_key_values.len(), no_previous, true, 1, 1, 1, 1)
+    # Each probe supplies only one real element. The claimed geometry or length
+    # must be rejected before scanning caller memory or allocating large output.
+    let encode_frame_budget = encode_frame_payload(no_previous, no_previous, false, 1024, 768, 16, 16)
+    let encode_capacity_budget = encode_frame_payload(no_previous, no_previous, false, 513, 256, 1, 1)
+    let resource_pointer = copy_array(no_previous)
+    let decode_frame_budget = decode_frame_payload(resource_pointer, 0, no_previous, true, 1024, 768, 16, 16)
+    let decode_payload_budget = decode_frame_payload(
+        resource_pointer,
+        limits::maximum_payload_bytes() + 1,
+        no_previous,
+        true,
+        1,
+        1,
+        1,
+        1
+    )
+    let decode_minimum_header = decode_frame_payload(resource_pointer, 0, no_previous, true, 512, 256, 1, 1)
 
     print_scalar("MALFORMED_RAW_STATUS", status_code(malformed_raw_result.status) as i64)
     print_scalar("ZERO_RUN_STATUS", status_code(zero_run_result.status) as i64)
@@ -805,6 +839,11 @@ pub fn run_conformance() -> i32
     print_scalar("UNKNOWN_MODE_STATUS", status_code(unknown_mode_result.status) as i64)
     print_scalar("TRAILING_STATUS", status_code(trailing_result.status) as i64)
     print_scalar("TEMPORAL_KEY_STATUS", status_code(temporal_key_result.status) as i64)
+    print_scalar("ENCODE_FRAME_BUDGET_STATUS", status_code(encode_frame_budget.status) as i64)
+    print_scalar("ENCODE_CAPACITY_BUDGET_STATUS", status_code(encode_capacity_budget.status) as i64)
+    print_scalar("DECODE_FRAME_BUDGET_STATUS", status_code(decode_frame_budget.status) as i64)
+    print_scalar("DECODE_PAYLOAD_BUDGET_STATUS", status_code(decode_payload_budget.status) as i64)
+    print_scalar("DECODE_MINIMUM_HEADER_STATUS", status_code(decode_minimum_header.status) as i64)
 
     let mut exit_code: i32 = 0
     if crc32c(crc_input) != 0xe3069283 then
@@ -831,6 +870,13 @@ pub fn run_conformance() -> i32
     if status_code(trailing_result.status) != 12 || status_code(temporal_key_result.status) != 10 then
         exit_code = 1
     end if
+    if status_code(encode_frame_budget.status) != 13 ||
+        status_code(encode_capacity_budget.status) != 13 ||
+        status_code(decode_frame_budget.status) != 13 ||
+        status_code(decode_payload_budget.status) != 13 ||
+        status_code(decode_minimum_header.status) != 4 then
+        exit_code = 1
+    end if
 
     release_encoded(key)
     release_encoded(delta)
@@ -844,6 +890,12 @@ pub fn run_conformance() -> i32
     release_decoded(unknown_mode_result)
     release_decoded(trailing_result)
     release_decoded(temporal_key_result)
+    release_encoded(encode_frame_budget)
+    release_encoded(encode_capacity_budget)
+    release_decoded(decode_frame_budget)
+    release_decoded(decode_payload_budget)
+    release_decoded(decode_minimum_header)
+    deallocate(resource_pointer)
     deallocate(malformed_raw)
     deallocate(zero_run)
     deallocate(run_overflow)

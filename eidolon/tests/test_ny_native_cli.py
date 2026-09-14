@@ -11,6 +11,7 @@ import unittest
 
 from reference.codec import crc32c, decode_trace, encode_trace, mode_histogram
 from tests.test_ny_cli import _fixture_frames, _resolve_stdlib, _resolve_tool, _sha256
+from tests.test_ny_codec import _parse_evidence, _run_ny_route
 
 
 eidolon_root = Path(__file__).parents[1]
@@ -19,10 +20,12 @@ native_sources = (
     eidolon_root / "src" / "format.ny",
     eidolon_root / "src" / "ppm.ny",
     eidolon_root / "src" / "codec.ny",
+    eidolon_root / "src" / "limits.ny",
 )
 llvm_unavailable_markers = (
     "native backend (llvm) is not compiled",
     "llvm native codegen disabled",
+    "no llvm backend",
 )
 
 
@@ -47,20 +50,32 @@ def _stdlib_sha256(stdlib: Path) -> str:
     return digest.hexdigest()
 
 
-def _pin_toolchain() -> tuple[Path, Path, Path]:
+def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
     compiler = _resolve_tool("NY_COMPILER", "nycompiler")
     interpreter = _resolve_tool("NY_INTERPRETER", "nyinterpreter")
-    if compiler is None or interpreter is None:
+    assembler = _resolve_tool("NY_ASSEMBLER", "nyassembler")
+    linker = _resolve_tool("NY_LINKER", "nylinker")
+    if (
+        compiler is None
+        or interpreter is None
+        or assembler is None
+        or linker is None
+    ):
         raise AssertionError(
-            "the native CLI harness requires nycompiler and nyinterpreter from "
-            "one project SDK"
+            "the native CLI harness requires nycompiler, nyinterpreter, "
+            "nyassembler, and nylinker from one project SDK"
         )
     stdlib = _resolve_stdlib()
     sdk_root = compiler.parent
-    if interpreter.parent != sdk_root or stdlib.parent != sdk_root:
+    if (
+        interpreter.parent != sdk_root
+        or assembler.parent != sdk_root
+        or linker.parent != sdk_root
+        or stdlib.parent != sdk_root
+    ):
         raise AssertionError(
-            "NY_COMPILER, NY_INTERPRETER, and NY_STDLIB must resolve inside one "
-            "immutable SDK generation"
+            "NY_COMPILER, NY_INTERPRETER, NY_ASSEMBLER, NY_LINKER, and "
+            "NY_STDLIB must resolve inside one immutable SDK generation"
         )
 
     manifest_path = sdk_root / "manifest.json"
@@ -86,7 +101,12 @@ def _pin_toolchain() -> tuple[Path, Path, Path]:
         for entry in manifest.get("tools", [])
         if isinstance(entry, dict)
     }
-    for name, path in (("nycompiler", compiler), ("nyinterpreter", interpreter)):
+    for name, path in (
+        ("nycompiler", compiler),
+        ("nyinterpreter", interpreter),
+        ("nyassembler", assembler),
+        ("nylinker", linker),
+    ):
         entry = tools.get(name)
         if not isinstance(entry, dict) or entry.get("sha256") != _sha256(path):
             raise AssertionError(f"SDK manifest hash mismatch for {name}")
@@ -133,10 +153,12 @@ def _pin_toolchain() -> tuple[Path, Path, Path]:
         f"llvm={manifest.get('build', {}).get('llvm')}; "
         f"nycompiler_sha256={_sha256(compiler)}; "
         f"nyinterpreter_sha256={_sha256(interpreter)}; "
+        f"nyassembler_sha256={_sha256(assembler)}; "
+        f"nylinker_sha256={_sha256(linker)}; "
         f"nyruntime_sha256={_sha256(runtime)}; "
         f"nystd_sha256={_stdlib_sha256(stdlib)}"
     )
-    return compiler, interpreter, stdlib
+    return compiler, interpreter, assembler, linker, runtime, stdlib
 
 
 def _native_compile_command(
@@ -152,6 +174,25 @@ def _native_compile_command(
         "--output",
         str(output),
         *(str(source) for source in native_sources),
+    ]
+
+
+def _textual_nil_compile_command(
+    compiler: Path,
+    stdlib: Path,
+    output: Path,
+    sources: tuple[Path, ...] = native_sources,
+) -> list[str]:
+    return [
+        str(compiler),
+        "--no-stdlib",
+        "--sdk-path",
+        str(stdlib),
+        "--no-bundle",
+        "--quiet",
+        "--output",
+        str(output),
+        *(str(source) for source in sources),
     ]
 
 
@@ -180,6 +221,63 @@ def _require_native_compile(
             f"Ny {route} compile failed: exit={completed.returncode} "
             f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
         )
+
+
+def _require_tool_success(
+    completed: subprocess.CompletedProcess[str], route: str
+) -> None:
+    if _llvm_is_unavailable(completed):
+        raise llvm_backend_disabled(
+            f"{route} is unavailable because the SDK explicitly disabled LLVM"
+        )
+    if completed.returncode != 0 or completed.stderr:
+        raise AssertionError(
+            f"Ny {route} failed: exit={completed.returncode} "
+            f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        )
+
+
+def _assert_host_relocatable(path: Path) -> None:
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(20)
+    except OSError as error:
+        raise AssertionError("nyassembler did not publish a host object") from error
+    if len(header) < 20:
+        raise AssertionError("nyassembler published a truncated host object")
+
+    if header.startswith(b"\x7fELF"):
+        if header[5] == 1:
+            byte_order = "little"
+        elif header[5] == 2:
+            byte_order = "big"
+        else:
+            raise AssertionError("nyassembler published ELF with invalid byte order")
+        if int.from_bytes(header[16:18], byte_order) != 1:
+            raise AssertionError("nyassembler ELF output is not relocatable")
+        return
+
+    mach_o_orders = {
+        b"\xce\xfa\xed\xfe": "little",
+        b"\xcf\xfa\xed\xfe": "little",
+        b"\xfe\xed\xfa\xce": "big",
+        b"\xfe\xed\xfa\xcf": "big",
+    }
+    byte_order = mach_o_orders.get(header[:4])
+    if byte_order is not None:
+        if int.from_bytes(header[12:16], byte_order) != 1:
+            raise AssertionError("nyassembler Mach-O output is not relocatable")
+        return
+
+    coff_machines = {0x014C, 0x01C4, 0x8664, 0xAA64}
+    if (
+        int.from_bytes(header[0:2], "little") in coff_machines
+        and int.from_bytes(header[2:4], "little") > 0
+        and int.from_bytes(header[16:18], "little") == 0
+    ):
+        return
+
+    raise AssertionError("nyassembler output is not a recognized host relocatable")
 
 
 class aot_native_cli:
@@ -225,6 +323,61 @@ class jit_native_cli:
         return completed
 
 
+class textual_nil_native_cli:
+    def __init__(
+        self,
+        compiler: Path,
+        assembler: Path,
+        linker: Path,
+        runtime: Path,
+        stdlib: Path,
+        root: Path,
+        sources: tuple[Path, ...] = native_sources,
+    ) -> None:
+        textual_nil = root / "eidolon-cli.text.nil"
+        compiled = _run_process(
+            _textual_nil_compile_command(compiler, stdlib, textual_nil, sources)
+        )
+        if compiled.returncode != 0 or compiled.stdout or compiled.stderr:
+            raise AssertionError(
+                "Ny textual NIL compile failed: "
+                f"exit={compiled.returncode} stdout={compiled.stdout!r} "
+                f"stderr={compiled.stderr!r}"
+            )
+        if not textual_nil.is_file():
+            raise AssertionError("nycompiler did not publish textual NIL")
+
+        object_path = root / (
+            "eidolon-cli.obj" if os.name == "nt" else "eidolon-cli.o"
+        )
+        assembled = _run_process(
+            [str(assembler), "-o", str(object_path), str(textual_nil)]
+        )
+        _require_tool_success(assembled, "textual NIL assembly")
+        _assert_host_relocatable(object_path)
+
+        output = root / "eidolon-toolchain"
+        linked = _run_process(
+            [
+                str(linker),
+                "--runtime",
+                str(runtime),
+                "-o",
+                str(output),
+                str(object_path),
+            ]
+        )
+        _require_tool_success(linked, "standalone native link")
+        self.executable = output.with_suffix(".exe") if os.name == "nt" else output
+        if not self.executable.is_file() or not os.access(self.executable, os.X_OK):
+            raise AssertionError("nylinker did not publish an executable")
+
+    def run(
+        self, arguments: list[str], *, timeout: int = 30
+    ) -> subprocess.CompletedProcess[str]:
+        return _run_process([str(self.executable), *arguments], timeout=timeout)
+
+
 def _ppm_document(width: int, height: int, pixels: bytes) -> bytes:
     return f"P6\n{width} {height}\n255\n".encode("ascii") + pixels
 
@@ -232,7 +385,14 @@ def _ppm_document(width: int, height: int, pixels: bytes) -> bytes:
 class ny_native_cli_tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.compiler, cls.interpreter, cls.stdlib = _pin_toolchain()
+        (
+            cls.compiler,
+            cls.interpreter,
+            cls.assembler,
+            cls.linker,
+            cls.runtime,
+            cls.stdlib,
+        ) = _pin_toolchain()
 
     def _assert_private_paths_absent(
         self, completed: subprocess.CompletedProcess[str], *paths: Path
@@ -280,10 +440,23 @@ class ny_native_cli_tests(unittest.TestCase):
                 artifact_root = root / "jit-artifacts"
                 artifact_root.mkdir()
                 native_cli = jit_native_cli(self.compiler, self.stdlib, artifact_root)
-            else:
+            elif route == "aot":
                 artifact_root = root / "aot-artifacts"
                 artifact_root.mkdir()
                 native_cli = aot_native_cli(self.compiler, self.stdlib, artifact_root)
+            elif route == "textual-nil":
+                artifact_root = root / "textual-nil-artifacts"
+                artifact_root.mkdir()
+                native_cli = textual_nil_native_cli(
+                    self.compiler,
+                    self.assembler,
+                    self.linker,
+                    self.runtime,
+                    self.stdlib,
+                    artifact_root,
+                )
+            else:
+                raise AssertionError(f"unknown native CLI route {route!r}")
 
             inputs: list[Path] = []
             for index, pixels in enumerate(frames):
@@ -320,6 +493,42 @@ class ny_native_cli_tests(unittest.TestCase):
                     "bytes": str(len(expected_container)),
                     "crc32c": str(crc32c(expected_container)),
                 },
+            )
+
+            separator_pixels = b"\n\x02\x03"
+            cr_input = private_root / "cr separator.ppm"
+            crlf_input = private_root / "crlf separator.ppm"
+            cr_input.write_bytes(b"P6\n1 1\n255\r" + separator_pixels)
+            crlf_input.write_bytes(b"P6\n1 1\n255\r\n" + separator_pixels)
+            separator_output = private_root / "separator trace.eidolon"
+            separator_expected = encode_trace(
+                1,
+                1,
+                (separator_pixels, separator_pixels),
+                tile_width=16,
+                tile_height=16,
+                timebase_numerator=1,
+                timebase_denominator=1000,
+                timestamps=(0, 16),
+                durations=(16, 16),
+                keyframe_interval=120,
+            )
+            separator_encoded = native_cli.run(
+                [
+                    "encode",
+                    str(separator_output),
+                    str(cr_input),
+                    str(crlf_input),
+                ]
+            )
+            self.assertEqual(separator_encoded.returncode, 0, separator_encoded)
+            self.assertEqual(separator_encoded.stderr, "")
+            self.assertEqual(separator_output.read_bytes(), separator_expected)
+            self._assert_private_paths_absent(
+                separator_encoded,
+                separator_output,
+                cr_input,
+                crlf_input,
             )
 
             inspected = native_cli.run(["inspect", str(encoded)])
@@ -518,6 +727,47 @@ class ny_native_cli_tests(unittest.TestCase):
             self._exercise_complete_cli("aot")
         except llvm_backend_disabled as error:
             self.skipTest(str(error))
+
+    def test_textual_nil_toolchain_matches_complete_cli_contract(
+        self,
+    ) -> None:
+        try:
+            self._exercise_complete_cli("textual-nil")
+        except llvm_backend_disabled as error:
+            self.skipTest(str(error))
+
+    def test_textual_nil_toolchain_enforces_public_codec_resource_contract(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="eidolon-native-codec-budget-"
+        ) as directory:
+            try:
+                executable = textual_nil_native_cli(
+                    self.compiler,
+                    self.assembler,
+                    self.linker,
+                    self.runtime,
+                    self.stdlib,
+                    Path(directory),
+                    sources=(
+                        eidolon_root / "src" / "main.ny",
+                        eidolon_root / "src" / "codec.ny",
+                        eidolon_root / "src" / "limits.ny",
+                    ),
+                )
+            except llvm_backend_disabled as error:
+                self.skipTest(str(error))
+            completed = executable.run([])
+            self.assertEqual(completed.returncode, 0, completed)
+            self.assertEqual(completed.stderr, "")
+            interpreted = _run_ny_route(
+                self.compiler,
+                self.interpreter,
+                Path(directory),
+                False,
+            )
+            self.assertEqual(_parse_evidence(completed.stdout), interpreted)
 
 
 if __name__ == "__main__":

@@ -370,3 +370,74 @@ must never include ambient pixels, private paths, prompts, or model context.
   their complexity under measured ratio and latency?
 - Can an Eidolon payload be chunked inside Reliquary without making either
   parser depend on the other's optional features?
+
+## Complete standalone CLI and bounded-codec checkpoint — 2026-09-13
+
+Eidolon now has one clean, manifest-pinned SDK boundary for the complete CLI:
+
+- Ny revision:
+  `f0c69dc337b0cdd09397ded4307d92737b8e8b40`
+- immutable SDK generation:
+  `a2e68c24330296811aa0c88ff7a91ff5e985d1dc9b180cf0483f07084e182adf`
+- source worktree: clean
+- LLVM support: enabled
+- `nycompiler`, `nyinterpreter`, `nyassembler`, `nylinker`, the native runtime,
+  and `nystd`: verified against that generation's manifest
+
+The full `encode`, `inspect`, and `decode-frame` corpus now runs through five
+actual Ny execution routes: textual NIL under `nyinterpreter`, binary NIL under
+`nyinterpreter`, LLVM JIT, LLVM AOT, and serialized textual NIL lowered by
+`nyassembler` and linked with the SDK runtime by `nylinker`. Python remains only
+the independent oracle and assertion driver. It does not perform an operation
+attributed to Ny.
+
+`make ny-native-cli` keeps the standalone path inspectable. `make ny-cli`
+produces `build/ny/eidolon-cli.text.nil` and
+`build/ny/eidolon-cli.binary.nil`; the native target assembles the textual
+artifact to the ELF relocatable `build/ny/eidolon-cli.o` and links
+`build/ny/eidolon`. Invoking that executable without a command reaches the real
+CLI and returns usage status 64. Binary NIL v1 is deliberately not passed to
+the assembler: it does not serialize the struct and enum schemas needed to
+lower Eidolon safely. It remains a supported interpreter artifact, while
+`nyassembler` fails closed at this schema boundary instead of inventing ABI
+layouts.
+
+Eidolon also exposed the compiler's generated non-void fallthrough boundary.
+The exhaustive `Result` match in `load_regular() -> loaded_file` returns a
+struct on every source branch, but the frontend retains a defensive generated
+terminator. Ny now emits the explicit reserved marker
+`RET $ny.generated.nonvoid-fallthrough`; textual and binary readers preserve
+it, and interpreter and native routes trap if it is ever executed. No route
+synthesizes a zero, null, or aggregate return value.
+
+The codec and CLI now share `src/limits.ny` as their executable acceptance-limit
+authority. Source order places guarded encode checks for geometry, frame size,
+tile count, and worst-case payload capacity before later pixel reads and
+explicit output allocation. It places decode checks for geometry, frame size,
+claimed payload length, and minimum tile-header capacity before later payload
+reads and explicit decoded-frame allocation. Low-allocation probes exercise the
+expected early status with a one-element backing object and oversized claims.
+They support that code-order evidence but are not allocation telemetry and do
+not independently measure hidden runtime allocations. The former public
+`format::max_*` constants were removed as part of this experimental
+centralization; callable `format::maximum_*()` accessors remain and delegate to
+`limits.ny`. The 1 MiB logical limits remain conservative acceptance limits,
+not wire-format maxima or RSS guarantees. The public PPM parser now checks its
+integer input extent against the maximum frame plus the 4096-byte header before
+scanning octets; maximum plus one maps to `invalid_raster_length` because no
+header bytes have yet been inspected.
+
+The Python and Ny P6 parsers now resolve the CR/CRLF separator ambiguity from
+the exact raster length. If consuming CR alone leaves exactly
+`width * height * 3` bytes, a following LF is the first raster byte; otherwise
+the valid CRLF separator consumes both bytes. Exact vectors cover both a
+CR-delimited raster beginning with `0x0a` and a genuine CRLF separator across
+the oracle and all five Ny CLI routes.
+
+The scoped validation result is `make test` **61/61**, `make check-ny`
+**26/26**, and `make check-ny-native` **6/6**. This closes the bounded complete
+CLI/toolchain checkpoint. It does not close streaming I/O and transactional
+multi-frame publication, byte-specialized storage and allocation accounting,
+SIMD or inline-assembly acceleration with CPU gating, long-running sanitizer
+and fuzz coverage, or compression-ratio, latency, and mode-histogram evidence
+from a named real Anomalous capture corpus.

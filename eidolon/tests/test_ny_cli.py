@@ -166,6 +166,7 @@ def _compile_route(
             eidolon_root / "src" / "format.ny",
             eidolon_root / "src" / "ppm.ny",
             eidolon_root / "src" / "codec.ny",
+            eidolon_root / "src" / "limits.ny",
         )
     command.extend(("--output", str(output), *(str(source) for source in sources)))
     completed = subprocess.run(
@@ -283,7 +284,9 @@ class ny_cli_tests(unittest.TestCase):
                 sources=(
                     eidolon_root / "tests" / "ny" / "format_timing_probe.ny",
                     eidolon_root / "src" / "format.ny",
+                    eidolon_root / "src" / "ppm.ny",
                     eidolon_root / "src" / "codec.ny",
+                    eidolon_root / "src" / "limits.ny",
                 ),
             )
             cls.timing_artifacts[route] = timing_artifact
@@ -379,6 +382,9 @@ class ny_cli_tests(unittest.TestCase):
                         "maximum_payload_bytes": "1048576",
                         "maximum_container_bytes": "1048576",
                         "maximum_total_decoded_bytes": "1048576",
+                        "payload_capacity_status": "23",
+                        "ppm_input_extent_at_limit_status": "0",
+                        "ppm_input_extent_over_limit_status": "8",
                         "invalid_timebase_low": "4",
                         "invalid_timebase_high": "4",
                         "invalid_denominator_low": "4",
@@ -492,6 +498,44 @@ class ny_cli_tests(unittest.TestCase):
                     "eidolon: encode failed at ppm (status 2)\n",
                 )
                 self.assertFalse(output.exists())
+
+    def test_ppm_cr_separator_and_crlf_use_exact_raster_length(self) -> None:
+        pixels = b"\n\x02\x03"
+        documents = {
+            "cr": b"P6\n1 1\n255\r" + pixels,
+            "crlf": b"P6\n1 1\n255\r\n" + pixels,
+        }
+        expected = encode_trace(
+            1,
+            1,
+            (pixels, pixels),
+            tile_width=16,
+            tile_height=16,
+            timebase_numerator=1,
+            timebase_denominator=1000,
+            timestamps=(0, 16),
+            durations=(16, 16),
+            keyframe_interval=120,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="eidolon-ny-ppm-crlf-") as directory:
+            root = Path(directory)
+            inputs: list[Path] = []
+            for name, content in documents.items():
+                path = root / f"{name}.ppm"
+                path.write_bytes(content)
+                self.assertEqual(read_ppm(path), (1, 1, pixels))
+                inputs.append(path)
+
+            for route in self.artifacts:
+                output = root / f"{route}.eidolon"
+                completed = self._run(
+                    route,
+                    ["encode", str(output), *(str(path) for path in inputs)],
+                )
+                self.assertEqual(completed.returncode, 0, completed)
+                self.assertEqual(completed.stderr, "")
+                self.assertEqual(output.read_bytes(), expected)
 
     def test_ppm_magic_bounds_and_comment_status_match_oracle(self) -> None:
         valid_tail = b"P6\n1 1\n255\n\x01\x02\x03"
