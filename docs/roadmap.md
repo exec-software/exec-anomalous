@@ -172,13 +172,30 @@ policy, or a normal-image/stable ABI. The native target remains x86-64; IA-32
 machine code and 32-bit Win32 ABI translation remain isolated user-space
 compatibility-veil work.
 
+**Bounded private shell-session ingress implemented and accepted:** ADR 0021
+adds the host-only, `no_std` `anomalous-session` proof. One fixed session accepts
+bounded semantic editing actions into private move-only storage, applies exact
+FIFO backpressure, binds one consumer wait to nonwrapping session/consumer/route
+freshness, closes without a lost wake, and permits replacement only after
+retirement. Origin labels remain attribution rather than authentication, and
+logical clearing is not a secure-erasure claim.
+
+At implementation checkpoint `a2c72b2`, 51 unit tests and 56 compile-fail
+documentation tests passed. `make check`, warning-denied host and x86-64 Clippy,
+every established QEMU smoke target, and normal-image exclusion also passed.
+VirtualBox was not run or required because the proof changes no boot or kernel
+code. The crate is not linked into the kernel or rite transport and supplies no
+Canticle syntax, authenticated router, nonempty kernel reply, general wait/wake
+mechanism, or shell runtime.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
 BSP-only outside the fixed feature proofs. There is still no production
 scheduler, general preemption or admission policy, process or vessel runtime,
 stable syscall/IPC ABI, authenticated identity, semantic control plane, general
-supervision policy, DMA isolation, or IOMMU policy.
+supervision policy, authenticated session router, kernel nonempty-input or
+general wait/wake transaction, DMA isolation, or IOMMU policy.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -186,8 +203,10 @@ supervision policy, DMA isolation, or IOMMU policy.
   the fixed fixture tables.
 - Generalize the fixed supervision and rite composition into production vessel
   launch, crash, restart, upgrade, terminal-exit, and service-lifecycle policy.
-- Define nonempty typed input and blocking semantics before moving a real shell
-  session out of ring 0.
+- Define a versioned nonempty kernel reply copy/consume transaction, task-local
+  readiness and general wake, revocation and focus-loss behavior, and an
+  authenticated trusted session host/router before moving a real shell session
+  out of ring 0.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

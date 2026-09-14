@@ -29,6 +29,7 @@ there and link it here.
 | [0018](../../docs/adr/0018-prove-bounded-vessel-supervision-and-restart.md) | Prove bounded vessel supervision and restart | Production supervision must preserve kernel-owned observations, exact generational identity, safe kernel-stack replacement checkpoints, destructive withdrawal, restart budgets, and complete cleanup without treating the fixed relationship as a service runtime or stable ABI. |
 | [0019](../../docs/adr/0019-define-first-supervised-vessel-rite-abi.md) | Define and prove the first supervised-vessel rite shape | Future native clients use the same fixed-width, task-bound rites on x86-64; IA-32 execution and the 32-bit Win32 ABI terminate in a user-space veil, while the accepted gate remains a removable one-task proof rather than a normal-image syscall ABI. |
 | [0020](../../docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md) | Compose a fixed supervised shell vessel | Production shell-vessel work must preserve exact task-bound rite channels across scheduling, destructive restart, terminal supervisor wake, coequal client semantics, privacy-safe evidence, and complete reclamation without treating the fixed projections as Canticle or a stable ABI. |
+| [0021](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md) | Prove bounded private shell-session ingress and waiting | A later session host must preserve bounded semantic actions, private move-only storage, FIFO backpressure, exact generational replacement, and lost-wake-safe waits without treating origin labels as authentication or this host model as a kernel ABI. |
 
 ## Proposed directions, not yet accepted
 
@@ -38,15 +39,10 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0008](../../docs/adr/0008-isolate-foreign-platform-compatibility.md),
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
 [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md),
-[0016](../../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
-[0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and
-[0021](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md)
+[0016](../../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md), and
+[0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md)
 remain proposed. Experiments may explore them, but notes must not report them
 as implemented or irreversible commitments.
-
-ADR 0021 proposes the next host-only proof: bounded private semantic input,
-explicit submission, FIFO backpressure, and exact lost-wake-safe session
-waiting without extending the kernel rite gate or stabilizing Canticle syntax.
 
 ## Open decisions for the shell path
 
@@ -62,7 +58,7 @@ waiting without extending the kernel rite gate or stabilizing Canticle syntax.
 | What is the minimum trustworthy supervision proof? | A faulted task cannot simply be reset without preserving stale state or erasing its active stack. | Preserve one supervisor, consume one exact kernel observation, replace one vessel generation at a safe kernel-stack checkpoint, and prove clean completion and teardown. | accepted and demonstrated in ADR 0018 |
 | What is the minimum native rite-gate proof? | A host-only prefix cannot show that ring-3 state fails to forge task identity or rights, or that terminal exit avoids returning to dead state. | Use one fixed x86-64 shell-task fixture and mailbox for exact rejection, commit, would-block, terminal-return, privacy, and teardown evidence without claiming a stable syscall ABI. | accepted and demonstrated in ADR 0019 |
 | What is the minimum shell-vessel composition proof? | Separate scheduler, supervision, and rite images cannot show that preemption, destructive restart, channel lifetime, coequal projections, and terminal supervisor wake compose. | Run two exact shell-vessel incarnations around one real PIT and contained fault; require fresh rite sequence, equal human/machine console semantics, no return to the exited replacement, strict privacy, and complete reclamation. | accepted and demonstrated in ADR 0020 |
-| What is the minimum private session-input and wait contract? | A global key stream, ambient history, or check-then-sleep wait would leak input or lose/wrongly replay delivery across sessions. | Host-test bounded semantic actions, private move-only storage, explicit submit, FIFO backpressure, exact session/consumer/route-bound waits, close/restart invalidation, and content-free observations. | proposed in ADR 0021 |
+| What is the minimum private session-input and wait contract? | A global key stream, ambient history, or check-then-sleep wait would leak input or lose/wrongly replay delivery across sessions. | Host-test bounded semantic actions, private move-only storage, explicit submit, FIFO backpressure, exact session/consumer/route-bound waits, close/restart invalidation, and content-free observations. | accepted and demonstrated in ADR 0021; kernel transport and authenticated routing remain open |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

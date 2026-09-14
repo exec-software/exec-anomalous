@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
 date: 2026-09-13
-tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, circle, ring3, scheduler, supervision, rites, x86-64]
+tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
 ---
@@ -137,18 +137,32 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   supervision, scheduler, context, mapping, and rite-channel accounting, exposed
   no private fixture data, and proved the entire feature absent from the normal
   image. This acceptance did not run VirtualBox.
+- ADR 0021 accepts the host-only `anomalous-session` proof. Its fixed-capacity
+  state machine owns bounded private semantic actions, exact FIFO backpressure,
+  checked same-lineage session replacement, one consumer, and one
+  lost-wake-safe wait without adding a parser, evaluator, authority, kernel
+  endpoint, or wire ABI.
+- The proof keeps private owners and local receipts move-only, non-formatting,
+  and non-hashing; uses explicit disclosure and logical-clear boundaries; and
+  defines content-free errors and a privacy-limited observation shape. Origin
+  labels remain attribution rather than authentication, observation does not
+  authorize emission, and logical clearing is not a secure-erasure claim. The
+  embedding host must reserve the complete slot lineage and explicitly close,
+  deliver, and acknowledge before destruction.
 - At an earlier accepted checkpoint, the ordinary image was restored to the
   dedicated VirtualBox VM with 130,683 free frames and was observed at
   `bootstrap_shell.ready` without an error or fatal record. At the earlier
   interrupt acceptance checkpoint, it also corrected `versiom` with Backspace
   plus `n`, accepted the resulting `version` through IRQ1, and emitted the next
   prompt.
-- On 2026-09-13, the ADR 0020 acceptance run passed 8 `anomalous-abi`
-  tests; kernel configurations with 235 default, 240 circle, 235 control, 240
-  rite, 241 scheduler, 241 supervision, 246 shell-vessel, 235 memory, and 235
-  interrupt tests; and 35 `xtask` tests. Formatting, script syntax,
-  warning-denied host and x86-64 target Clippy, every established bounded QEMU
-  smoke gate, the new shell-vessel proof, and normal exclusion all passed.
+- On 2026-09-13, the ADR 0021 acceptance run passed 8 `anomalous-abi` tests;
+  51 `anomalous-session` unit tests and 56 compile-fail documentation tests;
+  kernel configurations with 235 default, 240 circle, 235 control, 240 rite, 241
+  scheduler, 241 supervision, 246 shell-vessel, 235 memory, and 235 interrupt
+  tests; and 35 `xtask` tests. Formatting, script syntax, warning-denied host and
+  x86-64 target Clippy, every established QEMU smoke target, and normal-image
+  exclusion passed. VirtualBox was not run or required because this host-only
+  slice changes no boot or kernel code.
 - The earlier interrupt/scheduler final review closed fatal serial-boundary,
   strict transcript, empty-IRQ reset, protocol-byte handling, exact PIT-write,
   and complete feature-helper exclusion gaps before that QEMU and VirtualBox
@@ -169,7 +183,9 @@ is `3604345` and its acceptance checkpoint is `f1e52bd`. ADR 0019 was proposed
 at `fedba98`; its architecture-neutral admission checkpoint is `cddda58`, its
 wire-layout hardening checkpoint is `9977014`, and its accepted gate checkpoint
 is `7d3a872`. ADR 0020 was proposed at `e7af116`; its reviewed, accepted
-composition implementation checkpoint is `8da910a`.
+composition implementation checkpoint is `8da910a`. ADR 0021 was proposed at
+`9835dbb`; its reviewed, accepted host-proof implementation checkpoint is
+`a2c72b2`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -234,6 +250,11 @@ bootstrap interpreter are bring-up aids, not production platform support, a
 full input stack, or Canticle. The boot image is integrity-checked but not
 cryptographically verified.
 
+The accepted host session model is not connected to the kernel. There is still
+no versioned nonempty input reply, general wait/wake transaction, authenticated
+semantic router, or real session/runtime owner enforcing orderly close before
+destruction.
+
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
 a secure user shell or a vessel.
@@ -272,7 +293,11 @@ A working dependency sketch, not yet an accepted plan:
    over the same low-level rite and supervised lifecycle
    (**implemented and accepted in ADR 0020; this is not Canticle or a semantic
    command encoding**);
-10. place a real shell projection and machine client over the same versioned
+10. prove bounded private semantic ingress, checked session replacement, and
+    lost-wake-safe waiting above the kernel
+    (**implemented and accepted host-side in ADR 0021; kernel transport,
+    authenticated routing, and a real runtime remain open**);
+11. place a real shell projection and machine client over the same versioned
     semantic path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -413,6 +438,34 @@ general loader or vessel runtime, production policy, SMP support, stable ABI,
 or normal-image gate. The kernel remains x86-64-native; IA-32 machine code and
 the 32-bit Win32 ABI remain user-space compatibility-veil responsibilities.
 
+## Bounded private shell-session ingress accepted
+
+ADR 0021 accepts an allocation-free, `no_std` host proof above the kernel
+boundary. One session incarnation binds exact nonzero session, consumer, and
+route freshness to a four-entry FIFO of bounded semantic editing actions and at
+most one wait. Within a host-reserved exclusive lineage, checked close and
+replacement prevent queued typeahead, prepared submissions, or stale wait
+identities from crossing an owner incarnation. The two-step prepare/commit
+protocol closes the check-then-sleep lost-wake window,
+and revision headroom preserves orderly close plus terminal acknowledgement at
+counter exhaustion.
+
+Private content owners move rather than clone, expose content-derived values
+only through named local accessors, and share one logical-clear path on
+consumption, close, and drop. This does not authenticate clients, authorize an
+observation sink, or claim secure erasure of caller copies, compiler temporaries,
+or hardware state.
+
+At implementation checkpoint `a2c72b2`, 51 unit tests and 56 compile-fail
+documentation tests passed. The complete `make check` matrix, every established
+QEMU smoke target, and normal-image exclusion also passed. No VirtualBox run was
+required because the accepted crate is not linked into boot or kernel code.
+
+The remaining integration boundary is explicit: the kernel has no nonempty
+input-reply transaction or general wait/wake mechanism, the host has no
+authenticated semantic router, and no real shell runtime consumes this model.
+ADR 0010 and Canticle remain Proposed.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -423,10 +476,11 @@ The first vertical slice now:
 - renders human output while emitting privacy-limited structured outcomes; and
 - runs through an automated injected-keyboard QEMU test.
 
-The next language proof is host-side: compare syntax candidates against the
-research corpus, then implement a parser, formatter, canonical AST, and
-round-trip vectors with no system effects. The real shell still waits for an
-isolated user-space vessel.
+The next foundational bridge must connect a versioned nonempty kernel reply and
+general wait/wake transaction to an authenticated session router without
+enlarging the current rite proof. Canticle syntax, a parser, formatter, canonical
+AST, and effect-free round-trip vectors remain separate proposed language work;
+the real shell still waits for an isolated user-space runtime.
 
 ## Evidence pointers
 
@@ -450,4 +504,6 @@ isolated user-space vessel.
 - [`notebook/Development/2026-09-13 Supervised Vessel Rite ABI Log.md`](../Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) — rite ABI, admission, gate evidence, and claim boundary
 - [`docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md`](../../docs/adr/0020-compose-a-fixed-supervised-shell-vessel.md) — accepted fixed scheduler, supervision, and rite composition proof
 - [`notebook/Development/2026-09-13 Supervised Shell Vessel Composition Log.md`](../Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) — implementation, QEMU evidence, review, and claim boundary
+- [`docs/adr/0021-prove-bounded-private-shell-session-ingress.md`](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md) — accepted host-only private semantic input and lost-wake-safe waiting proof
+- [`notebook/Development/2026-09-13 Private Shell Session Ingress Log.md`](../Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) — implementation, host evidence, review, and deferred kernel boundary
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

@@ -2,7 +2,7 @@
 title: "Private Shell-Session Ingress and Wait Log"
 date: 2026-09-13
 tags: [development, shell, session, input, privacy, security, waiting]
-status: proposed
+status: accepted
 domain: semantic-control
 ---
 
@@ -20,12 +20,12 @@ The next risk is not syntax. It is defining what private input belongs to, how
 it reaches one session, and how a consumer sleeps without losing a delivery or
 accepting a stale wake.
 
-## Proposed experiment
+## Accepted experiment
 
-**Proposed:** ADR 0021 adds a host-only `anomalous-session` crate. It will model
-one bounded session, one exact consumer, one route epoch, a four-entry semantic
-action queue, and one lost-wake-safe wait. It will not be linked into the kernel
-or alter `anomalous-abi`.
+**Accepted and implemented:** ADR 0021 adds a host-only
+`anomalous-session` crate. It models one bounded session, one exact consumer,
+one route epoch, a four-entry semantic action queue, and one lost-wake-safe
+wait. It is not linked into the kernel and does not alter `anomalous-abi`.
 
 The proof input is semantic editing data:
 
@@ -40,9 +40,9 @@ even when a pasted fragment contains a line feed. Origin remains attribution,
 not authentication or authority. The origin-stamping entry point belongs only
 to a trusted router; the enum itself authenticates nothing.
 
-## Privacy hypothesis
+## Privacy contract
 
-The state machine should make the safe path easier to verify:
+The state machine makes the bounded privacy path directly testable:
 
 - content is private and ephemeral by default;
 - no history or persistence interface exists;
@@ -63,7 +63,7 @@ fail-safe because it cannot return a close receipt or terminal wake. The trusted
 host must explicitly close, deliver, and acknowledge before owner destruction;
 abrupt host loss remains outside this proof.
 
-## Wait hypothesis
+## Wait contract
 
 A receive preparation captures the exact session, consumer, route, next wait
 sequence, and revision. Commit blocks only if the same session remains open and
@@ -97,20 +97,35 @@ a readiness generation, an owned wait record, exact wake/revocation behavior,
 and complete teardown. Raw physical transitions stay private to the input
 mechanism; a future input familiar routes authorized semantic actions.
 
-## Evidence plan
+## Acceptance evidence
 
-The host suite will exercise exact text and queue bounds, the exhaustive
-frozen scalar policy, every action and origin, zero tails, clearing, a wrapped
-FIFO, backpressure, sequence and revision exhaustion with shutdown headroom,
-stale routes/generations/preparations, exclusive-lineage checked replacement,
-the complete prepare/commit/publish/wake interleaving, cancellation and close
-races,
-privacy-safe formatting, compile-fail ownership, and exhaustive short
-state-machine traces.
+ADR 0021 was accepted at implementation checkpoint `a2c72b2`. The observed
+acceptance matrix was:
 
-Acceptance requires the complete existing host and QEMU regression matrix plus
-normal-image exclusion. No VirtualBox run is required because the proposed
-slice changes no boot or kernel code.
+- 8 `anomalous-abi` tests;
+- 51 `anomalous-session` unit tests plus 56 independent compile-fail
+  documentation tests;
+- the `anomalous-session` `no_std` library check and warning-denied rustdoc;
+- kernel host suites with 235 default, 240 circle, 235 control, 240 rite,
+  241 scheduler, 241 supervision, 246 shell-vessel, 235 memory, and 235
+  interrupt tests;
+- 35 `xtask` tests;
+- formatting, script-syntax checks, and warning-denied Clippy for both host and
+  x86-64 target configurations;
+- every established QEMU target: `smoke`, `fault-smoke`, `circle-smoke`,
+  `control-smoke`, `rite-smoke`, `scheduler-smoke`, `supervision-smoke`,
+  `shell-vessel-smoke`, `memory-smoke` at both 96 MiB and 320 MiB,
+  `interrupt-smoke`, and `shell-smoke`; and
+- `normal-exclusion`.
+
+The final independent privacy/security and correctness audits were clear.
+VirtualBox was not run and was not required because this slice changed no boot
+or kernel code.
+
+The accepted evidence remains deliberately narrow. It establishes the bounded
+host state machine, not secure erasure, authenticated input or authority,
+nonempty kernel input delivery, a kernel wait interface, Canticle, a secure
+shell, or production confidentiality.
 
 ## Claim boundary
 

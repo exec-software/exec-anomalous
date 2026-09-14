@@ -31,7 +31,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Bounded Vessel Supervision and Restart Log](Development/2026-09-09%20Bounded%20Vessel%20Supervision%20and%20Restart%20Log.md) | Accepted blocked-task, supervision-observation, safe checkpoint, and destructive replacement proof |
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
-| [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Proposed bounded private semantic input and lost-wake-safe session contract |
+| [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -60,20 +60,23 @@ the notebook may contain incomplete ideas and must label them accordingly.
 
 > **Phase:** Kernel foundations are in progress. The fixed first-circle,
 > bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
-> supervision, native x86-64 rite-gate, and supervised shell-vessel composition
-> slices are accepted; Canticle remains a proposed user-space design.
+> supervision, native x86-64 rite-gate, supervised shell-vessel composition, and
+> host-only private shell-session ingress slices are accepted; Canticle remains
+> a proposed user-space design.
 >
-> **Observed:** The latest composition proof passed an exact 38-record QEMU
-> lifecycle at checkpoint `8da910a`: five task-bound rites across destructive
-> restart, one real PIT preemption, one contained fault, fresh channel sequence,
-> equal fixed human/machine console semantics, terminal supervisor selection,
-> complete clearing, and restoration of all 65,102 initial free frames. The full
-> host and QEMU regression matrix and normal-image exclusion passed.
+> **Observed:** At implementation checkpoint `a2c72b2`, `anomalous-session`
+> passed 51 unit tests and 56 compile-fail documentation tests. The complete
+> acceptance run also passed eight `anomalous-abi` tests; kernel configurations
+> with 235 default, 240 circle, 235 control, 240 rite, 241 scheduler, 241
+> supervision, 246 shell-vessel, 235 memory, and 235 interrupt tests; 35 `xtask`
+> tests; formatting; script syntax; warning-denied host and x86-64 Clippy; every
+> established QEMU smoke target; and normal-image exclusion. VirtualBox was not
+> run or required because the slice changes no boot or kernel code.
 >
-> **Open:** a real shell/session language and evaluator, nonempty user-space
-> input and blocking, production scheduling and supervision policy, general
-> process/vessel launch, authenticated semantic control, and a normal-image rite
-> transport.
+> **Open:** Canticle and a real evaluator, a kernel nonempty-input reply plus
+> general wait/wake bridge, an authenticated semantic router, production
+> scheduling and supervision policy, general process/vessel launch, and a real
+> shell runtime over a normal-image rite transport.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

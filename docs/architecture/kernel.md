@@ -537,6 +537,42 @@ conventions must be validated before translation to fixed-width native rites.
 The composition adds no IA-32 kernel target and no second foreign control
 surface.
 
+## Accepted host-only shell-session ingress model
+
+[ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
+accepts a separate `no_std`, allocation-free, unsafe-free host proof above the
+kernel. The `anomalous-session` crate is not linked into the kernel or
+`anomalous-abi`; it adds no gate, wire layout, QEMU feature, or normal-image
+code. Its one-session model admits bounded semantic actions into a private
+four-entry FIFO and couples exact prepare/commit waiting to enqueue-before-wake,
+single-use acknowledgement, close tombstones, nonwrapping freshness identities,
+and revision headroom for orderly retirement.
+
+This host model treats origin as attribution, not authority. A trusted router
+outside the crate must stamp the origin after establishing route policy, and
+the embedding host must exclusively reserve the session-slot lineage. While the
+owner remains live, the host must explicitly close it, deliver any terminal
+notice, and obtain the exact acknowledgement before destruction. `Drop` only
+performs a logical clear; it cannot close the protocol or wake a waiter, and
+ordinary stores do not establish secure erasure. Abrupt owner loss can discard
+accepted input or orphan a waiter.
+
+Private owners are move-only and expose content-derived values only through
+deliberately named local accessors. Content-free errors and observations carry
+no private correlator or exact length, but they authorize no emission,
+transport, or retention; cadence, volume, external timestamps, resource
+pressure, and denial of service remain observable.
+
+The native gap is unchanged. The current `input_read` rite can report only an
+empty `would_block` result, the x86-64 transport has no accepted nonempty
+reply-body copy/consume transaction, and the scheduler has no general
+input-ready task wait/wake path. A later ADR must define those mechanisms,
+including copy-before-consume, exact wake and revocation behavior, focus loss,
+and teardown without retaining rite admission across a context switch. ADR
+0021 provides no authentication, focus or secure attention, secret entry,
+history, parser, evaluator, kernel nonempty reply, general wake, Canticle
+runtime, or stable ABI.
+
 ## Deliberate limits
 
 The kernel foundation, including its bounded feature proofs, does not:
@@ -545,8 +581,8 @@ The kernel foundation, including its bounded feature proofs, does not:
 - replace Threshold's transition GDT or cover faults before Rust kernel entry;
 - unmask NMI;
 - discover ACPI/MADT topology or support APIC, MSI, SMP interrupt routing,
-  calibrated clocks, deadlines, production preemption policy, or general
-  blocking waits;
+  calibrated clocks, deadlines, production preemption policy, general blocking
+  waits, nonempty input replies, or input-ready task wake;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
 - provide general exception recovery;
@@ -561,5 +597,6 @@ ADRs 0014, 0015, 0018, 0019, and 0020 establish reusable bounded lifecycle,
 authority, copied-message, saved-context, switching, supervision, rite, and
 fixed composition mechanisms plus narrow hardware-boundary evidence; later
 decisions must still define general circles, task admission and policy,
-user-copy behavior, blocking,
-production supervision, and stable control semantics.
+user-copy behavior, nonempty reply copy/consume, task-local waiting and exact
+wake, production supervision, and stable control semantics. ADR 0021 adds
+host-only state-machine evidence above this boundary and no kernel mechanism.

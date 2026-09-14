@@ -1,9 +1,9 @@
 # ADR 0021: Prove bounded private shell-session ingress and waiting
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-13
 
-This record proposes one host-only, allocation-free proof of private semantic
+This record accepts one host-only, allocation-free proof of private semantic
 input, bounded queueing, and lost-wake-safe session waiting. Its capacities,
 action vocabulary, origin labels, identities, and observation shapes are
 removable pre-alpha evidence. It is not Canticle syntax, a stable session or
@@ -48,7 +48,7 @@ The current kernel mechanisms cannot honestly close these gaps in one edit:
 - the scheduler's exact wake composites are coupled to supervision fault and
   completion transitions rather than a general input-ready wake.
 
-The smallest next experiment is therefore a host-tested session state machine.
+The accepted experiment is therefore a host-tested session state machine.
 A later ADR must define the native input-reply and kernel wait transactions
 before any of this policy crosses the x86-64 rite boundary.
 
@@ -308,7 +308,7 @@ The native kernel and eventual rite transport remain x86-64. IA-32 machine code
 and the 32-bit Win32 ABI remain isolated user-space compatibility-veil concerns
 that must validate and copy foreign values before native translation.
 
-## Acceptance evidence required
+## Acceptance requirements
 
 Host tests must cover:
 
@@ -339,20 +339,50 @@ receipts cannot be cloned, formatted, or hashed accidentally. The crate must
 build and test under `no_std` with unsafe code forbidden and pass
 warning-denied Clippy.
 
-Acceptance additionally requires `make check`, every established QEMU smoke
-proof, and normal-image exclusion. Because this slice changes neither boot nor
+Acceptance also required `make check`, every established QEMU smoke proof,
+and normal-image exclusion. Because this slice changed neither boot nor
 kernel code, VirtualBox is useful but not required for acceptance.
 
-Acceptance must record exact observed test counts and keep ADR 0010 Proposed. A
+Acceptance records exact observed test counts and keeps ADR 0010 Proposed. A
 passing session state machine does not establish a secure shell, authenticated
 input, kernel wait ABI, Canticle, exec-hag, or production confidentiality.
 
+## Acceptance evidence
+
+ADR 0021 was accepted at implementation checkpoint `a2c72b2`. The observed
+acceptance matrix was:
+
+- 8 `anomalous-abi` tests;
+- 51 `anomalous-session` unit tests and 56 independent compile-fail
+  documentation tests;
+- the `anomalous-session` `no_std` library check and warning-denied rustdoc;
+- kernel host suites with 235 default, 240 circle, 235 control, 240 rite,
+  241 scheduler, 241 supervision, 246 shell-vessel, 235 memory, and 235
+  interrupt tests;
+- 35 `xtask` tests;
+- formatting, script-syntax checks, and warning-denied Clippy for both host and
+  x86-64 target configurations;
+- every established QEMU target: `smoke`, `fault-smoke`, `circle-smoke`,
+  `control-smoke`, `rite-smoke`, `scheduler-smoke`, `supervision-smoke`,
+  `shell-vessel-smoke`, `memory-smoke` at both 96 MiB and 320 MiB,
+  `interrupt-smoke`, and `shell-smoke`; and
+- `normal-exclusion`.
+
+Final independent privacy/security and correctness audits were clear. VirtualBox
+was not run and was not required because this slice changed neither boot nor
+kernel code. ADR 0010 remains Proposed.
+
+This evidence accepts only the bounded host-side state-machine contract. It does
+not establish secure erasure, authenticated origin or authority, nonempty kernel
+input delivery, a kernel wait transaction, Canticle, a secure shell, or
+production confidentiality.
+
 ## Consequences
 
-If accepted, Anomalous gains a small, testable contract for routing private
-semantic input and sleeping without a lost-wake window. It also makes explicit
-which state belongs above the kernel and which missing kernel transactions must
-be designed separately.
+With this decision, Anomalous gains a small, testable contract for routing
+private semantic input and sleeping without a lost-wake window. It also makes
+explicit which state belongs above the kernel and which missing kernel
+transactions must be designed separately.
 
 The cost is another fixed state machine and a provisional action vocabulary.
 Both can be replaced before ABI stabilization. The next kernel-facing decision

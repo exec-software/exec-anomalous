@@ -15,12 +15,12 @@ AI is a normal participant in computing.
 
 > **Project status: post-milestone-0 bring-up, pre-alpha research.** The
 > repository boots its own x86-64 loader and Rust kernel into a bounded
-> bootstrap command environment. It now has bounded feature proofs for memory,
-> interrupts, scheduling, supervision, a first native rite gate, and one fixed
-> composed shell-vessel proof, but no general process runtime, production
+> bootstrap command environment. It now has bounded proofs for memory,
+> interrupts, scheduling, supervision, a first native rite gate, one fixed
+> composed shell-vessel lifecycle, and a host-only private session-ingress and
+> waiting contract. It still has no general process runtime, production
 > scheduler, filesystem, package manager, compatibility layer, or production
-> security. Do not use it for production or
-> sensitive workloads.
+> security. Do not use it for production or sensitive workloads.
 
 ## What boots today
 
@@ -78,6 +78,11 @@ The repository produces a bootable 16 MiB disk image:
   destructive replacement; terminal exit wakes and selects the supervisor
   without replying or returning to the exited vessel. This is a removable
   mechanism proof, not Canticle or a production shell/runtime.
+- The host-only, allocation-free `anomalous-session` crate proves bounded
+  semantic actions, private move-only storage, exact FIFO backpressure,
+  generational session replacement, and one lost-wake-safe consumer wait. It is
+  not linked into the kernel or native rite transport and does not authenticate
+  an origin, securely erase hardware memory, or provide a shell runtime.
 - Normal images continue into an allocation-free framebuffer or VGA-text
   bootstrap shell that drains interrupt-fed PS/2 transitions through a separate
   provisional US ASCII adapter. It supports the read-only `help`, `version`,
@@ -159,6 +164,12 @@ supervisor selection, and exact reclamation. Private source, output, traces, and
 markers stay out of serial, and the complete feature stays out of the normal
 image.
 
+ADR 0021 accepts the host-only `anomalous-session` proof at implementation
+checkpoint `a2c72b2`. Its 51 unit tests and 56 compile-fail documentation tests
+passed with warning-denied Clippy. The complete established host, QEMU, and
+normal-image exclusion matrix also remained green. VirtualBox was neither run
+nor required because this slice changes no boot or kernel code.
+
 The VirtualBox target creates a dedicated VM named
 **Anomalous Dev [Threshold]** by default. Override it with
 `ANOMALOUS_VM_NAME` if needed, or set `ANOMALOUS_VM_FRONTEND` to `headless` for
@@ -186,6 +197,7 @@ cargo xtask --help
 | [kernel](kernel) | Heap-free Rust kernel and bounded bootstrap memory core |
 | [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
+| [crates/anomalous-session](crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
@@ -204,6 +216,12 @@ machine encoding, authenticated semantic path, or physical input. The ring-0
 interpreter has no files, network, scripts, variables, dynamic evaluation, or
 privileged commands and will move out of the normal kernel path once Anomalous
 can launch isolated vessels.
+
+ADR 0021 separately accepts a bounded host model for private semantic input,
+FIFO publication, checked session replacement, and lost-wake-safe waiting. That
+model is not yet connected to the fixed ring-3 fixture: the kernel still lacks a
+nonempty reply transaction and general wait/wake mechanism, and there is no
+authenticated semantic router or real shell runtime.
 
 **Canticle** is the proposed native command language for the eventual
 unprivileged shell vessel. Its human source and deterministic machine AST map

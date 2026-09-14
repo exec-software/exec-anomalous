@@ -9,12 +9,15 @@ by a client, and that material effects remain inspectable carry forward
 regardless of the final syntax. The normal kernel currently has only a bounded
 bootstrap interpreter. ADR 0020 separately accepts a removable fixed x86-64
 shell-vessel fixture that projects one exact human source and one machine-direct
-request onto equal low-level console rite semantics across restart. It has no
-Canticle lexer, parser, AST, resolver, type/effect checker, session, machine
-encoding, or authenticated semantic path. No current component implements the
-Canticle grammar, type system, machine form, or security properties described
-here. This document is a design target and a basis for incremental tests, not a
-production-security claim.
+request onto equal low-level console rite semantics across restart. ADR 0021
+separately accepts an allocation-free, unsafe-free host-only state-machine proof
+of bounded semantic actions, private queueing, and exact session waiting. It is
+not linked into the kernel, ABI, or shell-vessel fixture. Neither proof
+implements a Canticle lexer, parser, AST, resolver, type/effect checker, session
+runtime, machine encoding, or authenticated semantic path. No current component
+implements the Canticle grammar, type system, machine form, or security
+properties described here. This document is a design target and a basis for
+incremental tests, not a production-security claim.
 
 [ADR 0010](../adr/0010-canticle-secure-semantic-command-language.md) proposes
 the language-level decision. Changes to its privilege boundary, stable syntax,
@@ -89,6 +92,15 @@ task-bound rites, preemption, fault containment, destructive restart, and
 terminal supervisor wake. Its `fixed_human_source` and `machine_direct` labels
 describe test projections below this language; they do not define source
 syntax, an AST, a machine encoding, a session model, or semantic authorization.
+
+ADR 0021 separately models one host-only semantic route, a bounded private
+FIFO, and an exact session wait/acknowledgement lifecycle. Its action vocabulary,
+origins, identities, and capacities are removable proof scaffolding, not
+Canticle syntax, a machine encoding, a session ABI, or authenticated input. A
+trusted router outside the proof must stamp origin after enforcing route policy.
+Paste may only insert text and a pasted line feed remains data; that constrains
+paste-triggered submission inside this model only and does not establish focus,
+secure attention, trusted paste, or a deployed router.
 
 The real shell will be an unprivileged vessel inside a circle. It owns editing,
 completion, parsing, type checking, session bindings, history policy, and value
@@ -550,6 +562,16 @@ history can all contain sensitive information. The shell applies disclosure
 labels before sending any of them to the oracle, a remote client, clipboard,
 accessibility service, or persistence layer.
 
+ADR 0021 proves a narrower local property with fixed move-only private storage,
+explicit content-derived disclosure accessors, no history API, and content-free
+errors and observations. Its logical clear and `Drop` paths use ordinary stores,
+not secure erasure, and cannot cover caller copies, compiler temporaries, caches,
+swap, devices, or abrupt owner loss. A content-free observation does not
+authorize emission or retention; cadence, volume, and external timestamps remain
+sensitive. The host must exclusively reserve the session-slot lineage and
+explicitly close, deliver any terminal notice, and obtain its acknowledgement
+before destruction. This evidence does not establish secret entry or handling.
+
 History persistence is off until an encrypted per-principal store and retention
 policy exist. A secret should enter through a trusted secret-input surface or a
 secret-access rite, not a source literal. Secret-derived values retain their
@@ -581,11 +603,13 @@ perform no work merely by being imported.
 
 ### Shell vessel and session
 
-The shell is not trusted to enforce access. It receives attenuated sigils,
-cannot manufacture replacements, and is confined by its circle. Session state
-such as location, principal, renderer, and locale is typed and inspectable; it
-is not an ambient map of arbitrary strings. Origin metadata distinguishes human
-input, pasted input, scripts, remote requests, and machine-generated trees.
+The eventual shell is not trusted to enforce access. It receives attenuated
+sigils, cannot manufacture replacements, and is confined by its circle. Intended
+session state such as location, principal, renderer, and locale is typed and
+inspectable; it is not an ambient map of arbitrary strings. ADR 0021 can preserve
+host-stamped origin classes, but those labels authenticate and authorize
+nothing. The proof supplies no trusted router, authenticated principal, focus
+policy, secure attention, or machine-AST route.
 
 ### Invocation, preview, and commit
 
@@ -601,6 +625,10 @@ confirmation chrome, overwrite prior audit output, or mark itself as a sigil or
 success result. Renderers apply output budgets and disclosure labels. Oracle
 events are structured separately from display text and identify truncation or
 redaction.
+
+ADR 0021 has no renderer. Its ingress scalar policy and paste restriction do not
+establish these output properties or globally prevent control or paste
+injection; those remain obligations of the future router, parser, and renderer.
 
 ### Compatibility and nested interpreters
 
@@ -656,20 +684,24 @@ veils without constraining the native system model.
 
 1. Keep the ring-0 bootstrap interpreter fixed to its five local commands and
    test all input and telemetry bounds.
-2. Implement a host-side lexer, minimum parser, formatter, AST schema, canonical
+2. Keep ADR 0021 isolated as host-only evidence while later ADRs define the
+   x86-64 nonempty reply-body copy/consume transaction and general task-local
+   input wait, exact wake, revocation, focus-loss, and teardown protocols.
+3. Implement a host-side lexer, minimum parser, formatter, AST schema, canonical
    encoder, and golden vectors without any system effects.
-3. Add type checking, pure structured values, result propagation, evaluation
+4. Add type checking, pure structured values, result propagation, evaluation
    budgets, and property or fuzz tests.
-4. Define the first observation rite schemas and a mock control plane; prove
+5. Define the first observation rite schemas and a mock control plane; prove
    that source and machine AST submissions produce the same bound program,
    required-sigil set, result, and safe error.
-5. After general vessel launch, IPC, nonempty input/blocking, and production
-   supervision policy exist, launch the parser and session runtime as an
-   unprivileged Canticle shell vessel. ADR 0020 supplies only the fixed
-   low-level composition evidence beneath this step.
-6. Add preview and commit against the real policy path, including stale-plan,
+6. After general vessel launch, IPC, native nonempty input, task wait/wake, a
+   trusted route and focus host, and production supervision policy exist, launch
+   the parser and session runtime as an unprivileged Canticle shell vessel.
+   ADRs 0020 and 0021 provide only fixed low-level composition and host-only
+   state-machine evidence beneath this step.
+7. Add preview and commit against the real policy path, including stale-plan,
    denial, cancellation, idempotent retry, partial-effect, and redaction tests.
-7. Add governed Reliquary modules, semantic completion, accessible renderers,
+8. Add governed Reliquary modules, semantic completion, accessible renderers,
    exec-hag construction, and explicit compatibility-veil process rites.
 
 The first implementation is successful when malformed input cannot escape its

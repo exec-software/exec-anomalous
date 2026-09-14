@@ -13,6 +13,20 @@ not the proposed Canticle runtime. The control-plane ABI and development tooling
 are early scaffolding; the higher-level components below remain designs unless a
 linked current-status document says otherwise.
 
+[ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
+separately accepts an allocation-free, unsafe-free `no_std` host proof of
+bounded semantic ingress, private queueing, and lost-wake-safe session waiting
+above the kernel boundary. It is not linked into the kernel or
+`anomalous-abi`, and it adds no native input reply or scheduler wake path. Its
+origin labels are host-stamped attribution only: a trusted router must choose
+them after establishing route policy, and they authenticate and authorize
+nothing by themselves. The embedding host must exclusively reserve each
+session-slot lineage and explicitly close the session, deliver any terminal
+notice, and obtain its exact acknowledgement before destroying the owner. The
+proof supplies no deployed router or session host, authentication, focus,
+secure attention, secret entry, history, parser, evaluator, Canticle runtime,
+or stable ABI.
+
 ```mermaid
 flowchart TB
     person["Human surfaces"] --> control["Objects · rites · invocations"]
@@ -156,6 +170,11 @@ unprivileged shell vessel and direct machine AST clients. The current
 five-command bootstrap interpreter has no authority model and does not implement
 that language.
 
+ADR 0021's removable host model gives later shell work a bounded
+semantic-action and exact wait/acknowledgement contract. It deliberately stops
+before a native input endpoint, focus policy, authenticated origin routing,
+parsing, evaluation, or any human or machine authority decision.
+
 ## Observability
 
 The diagnostic contract begins in Threshold; machine-readable structured events
@@ -163,3 +182,7 @@ currently begin at Rust kernel entry. Trace identity will cross invocations and
 vessel IPC. The oracle eventually assembles service graphs, metrics, logs,
 symbolized crashes, capability history, and replay inputs. Debuggability is part
 of each platform contract, not an optional build mode.
+
+ADR 0021 also defines a content-free observation shape for its host proof, but
+that shape authorizes no emission, transport, or retention. Event cadence,
+volume, and timestamps added outside the proof can still disclose activity.

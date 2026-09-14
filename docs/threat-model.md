@@ -423,6 +423,52 @@ inside a versioned user-space compatibility veil that validates foreign pointer
 widths, handles, PE/NT structures, object conventions, and calling conventions
 before translating them into fixed-width native rites.
 
+### Accepted host-only private shell-session ingress experiment
+
+[ADR 0021](adr/0021-prove-bounded-private-shell-session-ingress.md) accepts a
+separate `no_std`, allocation-free, unsafe-free host-tested state machine above
+the kernel. It models one session and exact consumer, one host-stamped semantic
+route, a four-entry private FIFO, bounded typed editing actions, and at most one
+pending wait. It is not linked into the kernel or `anomalous-abi` and introduces
+no QEMU feature, native input endpoint, gate, wire layout, or normal-image code.
+
+The accepted text path copies a bounded UTF-8 fragment into fixed storage,
+rejects the frozen control and format scalar set, separates insertion from
+explicit submission, and limits paste to insertion. A pasted line feed remains
+data. This blocks paste-triggered actions only inside the proof; it does not
+provide trusted paste, focus, secure attention, authentication, parsing,
+rendering, evaluation, or system-wide injection resistance.
+
+Private owners are move-only and expose content-derived values only through
+explicit local disclosure accessors. Rejected publication returns the owner, and
+accepted entries move rather than clone. Errors and the privacy-limited
+observation omit content, exact length, origin, identities, and digests, but a
+content-free shape authorizes no emission, transport, or retention. Cadence,
+volume, externally added timestamps, resource pressure, and denial of service
+remain. Logical clearing and `Drop` use ordinary stores and are not secure
+erasure of caller copies, compiler temporaries, caches, swap, devices, or
+microarchitectural state.
+
+Waiting uses an exact prepare/commit protocol. A nonempty queue dominates a
+changed revision, publication enqueues before making an exact wake pending,
+receive remains gated until single-use acknowledgement, and close converts a
+live waiter into a terminal tombstone. Checked nonwrapping identities, revision
+headroom, and same-lineage replacement constrain stale, replayed, duplicated,
+wrong-consumer, lost-wake, and cross-generation transitions inside the model.
+
+The origin enum is attribution only. A trusted router outside the crate must
+establish principal and route policy before stamping it; sources do not receive
+the session owner or choose labels in the proof. The embedding host must
+exclusively reserve each session-slot lineage and, while the owner is live,
+explicitly close, deliver any terminal notice, and obtain the exact
+acknowledgement before destruction. `Drop` cannot perform that protocol or wake
+a waiter; abrupt destruction can discard accepted input or orphan a waiter.
+
+The result establishes no authenticated input or focus, secret entry, history,
+parser, evaluator, Canticle runtime, kernel nonempty reply, ordinary task wake,
+crash-safe session host, side-channel or denial-of-service containment, or
+stable session, task, wait, rite, shell, or compatibility ABI.
+
 ### Fixed bounded scheduler experiment
 
 ADR 0015's `scheduler_test` image admits exactly two allocator-backed tasks in
@@ -515,12 +561,20 @@ stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
 limitations, not deferred documentation. ADRs 0014, 0015, 0018, 0019, and
-0020 provide only fixed feature proofs; their tables, schedulers, supervision
-relationship, rite gates, and shell-vessel composition fixture are not a
-general ABI, production scheduler, vessel runtime, authentication service,
-semantic shell, or DMA boundary. The kernel-private
-PS/2 decoder, provisional layout adapter, and ring-0 bootstrap shell are
-development aids rather than a complete input stack or user-isolation boundary.
+0020 provide only fixed kernel feature proofs; their tables, schedulers,
+supervision relationship, rite gates, and shell-vessel composition fixture are
+not a general ABI, production scheduler, vessel runtime, authentication
+service, semantic shell, or DMA boundary. The kernel-private PS/2 decoder,
+provisional layout adapter, and ring-0 bootstrap shell are development aids
+rather than a complete input stack or user-isolation boundary.
+
+ADR 0021 adds only host-side semantic state-machine evidence above the kernel;
+it does not close those native gaps. The current `input_read` rite still has no
+nonempty reply-body copy/consume transaction, and the scheduler still has no
+general input-ready task wait/wake path. The repository also has no deployed
+trusted origin router, authenticated principal or focus service, crash-safe
+session host, secret-input path, history policy, parser, evaluator, Canticle
+runtime, or stable ABI.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.
