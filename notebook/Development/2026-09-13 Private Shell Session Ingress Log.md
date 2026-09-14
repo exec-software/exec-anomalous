@@ -30,13 +30,15 @@ or alter `anomalous-abi`.
 The proof input is semantic editing data:
 
 - bounded private UTF-8 insertion;
-- explicit erase, submit, cancellation-of-submission, and discontinuity actions; and
+- explicit erase, submit, cancellation-of-submission, and discontinuity
+  actions; and
 - distinct attribution for human text, machine text, paste, accessibility, and
   remote text.
 
 There is no raw key or physical-input variant. Text insertion never submits,
 even when a pasted fragment contains a line feed. Origin remains attribution,
-not authentication or authority.
+not authentication or authority. The origin-stamping entry point belongs only
+to a trusted router; the enum itself authenticates nothing.
 
 ## Privacy hypothesis
 
@@ -44,7 +46,9 @@ The state machine should make the safe path easier to verify:
 
 - content is private and ephemeral by default;
 - no history or persistence interface exists;
-- private values and local receipts cannot be cloned or formatted;
+- private owner types and local receipts cannot be cloned, formatted, or hashed
+  implicitly, while named content, length, and count access is an explicit
+  local disclosure;
 - errors carry static codes rather than excerpts;
 - privacy-limited observations contain no content, identifier, exact length,
   origin, timing, or content-derived digest and authorize no telemetry sink;
@@ -54,7 +58,10 @@ The state machine should make the safe path easier to verify:
 - explicit clear, consumption, close, and `Drop` share one logical-clear path.
 
 Logical clearing is not a claim that external copies, compiler temporaries,
-caches, swap, or hardware state were securely erased.
+caches, swap, or hardware state were securely erased. `Drop` is only a privacy
+fail-safe because it cannot return a close receipt or terminal wake. The trusted
+host must explicitly close, deliver, and acknowledge before owner destruction;
+abrupt host loss remains outside this proof.
 
 ## Wait hypothesis
 
@@ -64,12 +71,19 @@ empty at the same revision. Publication between those operations makes commit
 return ready. Publication after blocking enqueues first and then returns the
 exact wake identity.
 
-Wrong, stale, copied, duplicate, replayed, and already-consumed wake identities
-must fail without mutation. Wait cancellation applies only before a wake becomes
-pending. Close must preserve the exact blocked identity as one terminal
-tombstone, clear and count queued typeahead, and carry neither into a replacement
-session. Each successful publish, receive, wait install, acknowledgement,
-cancellation, and first close advances one checked revision.
+A copied wake identity confers no authority: one exact equal value may
+complete the current wait and all remaining copies then become stale. Wait
+cancellation applies only before a wake becomes pending. Close must preserve the
+exact blocked identity as one terminal tombstone, clear and count queued
+typeahead, and carry neither into a checked same-lineage replacement.
+
+Each successful publish, receive, wait install, acknowledgement, cancellation,
+and first close advances one checked revision. Ordinary mutations reserve two
+values for close plus possible terminal acknowledgement so exhaustion cannot
+strand an accepted queue or waiter. Replacement requires a closed,
+fully-acknowledged owner and advances session, consumer, and route freshness.
+The session slot and its complete generation namespace must be reserved as one
+exclusive lineage by the trusted host because this crate has no global registry.
 
 ## Kernel boundary deliberately deferred
 
@@ -85,11 +99,14 @@ mechanism; a future input familiar routes authorized semantic actions.
 
 ## Evidence plan
 
-The host suite will exercise exact text and queue bounds, every action and
-origin, zero tails, clearing, FIFO, backpressure, sequence exhaustion, stale
-routes and generations, the complete prepare/commit/publish/wake interleaving,
-cancellation and close races, privacy-safe formatting, compile-fail ownership,
-and exhaustive short state-machine traces.
+The host suite will exercise exact text and queue bounds, the exhaustive
+frozen scalar policy, every action and origin, zero tails, clearing, a wrapped
+FIFO, backpressure, sequence and revision exhaustion with shutdown headroom,
+stale routes/generations/preparations, exclusive-lineage checked replacement,
+the complete prepare/commit/publish/wake interleaving, cancellation and close
+races,
+privacy-safe formatting, compile-fail ownership, and exhaustive short
+state-machine traces.
 
 Acceptance requires the complete existing host and QEMU regression matrix plus
 normal-image exclusion. No VirtualBox run is required because the proposed

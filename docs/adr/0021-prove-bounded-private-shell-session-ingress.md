@@ -81,8 +81,21 @@ Every prepared submission and wait captures the exact session and route
 incarnation. Closing invalidates old submissions and uncommitted wait
 preparations. If one exact wait is already blocked or wake-pending, its identity
 survives only as a terminal tombstone until the same consumer acknowledges the
-close. A replacement starts with empty storage and fresh identities; no old
-identity or queued typeahead crosses that boundary.
+close.
+
+Within one owner lineage, replacement is a checked closed-session transition.
+It refuses to reopen while a terminal tombstone remains, preflights nonwrapping
+advances of the session generation, consumer generation, and route epoch, then
+opens empty storage with fresh submission/wait sequences and revision. No old
+identity or queued typeahead can cross that checked boundary.
+
+The crate contains no global identity registry. Initial construction therefore
+has an explicit trusted-host precondition: the session slot is an exclusive
+lineage anchor, and the host must never assign that slot or any of its generation
+namespace to another independent owner, live or retired. Constructing an
+independent owner inside an existing lineage defeats freshness and is outside
+this proof. Consumer and route values are still checked as part of every exact
+incarnation. All of these values remain non-secret and confer no authority.
 
 The proof contains no current directory, environment map, inherited descriptor
 set, executable search path, implicit sigil namespace, wall clock, randomness,
@@ -114,12 +127,16 @@ pasted line feed remains data.
 
 The proof origin classes are `human_text`, `machine_text`, `paste`,
 `accessibility`, and `remote_text`. They are distinct host-stamped attribution
-labels, not authenticated principals or authority. Origin never changes queue,
-wait, or privacy behavior. The `paste` origin is structurally limited to
-`insert_text`; it cannot construct `submit`, `erase_previous`,
-`cancel_submission`, or `source_discontinuity`. A later machine AST path must
-remain distinct from physical input and converge only after parser/decoder
-validation; this proof does not select that encoding.
+labels, not authenticated principals or authority. The submission-preparation
+entry point is a trusted-router API: an untrusted source does not receive the
+session owner or select its own label in this model. Passing an origin enum
+authenticates nothing; a later router must establish principal and route policy
+before stamping it. Origin never changes queue, wait, or privacy behavior. The
+`paste` origin is structurally limited to `insert_text`; it cannot construct
+`submit`, `erase_previous`, `cancel_submission`, or
+`source_discontinuity`. A later machine AST path must remain distinct from
+physical input and converge only after parser/decoder validation; this proof
+does not select that encoding.
 
 Input action contents are data only. This crate does not parse, interpolate,
 split, expand, render, evaluate, invoke a rite, or interpret any text as
@@ -129,9 +146,12 @@ executable source.
 
 All action content is session-private by default. The private text owner is
 move-only and implements none of `Clone`, `Copy`, `Debug`, `Display`, `Hash`, or
-serialization. Rejected publication returns ownership to the caller so queue
-pressure never silently discards private work. Accepted queue entries move
-rather than clone the content.
+serialization. Every content-derived accessor is a deliberate local disclosure
+boundary, including text, exact byte length, action kind, and erase count. An
+authorized consumer can borrow and then copy or format revealed values, but the
+private owner does not do so implicitly. Rejected publication returns ownership
+to the caller so queue pressure never silently discards private work. Accepted
+queue entries move rather than clone the content.
 
 Errors are bounded static codes and contain no source excerpt, object name,
 identifier, origin-supplied string, pointer, exact content length, or digest.
@@ -140,7 +160,7 @@ The privacy-limited observation shape reports an event class, result class,
 consumer, route, submission, wait, origin, timing, or content-derived identity.
 The shape does not authorize emission, transport, or retention: event cadence,
 volume, and external timestamps can still disclose activity. More detailed
-receipts remain explicit local values without formatting traits.
+receipts remain explicit local values without formatting or hashing traits.
 
 There is no history, clipboard, oracle, accessibility projection, remote
 forwarding, crash attachment, or persistence API in this proof. Those are
@@ -150,18 +170,28 @@ origin class; that does not authorize disclosure to an accessibility service.
 Private buffers and unused tails use one explicit logical-clear path during
 queue consumption, session close, and drop. Tests can verify zeroed live owned
 storage after explicit clear, consumption, and close; safe Rust cannot inspect
-memory after drop. The type has a `Drop` implementation that calls the same
+memory after drop. The types have `Drop` implementations that call the same
 path, but ordinary stores may still be optimized or copied. This is not a
-secure-erasure claim for caller copies, compiler temporaries, allocator remnants,
-caches, swap, devices, or microarchitectural state.
+secure-erasure claim for caller copies, compiler temporaries, allocator
+remnants, caches, swap, devices, or microarchitectural state.
+
+Rust `Drop` cannot return a close receipt or deliver a terminal wake. It is a
+privacy fail-safe, not a protocol transition. Queue-delivery and waiter-outcome
+guarantees apply while the session owner remains live and uses the explicit
+state-machine operations. The embedding host must close, deliver any terminal
+notice, and allow its exact acknowledgement before destroying the owner.
+Abrupt owner loss may discard accepted input or orphan a waiter and is outside
+this proof; a later supervised runtime must close that lifecycle gap.
 
 ### Queue and publication
 
-The queue is FIFO and never overwrites or silently drops an accepted entry.
-Explicit session close is the sole destructive discard: it clears queued
-content and returns a local, non-formatting close receipt with the exact number
-of discarded entries. An action receives a unique nonzero submission sequence
-only after every route, state, capacity, and sequence check passes. Full queue, closed session, stale route,
+Within the live session transition API, the queue is FIFO and never
+overwrites or silently drops an accepted entry. Explicit session close is that
+API's sole destructive discard: it clears queued content and returns a local,
+non-formatting close receipt with the exact number of discarded entries.
+Privacy fail-safe owner destruction is separately constrained above. An action
+receives a unique nonzero submission sequence only after every route, state,
+capacity, and sequence check passes. Full queue, closed session, stale route,
 invalid consumer, and sequence exhaustion leave all session state unchanged and
 return the move-only prepared submission.
 
@@ -177,16 +207,21 @@ Waiting is an explicit two-step protocol:
 1. `prepare_receive` observes an empty open queue and returns a move-only
    preparation containing the exact session, consumer, route, proposed wait
    sequence, and current session revision.
-2. `commit_wait` revalidates all of those values. If input arrived after
-   preparation, the queue and revision force a ready result instead of
-   blocking. Only an unchanged empty session installs one exact blocked wait.
+2. `commit_wait` revalidates the identities and proposed wait sequence
+   before its ready path. If that sequence is still current and input arrived
+   after preparation, the nonempty queue dominates the changed revision and
+   forces a ready result instead of blocking. A stale sequence is rejected even
+   when later input exists. Only an unchanged empty session installs one exact
+   blocked wait.
 
 Publishing to a blocked session first enqueues the action, then changes that
 wait to `wake_pending` and returns its exact `wait_identity`. Receive is
 rejected while a wait is blocked or wake-pending; only acknowledgement of that
 exact input-ready wake returns the open session to a receive-eligible state.
-Only the exact consumer may acknowledge that wake. Wrong-session,
-wrong-consumer, stale, copied, replayed, duplicate, and already-consumed
+Only the exact consumer may acknowledge that wake. A copied identity confers
+no authority: at most one equal identity can complete the current wait, and all
+remaining copies become stale after that completion. Wrong-session,
+wrong-consumer, stale-sequence, replayed, duplicate, and already-consumed
 identities fail without mutation.
 
 Wait cancellation may remove only the exact still-blocked wait. It cannot
@@ -201,10 +236,18 @@ silently orphaned by close.
 Preparation is read-only. Each accepted publish, receive, wait installation,
 wake acknowledgement, wait cancellation, and first close advances the session
 revision exactly once; a publish that also makes a wake pending remains one
-transition. Rejected work and repeated close do not advance it. Every operation
-preflights revision overflow before mutation. Session revision, submission
-sequence, wait sequence, identity generation, and route epoch never wrap;
-exhaustion is explicit and failure-atomic.
+transition. Rejected work and repeated close do not advance it.
+
+Ordinary mutating transitions reserve two further revision values for an
+explicit close plus possible terminal acknowledgement. Close itself requires
+one remaining value without a waiter and two with one; terminal acknowledgement
+may consume the last value. Thus no publicly reachable accepted transition can
+strand private input or a waiter merely by entering the end of the revision
+space. Once the reserve is reached, other mutation fails unchanged with
+`revision_exhausted` and the owner must retire through close. Replacement
+resets revision only after advancing all freshness identities. Session revision,
+submission sequence, wait sequence, identity generation, and route epoch never
+wrap; exhaustion is explicit and failure-atomic.
 
 ## Required invariants
 
@@ -215,8 +258,9 @@ exhaustion is explicit and failure-atomic.
 - Every accepted action is complete, bounded, private, attributable, and
   assigned one nonreused sequence.
 - Rejected input consumes no sequence and changes no queue, wait, or revision.
-- FIFO actions are never silently overwritten, dropped, duplicated, or
-  reordered; explicit close alone discards cleared entries and reports a count.
+- While the owner remains live, FIFO actions are never silently overwritten,
+  dropped, duplicated, or reordered; explicit close alone discards cleared
+  entries and reports a count.
 - Text insertion cannot implicitly submit, including when it contains a pasted
   line feed.
 - A wait binds the exact live session, consumer, route, revision, and one
@@ -224,10 +268,13 @@ exhaustion is explicit and failure-atomic.
 - Input arriving before wait commit prevents blocking; input arriving after
   blocking is queued before the exact wake becomes pending.
 - Wake acknowledgement and cancellation are exact, single-use, and
-  failure-atomic; receive cannot race ahead of acknowledgement, and a terminal
-  acknowledgement never reopens receive.
-- Close preserves only an exact terminal wait tombstone; replacement cannot
-  expose old content or attach any old wait to the new session.
+  failure-atomic; equal copies confer no authority, receive cannot race ahead of
+  acknowledgement, and a terminal acknowledgement never reopens receive.
+- Every accepted ordinary mutation leaves enough revision headroom for close
+  and, when needed, terminal acknowledgement.
+- Checked same-lineage replacement requires a closed, fully acknowledged owner
+  and advances all freshness identities before reopening empty; exclusive
+  session-lineage allocation remains a trusted-host obligation.
 - Privacy-limited observations contain no private content, correlator, exact
   length, excerpt, or unkeyed digest and authorize no sink or retention.
 - No ambient context, history, authority, evaluator, effect, or kernel surface
@@ -241,6 +288,9 @@ This decision does not define or implement:
   type/effect checker, evaluator, renderer, or semantic control plane;
 - authenticated people, machines, agents, devices, remote clients, focus, secure
   attention, trusted paste, or accessibility-service identity;
+- a global identity allocator, authenticated origin router, crash-safe owner
+  lifecycle, or enforcement of the host's exclusive-lineage and
+  close-before-destroy obligations;
 - secret entry, declassification, clipboard, history, completion, oracle,
   telemetry retention, persistence, or encryption;
 - a kernel input endpoint, nonempty rite reply, blocking rite, ordinary scheduler
@@ -262,27 +312,32 @@ that must validate and copy foreign values before native translation.
 
 Host tests must cover:
 
-- exact text bounds, UTF-8 validity, forbidden controls and bidirectional
-  characters, zero tail, explicit logical clearing, and non-formatting private
-  ownership;
+- exact text bounds, UTF-8 validity, exhaustive frozen-scalar policy,
+  zero tail, explicit logical clearing, explicit content/length/count
+  disclosure access, and non-formatting private ownership;
 - every action and origin class, with paste/newline separate from submit and
   all four non-insertion paste pairings rejected;
-- FIFO order, full-queue backpressure, returned ownership, sequence exhaustion,
-  no partial mutation, source discontinuity ordering, close clearing and
-  discarded-count reporting;
+- FIFO order including a wrapped/straddled ring, full-queue backpressure,
+  returned ownership, sequence exhaustion, no partial mutation, source
+  discontinuity ordering, close clearing and discarded-count reporting;
 - empty poll, wait preparation and commit, input before preparation, input
-  between preparation and commit, input after block, exact wake
-  acknowledgement, cancellation, close wake, and input-ready/terminal races;
+  between preparation and commit, input after block, stale preparation replay
+  against later input, exact wake acknowledgement, cancellation, close wake,
+  and input-ready/terminal races;
 - wrong session, consumer, route, revision, wait, stale generation, duplicate
-  use, replay, and exhaustion with unchanged state;
+  use, replay, checked same-lineage replacement, and exhaustion with unchanged
+  state;
+- exact revision increments and end-of-space retirement for every mutating
+  transition, including cancellation, both acknowledgement outcomes, and close;
 - content-free error and privacy-limited observation formatting against private
   sentinels, without treating that format as permission to emit; and
 - exhaustive bounded action traces over publish, prepare, commit, wake,
   cancellation, receive, and close transitions.
 
 Compile-fail documentation tests must show that private content and local
-receipts cannot be cloned or formatted accidentally. The crate must build and
-test under `no_std` with unsafe code forbidden and pass warning-denied Clippy.
+receipts cannot be cloned, formatted, or hashed accidentally. The crate must
+build and test under `no_std` with unsafe code forbidden and pass
+warning-denied Clippy.
 
 Acceptance additionally requires `make check`, every established QEMU smoke
 proof, and normal-image exclusion. Because this slice changes neither boot nor

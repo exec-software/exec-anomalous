@@ -48,6 +48,7 @@ virtualbox: image
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
+	cargo test --package anomalous-session
 	cargo test --package kernel --lib
 	cargo test --package kernel --lib --features circle_test
 	cargo test --package kernel --lib --features control_test
@@ -59,6 +60,7 @@ check:
 	cargo test --package kernel --lib --features interrupt_test
 	cargo test --package xtask
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
+	cargo clippy --package anomalous-session --all-targets -- -D warnings
 	cargo clippy \
 		-Z build-std=core,compiler_builtins \
 		-Z build-std-features=compiler-builtins-mem \

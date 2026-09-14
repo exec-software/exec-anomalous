@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/anomalous-abi", "kernel", "tools/xtask"]
+members = ["crates/anomalous-abi", "crates/anomalous-session", "kernel", "tools/xtask"]
 
 [workspace.package]
 edition = "2024"
