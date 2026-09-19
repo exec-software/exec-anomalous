@@ -206,6 +206,12 @@ captured pixels against an independent oracle. This is a presentation
 mechanism beneath a future semantic desktop, not a compositor or normal-image
 graphics runtime.
 
+**Canonical semantic desktop scene proposed:** ADR 0025 proposes a separate
+host-only, eight-node scene proof. One atomic revision would derive an
+accessible semantic render plan and a machine-readable projection together,
+with exact action/focus parity and protected-label redaction across a complete
+96-state matrix. No implementation or acceptance evidence exists yet.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task

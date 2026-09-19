@@ -35,6 +35,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Accepted versioned native reply, owned pending read, and exact scheduler-wake proof with QEMU evidence |
 | [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Accepted two-route human-focus and machine-explicit routing proof with private incarnation and per-source sequencing |
 | [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Accepted bounded ring-3 RGB presentation path, exact QEMU frame evidence, and interactive review command |
+| [Canonical Semantic Desktop Scene Log](Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) | Proposed eight-node canonical scene, paired human/machine projections, and exhaustive bounded state proof |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -67,8 +68,9 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > host-only private shell-session ingress slices are accepted. The native
 > session-input and exact-wake bridge is accepted in ADR 0022, and the bounded
 > host authenticated-source router is accepted in ADR 0023. ADR 0024 accepts
-> the first bounded ring-3 display-presentation path; Canticle and the semantic
-> desktop remain proposed user-space designs.
+> the first bounded ring-3 display-presentation path. ADR 0025 now proposes the
+> first canonical semantic desktop scene; Canticle remains a proposed
+> user-space design.
 >
 > **Observed:** At implementation checkpoint `b6546cc`, `make check` passed 22
 > `anomalous-abi` unit tests plus 6 compile-fail documentation tests; 51
@@ -82,13 +84,12 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > restored all tracked ownership, and matched all 786,432 captured pixels.
 > VirtualBox was not run or required for the removable QEMU mechanism proof.
 >
-> **Open:** The accepted ADR 0024 proof is not a compositor, window server,
-> semantic scene, accessibility service, focus or input policy, production
-> display manager, or stable graphics ABI. The next desktop slice is one
-> canonical bounded semantic revision that derives both an accessible human
-> render plan and a machine-readable projection. Canticle, credential
+> **Open:** ADR 0025 proposes, but has not yet demonstrated, one exact
+> eight-node revision that derives both an accessible human render plan and a
+> machine-readable projection. A compositor, window server, focus or input
+> policy, production display manager, stable graphics ABI, Canticle, credential
 > authentication, production scheduling and supervision, general vessel
-> launch, and a real normal-image shell runtime also remain open.
+> launch, and a real normal-image shell runtime remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

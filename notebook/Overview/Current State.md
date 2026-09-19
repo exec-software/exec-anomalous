@@ -301,6 +301,13 @@ manager, canonical semantic scene, accessibility service, or focus and input
 policy. ADR 0024 accepts only a removable presentation feature beneath those
 facilities.
 
+ADR 0025 now proposes the separate host proof for the next boundary: one exact
+eight-node scene revision will derive a 25-command accessible render plan, an
+eight-node accessibility tree, and an eight-node/two-action machine projection
+together. Its complete 96-state matrix, atomic replacement, protected-label
+redaction, and exact focus/action parity must pass before the scene is treated
+as implemented.
+
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
 a secure user shell or a vessel.
@@ -355,7 +362,8 @@ A working dependency sketch, not yet an accepted plan:
     semantic desktop**);
 13. define one canonical bounded desktop scene whose committed revision derives
     both an accessible human render plan and a machine-readable semantic
-    projection; and
+    projection
+    (**proposed in ADR 0025; no implementation has been accepted yet**); and
 14. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
