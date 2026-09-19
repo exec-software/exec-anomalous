@@ -8,6 +8,7 @@ members = [
     "crates/anomalous-session-router",
     "kernel",
     "tools/xtask",
+    "vessels/anomalous-supervised-renderer",
 ]
 
 [workspace.package]

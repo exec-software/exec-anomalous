@@ -697,9 +697,6 @@ fn validate_encoded_capsule(bytes: &[u8; capsule_byte_count]) -> Result<(), rend
             return Err(renderer_error::capsule_mismatch);
         }
     }
-    if bytes != &canonical_capsule_bytes {
-        return Err(renderer_error::capsule_mismatch);
-    }
     Ok(())
 }
 

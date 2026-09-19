@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervision-smoke virtualbox
+.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-inspect supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -45,6 +45,9 @@ display-vessel-smoke:
 display-demo:
 	cargo xtask display-demo
 
+supervised-renderer-inspect:
+	cargo xtask supervised-renderer-inspect
+
 normal-exclusion:
 	cargo xtask normal-exclusion
 
@@ -57,6 +60,8 @@ virtualbox: image
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
+	cargo test --package anomalous-desktop-renderer
+	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-scene
 	cargo test --package anomalous-session
 	cargo test --package anomalous-session-router
@@ -72,6 +77,8 @@ check:
 	cargo test --package kernel --lib --features input_wait_test
 	cargo test --package kernel --lib --features display_vessel_test
 	cargo test --package xtask
+	cargo xtask supervised-renderer-inspect
+	cargo xtask normal-exclusion
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings
@@ -82,6 +89,16 @@ check:
 		--package kernel \
 		--all-features \
 		--target x86_64-unknown-none \
+		-- -D warnings
+	cargo clippy \
+		-Zjson-target-spec \
+		-Z build-std=core,compiler_builtins \
+		-Z build-std-features=compiler-builtins-mem \
+		--release \
+		--package anomalous-supervised-renderer \
+		--target targets/x86_64-anomalous-renderer.json \
+		--locked \
+		--no-default-features \
 		-- -D warnings
 	cargo clippy --package xtask --all-targets -- -D warnings
 	bash -n scripts/run-virtualbox.sh

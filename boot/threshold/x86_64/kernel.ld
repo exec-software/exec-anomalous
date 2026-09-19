@@ -20,6 +20,7 @@ SECTIONS {
     .rodata : ALIGN(4K) {
         kernel_rodata_start = .;
         KEEP(*(.rodata.circle_test.payload))
+        KEEP(*(.rodata.supervised_renderer.payload))
         *(.rodata .rodata.*)
         . = ALIGN(4K);
         kernel_rodata_end = .;

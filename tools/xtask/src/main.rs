@@ -703,6 +703,178 @@ const expected_display_vessel_serial_events: &[&str] = &[
     "kernel.display_vessel_test.passed",
 ];
 
+const supervised_renderer_feature: &str = "supervised_renderer_test";
+const supervised_renderer_package: &str = "anomalous-supervised-renderer";
+const supervised_renderer_target_name: &str = "x86_64-anomalous-renderer";
+const supervised_renderer_target_spec: &str = "targets/x86_64-anomalous-renderer.json";
+const supervised_renderer_image_base: u64 = 0x0000_6000_0000_1000;
+const supervised_renderer_generation_2_entry: u64 = supervised_renderer_image_base + 0x200;
+const supervised_renderer_image_page_limit: u64 = 64;
+const supervised_renderer_mailbox: u64 = 0x0000_6000_0008_0000;
+const supervised_renderer_stack_base: u64 = 0x0000_6000_0009_0000;
+const supervised_renderer_stack_top: u64 = supervised_renderer_stack_base + 4 * circle_page_size;
+const supervised_renderer_capsule_size: usize = 416;
+const supervised_renderer_capsule_magic: &[u8; 4] = b"ANR1";
+const supervised_renderer_capsule_header: [u8; 16] = [
+    0x41, 0x4e, 0x52, 0x31, 0x00, 0x04, 0x00, 0x03, 0x19, 0x3d, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+const supervised_renderer_generation_1_canary_a: u64 = 0x72d1_5ca8_4e30_b691;
+const supervised_renderer_generation_1_canary_b: u64 = 0xc438_9fe2_17a6_5bd0;
+const supervised_renderer_generation_1_arm: u64 = 0xa671_3dc9_e254_8b0f;
+const supervised_renderer_forbidden_binary_strings: &[&[u8]] = &[
+    &supervised_renderer_capsule_header,
+    &supervised_renderer_generation_1_canary_a.to_le_bytes(),
+    &supervised_renderer_generation_1_canary_b.to_le_bytes(),
+    &supervised_renderer_generation_1_arm.to_le_bytes(),
+];
+const supervised_renderer_binary_name: &str = "supervised_renderer.bin";
+const supervised_renderer_elf_name: &str = "supervised_renderer.elf";
+const supervised_renderer_object_name: &str = "supervised_renderer_payload.o";
+const supervised_renderer_payload_section: &str = ".rodata.supervised_renderer.payload";
+const supervised_renderer_payload_start: &str = "x86_64_supervised_renderer_payload_start";
+const supervised_renderer_payload_end: &str = "x86_64_supervised_renderer_payload_end";
+const supervised_renderer_payload_size: &str = "x86_64_supervised_renderer_payload_size";
+const supervised_renderer_linked_symbols: &[supervised_renderer_linked_symbol] = &[
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_entry",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_entry",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_ready_return",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_ready_return",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_preemption_wait",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_preemption_wait",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_preemption_resume",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_preemption_resume",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_fault",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_fault",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_1_failed",
+        wrapper_name: "x86_64_supervised_renderer_generation_1_failed",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_2_entry",
+        wrapper_name: "x86_64_supervised_renderer_generation_2_entry",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_2_exit_return",
+        wrapper_name: "x86_64_supervised_renderer_generation_2_exit_return",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_generation_2_failed",
+        wrapper_name: "x86_64_supervised_renderer_generation_2_failed",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_submit_display_rite",
+        wrapper_name: "x86_64_supervised_renderer_submit_display_rite",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_display_rite_return",
+        wrapper_name: "x86_64_supervised_renderer_display_rite_return",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_submit_exit_rite",
+        wrapper_name: "x86_64_supervised_renderer_submit_exit_rite",
+    },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_task_exit_rite_return",
+        wrapper_name: "x86_64_supervised_renderer_task_exit_rite_return",
+    },
+];
+const supervised_renderer_required_symbols: &[&str] = &[
+    "anomalous_supervised_renderer_image_start",
+    "anomalous_supervised_renderer_image_payload_end",
+    "anomalous_supervised_renderer_image_end",
+    "anomalous_supervised_renderer_capsule_start",
+    "anomalous_supervised_renderer_capsule_end",
+    "anomalous_supervised_renderer_generation_1_entry",
+    "anomalous_supervised_renderer_generation_1_ready_return",
+    "anomalous_supervised_renderer_generation_1_preemption_wait",
+    "anomalous_supervised_renderer_generation_1_preemption_resume",
+    "anomalous_supervised_renderer_generation_1_fault",
+    "anomalous_supervised_renderer_generation_1_failed",
+    "anomalous_supervised_renderer_generation_2_entry",
+    "anomalous_supervised_renderer_generation_2_exit_return",
+    "anomalous_supervised_renderer_generation_2_failed",
+    "anomalous_supervised_renderer_submit_display_rite",
+    "anomalous_supervised_renderer_display_rite_return",
+    "anomalous_supervised_renderer_submit_exit_rite",
+    "anomalous_supervised_renderer_task_exit_rite_return",
+];
+const supervised_renderer_allowed_target_dependencies: &[&str] = &[
+    "anomalous-abi",
+    "anomalous-desktop-renderer",
+    "anomalous-supervised-renderer",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct supervised_renderer_linked_symbol {
+    elf_name: &'static str,
+    wrapper_name: &'static str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct supervised_renderer_artifact {
+    elf: PathBuf,
+    binary: PathBuf,
+    object: PathBuf,
+    file_size: u64,
+    image_pages: u64,
+    generation_1_entry: u64,
+    generation_2_entry: u64,
+    generation_1_fault: u64,
+    linked_symbol_offsets: Vec<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct supervised_renderer_inspection {
+    file_size: u64,
+    image_pages: u64,
+    generation_1_entry: u64,
+    generation_2_entry: u64,
+    generation_1_fault: u64,
+    linked_symbol_offsets: Vec<u64>,
+    capsule: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct elf64_program_header {
+    kind: u32,
+    flags: u32,
+    offset: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    file_size: u64,
+    memory_size: u64,
+    alignment: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct elf64_section_header {
+    name: String,
+    kind: u32,
+    flags: u64,
+    address: u64,
+    offset: u64,
+    size: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct parsed_elf64 {
+    kind: u16,
+    machine: u16,
+    entry: u64,
+    program_headers: Vec<elf64_program_header>,
+    section_headers: Vec<elf64_section_header>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct rgb8 {
     red: u8,
@@ -1331,6 +1503,19 @@ fn run() -> Result<(), String> {
             inspect_display_vessel_feature_image()?;
             run_qemu_display_demo(&image)
         }
+        Some("supervised-renderer-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let artifact = build_and_package_supervised_renderer()?;
+            println!(
+                "supervised renderer inspected: {} bytes, {} pages, entries {:#018x}/{:#018x}, payload {}",
+                artifact.file_size,
+                artifact.image_pages,
+                artifact.generation_1_entry,
+                artifact.generation_2_entry,
+                artifact.object.display()
+            );
+            Ok(())
+        }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
                 "verify-shell-vessel-transcript requires one log path".to_string()
@@ -1506,8 +1691,22 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
 
+    let supervised_renderer = if kernel_features.contains(&supervised_renderer_feature) {
+        Some(build_and_package_supervised_renderer_in(&root, &build)?)
+    } else {
+        None
+    };
     build_kernel(&root, kernel_features)?;
-    let kernel_elf = link_kernel(&root, &build)?;
+    let kernel_elf = link_kernel(
+        &root,
+        &build,
+        supervised_renderer
+            .as_ref()
+            .map(|artifact| artifact.object.as_path()),
+    )?;
+    if let Some(renderer) = supervised_renderer.as_ref() {
+        inspect_linked_supervised_renderer_payload(&root, &kernel_elf, renderer)?;
+    }
     let kernel = binary_from_elf(&root, &kernel_elf, &build.join("kernel.bin"))?;
     let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
@@ -1601,27 +1800,31 @@ fn build_kernel(root: &Path, kernel_features: &[&str]) -> Result<(), String> {
     run_checked(root, cargo, arguments)
 }
 
-fn link_kernel(root: &Path, build: &Path) -> Result<PathBuf, String> {
+fn link_kernel(
+    root: &Path,
+    build: &Path,
+    supervised_renderer_payload: Option<&Path>,
+) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
     let kernel_elf = build.join("kernel.elf");
-    run_checked(
-        root,
-        "ld",
-        [
-            OsString::from("--build-id=none"),
-            OsString::from("--fatal-warnings"),
-            OsString::from("--orphan-handling=error"),
-            OsString::from("--undefined=kernel_main"),
-            OsString::from("-z"),
-            OsString::from("max-page-size=0x1000"),
-            OsString::from("-T"),
-            kernel_linker.into_os_string(),
-            OsString::from("-o"),
-            kernel_elf.clone().into_os_string(),
-            kernel_archive.into_os_string(),
-        ],
-    )?;
+    let mut arguments = vec![
+        OsString::from("--build-id=none"),
+        OsString::from("--fatal-warnings"),
+        OsString::from("--orphan-handling=error"),
+        OsString::from("--undefined=kernel_main"),
+        OsString::from("-z"),
+        OsString::from("max-page-size=0x1000"),
+        OsString::from("-T"),
+        kernel_linker.into_os_string(),
+        OsString::from("-o"),
+        kernel_elf.clone().into_os_string(),
+        kernel_archive.into_os_string(),
+    ];
+    if let Some(payload) = supervised_renderer_payload {
+        arguments.push(payload.to_path_buf().into_os_string());
+    }
+    run_checked(root, "ld", arguments)?;
     let kernel_debug = build.join("kernel.debug");
     run_checked(
         root,
@@ -1633,6 +1836,1162 @@ fn link_kernel(root: &Path, build: &Path) -> Result<PathBuf, String> {
         ],
     )?;
     Ok(kernel_elf)
+}
+
+fn build_and_package_supervised_renderer() -> Result<supervised_renderer_artifact, String> {
+    let root = repository_root()?;
+    let build = root.join("build");
+    fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
+    build_and_package_supervised_renderer_in(&root, &build)
+}
+
+fn build_and_package_supervised_renderer_in(
+    root: &Path,
+    build: &Path,
+) -> Result<supervised_renderer_artifact, String> {
+    let stable_elf = build.join(supervised_renderer_elf_name);
+    let binary = build.join(supervised_renderer_binary_name);
+    let object = build.join(supervised_renderer_object_name);
+    for path in [&stable_elf, &binary, &object] {
+        remove_optional_file(path)?;
+    }
+
+    let result = build_and_package_supervised_renderer_inner(
+        root,
+        build,
+        stable_elf.clone(),
+        binary.clone(),
+        object.clone(),
+    );
+    if result.is_err() {
+        for path in [&stable_elf, &binary, &object] {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+fn build_and_package_supervised_renderer_inner(
+    root: &Path,
+    build: &Path,
+    stable_elf: PathBuf,
+    binary: PathBuf,
+    object: PathBuf,
+) -> Result<supervised_renderer_artifact, String> {
+    let target_spec = root.join(supervised_renderer_target_spec);
+    if !target_spec.is_file() {
+        return Err(format!(
+            "supervised renderer target specification is missing: {}",
+            target_spec.display()
+        ));
+    }
+    verify_supervised_renderer_target_cfg(root, &target_spec)?;
+    verify_supervised_renderer_dependencies(root, &target_spec)?;
+
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    run_checked(
+        root,
+        cargo,
+        [
+            OsString::from("-Zjson-target-spec"),
+            OsString::from("-Zbuild-std=core,compiler_builtins"),
+            OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
+            OsString::from("build"),
+            OsString::from("--release"),
+            OsString::from("--package"),
+            OsString::from(supervised_renderer_package),
+            OsString::from("--target"),
+            target_spec.clone().into_os_string(),
+            OsString::from("--locked"),
+            OsString::from("--no-default-features"),
+        ],
+    )?;
+
+    let cargo_elf = root
+        .join("target")
+        .join(supervised_renderer_target_name)
+        .join("release")
+        .join(supervised_renderer_package);
+    if !cargo_elf.is_file() {
+        return Err(format!(
+            "Cargo did not produce the supervised renderer ELF at {}",
+            cargo_elf.display()
+        ));
+    }
+    fs::copy(&cargo_elf, &stable_elf).map_err(|error| {
+        format!(
+            "copy {} to {}: {error}",
+            cargo_elf.display(),
+            stable_elf.display()
+        )
+    })?;
+
+    let (inspection, load_bytes) = inspect_supervised_renderer_elf(root, &stable_elf)?;
+    run_checked(
+        root,
+        "objcopy",
+        [
+            OsString::from("-O"),
+            OsString::from("binary"),
+            stable_elf.clone().into_os_string(),
+            binary.clone().into_os_string(),
+        ],
+    )?;
+    let binary_bytes =
+        fs::read(&binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    if binary_bytes != load_bytes {
+        return Err("supervised renderer flat binary does not equal its sole load segment".into());
+    }
+    if count_subslice(&binary_bytes, &inspection.capsule) != 1 {
+        return Err("supervised renderer flat binary does not contain exactly one capsule".into());
+    }
+    reject_supervised_renderer_protected_sources(&binary_bytes, "flat binary")?;
+
+    package_supervised_renderer_binary(build, &inspection)?;
+    inspect_supervised_renderer_wrapper(&object, &binary_bytes, &inspection)?;
+
+    Ok(supervised_renderer_artifact {
+        elf: stable_elf,
+        binary,
+        object,
+        file_size: inspection.file_size,
+        image_pages: inspection.image_pages,
+        generation_1_entry: inspection.generation_1_entry,
+        generation_2_entry: inspection.generation_2_entry,
+        generation_1_fault: inspection.generation_1_fault,
+        linked_symbol_offsets: inspection.linked_symbol_offsets.clone(),
+    })
+}
+
+fn verify_supervised_renderer_target_cfg(root: &Path, target_spec: &Path) -> Result<(), String> {
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+    let output = run_output_checked(
+        root,
+        rustc,
+        [
+            OsString::from("-Zunstable-options"),
+            OsString::from("--target"),
+            target_spec.to_path_buf().into_os_string(),
+            OsString::from("--print"),
+            OsString::from("cfg"),
+        ],
+    )?;
+    let listing = String::from_utf8(output)
+        .map_err(|_| "renderer target cfg listing is not valid UTF-8".to_string())?;
+    for required in [
+        "panic=\"abort\"",
+        "relocation_model=\"static\"",
+        "target_arch=\"x86_64\"",
+        "target_endian=\"little\"",
+        "target_object_format=\"elf\"",
+        "target_os=\"none\"",
+        "target_pointer_width=\"64\"",
+    ] {
+        if !listing.lines().any(|line| line == required) {
+            return Err(format!(
+                "supervised renderer target cfg is missing `{required}`"
+            ));
+        }
+    }
+    if let Some(feature) = listing
+        .lines()
+        .find(|line| line.starts_with("target_feature="))
+    {
+        return Err(format!(
+            "supervised renderer target unexpectedly enables `{feature}`"
+        ));
+    }
+    Ok(())
+}
+
+fn verify_supervised_renderer_dependencies(root: &Path, target_spec: &Path) -> Result<(), String> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let output = run_output_checked(
+        root,
+        cargo,
+        [
+            OsString::from("-Zjson-target-spec"),
+            OsString::from("tree"),
+            OsString::from("--locked"),
+            OsString::from("--package"),
+            OsString::from(supervised_renderer_package),
+            OsString::from("--target"),
+            target_spec.to_path_buf().into_os_string(),
+            OsString::from("--edges"),
+            OsString::from("normal"),
+            OsString::from("--prefix"),
+            OsString::from("none"),
+            OsString::from("--format"),
+            OsString::from("{p}"),
+            OsString::from("--no-default-features"),
+        ],
+    )?;
+    let listing = String::from_utf8(output)
+        .map_err(|_| "Cargo dependency listing is not valid UTF-8".to_string())?;
+    let mut packages = listing
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    packages.sort();
+    packages.dedup();
+    let mut expected = supervised_renderer_allowed_target_dependencies
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<Vec<_>>();
+    expected.sort();
+    if packages != expected {
+        return Err(format!(
+            "supervised renderer target dependency set is not the exact bounded set: {}",
+            packages.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn inspect_supervised_renderer_elf(
+    root: &Path,
+    elf: &Path,
+) -> Result<(supervised_renderer_inspection, Vec<u8>), String> {
+    let bytes = fs::read(elf).map_err(|error| format!("read {}: {error}", elf.display()))?;
+    reject_supervised_renderer_protected_sources(&bytes, "ELF")?;
+    let parsed = parse_elf64(&bytes)?;
+    if parsed.kind != 2 || parsed.machine != 62 {
+        return Err("supervised renderer must be an x86-64 ET_EXEC image".into());
+    }
+    if parsed.program_headers.len() != 1 {
+        return Err("supervised renderer must have exactly one program header".into());
+    }
+    let load = parsed.program_headers[0];
+    if load.kind != 1
+        || load.flags != 5
+        || load.virtual_address != supervised_renderer_image_base
+        || load.physical_address != supervised_renderer_image_base
+        || load.file_size == 0
+        || load.file_size != load.memory_size
+        || load.alignment != circle_page_size
+    {
+        return Err("supervised renderer does not have one exact fixed R+X load segment".into());
+    }
+    let load_end = load
+        .virtual_address
+        .checked_add(load.file_size)
+        .ok_or_else(|| "supervised renderer load extent overflowed".to_string())?;
+    if load.file_size > supervised_renderer_image_page_limit * circle_page_size {
+        return Err("supervised renderer exceeds its 64-page image cap".into());
+    }
+
+    let capsule_section_address = inspect_supervised_renderer_sections(&parsed, load)?;
+
+    let symbol_output = run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let symbols = String::from_utf8(symbol_output)
+        .map_err(|_| "supervised renderer symbol table is not valid UTF-8".to_string())?;
+    for required in supervised_renderer_required_symbols {
+        let _ = symbol_u64_from_listing(&symbols, required)?;
+    }
+    if symbols.contains("anomalous_desktop_scene") || symbols.contains("scene_conformance") {
+        return Err("host-only scene symbols entered the supervised renderer ELF".into());
+    }
+    let undefined = run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--undefined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    if !undefined.iter().all(u8::is_ascii_whitespace) {
+        return Err("supervised renderer ELF has unresolved symbols".into());
+    }
+
+    let image_start =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_image_start")?;
+    let payload_end =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_image_payload_end")?;
+    let image_end = symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_image_end")?;
+    let capsule_start =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_capsule_start")?;
+    let capsule_end =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_capsule_end")?;
+    let generation_1_entry =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_generation_1_entry")?;
+    let generation_2_entry =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_generation_2_entry")?;
+    let generation_1_fault =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_generation_1_fault")?;
+    let generation_1_ready_return = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_1_ready_return",
+    )?;
+    let generation_1_preemption_wait = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_1_preemption_wait",
+    )?;
+    let generation_1_preemption_resume = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_1_preemption_resume",
+    )?;
+    let generation_1_failed = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_1_failed",
+    )?;
+    let generation_2_exit_return = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_2_exit_return",
+    )?;
+    let generation_2_failed = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_generation_2_failed",
+    )?;
+    let submit_display_rite = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_submit_display_rite",
+    )?;
+    let display_rite_return = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_display_rite_return",
+    )?;
+    let submit_exit_rite =
+        symbol_u64_from_listing(&symbols, "anomalous_supervised_renderer_submit_exit_rite")?;
+    let task_exit_rite_return = symbol_u64_from_listing(
+        &symbols,
+        "anomalous_supervised_renderer_task_exit_rite_return",
+    )?;
+    if image_start != supervised_renderer_image_base
+        || parsed.entry != generation_1_entry
+        || generation_1_entry != supervised_renderer_image_base
+        || generation_2_entry != supervised_renderer_generation_2_entry
+        || payload_end != load_end
+        || image_end != round_up_to_page(payload_end)?
+        || image_end
+            > supervised_renderer_image_base
+                + supervised_renderer_image_page_limit * circle_page_size
+        || !(image_start..payload_end).contains(&generation_1_fault)
+        || !(image_start..payload_end).contains(&generation_2_entry)
+    {
+        return Err("supervised renderer linked symbols violate the fixed image contract".into());
+    }
+    let linked_symbol_addresses = supervised_renderer_linked_symbols
+        .iter()
+        .map(|symbol| symbol_u64_from_listing(&symbols, symbol.elf_name))
+        .collect::<Result<Vec<_>, _>>()?;
+    if linked_symbol_addresses
+        .iter()
+        .any(|address| !(image_start..payload_end).contains(address))
+        || !(generation_1_entry < generation_1_ready_return
+            && generation_1_ready_return.checked_add(6) == Some(generation_1_preemption_wait)
+            && generation_1_preemption_wait < generation_1_preemption_resume
+            && generation_1_preemption_resume < generation_1_fault
+            && generation_1_fault < generation_1_failed
+            && generation_1_failed < generation_2_entry
+            && generation_2_entry < generation_2_exit_return
+            && generation_2_exit_return == generation_2_failed
+            && generation_2_failed < submit_display_rite
+            && submit_display_rite < display_rite_return
+            && display_rite_return < submit_exit_rite
+            && submit_exit_rite < task_exit_rite_return)
+    {
+        return Err("supervised renderer code symbols violate their fixed ordering".into());
+    }
+    if image_end >= supervised_renderer_mailbox
+        || supervised_renderer_mailbox + circle_page_size >= supervised_renderer_stack_base
+        || supervised_renderer_stack_top - supervised_renderer_stack_base != 4 * circle_page_size
+        || (image_start >> 21) != ((supervised_renderer_stack_top - 1) >> 21)
+    {
+        return Err(
+            "supervised renderer image, guards, mailbox, and stack leave one fixed branch".into(),
+        );
+    }
+    if capsule_start != capsule_section_address
+        || capsule_end.checked_sub(capsule_start) != Some(supervised_renderer_capsule_size as u64)
+    {
+        return Err("supervised renderer capsule symbols do not span exactly 416 bytes".into());
+    }
+    let capsule = elf_virtual_bytes(
+        &bytes,
+        load,
+        capsule_start,
+        supervised_renderer_capsule_size,
+    )?
+    .to_vec();
+    if !capsule.starts_with(supervised_renderer_capsule_magic) {
+        return Err("supervised renderer capsule has the wrong magic".into());
+    }
+    if count_subslice(
+        elf_virtual_bytes(&bytes, load, image_start, load.file_size as usize)?,
+        &capsule,
+    ) != 1
+    {
+        return Err("supervised renderer load segment does not contain exactly one capsule".into());
+    }
+    reject_supervised_renderer_protected_sources(&capsule, "capsule")?;
+    for (address, role) in [
+        (generation_1_fault, "generation-1 expected fault"),
+        (generation_1_failed, "generation-1 failure"),
+        (generation_2_failed, "generation-2 failure"),
+    ] {
+        if elf_virtual_bytes(&bytes, load, address, 2)? != [0x0f, 0x0b] {
+            return Err(format!("supervised renderer {role} is not UD2"));
+        }
+    }
+    let mut scheduler_gate_tail = vec![0x49, 0xbf];
+    scheduler_gate_tail.extend_from_slice(&supervised_renderer_mailbox.to_le_bytes());
+    scheduler_gate_tail
+        .extend_from_slice(&[0xb8, 0x01, 0x00, 0x00, 0x00, 0x6a, 0x02, 0x9d, 0xcd, 0xf2]);
+    verify_supervised_renderer_gate_tail(
+        &bytes,
+        load,
+        generation_1_ready_return,
+        &scheduler_gate_tail,
+        "scheduler-ready",
+    )?;
+    if elf_virtual_bytes(&bytes, load, generation_1_ready_return, 6)?
+        != [0x68, 0x02, 0x02, 0x00, 0x00, 0x9d]
+    {
+        return Err(
+            "supervised renderer ready return does not request the exact running flags".into(),
+        );
+    }
+    let mut rite_gate_tail = vec![0x49, 0xbf];
+    rite_gate_tail.extend_from_slice(&supervised_renderer_mailbox.to_le_bytes());
+    rite_gate_tail.extend_from_slice(&[0x6a, 0x02, 0x9d, 0xcd, 0xf3]);
+    verify_supervised_renderer_gate_tail(
+        &bytes,
+        load,
+        display_rite_return,
+        &rite_gate_tail,
+        "display Rite",
+    )?;
+    verify_supervised_renderer_gate_tail(
+        &bytes,
+        load,
+        task_exit_rite_return,
+        &rite_gate_tail,
+        "task-exit Rite",
+    )?;
+
+    let disassembly = run_output_checked(
+        root,
+        "objdump",
+        [
+            OsString::from("--disassemble"),
+            OsString::from("--no-show-raw-insn"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let disassembly = String::from_utf8(disassembly)
+        .map_err(|_| "supervised renderer disassembly is not valid UTF-8".to_string())?;
+    verify_supervised_renderer_disassembly(&disassembly)?;
+
+    let load_bytes =
+        elf_virtual_bytes(&bytes, load, image_start, load.file_size as usize)?.to_vec();
+    let image_pages = image_end
+        .checked_sub(image_start)
+        .map(|length| length / circle_page_size)
+        .filter(|pages| (1..=supervised_renderer_image_page_limit).contains(pages))
+        .ok_or_else(|| "supervised renderer page count is outside its bounded range".to_string())?;
+    let linked_symbol_offsets = linked_symbol_addresses
+        .into_iter()
+        .map(|address| {
+            address
+                .checked_sub(image_start)
+                .ok_or_else(|| "supervised renderer linked-symbol offset underflowed".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((
+        supervised_renderer_inspection {
+            file_size: load.file_size,
+            image_pages,
+            generation_1_entry,
+            generation_2_entry,
+            generation_1_fault,
+            linked_symbol_offsets,
+            capsule,
+        },
+        load_bytes,
+    ))
+}
+
+fn verify_supervised_renderer_gate_tail(
+    bytes: &[u8],
+    load: elf64_program_header,
+    return_address: u64,
+    expected: &[u8],
+    role: &str,
+) -> Result<(), String> {
+    let start = return_address
+        .checked_sub(expected.len() as u64)
+        .ok_or_else(|| format!("supervised renderer {role} gate address underflowed"))?;
+    if elf_virtual_bytes(bytes, load, start, expected.len())? != expected {
+        return Err(format!(
+            "supervised renderer {role} gate does not use the exact vector, mailbox, and flags"
+        ));
+    }
+    Ok(())
+}
+
+fn inspect_supervised_renderer_sections(
+    parsed: &parsed_elf64,
+    load: elf64_program_header,
+) -> Result<u64, String> {
+    const section_write: u64 = 1;
+    const section_alloc: u64 = 2;
+    const section_execute: u64 = 4;
+    const section_tls: u64 = 0x400;
+    const section_rela: u32 = 4;
+    const section_dynamic: u32 = 6;
+    const section_nobits: u32 = 8;
+    const section_rel: u32 = 9;
+    const section_dynsym: u32 = 11;
+
+    let mut capsule_section_address = None;
+    for section in &parsed.section_headers {
+        if matches!(
+            section.kind,
+            section_rela | section_dynamic | section_rel | section_dynsym
+        ) || section.flags & section_tls != 0
+        {
+            return Err(format!(
+                "supervised renderer contains forbidden ELF section `{}`",
+                section.name
+            ));
+        }
+        if section.flags & section_alloc == 0 || section.size == 0 {
+            continue;
+        }
+        if section.flags & section_write != 0 || section.kind == section_nobits {
+            return Err(format!(
+                "supervised renderer contains writable or unbacked allocated section `{}`",
+                section.name
+            ));
+        }
+        let section_end = section
+            .address
+            .checked_add(section.size)
+            .ok_or_else(|| "supervised renderer section extent overflowed".to_string())?;
+        let load_end = load
+            .virtual_address
+            .checked_add(load.file_size)
+            .ok_or_else(|| "supervised renderer load extent overflowed".to_string())?;
+        let expected_offset = load
+            .offset
+            .checked_add(
+                section
+                    .address
+                    .checked_sub(load.virtual_address)
+                    .ok_or_else(|| "allocated section precedes renderer load".to_string())?,
+            )
+            .ok_or_else(|| "supervised renderer section offset overflowed".to_string())?;
+        if section.address < load.virtual_address
+            || section_end > load_end
+            || section.offset != expected_offset
+        {
+            return Err(format!(
+                "allocated section `{}` is not backed exactly by the sole renderer load",
+                section.name
+            ));
+        }
+        if section.name == ".renderer_capsule" {
+            if capsule_section_address.is_some()
+                || section.kind != 1
+                || section.flags & section_alloc == 0
+                || section.flags & (section_write | section_execute | section_tls) != 0
+                || section.size != supervised_renderer_capsule_size as u64
+            {
+                return Err(
+                    "supervised renderer capsule section violates its exact contract".into(),
+                );
+            }
+            capsule_section_address = Some(section.address);
+        }
+    }
+    capsule_section_address
+        .ok_or_else(|| "supervised renderer must have exactly one allocated capsule section".into())
+}
+
+fn verify_supervised_renderer_disassembly(disassembly: &str) -> Result<(), String> {
+    let lowered = disassembly.to_ascii_lowercase();
+    for register in [
+        "%xmm", "%ymm", "%zmm", "%mm", "%st", "%bnd", "%tmm", "%k", "%cr", "%dr",
+    ] {
+        if lowered.contains(register) {
+            return Err("supervised renderer contains forbidden register use".into());
+        }
+    }
+
+    let forbidden_exact = [
+        "cli", "sti", "hlt", "syscall", "sysenter", "sysexit", "sysret", "lgdt", "lidt", "lldt",
+        "ltr", "invlpg", "swapgs", "rdmsr", "wrmsr", "ldmxcsr", "stmxcsr", "emms", "fwait", "wait",
+        "cpuid", "rdtsc", "rdtscp", "rdpmc", "rdrand", "rdseed", "xgetbv", "xsetbv", "rdpkru",
+        "wrpkru", "rdfsbase", "rdgsbase", "wrfsbase", "wrgsbase", "monitor", "mwait", "monitorx",
+        "mwaitx", "umwait", "tpause", "wbinvd", "invd", "clts", "in", "ins", "insb", "insw",
+        "insl", "out", "outs", "outsb", "outsw", "outsl", "iret", "iretl", "iretq", "vmcall",
+        "vmlaunch", "vmresume", "vmxoff", "encls", "enclu", "getsec",
+    ];
+    let mut scheduler_gates = 0;
+    let mut rite_gates = 0;
+    for line in lowered.lines() {
+        let Some((address, instruction)) = line.split_once(':') else {
+            continue;
+        };
+        let address = address.trim();
+        if address.is_empty() || !address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let mut fields = instruction.split_whitespace();
+        let Some(mut mnemonic) = fields.next() else {
+            continue;
+        };
+        while matches!(
+            mnemonic,
+            "rep" | "repe" | "repz" | "repne" | "repnz" | "lock" | "data16" | "addr32"
+        ) {
+            let Some(next) = fields.next() else {
+                return Err("supervised renderer has an incomplete instruction prefix".into());
+            };
+            mnemonic = next;
+        }
+        if forbidden_exact.contains(&mnemonic)
+            || mnemonic.starts_with('f')
+            || mnemonic.starts_with("xsave")
+            || mnemonic.starts_with("xrstor")
+            || mnemonic.starts_with("fxsave")
+            || mnemonic.starts_with("fxrstor")
+            || mnemonic.starts_with("vzero")
+            || mnemonic.starts_with("tile")
+            || matches!(mnemonic, "ldtilecfg" | "sttilecfg" | "(bad)")
+        {
+            return Err(format!(
+                "supervised renderer contains forbidden instruction `{mnemonic}`"
+            ));
+        }
+        if mnemonic == "int" {
+            match fields.next() {
+                Some("$0xf2") => scheduler_gates += 1,
+                Some("$0xf3") => rite_gates += 1,
+                _ => return Err("supervised renderer contains an unexpected software gate".into()),
+            }
+        } else if matches!(mnemonic, "int3" | "into") {
+            return Err("supervised renderer contains an unexpected software interrupt".into());
+        }
+    }
+    if scheduler_gates != 1 || rite_gates != 2 {
+        return Err(
+            "supervised renderer does not contain the exact three gate instructions".into(),
+        );
+    }
+    Ok(())
+}
+
+fn package_supervised_renderer_binary(
+    build: &Path,
+    inspection: &supervised_renderer_inspection,
+) -> Result<(), String> {
+    if inspection.linked_symbol_offsets.len() != supervised_renderer_linked_symbols.len() {
+        return Err("supervised renderer linked-symbol metadata is incomplete".into());
+    }
+    let mut arguments = vec![
+        OsString::from("-I"),
+        OsString::from("binary"),
+        OsString::from("-O"),
+        OsString::from("elf64-x86-64"),
+        OsString::from("-B"),
+        OsString::from("i386:x86-64"),
+        OsString::from("--rename-section"),
+        OsString::from(format!(
+            ".data={supervised_renderer_payload_section},alloc,load,readonly,data,contents"
+        )),
+        OsString::from("--redefine-sym"),
+        OsString::from(format!(
+            "_binary_supervised_renderer_bin_start={supervised_renderer_payload_start}"
+        )),
+        OsString::from("--redefine-sym"),
+        OsString::from(format!(
+            "_binary_supervised_renderer_bin_end={supervised_renderer_payload_end}"
+        )),
+        OsString::from("--redefine-sym"),
+        OsString::from(format!(
+            "_binary_supervised_renderer_bin_size={supervised_renderer_payload_size}"
+        )),
+    ];
+    for (symbol, offset) in supervised_renderer_linked_symbols
+        .iter()
+        .zip(&inspection.linked_symbol_offsets)
+    {
+        if *offset >= inspection.file_size {
+            return Err(format!(
+                "supervised renderer wrapper symbol `{}` is outside its payload",
+                symbol.wrapper_name
+            ));
+        }
+        arguments.push(OsString::from("--add-symbol"));
+        arguments.push(OsString::from(format!(
+            "{}={}:0x{offset:x},global",
+            symbol.wrapper_name, supervised_renderer_payload_section
+        )));
+    }
+    arguments.push(OsString::from(supervised_renderer_binary_name));
+    arguments.push(OsString::from(supervised_renderer_object_name));
+    run_checked(build, "objcopy", arguments)
+}
+
+fn inspect_supervised_renderer_wrapper(
+    object: &Path,
+    binary: &[u8],
+    inspection: &supervised_renderer_inspection,
+) -> Result<(), String> {
+    let bytes = fs::read(object).map_err(|error| format!("read {}: {error}", object.display()))?;
+    reject_supervised_renderer_protected_sources(&bytes, "wrapper object")?;
+    let parsed = parse_elf64(&bytes)?;
+    if parsed.kind != 1
+        || parsed.machine != 62
+        || parsed.entry != 0
+        || !parsed.program_headers.is_empty()
+    {
+        return Err(
+            "supervised renderer wrapper is not a bounded x86-64 relocatable object".into(),
+        );
+    }
+    if parsed
+        .section_headers
+        .iter()
+        .any(|section| matches!(section.kind, 4 | 9))
+    {
+        return Err("supervised renderer wrapper contains relocation records".into());
+    }
+    let mut allocated = parsed
+        .section_headers
+        .iter()
+        .filter(|section| section.flags & 2 != 0 && section.size != 0);
+    let payload = allocated.next().ok_or_else(|| {
+        "supervised renderer wrapper has no allocated payload section".to_string()
+    })?;
+    if allocated.next().is_some()
+        || payload.name != supervised_renderer_payload_section
+        || payload.kind != 1
+        || payload.flags != 2
+        || payload.address != 0
+        || payload.size != binary.len() as u64
+    {
+        return Err(
+            "supervised renderer wrapper section violates the read-only payload contract".into(),
+        );
+    }
+    let offset = usize::try_from(payload.offset)
+        .map_err(|_| "supervised renderer wrapper offset does not fit usize".to_string())?;
+    let end = offset
+        .checked_add(binary.len())
+        .ok_or_else(|| "supervised renderer wrapper extent overflowed".to_string())?;
+    if bytes.get(offset..end) != Some(binary) {
+        return Err("supervised renderer wrapper changed the opaque payload bytes".into());
+    }
+
+    let root = repository_root()?;
+    let undefined = run_output_checked(
+        &root,
+        "nm",
+        [
+            OsString::from("--undefined-only"),
+            OsString::from("--format=posix"),
+            object.to_path_buf().into_os_string(),
+        ],
+    )?;
+    if !undefined.iter().all(u8::is_ascii_whitespace) {
+        return Err("supervised renderer wrapper has undefined symbols".into());
+    }
+    let output = run_output_checked(
+        &root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            object.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let listing = String::from_utf8(output)
+        .map_err(|_| "supervised renderer wrapper symbols are not valid UTF-8".to_string())?;
+    let names = listing
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect::<Vec<_>>();
+    if names.len() != 3 + supervised_renderer_linked_symbols.len()
+        || ![
+            supervised_renderer_payload_start,
+            supervised_renderer_payload_end,
+            supervised_renderer_payload_size,
+        ]
+        .iter()
+        .all(|required| names.contains(required))
+        || symbol_u64_from_listing(&listing, supervised_renderer_payload_start)? != 0
+        || symbol_u64_from_listing(&listing, supervised_renderer_payload_end)?
+            != binary.len() as u64
+        || symbol_u64_from_listing(&listing, supervised_renderer_payload_size)?
+            != binary.len() as u64
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_start)? != 'R'
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_end)? != 'R'
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_size)? != 'A'
+    {
+        return Err(
+            "supervised renderer wrapper symbols violate the stable boundary contract".into(),
+        );
+    }
+    if inspection.linked_symbol_offsets.len() != supervised_renderer_linked_symbols.len() {
+        return Err("supervised renderer wrapper inspection metadata is incomplete".into());
+    }
+    for (symbol, expected_offset) in supervised_renderer_linked_symbols
+        .iter()
+        .zip(&inspection.linked_symbol_offsets)
+    {
+        if !names.contains(&symbol.wrapper_name)
+            || symbol_u64_from_listing(&listing, symbol.wrapper_name)? != *expected_offset
+            || symbol_kind_from_listing(&listing, symbol.wrapper_name)? != 'R'
+        {
+            return Err(format!(
+                "supervised renderer wrapper symbol `{}` moved",
+                symbol.wrapper_name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn inspect_linked_supervised_renderer_payload(
+    root: &Path,
+    kernel_elf: &Path,
+    artifact: &supervised_renderer_artifact,
+) -> Result<(), String> {
+    let payload = fs::read(&artifact.binary)
+        .map_err(|error| format!("read {}: {error}", artifact.binary.display()))?;
+    if payload.len() as u64 != artifact.file_size
+        || artifact.linked_symbol_offsets.len() != supervised_renderer_linked_symbols.len()
+    {
+        return Err("linked supervised-renderer metadata is incomplete".into());
+    }
+    let kernel_bytes =
+        fs::read(kernel_elf).map_err(|error| format!("read {}: {error}", kernel_elf.display()))?;
+    let parsed = parse_elf64(&kernel_bytes)?;
+    let symbol_output = run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            kernel_elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let listing = String::from_utf8(symbol_output)
+        .map_err(|_| "linked-kernel symbol table is not valid UTF-8".to_string())?;
+    let payload_start = symbol_u64_from_listing(&listing, supervised_renderer_payload_start)?;
+    let payload_end = symbol_u64_from_listing(&listing, supervised_renderer_payload_end)?;
+    let payload_size = symbol_u64_from_listing(&listing, supervised_renderer_payload_size)?;
+    if payload_end.checked_sub(payload_start) != Some(payload.len() as u64)
+        || payload_size != payload.len() as u64
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_start)? != 'R'
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_end)? != 'R'
+        || symbol_kind_from_listing(&listing, supervised_renderer_payload_size)? != 'A'
+    {
+        return Err("linked kernel changed the supervised-renderer payload boundary".into());
+    }
+    let covering_sections = parsed
+        .section_headers
+        .iter()
+        .filter(|section| {
+            section.flags & 2 != 0
+                && payload_start >= section.address
+                && payload_end <= section.address.checked_add(section.size).unwrap_or(0)
+        })
+        .collect::<Vec<_>>();
+    if covering_sections.len() != 1
+        || covering_sections[0].kind != 1
+        || covering_sections[0].flags & 1 != 0
+    {
+        return Err("linked kernel placed the supervised renderer outside read-only data".into());
+    }
+    let covering_loads = parsed
+        .program_headers
+        .iter()
+        .copied()
+        .filter(|load| {
+            load.kind == 1
+                && payload_start >= load.virtual_address
+                && payload_end
+                    <= load
+                        .virtual_address
+                        .checked_add(load.file_size)
+                        .unwrap_or(0)
+        })
+        .collect::<Vec<_>>();
+    if covering_loads.len() != 1
+        || elf_virtual_bytes(
+            &kernel_bytes,
+            covering_loads[0],
+            payload_start,
+            payload.len(),
+        )? != payload
+        || count_subslice(&kernel_bytes, &payload) != 1
+    {
+        return Err("linked kernel changed or duplicated the supervised-renderer payload".into());
+    }
+    for (symbol, offset) in supervised_renderer_linked_symbols
+        .iter()
+        .zip(&artifact.linked_symbol_offsets)
+    {
+        let expected = payload_start
+            .checked_add(*offset)
+            .ok_or_else(|| "linked supervised-renderer symbol overflowed".to_string())?;
+        if symbol_u64_from_listing(&listing, symbol.wrapper_name)? != expected
+            || symbol_kind_from_listing(&listing, symbol.wrapper_name)? != 'R'
+        {
+            return Err(format!(
+                "linked kernel changed supervised-renderer symbol `{}`",
+                symbol.wrapper_name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn reject_supervised_renderer_protected_sources(
+    bytes: &[u8],
+    artifact: &str,
+) -> Result<(), String> {
+    for source in [
+        renderer_protected_source(7, 19),
+        renderer_protected_source(11, 23),
+    ] {
+        if bytes.windows(source.len()).any(|window| window == source) {
+            return Err(format!(
+                "protected scene source entered the supervised renderer {artifact}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn renderer_protected_source(multiplier: u8, offset: u8) -> Vec<u8> {
+    (0_u32..37)
+        .map(|index| b'a' + ((index * u32::from(multiplier) + u32::from(offset)) % 26) as u8)
+        .collect()
+}
+
+fn count_subslice(bytes: &[u8], needle: &[u8]) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    bytes
+        .windows(needle.len())
+        .filter(|window| *window == needle)
+        .count()
+}
+
+fn round_up_to_page(value: u64) -> Result<u64, String> {
+    value
+        .checked_add(circle_page_size - 1)
+        .map(|value| value & !(circle_page_size - 1))
+        .ok_or_else(|| "page rounding overflowed".to_string())
+}
+
+fn elf_virtual_bytes(
+    bytes: &[u8],
+    load: elf64_program_header,
+    address: u64,
+    length: usize,
+) -> Result<&[u8], String> {
+    let relative = address
+        .checked_sub(load.virtual_address)
+        .ok_or_else(|| "ELF virtual range precedes its load segment".to_string())?;
+    let length =
+        u64::try_from(length).map_err(|_| "ELF virtual length is too large".to_string())?;
+    if relative
+        .checked_add(length)
+        .is_none_or(|end| end > load.file_size)
+    {
+        return Err("ELF virtual range exceeds its file-backed load segment".into());
+    }
+    let start = load
+        .offset
+        .checked_add(relative)
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or_else(|| "ELF virtual file offset overflowed".to_string())?;
+    let end = start
+        .checked_add(length as usize)
+        .ok_or_else(|| "ELF virtual byte range overflowed".to_string())?;
+    bytes
+        .get(start..end)
+        .ok_or_else(|| "ELF virtual byte range is truncated".to_string())
+}
+
+fn parse_elf64(bytes: &[u8]) -> Result<parsed_elf64, String> {
+    if bytes.len() < 64
+        || bytes.get(0..4) != Some(b"\x7fELF")
+        || bytes[4] != 2
+        || bytes[5] != 1
+        || bytes[6] != 1
+    {
+        return Err("artifact is not a little-endian ELF64 image".into());
+    }
+    let kind = elf_u16(bytes, 16)?;
+    let machine = elf_u16(bytes, 18)?;
+    if elf_u32(bytes, 20)? != 1 || elf_u32(bytes, 48)? != 0 || elf_u16(bytes, 52)? != 64 {
+        return Err("ELF64 header has unsupported version, flags, or size".into());
+    }
+    let entry = elf_u64(bytes, 24)?;
+    let program_offset = elf_u64(bytes, 32)?;
+    let section_offset = elf_u64(bytes, 40)?;
+    let program_entry_size = elf_u16(bytes, 54)?;
+    let program_count = elf_u16(bytes, 56)? as usize;
+    let section_entry_size = elf_u16(bytes, 58)?;
+    let section_count = elf_u16(bytes, 60)? as usize;
+    let string_section_index = elf_u16(bytes, 62)? as usize;
+    if (program_count != 0 && program_entry_size != 56)
+        || (program_count == 0 && program_entry_size != 0 && program_entry_size != 56)
+        || section_entry_size != 64
+        || section_count == 0
+        || string_section_index == 0
+        || string_section_index >= section_count
+    {
+        return Err("ELF64 uses unsupported header table dimensions".into());
+    }
+
+    let mut program_headers = Vec::with_capacity(program_count);
+    for index in 0..program_count {
+        let offset = table_entry_offset(program_offset, index, 56, bytes.len())?;
+        let header = elf64_program_header {
+            kind: elf_u32(bytes, offset)?,
+            flags: elf_u32(bytes, offset + 4)?,
+            offset: elf_u64(bytes, offset + 8)?,
+            virtual_address: elf_u64(bytes, offset + 16)?,
+            physical_address: elf_u64(bytes, offset + 24)?,
+            file_size: elf_u64(bytes, offset + 32)?,
+            memory_size: elf_u64(bytes, offset + 40)?,
+            alignment: elf_u64(bytes, offset + 48)?,
+        };
+        let file_end = header
+            .offset
+            .checked_add(header.file_size)
+            .ok_or_else(|| "ELF64 program extent overflowed".to_string())?;
+        if file_end > bytes.len() as u64 || header.file_size > header.memory_size {
+            return Err("ELF64 program header has an invalid extent".into());
+        }
+        program_headers.push(header);
+    }
+
+    let mut section_headers = Vec::with_capacity(section_count);
+    let mut name_offsets = Vec::with_capacity(section_count);
+    for index in 0..section_count {
+        let offset = table_entry_offset(section_offset, index, 64, bytes.len())?;
+        name_offsets.push(elf_u32(bytes, offset)? as usize);
+        let header = elf64_section_header {
+            name: String::new(),
+            kind: elf_u32(bytes, offset + 4)?,
+            flags: elf_u64(bytes, offset + 8)?,
+            address: elf_u64(bytes, offset + 16)?,
+            offset: elf_u64(bytes, offset + 24)?,
+            size: elf_u64(bytes, offset + 32)?,
+        };
+        if header.kind != 8 {
+            let file_end = header
+                .offset
+                .checked_add(header.size)
+                .ok_or_else(|| "ELF64 section extent overflowed".to_string())?;
+            if file_end > bytes.len() as u64 {
+                return Err("ELF64 section header has a truncated extent".into());
+            }
+        }
+        section_headers.push(header);
+    }
+    let strings = &section_headers[string_section_index];
+    if strings.kind != 3 {
+        return Err("ELF64 section-name table is not a string table".into());
+    }
+    let strings_start = usize::try_from(strings.offset)
+        .map_err(|_| "ELF64 string-table offset is too large".to_string())?;
+    let strings_end = strings_start
+        .checked_add(strings.size as usize)
+        .ok_or_else(|| "ELF64 string-table extent overflowed".to_string())?;
+    let strings = bytes
+        .get(strings_start..strings_end)
+        .ok_or_else(|| "ELF64 string table is truncated".to_string())?;
+    for (header, name_offset) in section_headers.iter_mut().zip(name_offsets) {
+        header.name = elf_string(strings, name_offset)?;
+    }
+
+    Ok(parsed_elf64 {
+        kind,
+        machine,
+        entry,
+        program_headers,
+        section_headers,
+    })
+}
+
+fn table_entry_offset(
+    table_offset: u64,
+    index: usize,
+    entry_size: usize,
+    file_size: usize,
+) -> Result<usize, String> {
+    let offset = table_offset
+        .checked_add(
+            u64::try_from(index)
+                .ok()
+                .and_then(|index| index.checked_mul(entry_size as u64))
+                .ok_or_else(|| "ELF64 table offset overflowed".to_string())?,
+        )
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or_else(|| "ELF64 table offset does not fit usize".to_string())?;
+    if offset
+        .checked_add(entry_size)
+        .is_none_or(|end| end > file_size)
+    {
+        return Err("ELF64 header table is truncated".into());
+    }
+    Ok(offset)
+}
+
+fn elf_string(strings: &[u8], offset: usize) -> Result<String, String> {
+    let suffix = strings
+        .get(offset..)
+        .ok_or_else(|| "ELF64 section name offset is outside its string table".to_string())?;
+    let end = suffix
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or_else(|| "ELF64 section name is not terminated".to_string())?;
+    std::str::from_utf8(&suffix[..end])
+        .map(str::to_string)
+        .map_err(|_| "ELF64 section name is not valid UTF-8".to_string())
+}
+
+fn elf_u16(bytes: &[u8], offset: usize) -> Result<u16, String> {
+    let value = bytes
+        .get(offset..offset.saturating_add(2))
+        .ok_or_else(|| "ELF64 u16 field is truncated".to_string())?;
+    Ok(u16::from_le_bytes([value[0], value[1]]))
+}
+
+fn elf_u32(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    let value = bytes
+        .get(offset..offset.saturating_add(4))
+        .ok_or_else(|| "ELF64 u32 field is truncated".to_string())?;
+    Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
+}
+
+fn elf_u64(bytes: &[u8], offset: usize) -> Result<u64, String> {
+    let value = bytes
+        .get(offset..offset.saturating_add(8))
+        .ok_or_else(|| "ELF64 u64 field is truncated".to_string())?;
+    Ok(u64::from_le_bytes([
+        value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7],
+    ]))
 }
 
 fn link_stage_2(root: &Path, build: &Path) -> Result<PathBuf, String> {
@@ -1769,6 +3128,26 @@ fn symbol_u64_from_listing(listing: &str, name: &str) -> Result<u64, String> {
             let address = u64::from_str_radix(value, 16)
                 .map_err(|error| format!("parse address of symbol {name}: {error}"))?;
             return Ok(address);
+        }
+    }
+    Err(format!("symbol {name} is missing"))
+}
+
+fn symbol_kind_from_listing(listing: &str, name: &str) -> Result<char, String> {
+    for line in listing.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() == Some(name) {
+            let kind = fields
+                .next()
+                .ok_or_else(|| format!("nm omitted the kind for symbol {name}"))?;
+            let mut characters = kind.chars();
+            let value = characters
+                .next()
+                .ok_or_else(|| format!("nm emitted an empty kind for symbol {name}"))?;
+            if characters.next().is_some() {
+                return Err(format!("nm emitted a noncanonical kind for symbol {name}"));
+            }
+            return Ok(value);
         }
     }
     Err(format!("symbol {name} is missing"))
@@ -1922,6 +3301,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
     verify_display_vessel_symbols_absent(&symbol_listing)?;
+    verify_supervised_renderer_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
@@ -1933,7 +3313,8 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_input_wait_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)?;
-    verify_display_vessel_bytes_absent(&bytes)
+    verify_display_vessel_bytes_absent(&bytes)?;
+    verify_supervised_renderer_bytes_absent(&bytes)
 }
 
 fn inspect_display_vessel_feature_image() -> Result<(), String> {
@@ -2298,6 +3679,35 @@ fn verify_display_vessel_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains display-vessel-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_supervised_renderer_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("supervised_renderer") {
+            return Err(format!(
+                "normal kernel unexpectedly defines supervised-renderer symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_supervised_renderer_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in supervised_renderer_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains supervised-renderer payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -8740,6 +10150,7 @@ Usage:\n\
   cargo xtask verify-input-wait-transcript LOG verify a captured input-wait log\n\
   cargo xtask display-vessel-smoke prove bounded ring-3 display presentation\n\
   cargo xtask display-demo boot the display-vessel fixture in a visible QEMU window\n\
+  cargo xtask supervised-renderer-inspect build and inspect the fixed ring-3 renderer image\n\
   cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
   cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
@@ -9363,6 +10774,25 @@ mod tests {
                 })
                 .expect("required feature payload");
             assert!(verify_display_vessel_bytes_present(&without).is_err());
+        }
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_supervised_renderer_symbols_and_private_bytes() {
+        verify_supervised_renderer_symbols_absent("kernel_main T 1000").expect("normal symbols");
+        for symbol in [
+            "anomalous_supervised_renderer_generation_1_entry",
+            "x86_64_supervised_renderer_payload_start",
+            "_ZN17anomalous_kernel4arch6x86_6424supervised_renderer_test3run17h1234567890abcdefE",
+        ] {
+            assert!(
+                verify_supervised_renderer_symbols_absent(&format!("{symbol} T 1000")).is_err()
+            );
+        }
+
+        verify_supervised_renderer_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for bytes in supervised_renderer_forbidden_binary_strings {
+            assert!(verify_supervised_renderer_bytes_absent(bytes).is_err());
         }
     }
 
@@ -10870,5 +12300,153 @@ mod tests {
             ..test_circle_fault_addresses
         };
         assert!(verify_circle_transcript(&valid_circle_transcript(), wrong_expectation).is_err());
+    }
+
+    #[test]
+    fn supervised_renderer_private_sources_are_distinct_and_never_echoed() {
+        let first = renderer_protected_source(7, 19);
+        let second = renderer_protected_source(11, 23);
+        assert_eq!(first.len(), 37);
+        assert_eq!(second.len(), 37);
+        assert_ne!(first, second);
+        assert!(first.iter().all(u8::is_ascii_lowercase));
+        assert!(second.iter().all(u8::is_ascii_lowercase));
+        reject_supervised_renderer_protected_sources(b"public renderer bytes", "test artifact")
+            .expect("public artifact");
+        assert!(reject_supervised_renderer_protected_sources(&first, "test artifact").is_err());
+        assert!(reject_supervised_renderer_protected_sources(&second, "test artifact").is_err());
+    }
+
+    #[test]
+    fn supervised_renderer_disassembly_allows_only_the_fixed_software_gates() {
+        let valid = concat!(
+            "0000000000000000: int $0xf2\n",
+            "0000000000000002: int $0xf3\n",
+            "0000000000000004: int $0xf3\n",
+            "0000000000000006: ud2\n",
+        );
+        verify_supervised_renderer_disassembly(valid).expect("fixed gates");
+        assert!(verify_supervised_renderer_disassembly(&valid.replace("ud2", "cli")).is_err());
+        assert!(verify_supervised_renderer_disassembly(&valid.replace("$0xf2", "$0x80")).is_err());
+        assert!(verify_supervised_renderer_disassembly(&valid.replace("%never", "%xmm0")).is_ok());
+        assert!(
+            verify_supervised_renderer_disassembly(&format!("{valid}0: mov %xmm0,%rax\n")).is_err()
+        );
+        for instruction in [
+            "fldl (%rax)",
+            "fildl (%rax)",
+            "fstpl (%rax)",
+            "fnstcw (%rax)",
+            "fldcw (%rax)",
+            "fsqrt",
+            "fchs",
+            "fabs",
+            "fistpl (%rax)",
+            "xsave64 (%rax)",
+            "xrstors64 (%rax)",
+            "fxsave64 (%rax)",
+            "fxrstor64 (%rax)",
+            "vzeroupper",
+            "rdrand %rax",
+            "rdtsc",
+            "wrpkru",
+            "mov %cr3,%rax",
+            "rep insl (%dx),%es:(%rdi)",
+            "tilezero %tmm0",
+            "ldtilecfg (%rax)",
+            "(bad)",
+        ] {
+            assert!(
+                verify_supervised_renderer_disassembly(&format!("{valid}8: {instruction}\n"))
+                    .is_err(),
+                "accepted forbidden renderer instruction `{instruction}`"
+            );
+        }
+        assert!(
+            verify_supervised_renderer_disassembly(&valid.replacen("int $0xf3\n", "", 1)).is_err()
+        );
+    }
+
+    #[test]
+    fn supervised_renderer_gate_tail_binds_every_contract_byte() {
+        let load = elf64_program_header {
+            kind: 1,
+            flags: 5,
+            offset: 0,
+            virtual_address: 0x1000,
+            physical_address: 0x1000,
+            file_size: 64,
+            memory_size: 64,
+            alignment: circle_page_size,
+        };
+        let expected = [
+            0x49, 0xbf, 0x00, 0x00, 0x08, 0x00, 0x00, 0x60, 0x00, 0x00, 0x6a, 0x02, 0x9d, 0xcd,
+            0xf3,
+        ];
+        let return_address = 0x1030;
+        let start = return_address as usize - load.virtual_address as usize - expected.len();
+        let mut bytes = vec![0_u8; load.file_size as usize];
+        bytes[start..start + expected.len()].copy_from_slice(&expected);
+        verify_supervised_renderer_gate_tail(&bytes, load, return_address, &expected, "fixture")
+            .expect("exact gate tail");
+
+        for index in 0..expected.len() {
+            let mut mutated = bytes.clone();
+            mutated[start + index] ^= 1;
+            assert!(
+                verify_supervised_renderer_gate_tail(
+                    &mutated,
+                    load,
+                    return_address,
+                    &expected,
+                    "fixture",
+                )
+                .is_err(),
+                "accepted mutation at gate byte {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn elf64_parser_bounds_tables_and_section_names() {
+        let mut bytes = vec![0_u8; 203];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        write_u32(&mut bytes, 20, 1);
+        write_u64(&mut bytes, 40, 64);
+        bytes[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+        bytes[60..62].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[62..64].copy_from_slice(&1_u16.to_le_bytes());
+        write_u32(&mut bytes, 128, 1);
+        write_u32(&mut bytes, 132, 3);
+        write_u64(&mut bytes, 152, 192);
+        write_u64(&mut bytes, 160, 11);
+        bytes[192..203].copy_from_slice(b"\0.shstrtab\0");
+
+        let parsed = parse_elf64(&bytes).expect("bounded ELF64 fixture");
+        assert_eq!(parsed.kind, 1);
+        assert_eq!(parsed.machine, 62);
+        assert!(parsed.program_headers.is_empty());
+        assert_eq!(parsed.section_headers[1].name, ".shstrtab");
+
+        let mut truncated = bytes.clone();
+        truncated.pop();
+        assert!(parse_elf64(&truncated).is_err());
+        let mut wrong_class = bytes;
+        wrong_class[4] = 1;
+        assert!(parse_elf64(&wrong_class).is_err());
+    }
+
+    #[test]
+    fn supervised_renderer_occurrence_counter_is_exact_and_overlapping() {
+        assert_eq!(count_subslice(b"aaaa", b"aa"), 3);
+        assert_eq!(count_subslice(b"renderer", b"render"), 1);
+        assert_eq!(count_subslice(b"renderer", b"capsule"), 0);
+        assert_eq!(count_subslice(b"renderer", b""), 0);
     }
 }
