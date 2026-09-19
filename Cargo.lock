@@ -18,6 +18,13 @@ name = "anomalous-desktop-scene"
 version = "0.1.0"
 
 [[package]]
+name = "anomalous-desktop-service"
+version = "0.1.0"
+dependencies = [
+ "anomalous-desktop-scene",
+]
+
+[[package]]
 name = "anomalous-session"
 version = "0.1.0"
 

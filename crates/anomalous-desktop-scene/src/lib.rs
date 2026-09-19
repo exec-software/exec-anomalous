@@ -17,6 +17,10 @@
 //! Protected text never enters a projection; projections expose only one fixed
 //! redaction placeholder. Explicit text getters are local disclosure
 //! boundaries and authorize no logging, persistence, transport, or capture.
+//! A prepared revision may expose one borrowed, explicitly uncommitted render
+//! preview. That preview contains only public render fields and already
+//! projected labels; it cannot mint handles or expose canonical semantic
+//! projection owners.
 #![doc = include_str!("privacy_compile_fail.md")]
 
 mod identity;
@@ -35,8 +39,8 @@ pub use projection::{
     accessibility_node, accessibility_node_count, accessible_render_plan, flat_paint_command_count,
     machine_action_count, machine_action_descriptor, machine_node, machine_node_count,
     machine_scene_projection, paint_color_token, paint_command, paint_command_kind,
-    paint_shape_token, projection_label, rgb8, scene_action_reference, scene_focus_reference,
-    scene_projections, standard_paint_command_count,
+    paint_shape_token, prepared_paint_command, prepared_render_preview, projection_label, rgb8,
+    scene_action_reference, scene_focus_reference, scene_projections, standard_paint_command_count,
 };
 pub use scene::{
     action_resolution, action_resolution_rejection, commit_rejection, declared_scene_state,

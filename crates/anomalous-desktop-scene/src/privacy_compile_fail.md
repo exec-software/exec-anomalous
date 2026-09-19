@@ -214,6 +214,32 @@ fn require<T: core::hash::Hash>() {}
 require::<prepared_revision>();
 ```
 
+### `prepared_render_preview`
+
+```compile_fail
+use anomalous_desktop_scene::prepared_render_preview;
+fn require<T: Clone>() {}
+require::<prepared_render_preview<'static>>();
+```
+
+```compile_fail
+use anomalous_desktop_scene::prepared_render_preview;
+fn require<T: core::fmt::Debug>() {}
+require::<prepared_render_preview<'static>>();
+```
+
+```compile_fail
+use anomalous_desktop_scene::prepared_render_preview;
+fn require<T: core::fmt::Display>() {}
+require::<prepared_render_preview<'static>>();
+```
+
+```compile_fail
+use anomalous_desktop_scene::prepared_render_preview;
+fn require<T: core::hash::Hash>() {}
+require::<prepared_render_preview<'static>>();
+```
+
 ### `prepare_rejection`
 
 ```compile_fail
@@ -796,6 +822,13 @@ fn rebuild(value: prepared_revision) -> prepared_revision {
 ```
 
 ```compile_fail
+use anomalous_desktop_scene::prepared_render_preview;
+fn rebuild<'a>(value: prepared_render_preview<'a>) -> prepared_render_preview<'a> {
+    prepared_render_preview { ..value }
+}
+```
+
+```compile_fail
 use anomalous_desktop_scene::desktop_scene;
 fn rebuild(value: desktop_scene) -> desktop_scene {
     desktop_scene { ..value }
@@ -841,6 +874,28 @@ fn rebuild<'a>(value: scene_projections<'a>) -> scene_projections<'a> {
 use anomalous_desktop_scene::projection_label;
 fn rebuild<'a>(value: projection_label<'a>) -> projection_label<'a> {
     projection_label { ..value }
+}
+```
+
+## Prepared render previews stay descriptive and borrowed
+
+Prepared paint commands deliberately omit the revision-bound action reference.
+The preview also cannot be used after consuming its prepared owner to recover
+the source candidate.
+
+```compile_fail
+use anomalous_desktop_scene::prepared_paint_command;
+fn extract_action(command: prepared_paint_command) {
+    let _ = command.action();
+}
+```
+
+```compile_fail
+use anomalous_desktop_scene::prepared_revision;
+fn recover_while_borrowed(prepared: prepared_revision) {
+    let preview = prepared.preview();
+    let _candidate = prepared.into_candidate();
+    let _ = preview.command_count();
 }
 ```
 

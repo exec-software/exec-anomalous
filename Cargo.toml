@@ -4,6 +4,7 @@ members = [
     "crates/anomalous-abi",
     "crates/anomalous-desktop-renderer",
     "crates/anomalous-desktop-scene",
+    "crates/anomalous-desktop-service",
     "crates/anomalous-session",
     "crates/anomalous-session-router",
     "kernel",
@@ -19,6 +20,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 anomalous-abi = { path = "crates/anomalous-abi" }
+anomalous-desktop-scene = { path = "crates/anomalous-desktop-scene" }
 anomalous-session = { path = "crates/anomalous-session" }
 
 [profile.dev]

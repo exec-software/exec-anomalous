@@ -3,7 +3,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::identity::{action_identity, node_identity, scene_identity, scene_revision};
 use crate::projection::{
-    derive_projections, projection_storage, scene_action_reference, scene_focus_reference,
+    derive_projections, prepared_render_preview, projection_storage, scene_action_reference,
+    scene_focus_reference,
 };
 use crate::text::scene_label;
 
@@ -597,6 +598,34 @@ pub struct prepared_revision {
     next: scene_revision,
     candidate: scene_candidate,
     projections: projection_storage,
+}
+
+impl prepared_revision {
+    /// Borrows the renderer-facing portion of this uncommitted revision.
+    ///
+    /// The preview is not a committed scene projection or an authority token.
+    /// It exposes no private scene brand, source candidate, machine or
+    /// accessibility owner, or local action/focus handle. Protected label
+    /// contents remain replaced by the fixed projection placeholder.
+    #[must_use]
+    pub fn preview(&self) -> prepared_render_preview<'_> {
+        prepared_render_preview::new(
+            self.identity,
+            self.base,
+            self.next,
+            &self.candidate,
+            &self.projections,
+        )
+    }
+
+    /// Recovers the complete candidate from a still caller-owned preparation.
+    ///
+    /// This does not cancel a revision already installed in another service or
+    /// mutate the live scene.
+    #[must_use]
+    pub fn into_candidate(self) -> scene_candidate {
+        self.candidate
+    }
 }
 
 pub struct prepare_rejection {

@@ -1530,6 +1530,117 @@ fn transactions_are_brand_bound_failure_atomic_stale_and_replay_safe() {
 }
 
 #[test]
+fn prepared_render_preview_is_redacted_revision_bound_and_candidate_recoverable() {
+    let identity = fixture_identity();
+    let initial_state = ordinary_state();
+    let (mut scene, control) = construct(candidate(identity, initial_state, "visible baseline"));
+    let base = scene.revision();
+    let replacement_state = declared_scene_state::new(
+        true,
+        true,
+        scene_focus::secondary,
+        scene_disclosure::protected,
+        scene_depth::flat,
+        scene_motion::reduced,
+    );
+    let protected_source = "hidden prepared status";
+    let prepared = must_succeed(
+        scene.prepare_revision(
+            &control,
+            base,
+            candidate(identity, replacement_state, protected_source),
+        ),
+        "prepared render preview",
+    );
+
+    {
+        let preview = prepared.preview();
+        assert!(preview.identity() == identity);
+        assert!(preview.base_revision() == base);
+        assert!(preview.next_revision() == base.next().expect("next revision"));
+        assert!(preview.state() == replacement_state);
+        assert!(preview.viewport() == oracle_rect(scene_slot::root.index()));
+        assert!(preview.command_count() == flat_paint_command_count);
+        assert!(preview.command(flat_paint_command_count).is_none());
+
+        for index in 0..preview.command_count() {
+            let command = preview.command(index).expect("prepared paint command");
+            let standard_index = standard_index_for_plan_index(scene_depth::flat, index);
+            let slot = standard_slots[standard_index];
+            let (shape, color, secondary, state_active) =
+                oracle_paint_appearance(standard_index, replacement_state);
+            assert!(command.kind() == standard_kinds[standard_index]);
+            assert!(command.shape() == shape);
+            assert!(command.color() == color);
+            assert!(command.secondary_color() == secondary);
+            assert!(command.slot() == slot);
+            assert!(command.node() == oracle_node_identity(identity, slot));
+            assert!(command.bounds() == oracle_rect(slot.index()));
+            assert!(command.state_active() == state_active);
+        }
+
+        for (index, expected_label) in oracle_labels.iter().enumerate() {
+            let label = preview.label(index).expect("prepared projected label");
+            if index == scene_slot::status.index() {
+                assert!(label.disclosure() == scene_disclosure::protected);
+                assert!(label.expose_str() == protected_placeholder);
+                assert!(label.expose_str() != protected_source);
+            } else {
+                assert!(label.disclosure() == scene_disclosure::declared_public);
+                assert!(label.expose_str() == *expected_label);
+            }
+        }
+        assert!(preview.label(scene_node_count).is_none());
+    }
+
+    assert!(scene.revision() == base);
+    assert!(scene.state() == initial_state);
+    assert!(
+        scene
+            .projections()
+            .render_plan()
+            .label(scene_slot::status.index())
+            .expect("still committed status")
+            .expose_str()
+            == "visible baseline"
+    );
+
+    let recovered = prepared.into_candidate();
+    assert!(recovered.identity() == identity);
+    assert!(recovered.state() == replacement_state);
+    assert!(
+        recovered
+            .node(scene_slot::status.index())
+            .expect("recovered protected status")
+            .label()
+            .expose_protected()
+            == Some(protected_source)
+    );
+
+    let prepared = must_succeed(
+        scene.prepare_revision(&control, base, recovered),
+        "recovered candidate preparation",
+    );
+    let next = must_succeed(
+        scene.commit_revision(prepared),
+        "recovered candidate commit",
+    );
+    assert!(next == base.next().expect("committed next revision"));
+    assert!(scene.state() == replacement_state);
+    assert!(
+        scene
+            .projections()
+            .render_plan()
+            .label(scene_slot::status.index())
+            .expect("committed protected status")
+            .expose_str()
+            == protected_placeholder
+    );
+
+    retire(scene, control);
+}
+
+#[test]
 fn malformed_and_invalid_replacement_preparation_is_failure_atomic() {
     let identity = fixture_identity();
     let (scene, control) = construct(candidate(identity, ordinary_state(), "atomic baseline"));

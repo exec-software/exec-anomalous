@@ -253,6 +253,81 @@ impl paint_command {
     }
 }
 
+/// One authority-free paint command borrowed from an uncommitted revision.
+///
+/// Unlike [`paint_command`], this renderer-facing value deliberately omits the
+/// revision-bound action reference. The scene identity and next revision are
+/// available only from the containing [`prepared_render_preview`].
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct prepared_paint_command {
+    kind: paint_command_kind,
+    shape: paint_shape_token,
+    color: paint_color_token,
+    secondary_color: Option<paint_color_token>,
+    slot: scene_slot,
+    node: node_identity,
+    bounds: scene_rect,
+    state_active: bool,
+}
+
+impl prepared_paint_command {
+    const fn from_paint(command: paint_command) -> Self {
+        Self {
+            kind: command.kind,
+            shape: command.shape,
+            color: command.color,
+            secondary_color: command.secondary_color,
+            slot: command.slot,
+            node: command.node,
+            bounds: command.bounds,
+            state_active: command.state_active,
+        }
+    }
+
+    #[must_use]
+    pub const fn kind(self) -> paint_command_kind {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn shape(self) -> paint_shape_token {
+        self.shape
+    }
+
+    #[must_use]
+    pub const fn color(self) -> paint_color_token {
+        self.color
+    }
+
+    #[must_use]
+    pub const fn secondary_color(self) -> Option<paint_color_token> {
+        self.secondary_color
+    }
+
+    #[must_use]
+    pub const fn slot(self) -> scene_slot {
+        self.slot
+    }
+
+    #[must_use]
+    pub const fn node(self) -> node_identity {
+        self.node
+    }
+
+    #[must_use]
+    pub const fn bounds(self) -> scene_rect {
+        self.bounds
+    }
+
+    /// Reports the state asserted by a fixed state-command slot.
+    ///
+    /// This is never a command-presence or renderer-skip flag.
+    #[must_use]
+    pub const fn state_active(self) -> bool {
+        self.state_active
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct accessibility_node {
     slot: scene_slot,
@@ -607,6 +682,85 @@ pub(crate) fn derive_projections(
         return Err(scene_error::projection_mismatch);
     }
     Ok(storage)
+}
+
+/// Borrowed renderer-facing view of one completely validated, uncommitted
+/// scene revision.
+///
+/// This view is descriptive data only. It cannot commit the revision, mint an
+/// action or focus handle, resolve an effect, or expose accessibility or
+/// machine projection owners. Labels have already passed through the same
+/// projection boundary as committed labels, so protected contents appear only
+/// as the fixed redaction placeholder.
+pub struct prepared_render_preview<'a> {
+    identity: scene_identity,
+    base: scene_revision,
+    next: scene_revision,
+    candidate: &'a scene_candidate,
+    projections: &'a projection_storage,
+}
+
+impl<'a> prepared_render_preview<'a> {
+    pub(crate) const fn new(
+        identity: scene_identity,
+        base: scene_revision,
+        next: scene_revision,
+        candidate: &'a scene_candidate,
+        projections: &'a projection_storage,
+    ) -> Self {
+        Self {
+            identity,
+            base,
+            next,
+            candidate,
+            projections,
+        }
+    }
+
+    #[must_use]
+    pub const fn identity(&self) -> scene_identity {
+        self.identity
+    }
+
+    #[must_use]
+    pub const fn base_revision(&self) -> scene_revision {
+        self.base
+    }
+
+    #[must_use]
+    pub const fn next_revision(&self) -> scene_revision {
+        self.next
+    }
+
+    #[must_use]
+    pub const fn state(&self) -> declared_scene_state {
+        self.projections.state
+    }
+
+    #[must_use]
+    pub const fn viewport(&self) -> scene_rect {
+        viewport
+    }
+
+    #[must_use]
+    pub const fn command_count(&self) -> usize {
+        self.projections.paint_count
+    }
+
+    #[must_use]
+    pub fn command(&self, index: usize) -> Option<prepared_paint_command> {
+        if index >= self.command_count() {
+            return None;
+        }
+        Some(prepared_paint_command::from_paint(
+            self.projections.paints[index],
+        ))
+    }
+
+    #[must_use]
+    pub fn label(&self, index: usize) -> Option<projection_label<'a>> {
+        projected_label(self.candidate, index)
+    }
 }
 
 fn semantic_record(
@@ -1010,7 +1164,7 @@ impl<'a> accessible_render_plan<'a> {
     }
 
     #[must_use]
-    pub fn label(&self, index: usize) -> Option<projection_label<'_>> {
+    pub fn label(&self, index: usize) -> Option<projection_label<'a>> {
         projected_label(self.scene.candidate(), index)
     }
 
@@ -1091,7 +1245,7 @@ impl<'a> machine_scene_projection<'a> {
     }
 
     #[must_use]
-    pub fn label(&self, index: usize) -> Option<projection_label<'_>> {
+    pub fn label(&self, index: usize) -> Option<projection_label<'a>> {
         projected_label(self.scene.candidate(), index)
     }
 

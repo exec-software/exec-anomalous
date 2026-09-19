@@ -72,6 +72,7 @@ check:
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-scene
+	cargo test --package anomalous-desktop-service
 	cargo test --package anomalous-session
 	cargo test --package anomalous-session-router
 	cargo test --package kernel --lib
@@ -92,6 +93,7 @@ check:
 	cargo xtask normal-exclusion
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-service --all-targets -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings
 	cargo clippy --package anomalous-session-router --all-targets -- -D warnings
 	cargo clippy \
