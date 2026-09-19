@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervision-smoke virtualbox
+.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -39,6 +39,12 @@ interrupt-smoke:
 input-wait-smoke:
 	cargo xtask input-wait-smoke
 
+display-vessel-smoke:
+	cargo xtask display-vessel-smoke
+
+display-demo:
+	cargo xtask display-demo
+
 normal-exclusion:
 	cargo xtask normal-exclusion
 
@@ -63,6 +69,7 @@ check:
 	cargo test --package kernel --lib --features memory_test
 	cargo test --package kernel --lib --features interrupt_test
 	cargo test --package kernel --lib --features input_wait_test
+	cargo test --package kernel --lib --features display_vessel_test
 	cargo test --package xtask
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings

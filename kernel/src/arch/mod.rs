@@ -6,6 +6,8 @@ pub use x86_64::qemu_exit_success;
 pub use x86_64::run_circle_test;
 #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 pub use x86_64::run_control_test;
+#[cfg(all(feature = "display_vessel_test", not(test)))]
+pub use x86_64::run_display_vessel_test;
 #[cfg(all(feature = "fault_test", not(feature = "input_wait_test")))]
 pub use x86_64::run_fault_test;
 #[cfg(all(feature = "input_wait_test", not(test)))]

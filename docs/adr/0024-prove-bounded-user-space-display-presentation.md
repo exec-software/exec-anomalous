@@ -17,9 +17,10 @@ normal-image user-space runtime.
 Threshold already transfers one validated packed-pixel framebuffer to the
 kernel. The kernel owns that aperture exclusively and uses a private canvas for
 boot diagnostics and the bootstrap shell. Ring-3 tasks never receive its
-address. ADR 0019 reserves a `display_update` right, operation, and payload
-class, but the kernel currently admits any nonempty payload in that class and
-has no versioned body, handler, or user-space display proof.
+address or a user-accessible mapping. ADR 0019 reserves a `display_update`
+right, operation, and payload class, but the kernel currently admits any
+nonempty payload in that class and has no versioned body, handler, or
+user-space display proof.
 
 The first visible user-space step must not turn a framebuffer address, a
 caller-provided rights mask, or an unvalidated rectangle into authority. It
@@ -115,11 +116,15 @@ and focus geometry in addition to light and shadow. Its content is nonsecret
 and contains no user, credential, application, model, or session data.
 
 The proof also exercises denied authority, malformed body, and out-of-bounds
-rejection before the valid presentation, and proves those attempts leave a
-canary-backed test surface unchanged. The production-shaped QEMU path records
-only bounded lifecycle counts and public fixture dimensions. It never emits
-pixel bytes, mailbox bytes, trace identifiers, addresses, caller-selected
-labels, or sampled content.
+rejection before the valid presentation, and proves those attempts leave the
+complete canary-backed framebuffer aperture unchanged. Display-vessel-owned
+success records contain only bounded lifecycle counts and public fixture
+dimensions. They never emit pixel bytes, mailbox bytes, trace identifiers,
+addresses, caller-selected labels, or sampled content. This does not redefine
+the existing public boot telemetry for memory and display geometry. The smoke
+verifier accepts that bounded platform evidence but rejects every error or
+fatal record; fault-only developer diagnostics are outside the successful
+transcript privacy claim.
 
 The automated smoke target boots without a debug-exit device, waits until the
 guest has completed the ring-3 lifecycle and teardown, captures the retained
@@ -154,8 +159,10 @@ that compositor's final pixels without becoming its semantic protocol.
   may reach patch decoding or framebuffer mutation.
 - Caller-declared rights, numeric identities, sequences, traces, addresses,
   geometry, and pixel contents never confer authority.
-- Ring 3 has no framebuffer mapping and learns no physical address, pitch, or
-  channel-mask layout through this operation.
+- Ring 3 has no user-accessible framebuffer mapping and learns no physical
+  address, pitch, or channel-mask layout through this operation. The proof
+  walks the task root's borrowed upper entry and requires it to remain
+  supervisor-only across the complete identity-mapped aperture.
 - A complete body is copied into bounded kernel storage before decoding; user
   memory is never consulted during validation or commit.
 - Header, wire length, row length, pixel length, rectangle endpoints, output
@@ -165,8 +172,9 @@ that compositor's final pixels without becoming its semantic protocol.
 - Unique presenter ownership prevents concurrent framebuffer writers during
   the proof. Retirement clears copied pixel scratch and invalidates the exact
   task, channel, mappings, and address space before their storage is reused.
-- Serial evidence is structured, content-free, and free of pixels, private
-  transport data, traces, addresses, and screenshots.
+- Display-owned success evidence is structured, content-free, and free of
+  pixels, private transport data, traces, addresses, and screenshots; an
+  accepted run otherwise contains only the existing bounded boot telemetry.
 - The normal image contains no display-test gate, fixture, helper, private
   marker, or feature-only user payload.
 - Human-visible pixels are presentation evidence only; authoritative semantic
@@ -210,12 +218,12 @@ Host tests must cover:
   payload marker.
 
 The QEMU proof must show one RX code page, one RW+NX mailbox, one RW+NX stack,
-no user framebuffer mapping, the exact narrow grant, ordered rejection and
-commit counts, terminal exit without returning to the exited task, complete
-task/channel/address-space teardown, restored allocator/object accounting, and
-no error, fatal, or private-content record. Its captured strict P6 frame must
-have the expected 1024x768 RGB8 geometry and match the complete independent
-public-fixture oracle.
+no user-accessible framebuffer mapping, the exact narrow grant, ordered
+rejection and commit counts, terminal exit without returning to the exited
+task, complete task/channel/address-space teardown, restored allocator/object
+accounting, and no error, fatal, or private-content record. Its captured strict
+P6 frame must have the expected 1024x768 RGB8 geometry and match the complete
+independent public-fixture oracle.
 
 Acceptance also requires formatting, warning-denied host and x86-64 Clippy,
 the established host and QEMU regression matrix, an explicit all-feature link,
@@ -235,6 +243,13 @@ for the ownership and validation boundary, but it is not the design for a
 production compositor. A later decision must build the bounded semantic scene;
 another must compose it with supervised vessels, input/focus policy, and a
 more capable display transport before Anomalous can claim a user-space desktop.
+
+The present task root still borrows the kernel's supervisor-only low-memory
+branch, so the framebuffer remains translated for CPL0 even though the U/S
+path makes it inaccessible to CPL3. This proof does not claim KPTI or a
+Meltdown-class speculative isolation boundary. A later address-space decision
+must minimize or eliminate inherited kernel mappings before Anomalous makes
+that stronger privacy claim.
 
 ## Alternatives considered
 

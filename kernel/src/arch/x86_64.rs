@@ -6,6 +6,8 @@ mod circle_test;
 #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 mod control_test;
 mod descriptors;
+#[cfg(all(feature = "display_vessel_test", not(test)))]
+mod display_vessel_test;
 mod exceptions;
 mod idt;
 #[cfg(all(feature = "input_wait_test", not(test)))]
@@ -24,7 +26,8 @@ mod rite_test;
 #[cfg(any(
     feature = "rite_test",
     feature = "shell_vessel_test",
-    feature = "input_wait_test"
+    feature = "input_wait_test",
+    feature = "display_vessel_test"
 ))]
 mod rite_transport;
 #[cfg(any(
@@ -77,6 +80,11 @@ global_asm!(
 #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 global_asm!(
     include_str!("x86_64/control_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "display_vessel_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/display_vessel_test_entry.S"),
     options(att_syntax)
 );
 #[cfg(all(
@@ -249,6 +257,11 @@ pub fn run_control_test() {
 #[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
 pub fn run_memory_test() {
     memory_test::run()
+}
+
+#[cfg(all(feature = "display_vessel_test", not(test)))]
+pub fn run_display_vessel_test(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
+    display_vessel_test::run(framebuffer)
 }
 
 #[cfg(all(

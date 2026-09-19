@@ -1,13 +1,22 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 // This terminal proof has deliberate highest precedence in combined-feature
 // lint builds, leaving otherwise reachable normal and older proof paths unused.
-#![cfg_attr(all(feature = "input_wait_test", not(test)), allow(dead_code))]
+#![cfg_attr(
+    all(
+        any(feature = "input_wait_test", feature = "display_vessel_test"),
+        not(test)
+    ),
+    allow(dead_code)
+)]
+#![cfg_attr(all(feature = "display_vessel_test", not(test)), allow(unused_imports))]
 #![no_std]
 
 mod arch;
 mod boot_omen;
 mod circle;
 mod console;
+#[cfg(any(test, feature = "display_vessel_test"))]
+mod display;
 mod event;
 mod identity;
 mod input;
@@ -165,116 +174,132 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
 
-    #[cfg(all(feature = "fault_test", not(feature = "input_wait_test")))]
-    arch::run_fault_test();
-    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
-    arch::run_circle_test();
-    #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
-    arch::run_control_test();
-    #[cfg(all(
-        feature = "rite_test",
-        not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test"),
-        not(test)
-    ))]
-    {
-        let screen = if let Some(framebuffer) = framebuffer {
-            // SAFETY: Boot drawing released its temporary canvas, and this
-            // terminal feature takes the only live screen ownership.
-            unsafe { console::screen_console::with_framebuffer(framebuffer) }
-        } else {
-            console::screen_console::with_vga_text()
-        };
-        arch::run_rite_test(screen);
+    #[cfg(all(feature = "display_vessel_test", not(test)))]
+    match framebuffer {
+        Some(framebuffer) => arch::run_display_vessel_test(framebuffer),
+        None => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.display_vessel_test.failed","level":"fatal","reason":"framebuffer_unavailable"}}"#
+            );
+            arch::qemu_exit_failure();
+            arch::halt_forever();
+        }
     }
-    #[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
-    arch::run_memory_test();
 
-    let interrupts = match arch::initialize_external_interrupts() {
-        Ok(interrupts) => interrupts,
-        Err(error) => reject_interrupts(&mut serial, error.reason(), diagnostic_framebuffer),
-    };
-    if !arch::enable_external_interrupts() || !arch::external_interrupts_enabled() {
-        reject_interrupts(&mut serial, "enablement_failed", diagnostic_framebuffer);
-    }
-    let input_available = interrupts.input_status.available();
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":{},"vector_count":{},"pit_input_hz":{},"pit_divisor":{},"timebase_generation":{},"initial_master_mask":{},"initial_slave_mask":{},"master_mask":{},"slave_mask":{},"input_available":{input_available},"input_source_generation":{},"input_queue_capacity":{},"nmi_masked":{},"if_enabled":true}}"#,
-        interrupts.vector_base,
-        interrupts.vector_count,
-        interrupts.pit_input_hz,
-        interrupts.pit_divisor,
-        time::boot_timebase_generation,
-        interrupts.initial_master_mask,
-        interrupts.initial_slave_mask,
-        interrupts.master_mask,
-        interrupts.slave_mask,
-        input::ps2_source_generation,
-        interrupts.input_queue_capacity,
-        interrupts.nmi_masked
-    );
-    if !input_available {
+    #[cfg(any(not(feature = "display_vessel_test"), test))]
+    {
+        #[cfg(all(feature = "fault_test", not(feature = "input_wait_test")))]
+        arch::run_fault_test();
+        #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
+        arch::run_circle_test();
+        #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
+        arch::run_control_test();
+        #[cfg(all(
+            feature = "rite_test",
+            not(feature = "shell_vessel_test"),
+            not(feature = "input_wait_test"),
+            not(test)
+        ))]
+        {
+            let screen = if let Some(framebuffer) = framebuffer {
+                // SAFETY: Boot drawing released its temporary canvas, and this
+                // terminal feature takes the only live screen ownership.
+                unsafe { console::screen_console::with_framebuffer(framebuffer) }
+            } else {
+                console::screen_console::with_vga_text()
+            };
+            arch::run_rite_test(screen);
+        }
+        #[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
+        arch::run_memory_test();
+
+        let interrupts = match arch::initialize_external_interrupts() {
+            Ok(interrupts) => interrupts,
+            Err(error) => reject_interrupts(&mut serial, error.reason(), diagnostic_framebuffer),
+        };
+        if !arch::enable_external_interrupts() || !arch::external_interrupts_enabled() {
+            reject_interrupts(&mut serial, "enablement_failed", diagnostic_framebuffer);
+        }
+        let input_available = interrupts.input_status.available();
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.input.unavailable","level":"warn","source":"physical_keyboard","reason":"{}","timer_available":true}}"#,
-            interrupts.input_status.reason()
+            r#"{{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":{},"vector_count":{},"pit_input_hz":{},"pit_divisor":{},"timebase_generation":{},"initial_master_mask":{},"initial_slave_mask":{},"master_mask":{},"slave_mask":{},"input_available":{input_available},"input_source_generation":{},"input_queue_capacity":{},"nmi_masked":{},"if_enabled":true}}"#,
+            interrupts.vector_base,
+            interrupts.vector_count,
+            interrupts.pit_input_hz,
+            interrupts.pit_divisor,
+            time::boot_timebase_generation,
+            interrupts.initial_master_mask,
+            interrupts.initial_slave_mask,
+            interrupts.master_mask,
+            interrupts.slave_mask,
+            input::ps2_source_generation,
+            interrupts.input_queue_capacity,
+            interrupts.nmi_masked
         );
-    }
+        if !input_available {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.input.unavailable","level":"warn","source":"physical_keyboard","reason":"{}","timer_available":true}}"#,
+                interrupts.input_status.reason()
+            );
+        }
 
-    #[cfg(all(
-        feature = "scheduler_test",
-        not(feature = "supervision_test"),
-        not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test"),
-        not(test)
-    ))]
-    arch::run_scheduler_test();
-    #[cfg(all(
-        feature = "supervision_test",
-        not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test"),
-        not(test)
-    ))]
-    arch::run_supervision_test();
-    #[cfg(all(
-        feature = "shell_vessel_test",
-        not(feature = "input_wait_test"),
-        not(test)
-    ))]
-    {
+        #[cfg(all(
+            feature = "scheduler_test",
+            not(feature = "supervision_test"),
+            not(feature = "shell_vessel_test"),
+            not(feature = "input_wait_test"),
+            not(test)
+        ))]
+        arch::run_scheduler_test();
+        #[cfg(all(
+            feature = "supervision_test",
+            not(feature = "shell_vessel_test"),
+            not(feature = "input_wait_test"),
+            not(test)
+        ))]
+        arch::run_supervision_test();
+        #[cfg(all(
+            feature = "shell_vessel_test",
+            not(feature = "input_wait_test"),
+            not(test)
+        ))]
+        {
+            let screen = if let Some(framebuffer) = framebuffer {
+                // SAFETY: Boot drawing released its temporary canvas, and this
+                // terminal feature takes the only live screen ownership.
+                unsafe { console::screen_console::with_framebuffer(framebuffer) }
+            } else {
+                console::screen_console::with_vga_text()
+            };
+            arch::run_shell_vessel_test(screen);
+        }
+
+        #[cfg(all(feature = "interrupt_test", not(feature = "input_wait_test")))]
+        interrupt_test::run(&mut serial);
+
+        // QEMU terminates here for smoke images. In normal images this is a no-op,
+        // and the same built kernel enters the interactive environment.
+        #[cfg(not(feature = "input_wait_test"))]
+        arch::qemu_exit_success();
+        #[cfg(not(feature = "input_wait_test"))]
         let screen = if let Some(framebuffer) = framebuffer {
-            // SAFETY: Boot drawing released its temporary canvas, and this
-            // terminal feature takes the only live screen ownership.
+            // SAFETY: Boot drawing released its temporary canvas, leaving the
+            // validated framebuffer uniquely owned by this console.
             unsafe { console::screen_console::with_framebuffer(framebuffer) }
         } else {
             console::screen_console::with_vga_text()
         };
-        arch::run_shell_vessel_test(screen);
-    }
-
-    #[cfg(all(feature = "interrupt_test", not(feature = "input_wait_test")))]
-    interrupt_test::run(&mut serial);
-
-    // QEMU terminates here for smoke images. In normal images this is a no-op,
-    // and the same built kernel enters the interactive environment.
-    #[cfg(not(feature = "input_wait_test"))]
-    arch::qemu_exit_success();
-    #[cfg(not(feature = "input_wait_test"))]
-    let screen = if let Some(framebuffer) = framebuffer {
-        // SAFETY: Boot drawing released its temporary canvas, leaving the
-        // validated framebuffer uniquely owned by this console.
-        unsafe { console::screen_console::with_framebuffer(framebuffer) }
-    } else {
-        console::screen_console::with_vga_text()
-    };
-    match () {
-        #[cfg(not(feature = "input_wait_test"))]
-        () => shell::run(screen, &mut serial, input_available),
-        #[cfg(all(feature = "input_wait_test", not(test)))]
-        () => arch::run_input_wait_test(),
-        #[cfg(all(feature = "input_wait_test", test))]
-        () => arch::halt_forever(),
+        match () {
+            #[cfg(not(feature = "input_wait_test"))]
+            () => shell::run(screen, &mut serial, input_available),
+            #[cfg(all(feature = "input_wait_test", not(test)))]
+            () => arch::run_input_wait_test(),
+            #[cfg(all(feature = "input_wait_test", test))]
+            () => arch::halt_forever(),
+        }
     }
 }
 

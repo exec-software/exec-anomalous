@@ -9,6 +9,7 @@ use crate::boot_omen::memory_region;
         feature = "memory_test",
         feature = "control_test",
         feature = "rite_test",
+        feature = "display_vessel_test",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
@@ -69,6 +70,7 @@ pub(crate) enum memory_error {
                 feature = "memory_test",
                 feature = "control_test",
                 feature = "rite_test",
+                feature = "display_vessel_test",
                 any(
                     feature = "scheduler_test",
                     feature = "supervision_test",
@@ -107,6 +109,7 @@ impl memory_error {
                         feature = "memory_test",
                         feature = "control_test",
                         feature = "rite_test",
+                        feature = "display_vessel_test",
                         any(
                             feature = "scheduler_test",
                             feature = "supervision_test",
@@ -156,6 +159,7 @@ const allocator_ready: u8 = 2;
     feature = "memory_test",
     feature = "control_test",
     feature = "rite_test",
+    feature = "display_vessel_test",
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
@@ -383,6 +387,7 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
         feature = "memory_test",
         feature = "control_test",
         feature = "rite_test",
+        feature = "display_vessel_test",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
@@ -440,6 +445,7 @@ pub(crate) fn with_frame_allocator<R>(
         feature = "memory_test",
         feature = "control_test",
         feature = "rite_test",
+        feature = "display_vessel_test",
         any(
             feature = "scheduler_test",
             feature = "supervision_test",

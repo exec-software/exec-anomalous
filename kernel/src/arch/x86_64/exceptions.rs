@@ -19,7 +19,8 @@ pub(super) const control_gate_vector: usize = 0xf1;
     any(
         feature = "rite_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "display_vessel_test"
     ),
     not(test)
 ))]
@@ -181,6 +182,8 @@ unsafe extern "C" {
     fn x86_64_shell_vessel_rite_gate_entry();
     #[cfg(all(feature = "input_wait_test", not(test)))]
     fn x86_64_input_wait_rite_gate_entry();
+    #[cfg(all(feature = "display_vessel_test", not(test)))]
+    fn x86_64_display_vessel_gate_entry();
     #[cfg(all(
         any(
             feature = "scheduler_test",
@@ -331,6 +334,22 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
             idt::install_gate(
                 rite_gate_vector,
                 x86_64_input_wait_rite_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
+    #[cfg(all(feature = "display_vessel_test", not(test)))]
+    {
+        // SAFETY: The terminal display proof has explicit highest precedence
+        // for this feature-local vector in combined-feature link checks.
+        let installed = unsafe {
+            idt::install_gate(
+                rite_gate_vector,
+                x86_64_display_vessel_gate_entry as *const () as usize as u64,
                 code_selector,
                 0,
                 idt::user_interrupt_gate_attributes,

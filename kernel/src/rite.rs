@@ -9,8 +9,10 @@
 //! holding the single pending admission returned here.
 
 use anomalous_abi::{
-    id_128, rite_call, rite_exit_payload, rite_operation, rite_payload_kind, rite_reply,
-    rite_rights, rite_session_input_delivery_v1, rite_session_input_request_v1, rite_status,
+    id_128, rite_call, rite_display_patch_header_size, rite_display_patch_max_payload_size,
+    rite_display_patch_min_payload_size, rite_exit_payload, rite_operation, rite_payload_kind,
+    rite_reply, rite_rights, rite_session_input_delivery_v1, rite_session_input_request_v1,
+    rite_status,
 };
 use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
@@ -857,6 +859,9 @@ fn validate_call(
     {
         return rite_status::bad_payload;
     }
+    if call.operation == rite_operation::display_update && call.payload_limit != call.payload_size {
+        return rite_status::bad_payload;
+    }
 
     rite_status::ok
 }
@@ -887,7 +892,9 @@ fn payload_metadata_shape_is_valid(
             payload_kind == rite_payload_kind::none && payload_size == 0
         }
         value if value == rite_operation::display_update.raw() => {
-            payload_kind == rite_payload_kind::display_patch && payload_size > 0
+            payload_kind == rite_payload_kind::display_patch
+                && payload_size >= rite_display_patch_min_payload_size
+                && (payload_size - rite_display_patch_header_size).is_multiple_of(3)
         }
         value if value == rite_operation::session_input_read.raw() => {
             payload_kind == rite_payload_kind::session_input_request
@@ -902,6 +909,9 @@ const fn operation_payload_cap(operation: rite_operation) -> u32 {
         value if value == rite_operation::input_read.raw() => 0,
         value if value == rite_operation::task_exit.raw() => task_exit_payload_size,
         value if value == rite_operation::task_yield.raw() => 0,
+        value if value == rite_operation::display_update.raw() => {
+            rite_display_patch_max_payload_size
+        }
         value if value == rite_operation::session_input_read.raw() => session_input_request_size,
         _ => max_rite_payload_size,
     }
@@ -1212,11 +1222,12 @@ mod tests {
             .finish_ok(&mut tasks, |_, _| {})
             .expect("yield completion");
 
-        let display = call(
+        let display = call_with_limit(
             rite_operation::display_update,
             rite_payload_kind::display_patch,
             rite_rights::display_update,
-            1,
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size,
         );
         admitted(channel.assess(&tasks, vessel, display).expect("display"))
             .reject_after_revalidation(&tasks, rite_status::bad_payload)
@@ -1390,6 +1401,235 @@ mod tests {
             .status,
             rite_status::limit_exceeded
         );
+    }
+
+    #[test]
+    fn display_admission_requires_exact_rgb8_envelope_metadata() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::display_update).expect("display grant");
+
+        for payload_size in [
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size + 3,
+            rite_display_patch_max_payload_size - 2,
+        ] {
+            let request = call_with_limit(
+                rite_operation::display_update,
+                rite_payload_kind::display_patch,
+                rite_rights::display_update,
+                payload_size,
+                payload_size,
+            );
+            admitted(channel.assess(&tasks, vessel, request).expect("sequence"))
+                .reject_after_revalidation(&tasks, rite_status::bad_payload)
+                .expect("body rejection");
+        }
+
+        for payload_size in [
+            0,
+            rite_display_patch_header_size,
+            rite_display_patch_min_payload_size + 1,
+            rite_display_patch_min_payload_size + 2,
+            rite_display_patch_max_payload_size - 1,
+            rite_display_patch_max_payload_size,
+        ] {
+            let request = call_with_limit(
+                rite_operation::display_update,
+                rite_payload_kind::display_patch,
+                rite_rights::display_update,
+                payload_size,
+                payload_size,
+            );
+            assert_eq!(
+                rejected(channel.assess(&tasks, vessel, request).expect("sequence")).status,
+                rite_status::bad_payload
+            );
+        }
+
+        let crossed_kind = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::utf8_text,
+            rite_rights::display_update,
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size,
+        );
+        assert_eq!(
+            rejected(
+                channel
+                    .assess(&tasks, vessel, crossed_kind)
+                    .expect("sequence")
+            )
+            .status,
+            rite_status::bad_payload
+        );
+    }
+
+    #[test]
+    fn display_admission_enforces_exact_caller_limit_and_kernel_cap() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::display_update).expect("display grant");
+
+        let too_small_limit = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size - 1,
+        );
+        assert_eq!(
+            rejected(
+                channel
+                    .assess(&tasks, vessel, too_small_limit)
+                    .expect("sequence")
+            )
+            .status,
+            rite_status::limit_exceeded
+        );
+
+        let too_large_limit = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size + 1,
+        );
+        assert_eq!(
+            rejected(
+                channel
+                    .assess(&tasks, vessel, too_large_limit)
+                    .expect("sequence")
+            )
+            .status,
+            rite_status::bad_payload
+        );
+
+        let over_kernel_cap = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            rite_display_patch_max_payload_size + 1,
+            rite_display_patch_max_payload_size + 1,
+        );
+        assert_eq!(
+            rejected(
+                channel
+                    .assess(&tasks, vessel, over_kernel_cap)
+                    .expect("sequence")
+            )
+            .status,
+            rite_status::limit_exceeded
+        );
+    }
+
+    #[test]
+    fn display_error_precedence_stays_fail_closed_for_combined_mutations() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let stale_vessel = stale_identity(vessel);
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::display_update).expect("display grant");
+
+        let over_cap_size = rite_display_patch_max_payload_size + 1;
+        assert_eq!((over_cap_size - rite_display_patch_header_size) % 3, 0);
+
+        let mut invalid_header = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            0,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        invalid_header.header_size = 0;
+
+        let unknown_operation = call_with_limit(
+            rite_operation::from_raw(u16::MAX),
+            rite_payload_kind::from_raw(u16::MAX),
+            0,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        let unknown_kind = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::from_raw(u16::MAX),
+            0,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        let denied = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            0,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        let stale = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        let malformed_shape = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            rite_display_patch_header_size,
+            u32::MAX,
+        );
+        let over_cap = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            over_cap_size,
+            over_cap_size + 1,
+        );
+        let unequal_limit = call_with_limit(
+            rite_operation::display_update,
+            rite_payload_kind::display_patch,
+            rite_rights::display_update,
+            rite_display_patch_min_payload_size,
+            rite_display_patch_min_payload_size + 1,
+        );
+
+        for (caller, request, expected) in [
+            (vessel, invalid_header, rite_status::bad_payload),
+            (vessel, unknown_operation, rite_status::bad_operation),
+            (vessel, unknown_kind, rite_status::bad_payload),
+            (vessel, denied, rite_status::denied),
+            (stale_vessel, stale, rite_status::denied),
+            (vessel, malformed_shape, rite_status::bad_payload),
+            (vessel, over_cap, rite_status::limit_exceeded),
+            (vessel, unequal_limit, rite_status::bad_payload),
+        ] {
+            assert_eq!(
+                rejected(channel.assess(&tasks, caller, request).expect("sequence")).status,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn every_known_grant_subset_obeys_the_display_update_right() {
+        let (_circles, tasks, vessel) = running_fixture();
+        for granted in 0..=rite_rights::known {
+            let mut channel = rite_channel::try_new(vessel, granted).expect("known subset");
+            let request = call_with_limit(
+                rite_operation::display_update,
+                rite_payload_kind::display_patch,
+                rite_rights::display_update,
+                rite_display_patch_min_payload_size,
+                rite_display_patch_min_payload_size,
+            );
+            let decision = channel.assess(&tasks, vessel, request).expect("sequence");
+            if granted & rite_rights::display_update != 0 {
+                admitted(decision)
+                    .reject_after_revalidation(&tasks, rite_status::bad_payload)
+                    .expect("authorized body rejection");
+            } else {
+                assert_eq!(rejected(decision).status, rite_status::denied);
+            }
+        }
     }
 
     #[test]

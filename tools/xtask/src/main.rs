@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
@@ -625,6 +625,406 @@ const interrupt_expected_lost_count: u64 = 1;
 const interrupt_expected_rearmed_generation: u64 = 2;
 const interrupt_expected_post_rearm_transitions: u64 = 2;
 const interrupt_post_rearm_probe: &str = "x";
+const display_vessel_event_prefix: &str = "kernel.display_vessel_test.";
+const display_vessel_failed_event: &str = "kernel.display_vessel_test.failed";
+const display_vessel_passed_event: &str = r#""event":"kernel.display_vessel_test.passed""#;
+const display_vessel_fixture_marker: &[u8; 16] = b"ANOM-DISP-V1-X64";
+const display_vessel_width: usize = 1024;
+const display_vessel_height: usize = 768;
+const display_vessel_channels: usize = 3;
+const display_vessel_transcript_limit: usize = 64 * 1024;
+const display_vessel_stderr_limit: usize = 64 * 1024;
+const display_vessel_ppm_header: &[u8] = b"P6\n1024 768\n255\n";
+const display_vessel_forbidden_symbols: &[&str] = &[
+    "framebuffer_presenter",
+    "prepared_framebuffer_patch",
+    "run_display_vessel_test",
+    "x86_64_display_vessel_enter_task",
+    "x86_64_display_vessel_resume_task",
+    "x86_64_display_vessel_gate_entry",
+    "x86_64_display_vessel_gate_dispatch",
+    "x86_64_display_vessel_user_start",
+    "x86_64_display_vessel_user_end",
+    "x86_64_display_vessel_denied_return",
+    "x86_64_display_vessel_malformed_return",
+    "x86_64_display_vessel_bounds_return",
+    "x86_64_display_vessel_row_return",
+    "x86_64_display_vessel_exit_return",
+    "x86_64_display_vessel_feature_sentinel",
+];
+const display_vessel_required_symbols: &[&str] = &[
+    "x86_64_display_vessel_enter_task",
+    "x86_64_display_vessel_resume_task",
+    "x86_64_display_vessel_gate_entry",
+    "x86_64_display_vessel_gate_dispatch",
+    "x86_64_display_vessel_user_start",
+    "x86_64_display_vessel_user_end",
+    "x86_64_display_vessel_denied_return",
+    "x86_64_display_vessel_malformed_return",
+    "x86_64_display_vessel_bounds_return",
+    "x86_64_display_vessel_row_return",
+    "x86_64_display_vessel_exit_return",
+    "x86_64_display_vessel_feature_sentinel",
+];
+const display_vessel_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.display_vessel_test.",
+    display_vessel_fixture_marker,
+];
+const display_vessel_private_fields: &[&str] = &[
+    "address",
+    "body",
+    "buffer",
+    "content",
+    "handle",
+    "marker",
+    "payload",
+    "physical",
+    "pixel",
+    "pointer",
+    "screenshot",
+    "trace",
+];
+const expected_display_vessel_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.display_vessel_test.ready",
+    "kernel.display_vessel_test.task.entered",
+    "kernel.display_vessel_test.call.rejected",
+    "kernel.display_vessel_test.call.rejected",
+    "kernel.display_vessel_test.call.rejected",
+    "kernel.display_vessel_test.frame.committed",
+    "kernel.display_vessel_test.task.exited",
+    "kernel.display_vessel_test.released",
+    "kernel.display_vessel_test.passed",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct rgb8 {
+    red: u8,
+    green: u8,
+    blue: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct display_fixture_rectangle {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    color: rgb8,
+}
+
+const display_background: rgb8 = rgb8 {
+    red: 0xde,
+    green: 0xe6,
+    blue: 0xed,
+};
+const display_highlight: rgb8 = rgb8 {
+    red: 0xfa,
+    green: 0xfc,
+    blue: 0xfe,
+};
+const display_shadow: rgb8 = rgb8 {
+    red: 0xaa,
+    green: 0xb8,
+    blue: 0xc4,
+};
+const display_surface: rgb8 = rgb8 {
+    red: 0xe0,
+    green: 0xe8,
+    blue: 0xef,
+};
+const display_border: rgb8 = rgb8 {
+    red: 0x4e,
+    green: 0x5b,
+    blue: 0x6a,
+};
+const display_ink: rgb8 = rgb8 {
+    red: 0x16,
+    green: 0x1f,
+    blue: 0x2b,
+};
+const display_muted: rgb8 = rgb8 {
+    red: 0x3d,
+    green: 0x4c,
+    blue: 0x5c,
+};
+const display_accent: rgb8 = rgb8 {
+    red: 0x5b,
+    green: 0x46,
+    blue: 0xf6,
+};
+const display_terminal: rgb8 = rgb8 {
+    red: 0xeb,
+    green: 0xf1,
+    blue: 0xf7,
+};
+const display_fixture_rectangles: &[display_fixture_rectangle] = &[
+    display_fixture_rectangle {
+        x: 0,
+        y: 0,
+        width: 1024,
+        height: 768,
+        color: display_background,
+    },
+    display_fixture_rectangle {
+        x: 0,
+        y: 0,
+        width: 1024,
+        height: 72,
+        color: display_surface,
+    },
+    display_fixture_rectangle {
+        x: 0,
+        y: 70,
+        width: 1024,
+        height: 2,
+        color: display_border,
+    },
+    display_fixture_rectangle {
+        x: 32,
+        y: 24,
+        width: 24,
+        height: 24,
+        color: display_accent,
+    },
+    display_fixture_rectangle {
+        x: 72,
+        y: 27,
+        width: 152,
+        height: 6,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 72,
+        y: 39,
+        width: 96,
+        height: 4,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 55,
+        y: 111,
+        width: 240,
+        height: 544,
+        color: display_shadow,
+    },
+    display_fixture_rectangle {
+        x: 45,
+        y: 101,
+        width: 240,
+        height: 544,
+        color: display_highlight,
+    },
+    display_fixture_rectangle {
+        x: 49,
+        y: 105,
+        width: 232,
+        height: 536,
+        color: display_border,
+    },
+    display_fixture_rectangle {
+        x: 51,
+        y: 107,
+        width: 228,
+        height: 532,
+        color: display_surface,
+    },
+    display_fixture_rectangle {
+        x: 75,
+        y: 137,
+        width: 104,
+        height: 6,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 67,
+        y: 177,
+        width: 196,
+        height: 44,
+        color: display_highlight,
+    },
+    display_fixture_rectangle {
+        x: 67,
+        y: 177,
+        width: 5,
+        height: 44,
+        color: display_accent,
+    },
+    display_fixture_rectangle {
+        x: 83,
+        y: 192,
+        width: 120,
+        height: 6,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 75,
+        y: 249,
+        width: 112,
+        height: 6,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 75,
+        y: 285,
+        width: 136,
+        height: 6,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 75,
+        y: 321,
+        width: 96,
+        height: 6,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 327,
+        y: 111,
+        width: 650,
+        height: 544,
+        color: display_shadow,
+    },
+    display_fixture_rectangle {
+        x: 317,
+        y: 101,
+        width: 650,
+        height: 544,
+        color: display_highlight,
+    },
+    display_fixture_rectangle {
+        x: 321,
+        y: 105,
+        width: 642,
+        height: 536,
+        color: display_border,
+    },
+    display_fixture_rectangle {
+        x: 323,
+        y: 107,
+        width: 638,
+        height: 532,
+        color: display_surface,
+    },
+    display_fixture_rectangle {
+        x: 355,
+        y: 137,
+        width: 196,
+        height: 8,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 355,
+        y: 157,
+        width: 288,
+        height: 5,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 355,
+        y: 187,
+        width: 574,
+        height: 260,
+        color: display_border,
+    },
+    display_fixture_rectangle {
+        x: 359,
+        y: 191,
+        width: 566,
+        height: 252,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 383,
+        y: 219,
+        width: 232,
+        height: 5,
+        color: display_terminal,
+    },
+    display_fixture_rectangle {
+        x: 383,
+        y: 243,
+        width: 368,
+        height: 5,
+        color: display_terminal,
+    },
+    display_fixture_rectangle {
+        x: 383,
+        y: 267,
+        width: 304,
+        height: 5,
+        color: display_terminal,
+    },
+    display_fixture_rectangle {
+        x: 383,
+        y: 291,
+        width: 88,
+        height: 5,
+        color: display_accent,
+    },
+    display_fixture_rectangle {
+        x: 479,
+        y: 291,
+        width: 248,
+        height: 5,
+        color: display_terminal,
+    },
+    display_fixture_rectangle {
+        x: 367,
+        y: 479,
+        width: 330,
+        height: 76,
+        color: display_accent,
+    },
+    display_fixture_rectangle {
+        x: 370,
+        y: 482,
+        width: 324,
+        height: 70,
+        color: display_surface,
+    },
+    display_fixture_rectangle {
+        x: 373,
+        y: 485,
+        width: 318,
+        height: 64,
+        color: display_accent,
+    },
+    display_fixture_rectangle {
+        x: 375,
+        y: 487,
+        width: 314,
+        height: 60,
+        color: display_highlight,
+    },
+    display_fixture_rectangle {
+        x: 463,
+        y: 513,
+        width: 138,
+        height: 8,
+        color: display_ink,
+    },
+    display_fixture_rectangle {
+        x: 355,
+        y: 591,
+        width: 240,
+        height: 5,
+        color: display_muted,
+    },
+    display_fixture_rectangle {
+        x: 895,
+        y: 591,
+        width: 10,
+        height: 10,
+        color: display_accent,
+    },
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct interrupt_run_evidence {
@@ -774,6 +1174,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    let _workspace_lock = acquire_workspace_lock()?;
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
         Some("image") => {
@@ -917,6 +1318,19 @@ fn run() -> Result<(), String> {
             let image = build_image(&["input_wait_test"])?;
             run_qemu_input_wait_smoke(&image)
         }
+        Some("display-vessel-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["display_vessel_test"])?;
+            inspect_display_vessel_feature_image()?;
+            run_qemu_display_vessel_smoke(&image)
+        }
+        Some("display-demo") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["display_vessel_test"])?;
+            inspect_display_vessel_feature_image()?;
+            run_qemu_display_demo(&image)
+        }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
                 "verify-shell-vessel-transcript requires one log path".to_string()
@@ -946,6 +1360,33 @@ fn run() -> Result<(), String> {
             verify_input_wait_transcript(&transcript)?;
             println!(
                 "input-wait transcript proves exact semantic input wake and interruption: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("verify-display-vessel-transcript") => {
+            let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
+                "verify-display-vessel-transcript requires one log path".to_string()
+            })?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            verify_display_vessel_transcript_redacted(&transcript)?;
+            println!(
+                "display-vessel transcript proves the bounded presentation lifecycle: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("verify-display-vessel-frame") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-display-vessel-frame requires one PPM path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            verify_display_vessel_frame_file_redacted(&path)?;
+            println!(
+                "display-vessel frame matches every public fixture pixel: {}",
                 path.display()
             );
             Ok(())
@@ -985,6 +1426,78 @@ fn run() -> Result<(), String> {
         Some(command) => Err(format!(
             "unknown command `{command}`; run `cargo xtask --help` for usage"
         )),
+    }
+}
+
+struct workspace_lock {
+    _file: File,
+    #[cfg(not(unix))]
+    path: PathBuf,
+}
+
+#[cfg(not(unix))]
+impl Drop for workspace_lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    #[link_name = "flock"]
+    fn system_flock(
+        file_descriptor: std::ffi::c_int,
+        operation: std::ffi::c_int,
+    ) -> std::ffi::c_int;
+}
+
+fn acquire_workspace_lock() -> Result<workspace_lock, String> {
+    let root = repository_root()?;
+    let build = root.join("build");
+    fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
+    let lock_path = build.join("xtask.lock");
+
+    #[cfg(unix)]
+    let lock = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("open {}: {error}", lock_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+
+        const lock_exclusive: std::ffi::c_int = 2;
+        const lock_nonblocking: std::ffi::c_int = 4;
+        // SAFETY: `lock` owns one live descriptor for this call. The numeric
+        // operation values are the Unix `LOCK_EX | LOCK_NB` ABI shared by the
+        // supported Unix development hosts.
+        if unsafe { system_flock(lock.as_raw_fd(), lock_exclusive | lock_nonblocking) } != 0 {
+            return Err(
+                "another Anomalous xtask owns the shared build artifacts; retry after it completes"
+                    .into(),
+            );
+        }
+        Ok(workspace_lock { _file: lock })
+    }
+
+    #[cfg(not(unix))]
+    {
+        let lock = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|_| {
+                "another Anomalous xtask may own the shared build artifacts; retry after it completes or remove a stale build/xtask.lock"
+                    .to_string()
+            })?;
+        Ok(workspace_lock {
+            _file: lock,
+            path: lock_path,
+        })
     }
 }
 
@@ -1408,6 +1921,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_input_wait_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
+    verify_display_vessel_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
@@ -1418,7 +1932,59 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_shell_vessel_bytes_absent(&bytes)?;
     verify_input_wait_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
-    verify_interrupt_bytes_absent(&bytes)
+    verify_interrupt_bytes_absent(&bytes)?;
+    verify_display_vessel_bytes_absent(&bytes)
+}
+
+fn inspect_display_vessel_feature_image() -> Result<(), String> {
+    let root = repository_root()?;
+    let elf = root.join("build/kernel.elf");
+    let binary = root.join("build/kernel.bin");
+    let symbol_output = run_output_checked(
+        &root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.clone().into_os_string(),
+        ],
+    )?;
+    let symbol_listing = String::from_utf8(symbol_output)
+        .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
+    verify_display_vessel_symbols_present(&symbol_listing)?;
+    let bytes = fs::read(&binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    verify_display_vessel_bytes_present(&bytes)
+}
+
+fn verify_display_vessel_symbols_present(listing: &str) -> Result<(), String> {
+    for required in display_vessel_required_symbols {
+        let present = listing.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|symbol| symbol == *required)
+        });
+        if !present {
+            return Err(format!(
+                "display-vessel test kernel does not define required symbol `{required}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_display_vessel_bytes_present(bytes: &[u8]) -> Result<(), String> {
+    for required in display_vessel_forbidden_binary_strings {
+        if !bytes
+            .windows(required.len())
+            .any(|window| window == *required)
+        {
+            return Err(format!(
+                "display-vessel test kernel does not contain required payload `{}`",
+                display_probe(required)
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn verify_circle_symbols_absent(listing: &str) -> Result<(), String> {
@@ -1706,6 +2272,39 @@ fn verify_interrupt_bytes_absent(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_display_vessel_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("display_vessel_test")
+            || display_vessel_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines display-vessel-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_display_vessel_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in display_vessel_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains display-vessel-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn display_probe(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) if text.chars().all(|character| !character.is_control()) => text.into(),
@@ -1937,6 +2536,343 @@ fn run_qemu_input_wait_smoke(image: &Path) -> Result<(), String> {
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, verify_input_wait_smoke_output)
+}
+
+fn run_qemu_display_vessel_smoke(image: &Path) -> Result<(), String> {
+    let root = repository_root()?;
+    let serial_log = root.join("build/qemu_display_vessel.log");
+    let frame_path = root.join("build/display_vessel.ppm");
+    remove_optional_file(&serial_log)?;
+    remove_optional_file(&frame_path)?;
+
+    let mut child = Command::new("qemu-system-x86_64")
+        .current_dir(&root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", serial_log.display()))
+        .arg("-monitor")
+        .arg("stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("launch QEMU display-vessel smoke test: {error}"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "capture QEMU display-vessel stderr".to_string())?;
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut bounded = stderr.take((display_vessel_stderr_limit + 1) as u64);
+        bounded.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let discard_unverified_artifacts = || {
+        let _ = fs::remove_file(&serial_log);
+        let _ = fs::remove_file(&frame_path);
+    };
+
+    let boot_deadline = Instant::now() + smoke_timeout;
+    let capture_result =
+        capture_display_vessel_frame(&mut child, &serial_log, &frame_path, boot_deadline);
+    if capture_result.is_err() {
+        let _ = child.kill();
+    }
+    let exit_deadline = Instant::now() + smoke_timeout;
+    let status_result = wait_for_display_vessel_exit(&mut child, exit_deadline);
+    if status_result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let stderr = match stderr_reader.join() {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => {
+            discard_unverified_artifacts();
+            return Err(format!("read QEMU display-vessel stderr: {error}"));
+        }
+        Err(_) => {
+            discard_unverified_artifacts();
+            return Err("QEMU display-vessel stderr reader panicked".into());
+        }
+    };
+    let status = match status_result {
+        Ok(status) => status,
+        Err(error) => {
+            discard_unverified_artifacts();
+            return Err(error);
+        }
+    };
+    if let Err(error) = capture_result {
+        discard_unverified_artifacts();
+        return Err(error);
+    }
+    if stderr.len() > display_vessel_stderr_limit {
+        discard_unverified_artifacts();
+        return Err("QEMU display-vessel stderr exceeded its bounded diagnostic limit".into());
+    }
+    if !status.success() {
+        discard_unverified_artifacts();
+        return Err(format!(
+            "QEMU display-vessel capture exited with {status}; bounded stderr was redacted"
+        ));
+    }
+    let transcript =
+        match read_bounded_optional_utf8_file(&serial_log, display_vessel_transcript_limit) {
+            Ok(transcript) => transcript,
+            Err(error) => {
+                discard_unverified_artifacts();
+                return Err(error);
+            }
+        };
+    if verify_display_vessel_transcript(&transcript).is_err() {
+        discard_unverified_artifacts();
+        return Err(
+            "display-vessel transcript was rejected; unverified content was not echoed and artifacts were removed"
+                .into(),
+        );
+    }
+    if verify_display_vessel_frame_file(&frame_path).is_err() {
+        discard_unverified_artifacts();
+        return Err(
+            "display-vessel frame was rejected; unverified pixels were not echoed and artifacts were removed"
+                .into(),
+        );
+    }
+    print!("{transcript}");
+    println!(
+        "display-vessel smoke matched all {} pixels; retained {} and {}",
+        display_vessel_width * display_vessel_height,
+        frame_path.display(),
+        serial_log.display()
+    );
+    Ok(())
+}
+
+fn capture_display_vessel_frame(
+    child: &mut Child,
+    serial_log: &Path,
+    frame_path: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    wait_for_display_vessel_serial_event(child, serial_log, display_vessel_passed_event, deadline)?;
+    let mut monitor = child
+        .stdin
+        .take()
+        .ok_or_else(|| "capture QEMU display-vessel monitor input".to_string())?;
+    writeln!(monitor, "screendump {}", frame_path.display())
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU display-vessel screendump: {error}"))?;
+    writeln!(monitor, "quit")
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU display-vessel quit: {error}"))
+}
+
+fn wait_for_display_vessel_serial_event(
+    child: &mut Child,
+    serial_log: &Path,
+    event: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    loop {
+        let transcript =
+            read_bounded_optional_utf8_file(serial_log, display_vessel_transcript_limit)?;
+        if transcript.contains(event) {
+            return Ok(());
+        }
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("poll QEMU display-vessel smoke test: {error}"))?
+        {
+            return Err(format!(
+                "QEMU display-vessel smoke test exited with {status} before `{event}`"
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "QEMU display-vessel smoke test exceeded its {}-second deadline waiting for `{event}`",
+                smoke_timeout.as_secs_f64()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_display_vessel_exit(
+    child: &mut Child,
+    deadline: Instant,
+) -> Result<ExitStatus, String> {
+    loop {
+        match child
+            .try_wait()
+            .map_err(|error| format!("wait for QEMU display-vessel smoke test: {error}"))?
+        {
+            Some(status) => return Ok(status),
+            None if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "QEMU display-vessel smoke test exceeded its {}-second exit deadline",
+                    smoke_timeout.as_secs_f64()
+                ));
+            }
+        }
+    }
+}
+
+fn run_qemu_display_demo(image: &Path) -> Result<(), String> {
+    println!("display demo will retain the completed public frame until the QEMU window is closed");
+    let mut command = qemu_command(image)?;
+    command
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("launch QEMU display demo: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("QEMU display demo exited with {status}"))
+    }
+}
+
+fn remove_optional_file(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("remove {}: {error}", path.display())),
+    }
+}
+
+fn read_bounded_optional_utf8_file(path: &Path, limit: usize) -> Result<String, String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(format!("open {}: {error}", path.display())),
+    };
+    let read_limit = u64::try_from(limit)
+        .ok()
+        .and_then(|limit| limit.checked_add(1))
+        .ok_or_else(|| "display-vessel diagnostic limit is invalid".to_string())?;
+    let mut bytes = Vec::with_capacity(limit.min(8192) + 1);
+    file.take(read_limit)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("read bounded {}: {error}", path.display()))?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "{} exceeds the display-vessel transcript limit",
+            path.display()
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{} is not valid UTF-8", path.display()))
+}
+
+fn verify_display_vessel_frame_file(path: &Path) -> Result<(), String> {
+    let expected_pixel_bytes = display_vessel_width
+        .checked_mul(display_vessel_height)
+        .and_then(|pixels| pixels.checked_mul(display_vessel_channels))
+        .ok_or_else(|| "display-vessel PPM extent overflowed".to_string())?;
+    let expected_length = display_vessel_ppm_header
+        .len()
+        .checked_add(expected_pixel_bytes)
+        .ok_or_else(|| "display-vessel PPM file length overflowed".to_string())?;
+    let actual_length = fs::metadata(path)
+        .map_err(|error| format!("inspect {}: {error}", path.display()))?
+        .len();
+    if actual_length != expected_length as u64 {
+        return Err(format!(
+            "display-vessel PPM has {actual_length} bytes; expected exactly {expected_length}"
+        ));
+    }
+    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    verify_display_vessel_frame(&bytes)
+}
+
+fn verify_display_vessel_frame_file_redacted(path: &Path) -> Result<(), String> {
+    verify_display_vessel_frame_file(path).map_err(|_| {
+        "display-vessel frame was rejected without echoing unverified pixel content".to_string()
+    })
+}
+
+fn verify_display_vessel_frame(ppm: &[u8]) -> Result<(), String> {
+    let expected_pixel_bytes = display_vessel_width
+        .checked_mul(display_vessel_height)
+        .and_then(|pixels| pixels.checked_mul(display_vessel_channels))
+        .ok_or_else(|| "display-vessel PPM extent overflowed".to_string())?;
+    let expected_length = display_vessel_ppm_header
+        .len()
+        .checked_add(expected_pixel_bytes)
+        .ok_or_else(|| "display-vessel PPM file length overflowed".to_string())?;
+    if ppm.len() != expected_length {
+        return Err(format!(
+            "display-vessel PPM has {} bytes; expected exactly {expected_length}",
+            ppm.len()
+        ));
+    }
+    if !ppm.starts_with(display_vessel_ppm_header) {
+        return Err("display-vessel frame is not canonical P6 1024x768 RGB8".into());
+    }
+
+    let observed = &ppm[display_vessel_ppm_header.len()..];
+    let expected = render_display_vessel_fixture()?;
+    if let Some(index) = observed
+        .iter()
+        .zip(expected.iter())
+        .position(|(observed, expected)| observed != expected)
+    {
+        let pixel_index = index / display_vessel_channels;
+        let x = pixel_index % display_vessel_width;
+        let y = pixel_index / display_vessel_width;
+        let channel = ["red", "green", "blue"][index % display_vessel_channels];
+        return Err(format!(
+            "display-vessel frame differs at ({x}, {y}) {channel}: observed {:#04x}, expected {:#04x}",
+            observed[index], expected[index]
+        ));
+    }
+    Ok(())
+}
+
+fn render_display_vessel_fixture() -> Result<Vec<u8>, String> {
+    let byte_length = display_vessel_width
+        .checked_mul(display_vessel_height)
+        .and_then(|pixels| pixels.checked_mul(display_vessel_channels))
+        .ok_or_else(|| "display fixture extent overflowed".to_string())?;
+    let mut pixels = vec![0; byte_length];
+    for rectangle in display_fixture_rectangles {
+        let end_x = rectangle
+            .x
+            .checked_add(rectangle.width)
+            .ok_or_else(|| "display fixture rectangle x extent overflowed".to_string())?;
+        let end_y = rectangle
+            .y
+            .checked_add(rectangle.height)
+            .ok_or_else(|| "display fixture rectangle y extent overflowed".to_string())?;
+        if rectangle.width == 0
+            || rectangle.height == 0
+            || end_x > display_vessel_width
+            || end_y > display_vessel_height
+        {
+            return Err("display fixture rectangle is outside the public frame".into());
+        }
+        for y in rectangle.y..end_y {
+            for x in rectangle.x..end_x {
+                let offset = (y * display_vessel_width + x) * display_vessel_channels;
+                pixels[offset] = rectangle.color.red;
+                pixels[offset + 1] = rectangle.color.green;
+                pixels[offset + 2] = rectangle.color.blue;
+            }
+        }
+    }
+    Ok(pixels)
 }
 
 fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<(), String> {
@@ -6324,6 +7260,260 @@ fn verify_rite_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), 
     verify_rite_transcript(transcript)
 }
 
+fn verify_display_vessel_transcript(transcript: &str) -> Result<(), String> {
+    let fixture_marker = std::str::from_utf8(display_vessel_fixture_marker)
+        .map_err(|error| format!("display fixture marker is not UTF-8: {error}"))?;
+    if transcript
+        .to_ascii_uppercase()
+        .contains(&fixture_marker.to_ascii_uppercase())
+    {
+        return Err("display-vessel transcript exposed the fixture marker".into());
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "display-vessel transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == display_vessel_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "display-vessel transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "display-vessel transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        if event.starts_with(display_vessel_event_prefix) {
+            for field in record.keys() {
+                if display_vessel_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "display-vessel event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_display_vessel_serial_events {
+        return Err(format!(
+            "display-vessel lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_display_vessel_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_control_boot_records(&records[..7])?;
+    let display = &records[7..];
+    validate_display_vessel_ready(&display[0])?;
+    validate_display_vessel_task_entered(&display[1])?;
+    validate_display_vessel_rejection(&display[2], 1, "denied", "authority")?;
+    validate_display_vessel_rejection(&display[3], 2, "bad_payload", "malformed")?;
+    validate_display_vessel_rejection(&display[4], 3, "bad_payload", "bounds")?;
+    validate_display_vessel_frame_committed(&display[5])?;
+    validate_display_vessel_task_exited(&display[6])?;
+    validate_display_vessel_released(&records[4], &display[7])?;
+    validate_display_vessel_passed(&display[8])
+}
+
+fn verify_display_vessel_transcript_redacted(transcript: &str) -> Result<(), String> {
+    verify_display_vessel_transcript(transcript).map_err(|_| {
+        "display-vessel transcript was rejected without echoing unverified content".to_string()
+    })
+}
+
+fn validate_display_vessel_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.ready";
+    require_control_header(
+        record,
+        event,
+        &[
+            "arch", "grant", "calls", "patches", "width", "height", "format",
+        ],
+    )?;
+    require_string(record, event, "arch", "x86_64")?;
+    require_number(record, event, "grant", 20)?;
+    require_number(record, event, "calls", 772)?;
+    require_number(record, event, "patches", 768)?;
+    require_number(record, event, "width", display_vessel_width as u64)?;
+    require_number(record, event, "height", display_vessel_height as u64)?;
+    require_string(record, event, "format", "rgb8")
+}
+
+fn validate_display_vessel_task_entered(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.task.entered";
+    require_control_header(
+        record,
+        event,
+        &[
+            "origin",
+            "mappings",
+            "code_permissions",
+            "mailbox_permissions",
+            "stack_permissions",
+            "guards_absent",
+            "aperture_user_accessible",
+        ],
+    )?;
+    require_string(record, event, "origin", "user")?;
+    require_number(record, event, "mappings", 3)?;
+    require_string(record, event, "code_permissions", "user_rx")?;
+    require_string(record, event, "mailbox_permissions", "user_rw_nx")?;
+    require_string(record, event, "stack_permissions", "user_rw_nx")?;
+    require_bool(record, event, "guards_absent", true)?;
+    require_bool(record, event, "aperture_user_accessible", false)
+}
+
+fn validate_display_vessel_rejection(
+    record: &structured_record,
+    sequence: u64,
+    status: &str,
+    kind: &str,
+) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.call.rejected";
+    require_control_header(
+        record,
+        event,
+        &[
+            "sequence",
+            "status",
+            "kind",
+            "state_unchanged",
+            "surface_unchanged",
+        ],
+    )?;
+    require_number(record, event, "sequence", sequence)?;
+    require_string(record, event, "status", status)?;
+    require_string(record, event, "kind", kind)?;
+    require_bool(record, event, "state_unchanged", true)?;
+    require_bool(record, event, "surface_unchanged", true)
+}
+
+fn validate_display_vessel_frame_committed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.frame.committed";
+    require_control_header(record, event, &["patches", "width", "height", "format"])?;
+    require_number(record, event, "patches", 768)?;
+    require_number(record, event, "width", display_vessel_width as u64)?;
+    require_number(record, event, "height", display_vessel_height as u64)?;
+    require_string(record, event, "format", "rgb8")
+}
+
+fn validate_display_vessel_task_exited(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.task.exited";
+    require_control_header(
+        record,
+        event,
+        &[
+            "sequence",
+            "status",
+            "state",
+            "returned_from_user",
+            "reply_copied",
+        ],
+    )?;
+    require_number(record, event, "sequence", 772)?;
+    require_string(record, event, "status", "ok")?;
+    require_string(record, event, "state", "exited")?;
+    require_bool(record, event, "returned_from_user", true)?;
+    require_bool(record, event, "reply_copied", false)
+}
+
+fn validate_display_vessel_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.released";
+    require_control_header(
+        record,
+        event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "channel_retired",
+            "mailbox_wiped",
+            "transition_stack_wiped",
+            "scratch_wiped",
+        ],
+    )?;
+    let initial_free_frames = required_number(record, event, "initial_free_frames")?;
+    if initial_free_frames == 0 {
+        return Err("display-vessel proof reported zero initial free frames".into());
+    }
+    require_number(
+        memory_ready,
+        "kernel.memory.ready",
+        "free_frames",
+        initial_free_frames,
+    )?;
+    require_number(record, event, "free_frames", initial_free_frames)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    for field in [
+        "channel_retired",
+        "mailbox_wiped",
+        "transition_stack_wiped",
+        "scratch_wiped",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_display_vessel_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.display_vessel_test.passed";
+    require_control_header(
+        record,
+        event,
+        &["calls", "rejections", "commits", "terminal"],
+    )?;
+    require_number(record, event, "calls", 772)?;
+    require_number(record, event, "rejections", 3)?;
+    require_number(record, event, "commits", 768)?;
+    require_bool(record, event, "terminal", true)
+}
+
 fn verify_rite_transcript(transcript: &str) -> Result<(), String> {
     if transcript
         .to_ascii_uppercase()
@@ -7548,6 +8738,10 @@ Usage:\n\
   cargo xtask verify-shell-vessel-transcript LOG verify a captured shell-vessel log\n\
   cargo xtask input-wait-smoke prove exact semantic input wake and interruption\n\
   cargo xtask verify-input-wait-transcript LOG verify a captured input-wait log\n\
+  cargo xtask display-vessel-smoke prove bounded ring-3 display presentation\n\
+  cargo xtask display-demo boot the display-vessel fixture in a visible QEMU window\n\
+  cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
+  cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -7558,6 +8752,9 @@ Usage:\n\
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering as atomic_ordering};
+
+    static next_temporary_file: AtomicU64 = AtomicU64::new(1);
 
     const test_circle_fault_addresses: circle_fault_addresses = circle_fault_addresses {
         generation_1_instruction_pointer: 0x0000_4000_0000_1080,
@@ -7588,6 +8785,36 @@ mod tests {
 
     fn verify_test_shell_vessel_transcript(transcript: &str) -> Result<(), String> {
         verify_shell_vessel_transcript(transcript, test_shell_vessel_fault_address)
+    }
+
+    fn temporary_file(label: &str) -> PathBuf {
+        let sequence = next_temporary_file.fetch_add(1, atomic_ordering::Relaxed);
+        env::temp_dir().join(format!(
+            "anomalous-xtask-{label}-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
+    fn valid_display_vessel_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.ready","level":"info","arch":"x86_64","grant":20,"calls":772,"patches":768,"width":1024,"height":768,"format":"rgb8"}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.task.entered","level":"info","origin":"user","mappings":3,"code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"aperture_user_accessible":false}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.call.rejected","level":"info","sequence":1,"status":"denied","kind":"authority","state_unchanged":true,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.call.rejected","level":"info","sequence":2,"status":"bad_payload","kind":"malformed","state_unchanged":true,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.call.rejected","level":"info","sequence":3,"status":"bad_payload","kind":"bounds","state_unchanged":true,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.frame.committed","level":"info","patches":768,"width":1024,"height":768,"format":"rgb8"}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.task.exited","level":"info","sequence":772,"status":"ok","state":"exited","returned_from_user":true,"reply_copied":false}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"channel_retired":true,"mailbox_wiped":true,"transition_stack_wiped":true,"scratch_wiped":true}"#,
+            r#"{"schema":1,"event":"kernel.display_vessel_test.passed","level":"info","calls":772,"rejections":3,"commits":768,"terminal":true}"#,
+        ]
+        .join("\n")
     }
 
     fn valid_input_wait_transcript() -> String {
@@ -7918,6 +9145,225 @@ mod tests {
         assert!(error.contains("deadline"));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(child.try_wait().expect("poll reaped child").is_some());
+    }
+
+    #[test]
+    fn display_vessel_exit_wait_reaps_a_stalled_process() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("10")
+            .spawn()
+            .expect("launch sleeper");
+        let started = Instant::now();
+        let error =
+            wait_for_display_vessel_exit(&mut child, Instant::now() + Duration::from_millis(25))
+                .expect_err("sleep must exceed the display-vessel deadline");
+        assert!(error.contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(child.try_wait().expect("poll reaped child").is_some());
+    }
+
+    #[test]
+    fn display_fixture_oracle_applies_the_frozen_rectangle_order() {
+        let pixels = render_display_vessel_fixture().expect("bounded public fixture");
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * display_vessel_width + x) * display_vessel_channels;
+            rgb8 {
+                red: pixels[offset],
+                green: pixels[offset + 1],
+                blue: pixels[offset + 2],
+            }
+        };
+        assert_eq!(pixel(0, 767), display_background);
+        assert_eq!(pixel(10, 10), display_surface);
+        assert_eq!(pixel(10, 70), display_border);
+        assert_eq!(pixel(33, 25), display_accent);
+        assert_eq!(pixel(46, 102), display_highlight);
+        assert_eq!(pixel(290, 120), display_shadow);
+        assert_eq!(pixel(50, 106), display_border);
+        assert_eq!(pixel(52, 108), display_surface);
+        assert_eq!(pixel(68, 178), display_accent);
+        assert_eq!(pixel(400, 200), display_ink);
+        assert_eq!(pixel(384, 220), display_terminal);
+        assert_eq!(pixel(384, 292), display_accent);
+        assert_eq!(pixel(480, 292), display_terminal);
+        assert_eq!(pixel(368, 480), display_accent);
+        assert_eq!(pixel(371, 483), display_surface);
+        assert_eq!(pixel(374, 486), display_accent);
+        assert_eq!(pixel(376, 488), display_highlight);
+        assert_eq!(pixel(464, 514), display_ink);
+        assert_eq!(pixel(896, 592), display_accent);
+    }
+
+    #[test]
+    fn display_frame_verifier_requires_canonical_complete_p6_and_every_pixel() {
+        let mut ppm = display_vessel_ppm_header.to_vec();
+        ppm.extend(render_display_vessel_fixture().expect("bounded public fixture"));
+        verify_display_vessel_frame(&ppm).expect("exact public fixture frame");
+
+        let last = ppm.len() - 1;
+        ppm[last] ^= 1;
+        let mismatch = verify_display_vessel_frame(&ppm).expect_err("changed pixel must fail");
+        assert!(mismatch.contains("(1023, 767)"));
+        ppm[last] ^= 1;
+
+        let mut noncanonical = ppm.clone();
+        noncanonical.splice(0..2, b"P3".iter().copied());
+        assert!(verify_display_vessel_frame(&noncanonical).is_err());
+        assert!(verify_display_vessel_frame(&ppm[..ppm.len() - 1]).is_err());
+        ppm.push(0);
+        assert!(verify_display_vessel_frame(&ppm).is_err());
+    }
+
+    #[test]
+    fn display_vessel_transcript_accepts_only_the_exact_private_free_lifecycle() {
+        let transcript = valid_display_vessel_transcript();
+        verify_display_vessel_transcript(&transcript).expect("valid display-vessel lifecycle");
+
+        let frame = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.display_vessel_test.frame.committed""#))
+            .expect("frame record");
+        let duplicate = transcript.replacen(frame, &format!("{frame}\n{frame}"), 1);
+        assert!(verify_display_vessel_transcript(&duplicate).is_err());
+        assert!(verify_display_vessel_transcript(&transcript.replacen(frame, "", 1)).is_err());
+
+        let malformed = transcript
+            .lines()
+            .find(|line| line.contains(r#""kind":"malformed""#))
+            .expect("malformed rejection");
+        let bounds = transcript
+            .lines()
+            .find(|line| line.contains(r#""kind":"bounds""#))
+            .expect("bounds rejection");
+        let reordered = transcript
+            .replacen(malformed, "__malformed__", 1)
+            .replacen(bounds, malformed, 1)
+            .replacen("__malformed__", bounds, 1);
+        assert!(verify_display_vessel_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn display_vessel_transcript_rejects_mutated_private_and_failed_evidence() {
+        for (original, replacement) in [
+            (r#""grant":20"#, r#""grant":16"#),
+            (r#""calls":772"#, r#""calls":771"#),
+            (r#""patches":768"#, r#""patches":767"#),
+            (
+                r#""aperture_user_accessible":false"#,
+                r#""aperture_user_accessible":true"#,
+            ),
+            (r#""kind":"authority""#, r#""kind":"bounds""#),
+            (r#""state_unchanged":true"#, r#""state_unchanged":false"#),
+            (
+                r#""surface_unchanged":true"#,
+                r#""surface_unchanged":false"#,
+            ),
+            (r#""reply_copied":false"#, r#""reply_copied":true"#),
+            (r#""active_tasks":0"#, r#""active_tasks":1"#),
+            (r#""commits":768"#, r#""commits":767"#),
+        ] {
+            let transcript = valid_display_vessel_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_display_vessel_transcript(&transcript.replacen(original, replacement, 1))
+                    .is_err(),
+                "accepted display-vessel mutation {original} -> {replacement}"
+            );
+        }
+
+        let private = valid_display_vessel_transcript().replace(
+            r#""arch":"x86_64""#,
+            r#""arch":"x86_64","payload":"secret""#,
+        );
+        assert!(verify_display_vessel_transcript(&private).is_err());
+        let marker = format!(
+            "{}\n{}",
+            valid_display_vessel_transcript(),
+            std::str::from_utf8(display_vessel_fixture_marker).expect("ASCII fixture marker")
+        );
+        assert!(verify_display_vessel_transcript(&marker).is_err());
+        let unstructured = format!("{}\nleak", valid_display_vessel_transcript());
+        assert!(verify_display_vessel_transcript(&unstructured).is_err());
+        let failed = valid_display_vessel_transcript().replace(
+            r#""event":"kernel.display_vessel_test.passed","level":"info""#,
+            r#""event":"kernel.display_vessel_test.failed","level":"fatal""#,
+        );
+        assert!(verify_display_vessel_transcript(&failed).is_err());
+    }
+
+    #[test]
+    fn display_vessel_public_errors_redact_unverified_content() {
+        let secret = "private-display-value";
+        let transcript = valid_display_vessel_transcript().replace("rgb8", secret);
+        let error = verify_display_vessel_transcript_redacted(&transcript)
+            .expect_err("mutated transcript must fail");
+        assert!(!error.contains(secret));
+        assert!(error.contains("without echoing"));
+    }
+
+    #[test]
+    fn display_vessel_serial_reads_are_hard_bounded() {
+        let path = temporary_file("bounded-serial");
+        fs::write(&path, b"123456789").expect("write oversized serial fixture");
+        assert!(read_bounded_optional_utf8_file(&path, 8).is_err());
+        fs::write(&path, b"ok").expect("replace serial fixture");
+        assert_eq!(
+            read_bounded_optional_utf8_file(&path, 8).expect("bounded serial fixture"),
+            "ok"
+        );
+        fs::remove_file(&path).expect("remove serial fixture");
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_display_vessel_symbols_strings_and_marker() {
+        verify_display_vessel_symbols_absent("kernel_main T 1000").expect("normal symbols");
+        assert!(
+            verify_display_vessel_symbols_absent(
+                "_ZN17anomalous_kernel4arch6x86_6419display_vessel_test3run T 1000"
+            )
+            .is_err()
+        );
+        for symbol in display_vessel_forbidden_symbols {
+            assert!(verify_display_vessel_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        verify_display_vessel_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for bytes in display_vessel_forbidden_binary_strings {
+            assert!(verify_display_vessel_bytes_absent(bytes).is_err());
+        }
+
+        let feature_symbols = display_vessel_required_symbols
+            .iter()
+            .map(|symbol| format!("{symbol} T 1000"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        verify_display_vessel_symbols_present(&feature_symbols).expect("feature symbols present");
+        for symbol in display_vessel_required_symbols {
+            let missing = feature_symbols
+                .lines()
+                .filter(|line| line.split_whitespace().next() != Some(*symbol))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(verify_display_vessel_symbols_present(&missing).is_err());
+        }
+
+        let mut feature_bytes = Vec::new();
+        for required in display_vessel_forbidden_binary_strings {
+            feature_bytes.extend_from_slice(required);
+            feature_bytes.push(0);
+        }
+        verify_display_vessel_bytes_present(&feature_bytes).expect("feature payloads present");
+        for required in display_vessel_forbidden_binary_strings {
+            let without = feature_bytes
+                .windows(required.len())
+                .position(|window| window == *required)
+                .map(|offset| {
+                    let mut bytes = feature_bytes.clone();
+                    bytes[offset] ^= 1;
+                    bytes
+                })
+                .expect("required feature payload");
+            assert!(verify_display_vessel_bytes_present(&without).is_err());
+        }
     }
 
     #[test]

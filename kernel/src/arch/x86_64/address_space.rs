@@ -284,6 +284,40 @@ impl address_space {
         self.mapping_evidence(mapping)
     }
 
+    /// Prove that an identity-mapped low-memory range cannot be reached from
+    /// CPL3 through this root's borrowed kernel branch.
+    ///
+    /// The borrowed PML4 entry is deliberately supervisor-only. Because x86
+    /// user access requires the U/S bit at every translation level, checking
+    /// that live upper entry proves every descendant translation in the range
+    /// is supervisor-only without exposing device addresses to the task.
+    pub(super) fn validate_borrowed_supervisor_range(
+        &self,
+        virtual_address: u64,
+        length: u64,
+    ) -> Result<(), address_space_error> {
+        let Some(end) = virtual_address.checked_add(length) else {
+            return Err(address_space_error::invalid_virtual_address);
+        };
+        if length == 0
+            || virtual_address >= paging::identity_map_limit
+            || end > paging::identity_map_limit
+        {
+            return Err(address_space_error::invalid_virtual_address);
+        }
+        self.validate_all_mappings()?;
+        let root = self.table_address(0)?;
+        // SAFETY: The live table lease owns the identity-mapped root frame.
+        let entry = unsafe { read_table_entry(root, 0) };
+        if !entry_matches(entry, self.borrowed_kernel_entry, accessed)
+            || entry & present == 0
+            || entry & user_accessible != 0
+        {
+            return Err(address_space_error::corrupt_tables);
+        }
+        Ok(())
+    }
+
     /// Prove that one page in the managed branch has no owner or leaf entry.
     pub(super) fn validate_absent(&self, virtual_address: u64) -> Result<(), address_space_error> {
         if !paging::is_canonical(virtual_address) || virtual_address & (page_size - 1) != 0 {

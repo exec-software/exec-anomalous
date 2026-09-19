@@ -5,8 +5,10 @@
 //! that a physical alias is live, mapped, allocator-owned, or exclusive.
 
 use anomalous_abi::{
-    id_128, rite_call, rite_exit_payload, rite_operation, rite_payload_kind, rite_reply,
-    rite_session_input_delivery_v1, rite_session_input_request_v1, rite_status,
+    id_128, rite_call, rite_display_patch_min_payload_size, rite_display_patch_pixel_capacity,
+    rite_display_patch_v1, rite_display_pixel_format, rite_exit_payload, rite_operation,
+    rite_payload_kind, rite_reply, rite_session_input_delivery_v1, rite_session_input_request_v1,
+    rite_status,
 };
 use core::mem;
 use core::ptr;
@@ -25,6 +27,9 @@ pub(super) const session_input_request_size: usize =
 pub(super) const session_input_delivery_size: usize =
     mem::size_of::<rite_session_input_delivery_v1>();
 pub(super) const session_input_reply_span_size: usize = call_size + session_input_delivery_size;
+pub(super) const display_patch_header_size: usize = mem::size_of::<rite_display_patch_v1>();
+pub(super) const display_patch_pixel_capacity: usize =
+    transport_payload_limit as usize - display_patch_header_size;
 
 pub(super) type rite_scratch = [u8; page_size];
 
@@ -58,6 +63,9 @@ const _: () = {
     assert!(session_input_request_size == 16);
     assert!(session_input_delivery_size == 280);
     assert!(session_input_reply_span_size == 320);
+    assert!(display_patch_header_size == 40);
+    assert!(display_patch_pixel_capacity == 4_016);
+    assert!(display_patch_pixel_capacity == rite_display_patch_pixel_capacity as usize);
 };
 
 /// Prepared bytes for one semantic-session reply.
@@ -153,6 +161,42 @@ pub(super) fn decode_session_input_request(
         u32::from_le_bytes([scratch[8], scratch[9], scratch[10], scratch[11]]),
         u32::from_le_bytes([scratch[12], scratch[13], scratch[14], scratch[15]]),
     )
+}
+
+/// Decode the fixed version-1 display header from a staged Rite body.
+///
+/// This preserves unknown tags and malformed fields as ordinary data. The
+/// architecture gate must complete admission first; the presenter validates
+/// the decoded relationships and actual output bounds before any write.
+pub(super) fn decode_display_patch(scratch: &rite_scratch) -> rite_display_patch_v1 {
+    rite_display_patch_v1::from_raw_parts(
+        u16::from_le_bytes([scratch[0], scratch[1]]),
+        u16::from_le_bytes([scratch[2], scratch[3]]),
+        u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]),
+        u32::from_le_bytes([scratch[8], scratch[9], scratch[10], scratch[11]]),
+        u32::from_le_bytes([scratch[12], scratch[13], scratch[14], scratch[15]]),
+        u32::from_le_bytes([scratch[16], scratch[17], scratch[18], scratch[19]]),
+        u32::from_le_bytes([scratch[20], scratch[21], scratch[22], scratch[23]]),
+        u32::from_le_bytes([scratch[24], scratch[25], scratch[26], scratch[27]]),
+        rite_display_pixel_format::from_raw(u16::from_le_bytes([scratch[28], scratch[29]])),
+        u16::from_le_bytes([scratch[30], scratch[31]]),
+        u32::from_le_bytes([scratch[32], scratch[33], scratch[34], scratch[35]]),
+        u32::from_le_bytes([scratch[36], scratch[37], scratch[38], scratch[39]]),
+    )
+}
+
+/// Borrow only the copied pixel suffix declared by an admitted outer payload.
+pub(super) fn display_patch_pixels(
+    scratch: &rite_scratch,
+    payload_size: u32,
+) -> Result<&[u8], &'static str> {
+    let payload_size = usize::try_from(payload_size).map_err(|_| "display_patch_size_invalid")?;
+    if !((rite_display_patch_min_payload_size as usize)..=transport_payload_limit as usize)
+        .contains(&payload_size)
+    {
+        return Err("display_patch_span_invalid");
+    }
+    Ok(&scratch[display_patch_header_size..payload_size])
 }
 
 /// Encode and validate one complete private semantic-session delivery before
@@ -609,6 +653,60 @@ mod tests {
         assert_eq!(request.reserved(), 0);
         assert!(request.wait_if_empty());
         assert!(request.has_supported_body());
+    }
+
+    #[test]
+    fn display_patch_decodes_every_little_endian_field_without_trusting_it() {
+        let mut scratch = [0_u8; page_size];
+        scratch[0..2].copy_from_slice(&0x0102_u16.to_le_bytes());
+        scratch[2..4].copy_from_slice(&0x0304_u16.to_le_bytes());
+        scratch[4..8].copy_from_slice(&0x0506_0708_u32.to_le_bytes());
+        scratch[8..12].copy_from_slice(&0x1112_1314_u32.to_le_bytes());
+        scratch[12..16].copy_from_slice(&0x2122_2324_u32.to_le_bytes());
+        scratch[16..20].copy_from_slice(&0x3132_3334_u32.to_le_bytes());
+        scratch[20..24].copy_from_slice(&0x4142_4344_u32.to_le_bytes());
+        scratch[24..28].copy_from_slice(&0x5152_5354_u32.to_le_bytes());
+        scratch[28..30].copy_from_slice(&0x6162_u16.to_le_bytes());
+        scratch[30..32].copy_from_slice(&0x7172_u16.to_le_bytes());
+        scratch[32..36].copy_from_slice(&0x8182_8384_u32.to_le_bytes());
+        scratch[36..40].copy_from_slice(&0x9192_9394_u32.to_le_bytes());
+
+        let patch = decode_display_patch(&scratch);
+
+        assert_eq!(patch.structure_size(), 0x0102);
+        assert_eq!(patch.version(), 0x0304);
+        assert_eq!(patch.flags(), 0x0506_0708);
+        assert_eq!(patch.x(), 0x1112_1314);
+        assert_eq!(patch.y(), 0x2122_2324);
+        assert_eq!(patch.width(), 0x3132_3334);
+        assert_eq!(patch.height(), 0x4142_4344);
+        assert_eq!(patch.row_bytes(), 0x5152_5354);
+        assert_eq!(patch.pixel_format().raw(), 0x6162);
+        assert_eq!(patch.reserved(), 0x7172);
+        assert_eq!(patch.pixel_byte_length(), 0x8182_8384);
+        assert_eq!(patch.reserved_2(), 0x9192_9394);
+        assert!(!patch.has_supported_body());
+    }
+
+    #[test]
+    fn display_patch_pixel_suffix_is_exactly_bounded_by_the_copied_payload() {
+        let mut scratch = [0_u8; page_size];
+        for (index, byte) in scratch.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+
+        let minimum = display_patch_pixels(&scratch, 43).expect("one RGB8 pixel");
+        assert_eq!(minimum, &[40, 41, 42]);
+
+        let maximum = display_patch_pixels(&scratch, transport_payload_limit)
+            .expect("complete mailbox payload capacity");
+        assert_eq!(maximum.len(), display_patch_pixel_capacity);
+        assert_eq!(maximum.first(), Some(&40));
+        assert_eq!(maximum.last(), Some(&215));
+
+        for payload_size in [0, 39, 40, 42, transport_payload_limit + 1, u32::MAX] {
+            assert!(display_patch_pixels(&scratch, payload_size).is_err());
+        }
     }
 
     #[test]

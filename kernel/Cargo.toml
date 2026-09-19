@@ -27,6 +27,7 @@ scheduler_test = ["smoke_test"]
 supervision_test = ["smoke_test"]
 shell_vessel_test = ["smoke_test"]
 input_wait_test = ["smoke_test"]
+display_vessel_test = ["smoke_test"]
 
 [dependencies]
 anomalous-abi.workspace = true

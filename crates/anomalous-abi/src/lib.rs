@@ -693,6 +693,237 @@ fn session_input_forbidden_scalar(value: char) -> bool {
     )
 }
 
+/// Version of the first fixed display-patch body.
+pub const rite_display_patch_version_1: u16 = 1;
+
+/// Exact byte size of a version-1 display-patch header.
+pub const rite_display_patch_header_size: u32 = size_of::<rite_display_patch_v1>() as u32;
+
+/// Smallest complete version-1 display-patch payload: header plus one RGB8 pixel.
+pub const rite_display_patch_min_payload_size: u32 = rite_display_patch_header_size + 3;
+
+/// Largest display-patch payload admitted by the one-page first-wave Rite mailbox.
+pub const rite_display_patch_max_payload_size: u32 = 4_056;
+
+/// Largest tightly packed RGB8 pixel body carried after a version-1 header.
+pub const rite_display_patch_pixel_capacity: u32 =
+    rite_display_patch_max_payload_size - rite_display_patch_header_size;
+
+/// Canonical pixel encoding carried by a [`rite_display_patch_v1`].
+///
+/// Unknown wire values remain ordinary data and must be rejected before use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_display_pixel_format(u16);
+
+impl rite_display_pixel_format {
+    /// Tightly packed red, green, and blue bytes with no row padding.
+    pub const rgb8: Self = Self(1);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        self.0 == Self::rgb8.0
+    }
+}
+
+/// Fixed header for one bounded, tightly packed RGB8 display patch.
+///
+/// Canonical pixel bytes immediately follow this header. This structure
+/// validates only architecture-independent body relationships; the kernel
+/// presenter must additionally compare the rectangle with its actual output.
+/// Geometry deliberately has no ambient formatting implementation because it
+/// can reveal private surface layout when this proof grows beyond fixtures.
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_display_patch_v1;
+/// fn require_debug<T: core::fmt::Debug>() {}
+/// require_debug::<rite_display_patch_v1>();
+/// ```
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_display_patch_v1 {
+    structure_size: u16,
+    version: u16,
+    flags: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    row_bytes: u32,
+    pixel_format: rite_display_pixel_format,
+    reserved: u16,
+    pixel_byte_length: u32,
+    reserved_2: u32,
+}
+
+impl rite_display_patch_v1 {
+    /// Construct a canonical patch header when every size is representable and
+    /// the complete pixel body fits the fixed first-wave mailbox capacity.
+    #[must_use]
+    pub const fn try_new(x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
+        if width == 0
+            || height == 0
+            || x.checked_add(width).is_none()
+            || y.checked_add(height).is_none()
+        {
+            return None;
+        }
+        let Some(row_bytes) = width.checked_mul(3) else {
+            return None;
+        };
+        let Some(pixel_byte_length) = row_bytes.checked_mul(height) else {
+            return None;
+        };
+        if pixel_byte_length > rite_display_patch_pixel_capacity {
+            return None;
+        }
+        Some(Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_display_patch_version_1,
+            flags: 0,
+            x,
+            y,
+            width,
+            height,
+            row_bytes,
+            pixel_format: rite_display_pixel_format::rgb8,
+            reserved: 0,
+            pixel_byte_length,
+            reserved_2: 0,
+        })
+    }
+
+    /// Construct an untrusted decoded header without making it valid.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub const fn from_raw_parts(
+        structure_size: u16,
+        version: u16,
+        flags: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        row_bytes: u32,
+        pixel_format: rite_display_pixel_format,
+        reserved: u16,
+        pixel_byte_length: u32,
+        reserved_2: u32,
+    ) -> Self {
+        Self {
+            structure_size,
+            version,
+            flags,
+            x,
+            y,
+            width,
+            height,
+            row_bytes,
+            pixel_format,
+            reserved,
+            pixel_byte_length,
+            reserved_2,
+        }
+    }
+
+    #[must_use]
+    pub const fn structure_size(&self) -> u16 {
+        self.structure_size
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u16 {
+        self.version
+    }
+
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    #[must_use]
+    pub const fn x(&self) -> u32 {
+        self.x
+    }
+
+    #[must_use]
+    pub const fn y(&self) -> u32 {
+        self.y
+    }
+
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[must_use]
+    pub const fn row_bytes(&self) -> u32 {
+        self.row_bytes
+    }
+
+    #[must_use]
+    pub const fn pixel_format(&self) -> rite_display_pixel_format {
+        self.pixel_format
+    }
+
+    #[must_use]
+    pub const fn reserved(&self) -> u16 {
+        self.reserved
+    }
+
+    #[must_use]
+    pub const fn pixel_byte_length(&self) -> u32 {
+        self.pixel_byte_length
+    }
+
+    #[must_use]
+    pub const fn reserved_2(&self) -> u32 {
+        self.reserved_2
+    }
+
+    /// Validate the complete version-1 header and its internal size relations.
+    #[must_use]
+    pub const fn has_supported_body(&self) -> bool {
+        if self.structure_size as usize != size_of::<Self>()
+            || self.version != rite_display_patch_version_1
+            || self.flags != 0
+            || self.pixel_format.0 != rite_display_pixel_format::rgb8.0
+            || self.reserved != 0
+            || self.reserved_2 != 0
+            || self.width == 0
+            || self.height == 0
+            || self.x.checked_add(self.width).is_none()
+            || self.y.checked_add(self.height).is_none()
+        {
+            return false;
+        }
+        let Some(row_bytes) = self.width.checked_mul(3) else {
+            return false;
+        };
+        let Some(pixel_byte_length) = row_bytes.checked_mul(self.height) else {
+            return false;
+        };
+        self.row_bytes == row_bytes
+            && self.pixel_byte_length == pixel_byte_length
+            && pixel_byte_length <= rite_display_patch_pixel_capacity
+    }
+}
+
 /// Fixed payload for an explicit task-exit rite.
 ///
 /// The reserved field gives this pre-alpha payload an exact, extensible shape.
@@ -890,6 +1121,21 @@ const _: () = {
     assert!(core::mem::offset_of!(rite_session_input_delivery_v1, delivery_sequence) == 16);
     assert!(core::mem::offset_of!(rite_session_input_delivery_v1, text) == 24);
 
+    assert!(size_of::<rite_display_pixel_format>() == 2);
+    assert!(size_of::<rite_display_patch_v1>() == 40);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, structure_size) == 0);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, version) == 2);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, flags) == 4);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, x) == 8);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, y) == 12);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, width) == 16);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, height) == 20);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, row_bytes) == 24);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, pixel_format) == 28);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, reserved) == 30);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, pixel_byte_length) == 32);
+    assert!(core::mem::offset_of!(rite_display_patch_v1, reserved_2) == 36);
+
     assert!(size_of::<rite_exit_payload>() == 8);
     assert!(core::mem::offset_of!(rite_exit_payload, code) == 0);
     assert!(core::mem::offset_of!(rite_exit_payload, reserved) == 4);
@@ -1021,10 +1267,156 @@ mod tests {
         assert_eq!(size_of::<rite_session_input_origin>(), 2);
         assert_eq!(size_of::<rite_session_input_request_v1>(), 16);
         assert_eq!(size_of::<rite_session_input_delivery_v1>(), 280);
+        assert_eq!(size_of::<rite_display_pixel_format>(), 2);
+        assert_eq!(size_of::<rite_display_patch_v1>(), 40);
         assert_eq!(size_of::<rite_exit_payload>(), 8);
         assert_eq!(size_of::<rite_call>(), 40);
         assert_eq!(size_of::<rite_reply>(), 40);
         assert!(core::mem::needs_drop::<rite_session_input_delivery_v1>());
+    }
+
+    #[test]
+    fn display_patch_layout_offsets_and_limits_are_exact() {
+        assert_eq!(rite_display_patch_header_size, 40);
+        assert_eq!(rite_display_patch_min_payload_size, 43);
+        assert_eq!(rite_display_patch_max_payload_size, 4_056);
+        assert_eq!(rite_display_patch_pixel_capacity, 4_016);
+        assert_eq!(
+            core::mem::offset_of!(rite_display_patch_v1, structure_size),
+            0
+        );
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, version), 2);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, flags), 4);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, x), 8);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, y), 12);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, width), 16);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, height), 20);
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, row_bytes), 24);
+        assert_eq!(
+            core::mem::offset_of!(rite_display_patch_v1, pixel_format),
+            28
+        );
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, reserved), 30);
+        assert_eq!(
+            core::mem::offset_of!(rite_display_patch_v1, pixel_byte_length),
+            32
+        );
+        assert_eq!(core::mem::offset_of!(rite_display_patch_v1, reserved_2), 36);
+    }
+
+    #[test]
+    fn display_pixel_format_keeps_unknown_wire_values_as_data() {
+        assert_eq!(rite_display_pixel_format::rgb8.raw(), 1);
+        assert!(rite_display_pixel_format::rgb8.is_known());
+        for value in [0, 2, u16::MAX] {
+            let format = rite_display_pixel_format::from_raw(value);
+            assert_eq!(format.raw(), value);
+            assert!(!format.is_known());
+        }
+    }
+
+    #[test]
+    fn display_patch_constructor_derives_one_canonical_shape() {
+        let patch = rite_display_patch_v1::try_new(7, 11, 19, 23).expect("valid patch");
+        assert!(patch.has_supported_body());
+        assert_eq!(patch.structure_size(), 40);
+        assert_eq!(patch.version(), rite_display_patch_version_1);
+        assert_eq!(patch.flags(), 0);
+        assert_eq!(patch.x(), 7);
+        assert_eq!(patch.y(), 11);
+        assert_eq!(patch.width(), 19);
+        assert_eq!(patch.height(), 23);
+        assert_eq!(patch.row_bytes(), 57);
+        assert_eq!(patch.pixel_format(), rite_display_pixel_format::rgb8);
+        assert_eq!(patch.reserved(), 0);
+        assert_eq!(patch.pixel_byte_length(), 1_311);
+        assert_eq!(patch.reserved_2(), 0);
+
+        let edge = rite_display_patch_v1::try_new(u32::MAX - 1, u32::MAX - 1, 1, 1)
+            .expect("largest nonwrapping endpoints");
+        assert!(edge.has_supported_body());
+        assert_eq!(edge.pixel_byte_length(), 3);
+
+        let maximum_width =
+            rite_display_patch_v1::try_new(0, 0, 1_338, 1).expect("largest width in one mailbox");
+        assert_eq!(maximum_width.pixel_byte_length(), 4_014);
+        let maximum_height =
+            rite_display_patch_v1::try_new(0, 0, 1, 1_338).expect("largest height in one mailbox");
+        assert_eq!(maximum_height.pixel_byte_length(), 4_014);
+    }
+
+    #[test]
+    fn display_patch_constructor_rejects_empty_wrapped_and_oversize_shapes() {
+        for shape in [
+            (0, 0, 0, 1),
+            (0, 0, 1, 0),
+            (u32::MAX, 0, 1, 1),
+            (0, u32::MAX, 1, 1),
+            (0, 0, u32::MAX, 1),
+            (0, 0, 1, u32::MAX),
+            (0, 0, 1_339, 1),
+            (0, 0, 1, 1_339),
+            (0, 0, 37, 37),
+        ] {
+            assert!(
+                rite_display_patch_v1::try_new(shape.0, shape.1, shape.2, shape.3).is_none(),
+                "unexpected valid shape {shape:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn display_patch_rejects_every_noncanonical_header_field() {
+        let valid = rite_display_patch_v1::try_new(3, 5, 7, 11).expect("valid patch");
+
+        let mut mutations = [valid; 12];
+        mutations[0].structure_size = 39;
+        mutations[1].version = 2;
+        mutations[2].flags = 1;
+        mutations[3].width = 0;
+        mutations[4].height = 0;
+        mutations[5].row_bytes = 20;
+        mutations[6].pixel_format = rite_display_pixel_format::from_raw(0);
+        mutations[7].reserved = 1;
+        mutations[8].pixel_byte_length = 230;
+        mutations[9].reserved_2 = 1;
+        mutations[10].x = u32::MAX;
+        mutations[11].y = u32::MAX;
+        for mutation in mutations {
+            assert!(!mutation.has_supported_body());
+        }
+
+        let multiplication_overflow = rite_display_patch_v1::from_raw_parts(
+            40,
+            1,
+            0,
+            0,
+            0,
+            u32::MAX,
+            u32::MAX,
+            u32::MAX,
+            rite_display_pixel_format::rgb8,
+            0,
+            u32::MAX,
+            0,
+        );
+        assert!(!multiplication_overflow.has_supported_body());
+
+        let over_capacity = rite_display_patch_v1::from_raw_parts(
+            40,
+            1,
+            0,
+            0,
+            0,
+            1_339,
+            1,
+            4_017,
+            rite_display_pixel_format::rgb8,
+            0,
+            4_017,
+            0,
+        );
+        assert!(!over_capacity.has_supported_body());
     }
 
     #[test]
