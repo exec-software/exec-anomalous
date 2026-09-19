@@ -309,6 +309,13 @@ matrix, atomic replacement, protected-label redaction, and exact focus/action
 parity are implemented and exhaustively tested, but the crate is not a native
 renderer or deployed desktop service.
 
+ADR 0026 now proposes the bounded native composition without moving that scene
+authority into ring 0 or the pixel worker. A build-time conformance step would
+emit a stripped redacted capsule, two supervised renderer incarnations would
+write only fresh kernel-owned full-frame stages, and only the successfully
+exited replacement could publish. This remains proposed: no native renderer,
+stage transaction, separate user image, or QEMU evidence is accepted yet.
+
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
 a secure user shell or a vessel.
@@ -365,8 +372,11 @@ A working dependency sketch, not yet an accepted plan:
     both an accessible human render plan and a machine-readable semantic
     projection
     (**implemented and accepted as a host-only proof in ADR 0025; native
-    rendering and deployment remain open**); and
-14. compose real shell, window, focus, input, and machine clients over that
+    rendering and deployment remain open**);
+14. compose that exact scene with one supervised ring-3 renderer and
+    failure-atomic full-frame publication
+    (**proposed in ADR 0026; no implementation has been accepted yet**); and
+15. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -623,8 +633,9 @@ semantic scene, focus or input policy, production graphics ABI, GPU path, or
 normal-image user-space runtime. The task root retains the supervisor-only low
 identity branch; CPL3 cannot access the framebuffer, but this is not a KPTI or
 Meltdown-class speculative-isolation claim. ADR 0025 now defines the separate
-host semantic revision; the next native slice must place it in a supervised
-user-space renderer and feed its plan through this presentation mechanism.
+host semantic revision. ADR 0026 proposes a host-derived redacted capsule,
+supervised renderer, and staged publication bridge through this presentation
+mechanism; that bridge is not implemented or accepted yet.
 
 ## Canonical semantic scene proof implemented
 
@@ -648,8 +659,9 @@ confirms that the scene crate is absent from the normal image.
 
 This proof has no renderer, pixels, fonts, hit testing, input route, action
 execution, authentication, secure attention, persistence, stable ABI, or
-normal-image linkage. Its next use is a bounded supervised user-space renderer
-composition, not immediate generalization into a window system.
+normal-image linkage. ADR 0026 proposes its next use as a bounded supervised
+user-space renderer composition, not immediate generalization into a window
+system; that proposal has no accepted implementation yet.
 
 ## Interactive proof implemented
 

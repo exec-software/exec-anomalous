@@ -215,6 +215,15 @@ tests, the complete configured host checks, every established QEMU regression,
 and normal-image exclusion. It is not yet a renderer, compositor, window
 protocol, input/focus policy, or deployed desktop service.
 
+**Supervised semantic renderer proposed:** ADR 0026 proposes one removable
+bridge from that accepted scene to native pixels. A host conformance step would
+emit only a bounded redacted render capsule; a separately linked ring-3 image
+would render into a fresh kernel-owned full-frame stage; and one persistent
+supervisor would discard the faulted generation before publishing only the
+complete successful replacement. No implementation or evidence is accepted
+yet, and the proposal defines no live scene transport, compositor, window
+protocol, input/action path, or normal-image desktop runtime.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task

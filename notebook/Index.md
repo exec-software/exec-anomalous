@@ -36,6 +36,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Accepted two-route human-focus and machine-explicit routing proof with private incarnation and per-source sequencing |
 | [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Accepted bounded ring-3 RGB presentation path, exact QEMU frame evidence, and interactive review command |
 | [Canonical Semantic Desktop Scene Log](Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) | Accepted eight-node canonical scene contract, paired human/machine projections, and exhaustive bounded state proof |
+| [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Proposed build-time scene capsule, supervised ring-3 renderer, and whole-frame failure boundary |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -70,7 +71,8 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > host authenticated-source router is accepted in ADR 0023. ADR 0024 accepts
 > the first bounded ring-3 display-presentation path. ADR 0025 accepts the first
 > bounded canonical semantic desktop scene contract; Canticle remains a
-> proposed user-space design.
+> proposed user-space design. ADR 0026 proposes the next removable supervised
+> renderer composition; it is not yet implemented or accepted.
 >
 > **Observed:** At display implementation checkpoint `b6546cc`, `make check`
 > passed 22 `anomalous-abi` unit tests plus 6 compile-fail documentation tests;
@@ -94,8 +96,8 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > warning-denied Clippy, all established QEMU lanes, and the unchanged
 > `normal-exclusion` regression passed.
 >
-> **Open:** A supervised user-space renderer that composes ADR 0025 with ADR
-> 0024, a compositor, window server, focus or input policy, production display
+> **Open:** ADR 0026's proposed supervised user-space renderer composition, a
+> compositor, window server, focus or input policy, production display
 > manager, stable graphics ABI, Canticle, credential authentication, production
 > scheduling and supervision, general vessel launch, and a real normal-image
 > shell runtime remain open.

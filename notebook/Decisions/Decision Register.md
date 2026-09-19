@@ -44,7 +44,8 @@ ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0009](../../docs/adr/0009-separate-ai-semantics-from-hardware-mechanisms.md),
 [0010](../../docs/adr/0010-canticle-secure-semantic-command-language.md),
 [0016](../../docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md), and
-[0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md)
+[0017](../../docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and
+[0026](../../docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md)
 remain proposed. Experiments may explore them, but notes must not report them
 as implemented or irreversible commitments.
 
@@ -67,6 +68,7 @@ as implemented or irreversible commitments.
 | What is the minimum authenticated-source routing proof? | An origin label, principal number, copied source identity, or stale prepared action must not select authority or cross revocation and focus changes. | Host-test two exact routes and two source slots, one human A-to-B focus transfer, one machine-explicit B binding, move-only authority, exact per-source sequencing, and close-before-transfer queue clearing without claiming credential authentication. | accepted and demonstrated in ADR 0023 |
 | What is the minimum user-space display-presentation proof? | Mapping the raw framebuffer, trusting caller geometry, or treating pixels as machine state would collapse device ownership, memory safety, privacy, and semantic authority. | Give one ring-3 task only display-update and exit rights; copy and validate exact bounded RGB8 patches; prove full-aperture failure atomicity, exact pixels, terminal teardown, and normal-image exclusion. | accepted and demonstrated in ADR 0024; native semantic-scene composition remains open |
 | What is the first canonical desktop scene contract? | Separate human pixels and machine APIs would drift in state, focus, actions, privacy, and accessibility. | Commit one bounded revision and deterministically derive both an accessible render plan and a machine-readable projection with identical action identities and explicit disclosure policy. | accepted and demonstrated in ADR 0025; supervised native rendering remains open |
+| What is the minimum supervised semantic-renderer composition? | Per-row display atomicity would expose a mixed frame after a renderer fault, while moving scene authority into ring 0 would enlarge the trusted boundary. | Generate a stripped capsule from the actual paired scene projection, render it in a fixed separately linked ring-3 image, stage one complete frame per generation, discard the faulted half-frame, and publish only after the successful replacement exits. | proposed in ADR 0026 |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

@@ -39,6 +39,11 @@ accepts one removable ring-3 presentation proof beneath a semantic desktop.
 [ADR 0025](../adr/0025-prove-bounded-canonical-semantic-desktop-scene.md)
 accepts the separate host-only canonical-scene proof above it; no compositor,
 window protocol, renderer, or native scene integration is implemented yet.
+[ADR 0026](../adr/0026-compose-a-fixed-supervised-semantic-renderer.md)
+proposes one removable composition proof with a host-derived redacted capsule,
+a supervised ring-3 renderer, per-generation full-frame staging, and publication
+only after a successful replacement. It remains proposed and defines no live
+scene service or normal-image desktop path.
 
 ```mermaid
 flowchart TB
@@ -191,7 +196,8 @@ ADR 0023 accepts only the local host routing boundary. ADR 0025 accepts one
 host-only exact eight-node scene whose human render/accessibility and machine
 projections share a committed revision, labels or redaction, focus, state, and
 action identity. It is not a deployed renderer, scene service, focus policy,
-or normal-image desktop.
+or normal-image desktop. ADR 0026 proposes the next fixed composition proof;
+it has no accepted implementation or evidence yet.
 
 ## Observability
 
