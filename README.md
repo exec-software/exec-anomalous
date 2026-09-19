@@ -219,9 +219,12 @@ can launch isolated vessels.
 
 ADR 0021 separately accepts a bounded host model for private semantic input,
 FIFO publication, checked session replacement, and lost-wake-safe waiting. That
-model is not yet connected to the fixed ring-3 fixture: the kernel still lacks a
-nonempty reply transaction and general wait/wake mechanism, and there is no
-authenticated semantic router or real shell runtime.
+model is not yet a real shell runtime. ADR 0022 accepts a removable x86-64
+feature proof for one versioned nonempty reply and exact blocked-consumer wake,
+but no production session transport or deployed router uses it. ADR 0023 now
+proposes a separate host-only router that consumes an external authentication
+assertion; credential authentication, focus policy, physical-input routing, and
+normal-image integration remain open.
 
 **Canticle** is the proposed native command language for the eventual
 unprivileged shell vessel. Its human source and deterministic machine AST map

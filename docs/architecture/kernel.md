@@ -563,15 +563,15 @@ no private correlator or exact length, but they authorize no emission,
 transport, or retention; cadence, volume, external timestamps, resource
 pressure, and denial of service remain observable.
 
-The native gap is unchanged. The current `input_read` rite can report only an
-empty `would_block` result, the x86-64 transport has no accepted nonempty
-reply-body copy/consume transaction, and the scheduler has no general
-input-ready task wait/wake path. A later ADR must define those mechanisms,
-including copy-before-consume, exact wake and revocation behavior, focus loss,
-and teardown without retaining rite admission across a context switch. ADR
-0021 provides no authentication, focus or secure attention, secret entry,
-history, parser, evaluator, kernel nonempty reply, general wake, Canticle
-runtime, or stable ABI.
+ADR 0022 now closes that gap only for one removable x86-64 feature proof. It
+adds a distinct versioned semantic-session reply, copy-before-consume,
+owned-pending correlation, exact nonterminal wake, and route-close
+interruption without changing the ordinary physical `input_read` rite. It is
+not a general wait/wake facility, production transport, public publisher, or
+normal-image session path. ADR 0023 proposes a separate host-only router that
+would consume an external authentication assertion; neither record provides
+credential authentication, focus policy or secure attention, secret entry,
+history, parsing, evaluation, Canticle, or a stable ABI.
 
 ## Deliberate limits
 
@@ -582,7 +582,7 @@ The kernel foundation, including its bounded feature proofs, does not:
 - unmask NMI;
 - discover ACPI/MADT topology or support APIC, MSI, SMP interrupt routing,
   calibrated clocks, deadlines, production preemption policy, general blocking
-  waits, nonempty input replies, or input-ready task wake;
+  waits, production nonempty input delivery, or general input-ready task wake;
 - provide guard pages for the fixed exception stacks;
 - symbolize faults in the kernel;
 - provide general exception recovery;
@@ -597,6 +597,7 @@ ADRs 0014, 0015, 0018, 0019, and 0020 establish reusable bounded lifecycle,
 authority, copied-message, saved-context, switching, supervision, rite, and
 fixed composition mechanisms plus narrow hardware-boundary evidence; later
 decisions must still define general circles, task admission and policy,
-user-copy behavior, nonempty reply copy/consume, task-local waiting and exact
-wake, production supervision, and stable control semantics. ADR 0021 adds
-host-only state-machine evidence above this boundary and no kernel mechanism.
+user-copy behavior, production task-local waiting and exact wake, production
+supervision, and stable control semantics. ADR 0021 adds host-only session
+state-machine evidence; ADR 0022 adds only one removable native
+copy/consume-and-wake proof.

@@ -269,10 +269,12 @@ bootstrap interpreter are bring-up aids, not production platform support, a
 full input stack, or Canticle. The boot image is integrity-checked but not
 cryptographically verified.
 
-The accepted host session model is not connected to the kernel. There is still
-no versioned nonempty input reply, general wait/wake transaction, authenticated
-semantic router, or real session/runtime owner enforcing orderly close before
-destruction.
+The accepted host session model is not a production kernel path. ADR 0022
+proves one removable versioned nonempty reply and exact blocked-consumer wake,
+but the normal image still has no production semantic-session transport,
+general wait/wake facility, authenticated semantic router, or real runtime
+owner enforcing orderly close before destruction. ADR 0023 proposes only the
+next host-side routing proof.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -312,11 +314,14 @@ A working dependency sketch, not yet an accepted plan:
    over the same low-level rite and supervised lifecycle
    (**implemented and accepted in ADR 0020; this is not Canticle or a semantic
    command encoding**);
-10. prove bounded private semantic ingress, checked session replacement, and
-    lost-wake-safe waiting above the kernel
-    (**implemented and accepted host-side in ADR 0021; kernel transport,
-    authenticated routing, and a real runtime remain open**);
-11. place a real shell projection and machine client over the same versioned
+10. prove bounded private semantic ingress, checked session replacement,
+    lost-wake-safe waiting, and one fixed native delivery/wake bridge
+    (**implemented and accepted in ADRs 0021 and 0022; production transport
+    remains open**);
+11. prove host-asserted source binding, explicit human focus, and an independent
+    machine route without claiming credential authentication
+    (**proposed in ADR 0023**);
+12. place a real shell projection and machine client over the same versioned
     semantic path.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -483,8 +488,10 @@ required because the accepted crate is not linked into boot or kernel code.
 The privileged mechanism boundary is now accepted in ADR 0022: the kernel has
 a removable nonempty semantic-session reply and exact nonterminal wake proof.
 The host still has no authenticated semantic router or production focus
-service, and no real shell runtime consumes the mechanism. Physical input and
-semantic authority remain separate. ADR 0010 and Canticle remain Proposed.
+service, and no real shell runtime consumes the mechanism. ADR 0023 proposes a
+host-only router that consumes an external authentication assertion; it does
+not authenticate credentials or decide focus. Physical input and semantic
+authority remain separate. ADR 0010 and Canticle remain Proposed.
 
 ## Bounded native session input and exact wake accepted
 
@@ -509,6 +516,24 @@ accessibility service, or remote peer. It supplies no focus policy, public
 publisher, production session host, general scheduler, secure erasure, SMP
 claim, stable ABI, IA-32 kernel, Canticle evaluator, or normal-image shell
 runtime.
+
+## Bounded authenticated-source routing proposed
+
+ADR 0023 proposes a separate `no_std` host crate that would own exact session
+routes A and B, consume trusted host assertions for two fixed sources, and bind
+each exact principal, source generation, origin, route, and per-source request
+sequence. Move-only router control would authorize one human A-to-B focus
+transfer. The independently authorized machine source would remain bound to B
+and never inherit human focus.
+
+The proposed two-phase prepare/publish transaction would reject revocation
+before session mutation. Focus transfer would stale a prepared human-A action,
+close A, clear queued typeahead, and preserve any exact terminal wake for
+acknowledgement before A replacement, while a prepared machine-B action
+remained valid. Principal attribution would remain local because ADR 0022's
+version-1 delivery carries origin only. No crate or behavior from this proposal
+is implemented yet, and it makes no credential-authentication,
+secure-attention, physical-input, wire, kernel, or production-runtime claim.
 
 ## Interactive proof implemented
 

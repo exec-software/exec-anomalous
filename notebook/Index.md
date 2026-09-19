@@ -33,6 +33,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
 | [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
 | [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Accepted versioned native reply, owned pending read, and exact scheduler-wake proof with QEMU evidence |
+| [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Proposed two-route human-focus and machine-explicit routing proof with per-source sequencing |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -78,9 +79,11 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > feature-lifecycle records. VirtualBox was not run or required for this
 > removable feature proof.
 >
-> **Open:** Canticle and a real evaluator, an authenticated semantic router,
-> production scheduling and supervision policy, general process/vessel launch,
-> and a real shell runtime over a normal-image rite transport.
+> **Open:** ADR 0023 proposes, but does not implement, bounded
+> authenticated-source session routing. Canticle and a real evaluator,
+> credential authentication and focus policy, production scheduling and
+> supervision, general process/vessel launch, and a real shell runtime over a
+> normal-image rite transport remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

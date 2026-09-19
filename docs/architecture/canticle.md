@@ -684,9 +684,9 @@ veils without constraining the native system model.
 
 1. Keep the ring-0 bootstrap interpreter fixed to its five local commands and
    test all input and telemetry bounds.
-2. Keep ADR 0021 isolated as host-only evidence while later ADRs define the
-   x86-64 nonempty reply-body copy/consume transaction and general task-local
-   input wait, exact wake, revocation, focus-loss, and teardown protocols.
+2. Keep ADR 0021's host session and ADR 0022's removable x86-64 nonempty-reply
+   and exact-wake proof bounded while later work generalizes the native path;
+   separately test the host routing boundary proposed in ADR 0023.
 3. Implement a host-side lexer, minimum parser, formatter, AST schema, canonical
    encoder, and golden vectors without any system effects.
 4. Add type checking, pure structured values, result propagation, evaluation
@@ -697,8 +697,9 @@ veils without constraining the native system model.
 6. After general vessel launch, IPC, native nonempty input, task wait/wake, a
    trusted route and focus host, and production supervision policy exist, launch
    the parser and session runtime as an unprivileged Canticle shell vessel.
-   ADRs 0020 and 0021 provide only fixed low-level composition and host-only
-   state-machine evidence beneath this step.
+   ADRs 0020 through 0022 provide only fixed low-level composition, host-session,
+   and native mechanism evidence beneath this step; ADR 0023 remains a proposed
+   host routing proof.
 7. Add preview and commit against the real policy path, including stale-plan,
    denial, cancellation, idempotent retry, partial-effect, and redaction tests.
 8. Add governed Reliquary modules, semantic completion, accessible renderers,

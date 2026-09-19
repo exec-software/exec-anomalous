@@ -568,13 +568,15 @@ service, semantic shell, or DMA boundary. The kernel-private PS/2 decoder,
 provisional layout adapter, and ring-0 bootstrap shell are development aids
 rather than a complete input stack or user-isolation boundary.
 
-ADR 0021 adds only host-side semantic state-machine evidence above the kernel;
-it does not close those native gaps. The current `input_read` rite still has no
-nonempty reply-body copy/consume transaction, and the scheduler still has no
-general input-ready task wait/wake path. The repository also has no deployed
-trusted origin router, authenticated principal or focus service, crash-safe
-session host, secret-input path, history policy, parser, evaluator, Canticle
-runtime, or stable ABI.
+ADR 0022 closes the nonempty-copy and exact-wake gap only inside one removable
+x86-64 semantic-session feature proof; the ordinary physical `input_read` rite
+remains separate. The proof is not a general scheduler path, normal-image
+transport, public publisher, or authentication service. ADR 0023 proposes a
+host-only router that would consume an external authentication assertion, but
+the repository still has no deployed trusted origin router, credential
+authenticator, focus or secure-attention service, crash-safe session host,
+secret-input path, history policy, parser, evaluator, Canticle runtime, or
+stable ABI.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

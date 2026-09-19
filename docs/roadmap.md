@@ -185,8 +185,15 @@ documentation tests passed. `make check`, warning-denied host and x86-64 Clippy,
 every established QEMU smoke target, and normal-image exclusion also passed.
 VirtualBox was not run or required because the proof changes no boot or kernel
 code. The crate is not linked into the kernel or rite transport and supplies no
-Canticle syntax, authenticated router, nonempty kernel reply, general wait/wake
-mechanism, or shell runtime.
+Canticle syntax, authenticated router, native reply, general wait/wake
+mechanism, or shell runtime by itself.
+
+**Bounded native session input and exact wake implemented and accepted:** ADR
+0022 adds one removable x86-64 feature proof for a versioned nonempty semantic
+reply, owned pending read, copy-before-consume delivery, exact blocked-consumer
+wake, route-close interruption, and teardown. Its publisher is a kernel fixture
+rather than an authenticated route, and the accepted mechanism is neither a
+normal-image session transport nor a general scheduler facility.
 
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
@@ -194,8 +201,10 @@ alias remains a ring-0 bypass. NMI is masked and execution is single-task
 BSP-only outside the fixed feature proofs. There is still no production
 scheduler, general preemption or admission policy, process or vessel runtime,
 stable syscall/IPC ABI, authenticated identity, semantic control plane, general
-supervision policy, authenticated session router, kernel nonempty-input or
-general wait/wake transaction, DMA isolation, or IOMMU policy.
+supervision policy, authenticated session router, production semantic-input
+path or general wait/wake transaction, DMA isolation, or IOMMU policy. ADR
+0023 proposes only a host model that consumes an external authentication
+assertion; it does not yet implement that router or authenticate credentials.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -203,10 +212,9 @@ general wait/wake transaction, DMA isolation, or IOMMU policy.
   the fixed fixture tables.
 - Generalize the fixed supervision and rite composition into production vessel
   launch, crash, restart, upgrade, terminal-exit, and service-lifecycle policy.
-- Define a versioned nonempty kernel reply copy/consume transaction, task-local
-  readiness and general wake, revocation and focus-loss behavior, and an
-  authenticated trusted session host/router before moving a real shell session
-  out of ring 0.
+- Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
+  into a production session path, and prove the bounded host router proposed in
+  ADR 0023 before moving a real shell session out of ring 0.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 
