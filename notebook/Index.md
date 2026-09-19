@@ -32,7 +32,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Supervised Vessel Rite ABI Log](Development/2026-09-13%20Supervised%20Vessel%20Rite%20ABI%20Log.md) | First shell/display-manager vessel kernel-boundary notes and evidence |
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
 | [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
-| [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Proposed versioned native reply, owned pending read, and exact scheduler-wake proof |
+| [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Accepted versioned native reply, owned pending read, and exact scheduler-wake proof with QEMU evidence |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -62,24 +62,25 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > **Phase:** Kernel foundations are in progress. The fixed first-circle,
 > bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
 > supervision, native x86-64 rite-gate, supervised shell-vessel composition, and
-> host-only private shell-session ingress slices are accepted; the native
-> session-input and exact-wake bridge is proposed in ADR 0022; Canticle remains
-> a proposed user-space design.
+> host-only private shell-session ingress slices are accepted. The native
+> session-input and exact-wake bridge is also accepted in ADR 0022; Canticle
+> remains a proposed user-space design.
 >
-> **Observed:** At implementation checkpoint `a2c72b2`, `anomalous-session`
-> passed 51 unit tests and 56 compile-fail documentation tests. The complete
-> acceptance run also passed eight `anomalous-abi` tests; kernel configurations
-> with 235 default, 240 circle, 235 control, 240 rite, 241 scheduler, 241
-> supervision, 246 shell-vessel, 235 memory, and 235 interrupt tests; 35 `xtask`
-> tests; formatting; script syntax; warning-denied host and x86-64 Clippy; every
-> established QEMU smoke target; and normal-image exclusion. VirtualBox was not
-> run or required because the slice changes no boot or kernel code.
+> **Observed:** At implementation checkpoint `fcb3578`, `make check` passed 17
+> `anomalous-abi` unit tests plus 5 compile-fail documentation tests; 51
+> `anomalous-session` unit tests plus 56 compile-fail documentation tests;
+> kernel configurations with 286 default, 291 circle, 286 control, 297 rite,
+> 292 scheduler, 292 supervision, 303 shell-vessel, 286 memory, 286 interrupt,
+> and 303 input-wait tests; and 38 `xtask` tests. Formatting, script syntax,
+> warning-denied host/x86-64 Clippy, an explicit all-feature x86-64 ELF link,
+> every established QEMU smoke target, and normal-image exclusion passed. The
+> input-wait proof emitted exactly 19 content-free records, including 11
+> feature-lifecycle records. VirtualBox was not run or required for this
+> removable feature proof.
 >
-> **Open:** implementation and acceptance of ADR 0022's bounded native
-> session-input and exact-wake bridge, Canticle and a real evaluator, an
-> authenticated semantic router, production
-> scheduling and supervision policy, general process/vessel launch, and a real
-> shell runtime over a normal-image rite transport.
+> **Open:** Canticle and a real evaluator, an authenticated semantic router,
+> production scheduling and supervision policy, general process/vessel launch,
+> and a real shell runtime over a normal-image rite transport.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

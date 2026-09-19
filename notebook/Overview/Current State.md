@@ -163,6 +163,24 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   x86-64 target Clippy, every established QEMU smoke target, and normal-image
   exclusion passed. VirtualBox was not run or required because this host-only
   slice changes no boot or kernel code.
+- ADR 0022 accepts the removable x86-64 native session-input bridge. Its
+  versioned 16-byte request and 280-byte fixed delivery preserve the physical
+  versus semantic input boundary, while one owned pending Rite record and one
+  endpoint-gated scheduler reservation bind the exact task, route, wait, and
+  readiness across blocking.
+- The selected consumer path invalidates the old header, copies the body,
+  selects only the reserved consumer, atomically acknowledges and consumes,
+  settles the channel, and publishes the reply header last. All 280 injected
+  body-copy failures preserved exact endpoint/private-queue, Rite-channel,
+  task-table, scheduler, and retained-selection state. Host/native conformance
+  covered all 625 four-step traces and the `u64::MAX - 6`/`u64::MAX - 5`
+  exhaustion frontier.
+- The strict input-wait QEMU proof accepted exactly 19 content-free records,
+  including 11 feature-lifecycle records. The full QEMU matrix,
+  normal-image exclusion, `make check`, and an explicit all-feature x86-64 ELF
+  link passed; independent atomicity, lifecycle, unsafe/privacy, verifier, and
+  feature-precedence reviews were clear. This acceptance did not run
+  VirtualBox.
 - The earlier interrupt/scheduler final review closed fatal serial-boundary,
   strict transcript, empty-IRQ reset, protocol-byte handling, exact PIT-write,
   and complete feature-helper exclusion gaps before that QEMU and VirtualBox
@@ -185,7 +203,8 @@ wire-layout hardening checkpoint is `9977014`, and its accepted gate checkpoint
 is `7d3a872`. ADR 0020 was proposed at `e7af116`; its reviewed, accepted
 composition implementation checkpoint is `8da910a`. ADR 0021 was proposed at
 `9835dbb`; its reviewed, accepted host-proof implementation checkpoint is
-`a2c72b2`.
+`a2c72b2`. ADR 0022 was proposed at `e85a7c0`; its reviewed, accepted native
+implementation checkpoint is `fcb3578`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -461,12 +480,35 @@ documentation tests passed. The complete `make check` matrix, every established
 QEMU smoke target, and normal-image exclusion also passed. No VirtualBox run was
 required because the accepted crate is not linked into boot or kernel code.
 
-The remaining integration boundary is explicit: the kernel has no accepted
-nonempty semantic-session reply or exact nonterminal wake, the host has no
-authenticated semantic router, and no real shell runtime consumes this model.
-ADR 0022 now proposes the bounded native mechanism proof while keeping physical
-input, source authentication, and focus policy separate. ADR 0010 and Canticle
-remain Proposed.
+The privileged mechanism boundary is now accepted in ADR 0022: the kernel has
+a removable nonempty semantic-session reply and exact nonterminal wake proof.
+The host still has no authenticated semantic router or production focus
+service, and no real shell runtime consumes the mechanism. Physical input and
+semantic authority remain separate. ADR 0010 and Canticle remain Proposed.
+
+## Bounded native session input and exact wake accepted
+
+ADR 0022 composes one versioned semantic-session rite, fixed private endpoint,
+owned pending read, endpoint-gated scheduler wake, selected-frame reply, route
+closure, and destructive teardown under one x86-64 feature proof. Immediate
+delivery and blocked delivery use the same fixed body and copy-before-consume
+contract. Input publication wakes only the exact blocked consumer at the FIFO
+tail while leaving the publisher current; closure clears typeahead and resolves
+the same pending wait once as a payload-free interruption.
+
+The native selected completion advances revision twice atomically, matching the
+host model's separately observable acknowledgement and receive without
+exposing an intermediate kernel state. The strict transport publishes its
+two-byte validity header last. Exhaustive differential traces, every-byte
+failure injection, exact full-state snapshots, the 19-record QEMU lifecycle,
+normal-image exclusion, and the all-feature final-link proof passed at
+checkpoint `fcb3578`.
+
+This does not authenticate any person, machine, device, paste source,
+accessibility service, or remote peer. It supplies no focus policy, public
+publisher, production session host, general scheduler, secure erasure, SMP
+claim, stable ABI, IA-32 kernel, Canticle evaluator, or normal-image shell
+runtime.
 
 ## Interactive proof implemented
 
@@ -478,13 +520,13 @@ The first vertical slice now:
 - renders human output while emitting privacy-limited structured outcomes; and
 - runs through an automated injected-keyboard QEMU test.
 
-ADR 0022 proposes the next foundational bridge: a separate versioned semantic-
-session rite, copy-before-consume nonempty reply, owned pending read, and exact
-task-local wake. Its publisher remains a kernel-authored fixture so the proof
-does not claim authentication or focus policy. Canticle syntax, a parser,
-formatter, canonical AST, and effect-free round-trip vectors remain separate
-proposed language work; the real shell still waits for an isolated user-space
-runtime and authenticated session router.
+ADR 0022 now accepts the foundational native bridge: a separate versioned
+semantic-session rite, copy-before-consume nonempty reply, owned pending read,
+and exact task-local wake. Its publisher remains a kernel-authored fixture, so
+the proof does not claim authentication or focus policy. Canticle syntax, a
+parser, formatter, canonical AST, and effect-free round-trip vectors remain
+separate proposed language work; the real shell still waits for an isolated
+user-space runtime and authenticated session router.
 
 ## Evidence pointers
 
@@ -510,6 +552,6 @@ runtime and authenticated session router.
 - [`notebook/Development/2026-09-13 Supervised Shell Vessel Composition Log.md`](../Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) — implementation, QEMU evidence, review, and claim boundary
 - [`docs/adr/0021-prove-bounded-private-shell-session-ingress.md`](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md) — accepted host-only private semantic input and lost-wake-safe waiting proof
 - [`notebook/Development/2026-09-13 Private Shell Session Ingress Log.md`](../Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) — implementation, host evidence, review, and deferred kernel boundary
-- [`docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md`](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md) — proposed versioned semantic-session reply and exact nonterminal wake proof
-- [`notebook/Development/2026-09-13 Native Session Input and Exact Wake Log.md`](../Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) — proposal rationale, intended proof, security boundary, and required evidence
+- [`docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md`](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md) — accepted versioned semantic-session reply and exact nonterminal wake proof
+- [`notebook/Development/2026-09-13 Native Session Input and Exact Wake Log.md`](../Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) — implementation, QEMU evidence, independent review, security boundary, and claim limits
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

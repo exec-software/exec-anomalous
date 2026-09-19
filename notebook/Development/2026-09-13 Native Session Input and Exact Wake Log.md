@@ -2,7 +2,7 @@
 title: "Native Session Input and Exact Wake Log"
 date: 2026-09-13
 tags: [development, kernel, session, input, rites, scheduler, privacy, x86-64]
-status: proposed
+status: accepted
 domain: operating-system
 ---
 
@@ -21,31 +21,47 @@ keyboard queue into a shell input source or pretending that a fixed fixture
 authenticates people, machines, devices, accessibility services, paste, or
 remote clients.
 
-## Proposed slice
+## Accepted implementation
 
-**Proposed:** ADR 0022 introduces a distinct `session_input_read` right and
-operation. Physical `input_read` remains separate. The request and delivery are
+**Accepted and implemented:** ADR 0022 introduces a distinct
+`session_input_read` right and operation. Physical `input_read` remains
+separate. The request and delivery are
 fixed, versioned bodies with an exact 256-byte semantic text capacity and a
 fixed-size outer reply that does not reveal the exact text length.
 
-**Proposed:** one feature-only kernel endpoint binds exact endpoint, session,
+**Implemented:** one feature-only kernel endpoint binds exact endpoint, session,
 consumer, route, task/circle, wait, readiness, and delivery generations. It has
 four private FIFO slots, one consumer, and one pending wait. Its deterministic
 publisher is a kernel-authored proof fixture, not a deployed router or authority
 service.
 
-**Proposed:** an admitted blocking read becomes an owned pending-call record
+**Implemented:** an admitted blocking read becomes an owned pending-call record
 before the scheduler selects another task. The scheduler gains one exact
 `blocked -> suspended` FIFO-tail wake while the publisher remains running;
 event authority stays in the endpoint rather than the scheduler.
 
-**Proposed:** publication queues the complete action and enqueues the exact
+**Implemented:** publication queues the complete action and enqueues the exact
 blocked consumer without copying or consuming it. Only when a prepared
 scheduler transition selects that consumer does the kernel acknowledge the
 exact wait, invalidate any old marker, copy the complete body, consume and
 clear the source, and publish the reply marker last. Route closure before that
 selection clears typeahead and converts the same pending wait to payload-free
 `interrupted`.
+
+## Revision and atomicity contract
+
+Publication advances the endpoint revision once. When a wait is live, it must
+leave four future revisions available. Wait installation advances once;
+immediate delivery advances once. A selected input-ready acknowledgement and
+source consumption advance twice as one native atomic transition, matching the
+ADR 0021 host model's separate acknowledgement and receive transitions without
+publishing an intermediate native state. First route closure and terminal
+acknowledgement each advance once; repeated closure is idempotent.
+
+The host/native conformance proof establishes a starting revision of
+`u64::MAX - 6` as the final complete wait/publication/selected-delivery
+frontier. Starting at `u64::MAX - 5` makes that later live-wait publication
+reject without mutating either model.
 
 ## Security and privacy boundaries
 
@@ -61,7 +77,7 @@ selection clears typeahead and converts the same pending wait to payload-free
 - Focus loss is an externally supplied test reason. This slice neither detects
   focus nor decides policy.
 
-## Intended fixed proof
+## Accepted fixed proof
 
 1. Queue one fixed human-attributed semantic action and prove immediate native
    delivery and copy-before-consume to the ring-3 consumer.
@@ -81,19 +97,34 @@ selection clears typeahead and converts the same pending wait to payload-free
    clear task storage only after that return, restore accounting, and prove the
    complete feature absent from the ordinary image.
 
-## Evidence required before acceptance
+## Acceptance evidence
 
-- ABI layout, encoding, validation, and privacy ownership tests;
-- architecture-neutral queue, wait, pending-rite, exact wake, scheduler
-  placement, exhaustion, replay, route-closure, and failure-atomicity tests;
-- injected failure at every reply-copy byte;
-- a strict `make input-wait-smoke` QEMU trace and mutation-tested verifier;
-- all established host and QEMU regressions plus normal-image exclusion; and
-- independent correctness, privacy/security, unsafe-copy, scheduling,
-  lifecycle, and exclusion reviews.
+ADR 0022 was accepted on 2026-09-19 against implementation checkpoint
+`fcb3578`.
 
-VirtualBox is not planned for this feature-only slice unless implementation
-changes Threshold or the ordinary image.
+- `make check` passed with 17 `anomalous-abi` unit tests and 5 compile-fail
+  documentation tests; 51 `anomalous-session` unit tests and 56 compile-fail
+  documentation tests; kernel host suites with 286 default, 291 circle, 286
+  control, 297 rite, 292 scheduler, 292 supervision, 303 shell-vessel, 286
+  memory, 286 interrupt, and 303 input-wait tests; and 38 `xtask` tests.
+- Formatting, script syntax, warning-denied host and x86-64 Clippy, and an
+  explicit all-features bare-metal x86-64 final ELF link passed.
+- All 625 four-step host/native differential traces and every action/origin
+  boundary agreed. A stale pending Rite preparation rejected a later wait with
+  the same session binding but different wait/readiness identity.
+- Failure injected at each of the 280 delivery-copy offsets left the reply
+  header invalid and exact endpoint/private-queue, full Rite-channel, task,
+  scheduler, and retained-selection snapshots unchanged.
+- The complete QEMU matrix passed, including `input-wait-smoke`. Its strict
+  content-free transcript contained exactly 19 records, 11 from the feature
+  lifecycle. Normal-image exclusion also passed.
+- Independent correctness/atomicity, scheduler/lifecycle,
+  unsafe-boundary/privacy, verifier, precedence, and exclusion reviews were
+  clear after the reviewed fixes.
+
+VirtualBox was not run or required. This removable proof does not change
+Threshold or the ordinary-image boot path, and its native lifecycle is covered
+by QEMU.
 
 ## Claim boundary
 

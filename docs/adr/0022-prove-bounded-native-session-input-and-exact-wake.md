@@ -1,14 +1,15 @@
 # ADR 0022: Prove bounded native session input and exact wake
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-13
+- Accepted: 2026-09-19
 
-This record proposes one removable x86-64 proof that carries a versioned,
+This record accepts one removable x86-64 proof that carries a versioned,
 bounded semantic input delivery across the native rite boundary, blocks one
 exact consumer without losing a publication, and makes only that blocked task
 runnable after a complete private publication. The selected consumer then
 acknowledges that exact wait and copies the reply before source consumption. It
-does not propose a production input router, focus service, secure-attention
+does not define a production input router, focus service, secure-attention
 path, shell language, stable syscall ABI, or general scheduler policy.
 
 ## Context
@@ -150,22 +151,29 @@ nonzero identities for:
 The endpoint and every wait bind the complete native `task_identity`, including
 task and circle generations. Delivery, wait, readiness, and revision cursors
 start at one and never wrap to zero. A successful publication consumes one
-delivery sequence and advances revision once. Installing a wait consumes one
-wait sequence and one readiness generation and advances revision once.
-Completing an input-ready wait and consuming its head advances revision once.
-First route closure advances revision once; completing its terminal pending
-read advances revision once. Immediate receive advances revision once.
-Preparation, scheduler placement, repeated closure, and every rejected
-transition consume no counter and change no state.
+delivery sequence and advances revision once. When a wait is live, publication
+must leave four further revision values available. Installing a wait consumes
+one wait sequence and one readiness generation and advances revision once.
+Immediate receive advances revision once. Selected completion of an
+input-ready wait acknowledges that wait and consumes its head as one native
+atomic transition that advances revision twice. This corresponds to ADR 0021's
+separate acknowledgement and receive transitions without exposing an
+intermediate native state. First route closure advances revision once;
+completing its terminal pending read advances revision once. Preparation,
+scheduler preflight, repeated closure, and every rejected transition consume no
+endpoint counter and change no endpoint state.
 
-Every ordinary mutating transition reserves two further revision values for
+Every ordinary non-wait mutation reserves two further revision values for
 route closure plus terminal pending-read completion. Closure without a wait
 requires one value; closure with a wait requires two, and the terminal
-completion may consume the last. Wait installation also proves that the
-admitted task accounts for one future runnable slot and that the current
-dispatch sequence can be reserved until the next exact selection. No unrelated
-scheduler transition may consume that reservation. Exhaustion is explicit and
-failure-atomic; it cannot strand an accepted private entry or pending read.
+completion may consume the last. The last complete wait, publication, selected
+delivery, and retirement frontier starts at revision `u64::MAX - 6`; starting
+at `u64::MAX - 5` makes the later live-wait publication reject without
+mutation. Wait installation also proves that the admitted task accounts for
+one future runnable slot and that the current dispatch sequence can be reserved
+until the next exact selection. No unrelated scheduler transition may consume
+that reservation. Exhaustion is explicit and failure-atomic; it cannot strand
+an accepted private entry or pending read.
 
 The endpoint state machine is exactly `open_idle`, `open_blocked`,
 `open_input_ready`, `closed_idle`, or `closed_terminal`. A prepared operation is
@@ -322,7 +330,8 @@ exclusion; a hardware fault in the fixed mapped mailbox is fail-stop rather
 than a recoverable short copy. Separately, a host copy model injects failure at
 every body byte before the native commit. It permits an invalid or partial
 destination only with the header invalid and proves that source queue, wait,
-counters, pending channel, task table, and scheduler remain unchanged.
+counters, complete pending channel, task table, scheduler, and retained
+selection authority remain unchanged.
 
 Poll-mode immediate delivery uses the same validation, invalidation, body copy,
 source commit, and header-last publication but creates no wait or scheduler
@@ -452,8 +461,8 @@ copies foreign values before invoking native rites.
 
 ## Consequences
 
-This proof would establish the first nonempty native semantic input response
-and the first nonterminal exact scheduler wake. It would also make the current
+This proof establishes the first nonempty native semantic input response and
+the first nonterminal exact scheduler wake. It also makes the current
 shell path more honest: a future shell vessel can receive routed semantic
 actions without reading a global physical-key stream, and human and machine
 clients can share one low-level path without erasing attribution.
@@ -551,7 +560,8 @@ Host tests must cover:
   offset 40 in that mailbox;
 - host-model injected failure at every delivery-copy byte before native commit,
   proving an invalid success marker and unchanged
-  source/wait/channel/task/scheduler state;
+  endpoint/private queue, wait/counters, complete pending channel, task table,
+  scheduler, and retained selection authority;
 - long-text delivery followed by short-text delivery and interruption, proving
   complete scratch, mailbox-tail, queue, and teardown clearing;
 - route closure while empty, queued, blocked, already closed, and on both sides
@@ -576,6 +586,51 @@ Acceptance must record exact observed counts and independent correctness,
 unsafe-boundary, scheduler, privacy, lifecycle, and normal-exclusion reviews.
 Passing the proof does not establish authenticated input, a secure shell,
 production focus policy, secure erasure, Canticle, exec-hag, or a stable ABI.
+
+## Acceptance evidence
+
+ADR 0022 was accepted on 2026-09-19 against implementation checkpoint
+`fcb3578`. The observed acceptance matrix was:
+
+- 17 `anomalous-abi` unit tests plus 5 compile-fail documentation tests;
+- 51 `anomalous-session` unit tests plus 56 compile-fail documentation tests;
+- kernel host suites with 286 default, 291 circle, 286 control, 297 rite, 292
+  scheduler, 292 supervision, 303 shell-vessel, 286 memory, 286 interrupt, and
+  303 input-wait tests;
+- 38 `xtask` tests;
+- formatting, script-syntax checks, warning-denied host and x86-64 Clippy, and
+  an explicit all-features bare-metal x86-64 build and strict final ELF link;
+- every established QEMU target: `smoke`, `fault-smoke`, `circle-smoke`,
+  `control-smoke`, `rite-smoke`, `scheduler-smoke`, `supervision-smoke`,
+  `shell-vessel-smoke`, `memory-smoke` at both 96 MiB and 320 MiB,
+  `interrupt-smoke`, `input-wait-smoke`, and `shell-smoke`; and
+- `normal-exclusion` against the rebuilt ordinary image.
+
+The host/native differential proof covered all 625 four-step traces and every
+shared action/origin boundary. It established `u64::MAX - 6` as the last
+successful complete wake-delivery starting frontier and `u64::MAX - 5` as the
+first failure-atomic live-wait publication rejection frontier. A dedicated
+regression rejects a later same-binding wait against stale pending Rite
+preparation.
+
+The copy model injected failure at all 280 delivery-body offsets. After every
+failure, the reply header remained invalid and exact snapshots proved the
+endpoint and all private queue bytes, wait and counters, complete Rite channel,
+task table, scheduler, and retained selection reservation unchanged. The
+strict QEMU input-wait transcript contained exactly 19 records, including 11
+feature-lifecycle records, and disclosed no private or correlating field.
+
+Independent correctness/atomicity, scheduler/lifecycle,
+unsafe-boundary/privacy, verifier, feature-precedence, and normal-exclusion
+reviews were clear after the reviewed fixes. VirtualBox was not run and was not
+required: this removable proof does not change Threshold or the ordinary-image
+boot path, and its native lifecycle is exercised under QEMU. ADR 0010 remains
+Proposed.
+
+This evidence accepts only the bounded x86-64 mechanism and its test-only
+fixture. It does not establish authenticated input, a production session host,
+focus policy, a secure shell, Canticle, secure erasure, SMP behavior, IA-32
+execution, or a stable ABI.
 
 ## Reversal plan
 
