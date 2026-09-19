@@ -2,7 +2,7 @@
 title: "Authenticated-Source Session Routing Log"
 date: 2026-09-19
 tags: [development, session, routing, authentication, focus, privacy, security]
-status: implementing
+status: accepted
 domain: semantic-control
 ---
 
@@ -27,7 +27,7 @@ action from crossing revocation or human focus transfer?
 
 ## Proposed experiment
 
-ADR 0023 proposes a separate `no_std`, allocation-free, unsafe-free
+ADR 0023 initially proposed a separate `no_std`, allocation-free, unsafe-free
 `anomalous-session-router` crate. The router would own exactly two
 `shell_session` routes, A and B, plus two fixed source slots. It would expose no
 inner-session escape path.
@@ -173,14 +173,27 @@ retire/replace/re-admit. Admission, held preparations, human/focus revocation,
 wait lifecycle, and A replacement are covered by directed tests rather than
 claimed as part of that exhaustive alphabet.
 
-Full `make check`, the established QEMU regression matrix, and normal-image
-exclusion remain pending before ADR 0023 can move from Proposed to Accepted.
+## Acceptance evidence
+
+At implementation checkpoint `83caf3f`, the final acceptance pass completed:
+
+- `make check` passed the complete host, feature-kernel, warning-denied Clippy,
+  x86-64 freestanding, formatter, and script-syntax matrix;
+- `make smoke fault-smoke circle-smoke control-smoke rite-smoke
+  scheduler-smoke supervision-smoke shell-vessel-smoke memory-smoke
+  interrupt-smoke input-wait-smoke shell-smoke normal-exclusion` passed;
+- the router suite passed 24 unit tests, including all 2,401 declared bounded
+  traces, plus 46 compile-fail ownership/privacy cases; and
+- the normal image excluded every feature-test probe.
+
+No router-specific QEMU case was added and VirtualBox was not run because the
+accepted crate changes no boot, kernel, ABI, vessel, or image path. The existing
+emulator matrix is regression evidence only. ADR 0023 is now Accepted.
 
 ## Claim boundary
 
-**Implemented host proof, not yet accepted:** the crate and local authorities
-now exist, but they do not authenticate a password, passkey, biometric, person,
-machine, model, device, accessibility service, paste source, or remote peer.
-They do not provide a physical-input familiar, focus policy, secure attention,
-native principal transport, Canticle, a production session host, or a secure
-shell.
+**Accepted bounded host proof:** the crate and local authorities exist, but they
+do not authenticate a password, passkey, biometric, person, machine, model,
+device, accessibility service, paste source, or remote peer. They do not
+provide a physical-input familiar, focus policy, secure attention, native
+principal transport, Canticle, a production session host, or a secure shell.

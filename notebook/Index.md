@@ -33,7 +33,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Supervised Shell Vessel Composition Log](Development/2026-09-13%20Supervised%20Shell%20Vessel%20Composition%20Log.md) | Accepted fixed composition of scheduling, restart supervision, native rites, and human/machine projections |
 | [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
 | [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Accepted versioned native reply, owned pending read, and exact scheduler-wake proof with QEMU evidence |
-| [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Proposed two-route human-focus and machine-explicit routing proof with per-source sequencing |
+| [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Accepted two-route human-focus and machine-explicit routing proof with private incarnation and per-source sequencing |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -64,26 +64,30 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > bounded memory, interrupt/input, task/sigil/IPC, scheduling, one-restart
 > supervision, native x86-64 rite-gate, supervised shell-vessel composition, and
 > host-only private shell-session ingress slices are accepted. The native
-> session-input and exact-wake bridge is also accepted in ADR 0022; Canticle
-> remains a proposed user-space design.
+> session-input and exact-wake bridge is accepted in ADR 0022, and the bounded
+> host authenticated-source router is accepted in ADR 0023; Canticle remains a
+> proposed user-space design.
 >
-> **Observed:** At implementation checkpoint `fcb3578`, `make check` passed 17
+> **Observed:** At implementation checkpoint `83caf3f`, `make check` passed 17
 > `anomalous-abi` unit tests plus 5 compile-fail documentation tests; 51
 > `anomalous-session` unit tests plus 56 compile-fail documentation tests;
+> 24 `anomalous-session-router` unit tests plus 46 compile-fail documentation
+> tests;
 > kernel configurations with 286 default, 291 circle, 286 control, 297 rite,
 > 292 scheduler, 292 supervision, 303 shell-vessel, 286 memory, 286 interrupt,
 > and 303 input-wait tests; and 38 `xtask` tests. Formatting, script syntax,
 > warning-denied host/x86-64 Clippy, an explicit all-feature x86-64 ELF link,
 > every established QEMU smoke target, and normal-image exclusion passed. The
 > input-wait proof emitted exactly 19 content-free records, including 11
-> feature-lifecycle records. VirtualBox was not run or required for this
-> removable feature proof.
+> feature-lifecycle records. The complete QEMU matrix and normal-image
+> exclusion passed after the router checkpoint. VirtualBox was not run or
+> required because ADR 0023 changes no boot, kernel, ABI, or image path.
 >
-> **Open:** ADR 0023 proposes, but does not implement, bounded
-> authenticated-source session routing. Canticle and a real evaluator,
-> credential authentication and focus policy, production scheduling and
-> supervision, general process/vessel launch, and a real shell runtime over a
-> normal-image rite transport remain open.
+> **Open:** The accepted ADR 0023 proof is not a credential authenticator,
+> focus-policy service, production session host, or native principal-bearing
+> transport. Canticle and a real evaluator, credential authentication and focus
+> policy, production scheduling and supervision, general process/vessel launch,
+> and a real shell runtime over a normal-image rite transport remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

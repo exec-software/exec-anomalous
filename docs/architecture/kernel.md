@@ -568,8 +568,8 @@ adds a distinct versioned semantic-session reply, copy-before-consume,
 owned-pending correlation, exact nonterminal wake, and route-close
 interruption without changing the ordinary physical `input_read` rite. It is
 not a general wait/wake facility, production transport, public publisher, or
-normal-image session path. ADR 0023 proposes a separate host-only router that
-would consume an external authentication assertion; neither record provides
+normal-image session path. ADR 0023 separately accepts a host-only router proof
+that consumes an external authentication assertion; neither record provides
 credential authentication, focus policy or secure attention, secret entry,
 history, parsing, evaluation, Canticle, or a stable ABI.
 

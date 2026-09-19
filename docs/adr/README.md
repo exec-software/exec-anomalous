@@ -27,4 +27,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0020](0020-compose-a-fixed-supervised-shell-vessel.md) | Accepted | Compose a fixed supervised shell vessel |
 | [0021](0021-prove-bounded-private-shell-session-ingress.md) | Accepted | Prove bounded private shell-session ingress and waiting |
 | [0022](0022-prove-bounded-native-session-input-and-exact-wake.md) | Accepted | Prove bounded native session input and exact wake |
-| [0023](0023-prove-bounded-authenticated-source-session-routing.md) | Proposed | Prove bounded authenticated-source session routing |
+| [0023](0023-prove-bounded-authenticated-source-session-routing.md) | Accepted | Prove bounded authenticated-source session routing |

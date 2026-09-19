@@ -201,10 +201,11 @@ alias remains a ring-0 bypass. NMI is masked and execution is single-task
 BSP-only outside the fixed feature proofs. There is still no production
 scheduler, general preemption or admission policy, process or vessel runtime,
 stable syscall/IPC ABI, authenticated identity, semantic control plane, general
-supervision policy, authenticated session router, production semantic-input
-path or general wait/wake transaction, DMA isolation, or IOMMU policy. ADR
-0023 proposes only a host model that consumes an external authentication
-assertion; it does not yet implement that router or authenticate credentials.
+supervision policy, production authenticated session router, production
+semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
+policy. ADR 0023 accepts only a host model that consumes an external
+authentication assertion; it does not authenticate credentials or deploy that
+router as a runtime service.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -213,8 +214,8 @@ assertion; it does not yet implement that router or authenticate credentials.
 - Generalize the fixed supervision and rite composition into production vessel
   launch, crash, restart, upgrade, terminal-exit, and service-lifecycle policy.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
-  into a production session path, and prove the bounded host router proposed in
-  ADR 0023 before moving a real shell session out of ring 0.
+  and ADR 0023's accepted bounded host router into a production session path
+  before moving a real shell session out of ring 0.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

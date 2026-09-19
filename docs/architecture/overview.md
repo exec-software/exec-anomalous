@@ -31,9 +31,9 @@ or stable ABI.
 separately accepts one removable x86-64 nonempty semantic-reply and exact-wake
 mechanism proof. It is not a production or normal-image input path.
 [ADR 0023](../adr/0023-prove-bounded-authenticated-source-session-routing.md)
-now proposes a host-only router that consumes an external authentication
+accepts a host-only router proof that consumes an external authentication
 assertion and enforces exact source/focus retirement; it does not authenticate
-credentials or decide focus policy.
+credentials, decide focus policy, or define a deployed session service.
 
 ```mermaid
 flowchart TB
@@ -180,9 +180,9 @@ that language.
 
 ADR 0021's removable host model gives later shell work a bounded semantic-action
 and exact wait/acknowledgement contract. ADR 0022 proves only the corresponding
-fixed native mechanism. Focus policy, implemented authenticated-source routing,
+fixed native mechanism. Focus policy, production authenticated-source routing,
 parsing, evaluation, and real human or machine authentication remain open;
-ADR 0023 addresses only the proposed local routing boundary.
+ADR 0023 accepts only the local host routing boundary.
 
 ## Observability
 

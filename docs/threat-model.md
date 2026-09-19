@@ -571,8 +571,8 @@ rather than a complete input stack or user-isolation boundary.
 ADR 0022 closes the nonempty-copy and exact-wake gap only inside one removable
 x86-64 semantic-session feature proof; the ordinary physical `input_read` rite
 remains separate. The proof is not a general scheduler path, normal-image
-transport, public publisher, or authentication service. ADR 0023 proposes a
-host-only router that would consume an external authentication assertion, but
+transport, public publisher, or authentication service. ADR 0023 accepts a
+host-only router proof that consumes an external authentication assertion, but
 the repository still has no deployed trusted origin router, credential
 authenticator, focus or secure-attention service, crash-safe session host,
 secret-input path, history policy, parser, evaluator, Canticle runtime, or

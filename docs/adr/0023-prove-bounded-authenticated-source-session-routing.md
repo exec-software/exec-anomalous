@@ -1,9 +1,9 @@
 # ADR 0023: Prove bounded authenticated-source session routing
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-19
 
-This record proposes one separate host-only proof that consumes a trusted host
+This record accepts one separate host-only proof that consumes a trusted host
 assertion that a source has already been authenticated, binds that source and
 its principal to an exact private session route, and stamps semantic origin
 without letting the source choose it. One human source follows one explicit
@@ -44,7 +44,7 @@ follow admission.
 
 ### Add a separate host-only proof
 
-Add a proposed `anomalous-session-router` crate beside `anomalous-session`.
+Add an `anomalous-session-router` crate beside `anomalous-session`.
 It is `no_std`, allocation-free, and unsafe-free, and depends only on
 `anomalous-session`. It owns exactly two `shell_session` routes and two fixed
 authenticated-source slots: one human-focus source and one machine-explicit
@@ -338,13 +338,49 @@ forbidden.
 
 Acceptance requires `make check`, the established QEMU regression matrix, and
 normal-image exclusion. No router-specific QEMU or VirtualBox result is
-required because the proposed crate changes no boot, kernel, ABI, or image
-path. Passing these tests would establish only the bounded local routing
+required because the crate changes no boot, kernel, ABI, or image path. Passing
+these tests establishes only the bounded local routing
 contract, not correct real-world authentication or focus policy.
+
+## Acceptance evidence
+
+ADR 0023 was accepted on 2026-09-19 against implementation checkpoint
+`83caf3f`. The observed acceptance matrix was:
+
+- 17 `anomalous-abi` unit tests plus 5 compile-fail documentation tests;
+- 51 `anomalous-session` unit tests plus 56 compile-fail documentation tests;
+- 24 `anomalous-session-router` unit tests plus 46 independent compile-fail
+  ownership/privacy tests;
+- kernel host suites with 286 default, 291 circle, 286 control, 297 rite, 292
+  scheduler, 292 supervision, 303 shell-vessel, 286 memory, 286 interrupt, and
+  303 input-wait tests;
+- 38 `xtask` tests;
+- focused warning-denied router rustdoc plus repository formatting,
+  script-syntax checks, warning-denied host and bare-metal x86-64 Clippy, and an
+  all-feature x86-64 kernel build;
+- every established QEMU target: `smoke`, `fault-smoke`, `circle-smoke`,
+  `control-smoke`, `rite-smoke`, `scheduler-smoke`, `supervision-smoke`,
+  `shell-vessel-smoke`, `memory-smoke` at both 96 MiB and 320 MiB,
+  `interrupt-smoke`, `input-wait-smoke`, and `shell-smoke`; and
+- `normal-exclusion` against the rebuilt ordinary image.
+
+All 2,401 declared bounded routing traces passed. Directed tests separately
+covered both source slots and every semantic action, same-public-ID router
+separation, cross-kind and cross-router denial, equal wait/wake and backpressure
+mechanics, controller revocation, route replacement, stale focus, source and
+focus exhaustion, close-failure atomicity, terminal acknowledgement, and
+shared-B revocation ordering. Final independent architecture, correctness, and
+security/privacy reviews were clear after the reviewed fixes.
+
+VirtualBox was not run and was not required because this host-only crate changes
+neither Threshold nor the kernel, ABI, vessel graph, or ordinary image. This
+evidence accepts only the bounded local routing contract; it does not validate
+the external authentication decision, define focus policy, carry principal
+attribution over ADR 0022's native body, or deploy a production session host.
 
 ## Consequences
 
-If accepted, the project gains a small falsifiable boundary between an external
+The project gains a small falsifiable boundary between an external
 authentication/focus decision and the existing private session mechanism. A
 source cannot mint its own origin or carry prepared input across revocation,
 human typeahead cannot cross focus replacement, and machine authority cannot

@@ -269,12 +269,12 @@ bootstrap interpreter are bring-up aids, not production platform support, a
 full input stack, or Canticle. The boot image is integrity-checked but not
 cryptographically verified.
 
-The accepted host session model is not a production kernel path. ADR 0022
-proves one removable versioned nonempty reply and exact blocked-consumer wake,
-but the normal image still has no production semantic-session transport,
-general wait/wake facility, authenticated semantic router, or real runtime
-owner enforcing orderly close before destruction. ADR 0023 proposes only the
-next host-side routing proof.
+The accepted host session and router models are not production kernel paths.
+ADR 0022 proves one removable versioned nonempty reply and exact
+blocked-consumer wake, but the normal image still has no production
+semantic-session transport, general wait/wake facility, deployed authenticated
+semantic router, or real runtime owner enforcing orderly close before
+destruction. ADR 0023 accepts only the bounded host-side routing proof.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -320,7 +320,8 @@ A working dependency sketch, not yet an accepted plan:
     remains open**);
 11. prove host-asserted source binding, explicit human focus, and an independent
     machine route without claiming credential authentication
-    (**proposed in ADR 0023**);
+    (**implemented and accepted in ADR 0023; deployment, credential
+    authentication, and focus policy remain open**);
 12. place a real shell projection and machine client over the same versioned
     semantic path.
 
@@ -485,13 +486,13 @@ documentation tests passed. The complete `make check` matrix, every established
 QEMU smoke target, and normal-image exclusion also passed. No VirtualBox run was
 required because the accepted crate is not linked into boot or kernel code.
 
-The privileged mechanism boundary is now accepted in ADR 0022: the kernel has
-a removable nonempty semantic-session reply and exact nonterminal wake proof.
-The host still has no authenticated semantic router or production focus
-service, and no real shell runtime consumes the mechanism. ADR 0023 proposes a
-host-only router that consumes an external authentication assertion; it does
-not authenticate credentials or decide focus. Physical input and semantic
-authority remain separate. ADR 0010 and Canticle remain Proposed.
+The privileged mechanism boundary is accepted in ADR 0022: the kernel has a
+removable nonempty semantic-session reply and exact nonterminal wake proof. ADR
+0023 now accepts a host-only router that consumes an external authentication
+assertion, but there is still no deployed session service, credential
+authenticator, production focus service, or real shell runtime consuming the
+mechanism. Physical input and semantic authority remain separate. ADR 0010 and
+Canticle remain Proposed.
 
 ## Bounded native session input and exact wake accepted
 
@@ -517,23 +518,37 @@ publisher, production session host, general scheduler, secure erasure, SMP
 claim, stable ABI, IA-32 kernel, Canticle evaluator, or normal-image shell
 runtime.
 
-## Bounded authenticated-source routing proposed
+## Bounded authenticated-source routing accepted
 
-ADR 0023 proposes a separate `no_std` host crate that would own exact session
-routes A and B, consume trusted host assertions for two fixed sources, and bind
-each exact principal, source generation, origin, route, and per-source request
-sequence. Move-only router control would authorize one human A-to-B focus
-transfer. The independently authorized machine source would remain bound to B
-and never inherit human focus.
+ADR 0023 accepts the separate `no_std`, allocation-free, unsafe-free
+`anomalous-session-router` host crate. It owns exact session routes A and B,
+consumes trusted host assertions for two fixed source slots, and binds each
+exact principal, source generation, fixed origin, route, and per-source request
+sequence. A live human binding is required before controller activation creates
+fixed A focus; the only transfer is A to B. Machine admission has no route
+selector and always binds the current exact B incarnation.
 
-The proposed two-phase prepare/publish transaction would reject revocation
-before session mutation. Focus transfer would stale a prepared human-A action,
-close A, clear queued typeahead, and preserve any exact terminal wake for
-acknowledgement before A replacement, while a prepared machine-B action
-remained valid. Principal attribution would remain local because ADR 0022's
-version-1 delivery carries origin only. No crate or behavior from this proposal
-is implemented yet, and it makes no credential-authentication,
-secure-attention, physical-input, wire, kernel, or production-runtime claim.
+Every router has a private nonwrapping process-local instance brand, so equal
+public router identities cannot mint cross-router authority. Two-phase
+prepare/publish revalidates source, focus, route, and exact-next request state
+before session mutation and returns private ownership on rejection. Transfer
+closes and clears A before installing B, invalidates held human-A work, preserves
+unchanged machine-B work, and retains any terminal wake until acknowledgement.
+Controller revocation does not require the source token. Once focus reaches
+shared B, focus revocation refuses to retire the route until control explicitly
+revokes the live machine binding.
+
+At implementation checkpoint `83caf3f`, 24 router unit tests, 46 independent
+compile-fail ownership/privacy cases, all `7^4 = 2,401` declared critical
+routing traces, warning-denied Clippy and rustdoc, `make check`, every
+established QEMU smoke target, and normal-image exclusion passed. VirtualBox was
+not required because this host-only crate changes no boot, kernel, ABI, or image
+path.
+
+Principal attribution remains local because ADR 0022's version-1 delivery
+carries origin only. The accepted proof does not authenticate credentials,
+decide focus policy, provide secure attention or physical-input routing, define
+a wire or kernel ABI, or deploy a production session runtime.
 
 ## Interactive proof implemented
 
@@ -551,7 +566,7 @@ and exact task-local wake. Its publisher remains a kernel-authored fixture, so
 the proof does not claim authentication or focus policy. Canticle syntax, a
 parser, formatter, canonical AST, and effect-free round-trip vectors remain
 separate proposed language work; the real shell still waits for an isolated
-user-space runtime and authenticated session router.
+user-space runtime and production session host around the bounded router proof.
 
 ## Evidence pointers
 
@@ -579,4 +594,6 @@ user-space runtime and authenticated session router.
 - [`notebook/Development/2026-09-13 Private Shell Session Ingress Log.md`](../Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) — implementation, host evidence, review, and deferred kernel boundary
 - [`docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md`](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md) — accepted versioned semantic-session reply and exact nonterminal wake proof
 - [`notebook/Development/2026-09-13 Native Session Input and Exact Wake Log.md`](../Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) — implementation, QEMU evidence, independent review, security boundary, and claim limits
+- [`docs/adr/0023-prove-bounded-authenticated-source-session-routing.md`](../../docs/adr/0023-prove-bounded-authenticated-source-session-routing.md) — accepted bounded authenticated-source and focus-routing host proof
+- [`notebook/Development/2026-09-19 Authenticated Source Session Routing Log.md`](../Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) — implementation, security review, host evidence, regression evidence, and claim limits
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants
