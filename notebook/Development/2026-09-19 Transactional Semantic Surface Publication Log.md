@@ -2,122 +2,173 @@
 title: "Transactional Semantic Surface Publication Log"
 date: 2026-09-19
 tags: [development, desktop, scene, surface, renderer, privacy, security]
-status: proposed
+status: accepted
 domain: semantic-control
 ---
 
 # Transactional Semantic Surface Publication Log
 
-## Goal
+## Outcome
 
-Prove the smallest host-side live-publication boundary after ADR 0026. One
-canonical revision should remain the only public human, accessibility, and
-machine state while exactly one successor is prepared, leased to a renderer,
-and externally presented. The successor should become public only when the
-service consumes an exact trusted presentation receipt.
+ADR 0027 is accepted. The host-only `anomalous-desktop-service` proof now keeps
+one canonical committed revision public while exactly one successor may be
+queued, leased to a renderer, returned ready, or held behind a trusted
+presentation receipt. The successor becomes the public human, accessibility,
+and machine state only when `desktop_surface::publish` consumes that exact
+receipt.
 
-This proposal is intended to settle ownership, freshness, strict backpressure,
-one bounded renderer replacement, and the semantic publication point before a
-native scene transport, compositor, window protocol, input path, or stable ABI
-is designed.
+This slice settles local ownership, freshness, strict backpressure, one bounded
+renderer replacement, and the semantic publication point. It does not define a
+native scene transport, compositor, window protocol, input path, renderer, or
+stable ABI.
 
-## Proposed contract
+## Implemented contract
 
-**Proposed:** ADR 0027 adds a separate host-only
-`anomalous-desktop-service` crate. It remains `no_std`, allocation-free,
-unsafe-free, absent from the kernel and normal image, and owns one exact ADR
-0025 scene. The service exposes one complete committed revision and holds at
-most one complete prepared successor.
+The service is `no_std`, allocation-free, unsafe-free, absent from the kernel
+and normal image, and owns one exact ADR 0025 scene plus its private scene
+control. It accepts one fixed profile:
 
-**Proposed:** preparation derives the complete paired projections and one
-immutable redacted renderer snapshot no larger than 1,024 bytes. A full
-prepared slot returns `would_block` plus the complete candidate owner. It never
-drops, replaces, coalesces, reorders, or partially commits work.
+- a 1024x768 logical surface;
+- eight canonical nodes and two actions;
+- seven exact declared-public structural labels;
+- `System ready` or one protected source in the status slot, with protected
+  source projected as `Protected status`; and
+- 25 standard-depth or 21 flat-depth paint commands.
 
-**Proposed:** distinct move-only surface and presentation controls, one move-only renderer endpoint, one
-move-only render lease, and one move-only ready owner separate scene authority,
-renderer progress, and presentation authority. Scalar identities, revisions,
-attempts, snapshot bytes, labels, coordinates, and receipt fields confer no
-authority.
+ADR 0027 adds only two narrow facilities to the ADR 0025 scene crate:
+`prepared_revision::preview()` provides a borrowed, authority-free, already
+redacted render preview, and `prepared_revision::into_candidate()` recovers a
+candidate from a preparation still owned by its caller. Neither operation
+cancels an installed service revision or changes committed scene semantics.
 
-**Proposed:** every endpoint, lease, ready owner, and receipt also binds one
-fixed logical surface identity and generation. The surface numbers identify
-the intended host presentation target but grant no framebuffer or presenter
-access and cannot substitute for a move-only owner.
+`desktop_surface::new_presented` treats revision one and publication sequence
+one as already presented by a trusted host. It returns distinct move-only
+surface and presentation controls plus one move-only renderer endpoint. Public
+identities, revisions, sequences, attempts, selectors, geometry, and receipt
+fields are correlation data rather than authority.
 
-**Proposed:** renderer readiness keeps the candidate private and retains
-producer backpressure. Only a move-only receipt minted through the trusted
-presentation-control boundary permits one atomic swap that publishes the new
-accessible render plan, accessibility tree, and machine projection together.
-The host assertion does not prove correct pixels or scanout.
+## Lifecycle
 
-**Proposed:** surface control may replace the renderer exactly once. The old
-endpoint and all attempt-bound owners become stale before a fresh endpoint can
-lease the same immutable prepared snapshot. A second failure returns
-`restart_exhausted`; there is no third renderer or retry loop.
+The declared success path is:
 
-**Proposed:** protected source bytes and exact lengths never enter the snapshot
-or safe diagnostics. The proposal makes no activity-metadata claim: operation
-ordering, revision progression, backpressure, replacement, result, host-added
-timing, and cadence may reveal that protected-only work occurred.
+`steady -> queued -> leased -> ready -> presented -> steady`.
 
-## Initial security and architecture findings
+| Phase | Held private progression | Allowed forward operation |
+| --- | --- | --- |
+| `steady` | No successor | `submit_revision` installs one complete successor |
+| `queued` | Prepared scene plus immutable snapshot | `acquire_render` mints one exact lease |
+| `leased` | First or replacement renderer owns progress | `complete_render`, or the one authorized restart |
+| `ready` | Move-only `prepared_presentation` exists | `attest_presented`, or the one authorized restart |
+| `presented` | Move-only `presentation_receipt` exists | `publish`; restart is forbidden |
 
-- Publishing semantics when the renderer dequeues would allow a fault to leave
-  machine/accessibility revision N+1 public while people still see revision N.
-  The trusted presentation receipt is therefore the proposed commit boundary.
-- The immutable candidate must remain owned until publication or explicit
-  cancellation. Dequeue and readiness cannot release the sole producer slot.
-- Semantic revision and renderer attempt are different freshness domains. The
-  same private semantic candidate may be leased after one authorized restart,
-  but delayed work from the old attempt must remain stale.
-- A host-side ready owner cannot establish renderer integrity. The future
-  native composition must independently bind task, surface, stage, and actual
-  presenter evidence.
-- Suppressing protected-only activity would require a separate public
-  projection-generation and traffic policy. This proposal instead limits its
-  privacy claim to content and exact-length non-disclosure.
-- The local snapshot is deliberately not a serialization. Freezing its bytes
-  before native task, copy, version, and compatibility requirements are known
-  would turn a state-machine proof into an accidental ABI.
-- No new occult term is warranted. `desktop_service`, `renderer_snapshot`, and
-  `presentation_receipt` are direct, searchable descriptions of the proposed
-  local owners.
+Successful publication commits the prepared scene, exposes the new accessible
+render plan, accessibility tree, and machine projection together, advances the
+publication sequence, consumes the receipt, and releases the pending slot.
+Until then the committed typed observation remains exactly unchanged.
 
-## Intended evidence
+There is no pending-revision cancellation. Whole-surface retirement under the
+exact surface control is the only alternative release path. Dropping a lease,
+prepared presentation, receipt, endpoint, or control performs no protocol
+transition. Losing a presentation receipt strands the service in `presented`
+until retirement; the proof cannot withdraw external pixels after the host has
+asserted their presentation.
 
-| Layer | Required observation |
-| --- | --- |
-| State model | Complete reachable-state enumeration for one committed revision, one prepared slot, two renderer generations, one lease/ready owner, and exact-once receipt publication |
-| Backpressure | Full-slot rejection returns candidate ownership and leaves committed, prepared, renderer, attempt, and observation state byte-for-byte unchanged |
-| Freshness | Stale, foreign, equal-public-ID/different-brand, replayed, exhausted, and old-renderer owners never mutate or publish |
-| Restart | One failure preserves the private candidate and committed public projections, creates one fresh endpoint/attempt, and makes every old owner stale; a second failure cannot create another renderer |
-| Semantic parity | No prepared projection is observable; successful receipt publication exposes the complete accessible and machine projections at the same revision in one swap |
-| Privacy | Different protected values and lengths produce byte-identical snapshots, redaction, errors, and observation shapes, while tests and prose explicitly retain the activity/cadence non-claim |
-| Ownership | Compile-fail cases reject cloning, formatting, hashing, public construction, and implicit content access for every control, endpoint, lease, ready, receipt, snapshot, prepared, and service owner |
-| Bounds | Snapshot value cap, checked command counts and rectangles, nonwrapping generations, logical clearing, retirement at exhaustion, and no allocation or unsafe code |
-| Exclusion | Complete host suite and existing emulator regressions pass; normal dependency and image inspection exclude the service crate, markers, and private sentinels |
+## Backpressure and replacement
 
-## Open during proposal
+`submit_revision` derives the complete paired projections and the renderer
+snapshot before changing service state. Every occupied phase returns
+`pending_full` and the complete competing candidate. Malformed, invalid,
+foreign, stale, wrong-control, and exhausted submissions likewise return the
+caller's owner and leave the current service unchanged.
 
-- Freeze the minimum typed snapshot fields needed to exercise the ADR 0025
-  paint plan while keeping the private representation beneath 1,024 bytes and
-  avoiding a byte-format promise.
-- Choose the smallest finite transition alphabet for complete reachable-state
-  enumeration and report its exact state and edge counts with implementation
-  evidence.
-- Keep cancellation outside this first state machine: only successful
-  publication or explicit whole-service retirement releases the pending slot,
-  and `Drop` remains a privacy fail-safe rather than hidden protocol completion.
-- Keep the trusted receipt name and constructor honest: it consumes a host
-  assertion after external presentation and does not imply pixel validation,
-  renderer authentication, or hardware scanout atomicity.
-- Defer threat-model, roadmap, architecture overview, and Current State status
-  updates until implementation evidence exists and ADR 0027 is ready for
-  acceptance.
+One renderer replacement is allowed for the entire surface lifetime, and only
+from `leased` or `ready`. It preserves the exact pending candidate and typed
+snapshot fields, advances to a fresh renderer generation, returns a fresh
+endpoint, and uses delivery attempt two. The old endpoint, lease, or prepared
+presentation remains stale. A second replacement returns
+`restart_limit_reached`. Queued and presented work cannot restart.
 
-## Proposal checkpoint
+## Snapshot and privacy boundary
 
-**Proposed documentation only.** ADR 0027 records the intended host state
-machine and acceptance gates. No crate, renderer, transport, runtime path,
-test result, or acceptance evidence is claimed at this checkpoint.
+The private `render_snapshot` has fixed-size storage and a compile-time size
+assertion of at most 1,024 bytes. It carries fixed typed identities, state,
+tokens, rectangles, slots, active state, and nine fixed label selectors. The
+accepted profile makes a runtime oversized snapshot unrepresentable. Tests
+therefore cover the static cap, both command counts, and out-of-range access;
+they do not claim a serialized byte layout.
+
+Protected source bytes and exact lengths never enter the snapshot, scalar error
+codes, delivery owners, or receipts. Tests compare the complete defined typed
+field view, not raw Rust object bytes or padding. Candidate-returning rejection
+envelopes deliberately contain the caller's original private owner so it can be
+retried or cleared; this is distinct from the static content-free
+`surface_error`.
+
+The privacy claim is content and exact-length non-disclosure, not activity
+noninterference. Direct calls and correlation fields expose phase, revision,
+publication sequence, renderer, attempt, resource pressure, geometry, and
+host-added timing or cadence. The crate creates no ambient observation type,
+log, telemetry sink, screenshot, crash artifact, or history.
+
+## Limited action and focus facade
+
+The service keeps ADR 0025 projection owners private but can mint service-
+branded action and focus handles from the currently committed accessible or
+machine projection. `resolve_action` and `traverse_focus` validate these handles
+without performing an action effect, mutating scene focus, or routing input.
+
+Revision-N handles remain valid while N+1 is queued, leased, ready, or
+presented. They become stale only after publication commits N+1. Equal public
+references from another private service brand confer no authority.
+
+## Evidence
+
+Focused host evidence passed:
+
+- 19 scene unit tests, 136 scene documentation/compile-fail tests, and
+  warning-denied scene Clippy;
+- 14 service unit tests, 74 service documentation/compile-fail tests, and
+  warning-denied service Clippy;
+- all 64 valid and 32 invalid constructors;
+- all 32 invalid successor states with exact candidate return and unchanged
+  committed observation;
+- all `64 * 64 = 4,096` valid state transitions through queued, leased, ready,
+  presented, and publication;
+- strict backpressure in every occupied phase, repeated immutable reads,
+  restart typed-field equality, stale and foreign owner rejection, freshness
+  exhaustion paths, protected-source equality, and action/focus staleness; and
+- directed coverage of every declared lifecycle phase and retirement path.
+
+The lifecycle evidence is directed and bounded, not exhaustive model checking
+or a counted enumeration of every possible call sequence. Receipt uniqueness is
+enforced by move-only safe-Rust construction and consumption; runtime tests use
+foreign and stale owners rather than fabricating an impossible duplicate.
+Likewise, the proof does not claim safe-API exhaustion of the private process-
+wide service brand or construction of an impossible third delivery attempt.
+
+Complete acceptance evidence also passed:
+
+- `make check`, including formatting, the configured host suite, 329 all-
+  feature kernel tests, 56 xtask tests, renderer base and scene-conformance
+  tests, artifact inspection, all-feature freestanding linking,
+  `normal-exclusion`, script syntax, and warning-denied host and x86-64 Clippy;
+- the established QEMU matrix, serially: `smoke`, `fault-smoke`,
+  `circle-smoke`, `control-smoke`, `rite-smoke`, `scheduler-smoke`,
+  `supervision-smoke`, `shell-vessel-smoke`, both configured `memory-smoke`
+  sizes, `interrupt-smoke`, `input-wait-smoke`, `shell-smoke`,
+  `display-vessel-smoke`, and `supervised-renderer-smoke`;
+- a final `normal-exclusion`; and
+- `cargo tree -p kernel`, which contains no `anomalous-desktop-service`.
+
+Implementation checkpoint: `2076eba`.
+
+VirtualBox was not run. The QEMU results are unchanged native regressions; they
+do not claim that this host-only service executed in an emulator.
+
+## Next boundary
+
+The next display decision may define a copied, versioned native scene/surface
+transport and bind real task, surface, supervision, and presentation authority.
+It must not serialize this private Rust snapshot by convention or reinterpret
+the trusted host receipt as proof of pixels, scanout, renderer integrity, or
+secure attention.

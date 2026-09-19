@@ -37,6 +37,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Accepted bounded ring-3 RGB presentation path, exact QEMU frame evidence, and interactive review command |
 | [Canonical Semantic Desktop Scene Log](Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) | Accepted eight-node canonical scene contract, paired human/machine projections, and exhaustive bounded state proof |
 | [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Accepted deterministic scene capsule, supervised two-generation ring-3 renderer, and verified whole-frame publication |
+| [Transactional Semantic Surface Publication Log](Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) | Accepted host-only one-successor transaction service, strict owner-returning backpressure, fresh renderer retry, and presentation-gated paired semantic publication |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -71,8 +72,12 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > host authenticated-source router is accepted in ADR 0023. ADR 0024 accepts
 > the first bounded ring-3 display-presentation path. ADR 0025 accepts the first
 > bounded canonical semantic desktop scene contract. ADR 0026 accepts its next
-> removable supervised renderer composition; Canticle remains a proposed
-> user-space design.
+> removable supervised renderer composition.
+> [ADR 0027](../docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md)
+> accepts the separate host-only transactional surface service that retains one
+> private successor through rendering and publishes its human, accessibility,
+> and machine semantics together only after an exact trusted-host presentation
+> receipt. Canticle remains a proposed user-space design.
 >
 > **Observed:** At display implementation checkpoint `b6546cc`, `make check`
 > passed 22 `anomalous-abi` unit tests plus 6 compile-fail documentation tests;
@@ -106,8 +111,29 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > 56 `xtask`, 8 renderer-base, and 9 scene-conformance tests; the full
 > established non-VirtualBox QEMU matrix passed. VirtualBox was not used.
 >
-> **Open:** A compositor, window server, live scene service, focus or input
-> policy, production display
+> ADR 0027 implementation checkpoint `2076eba` adds the host-only,
+> `no_std`, allocation-free, unsafe-free `anomalous-desktop-service` proof and
+> ADR 0025's borrowed prepared-preview/candidate-recovery path. Focused evidence
+> passed 19 scene unit tests, 136 scene documentation/compile-fail tests, 14
+> service unit tests, 74 service documentation/compile-fail tests, and
+> warning-denied Clippy for both crates. The service evidence covers all 64
+> valid constructors, all 32 invalid constructors, all 32 invalid successor
+> states, and all 4,096 valid state transitions; the committed typed observation
+> stays unchanged through queued, leased, ready, and presented phases and
+> changes only after publication. `make check` passed, including 329 all-feature
+> kernel tests, 56 `xtask` tests, renderer base/conformance tests, artifact and
+> freestanding-link checks, normal-image exclusion, formatting, scripts, and
+> warning-denied host/x86-64 Clippy. The full established QEMU regression matrix
+> and a final `normal-exclusion` run passed, and `cargo tree -p kernel` excludes
+> the service crate. VirtualBox was not run. The service itself did not execute
+> in QEMU; those emulator results are unchanged native regression evidence, and
+> its trusted host receipt does not verify renderer integrity, pixels, or
+> scanout.
+>
+> **Open:** A copied and versioned native live scene/snapshot transport, a
+> production native scene/surface service, task/surface grants and actual native
+> presentation evidence bound to the transaction, a compositor, window server,
+> focus/input/action policy, production display
 > manager, stable graphics ABI, Canticle, credential authentication, production
 > scheduling and supervision, general vessel launch, and a real normal-image
 > shell runtime remain open.

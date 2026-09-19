@@ -44,6 +44,18 @@ a supervised ring-3 renderer, per-generation full-frame staging, and
 publication only after a successful replacement. It defines no live scene
 service, compositor, window protocol, input/action path, or normal-image
 desktop.
+[ADR 0027](../adr/0027-prove-bounded-transactional-semantic-surface-publication.md)
+accepts a separate host-only transactional surface service above ADR 0025. It
+keeps exactly one committed semantic revision and at most one private successor,
+returns the complete candidate under strict backpressure, binds renderer work to
+move-only fresh owners, permits one pre-attestation renderer replacement, and
+publishes the successor's human, accessibility, and machine semantics together
+only after an exact trusted-host presentation receipt. That receipt is an
+assertion at the host boundary, not evidence that a renderer produced correct
+pixels or that scanout completed. ADR 0027 defines no native live transport,
+task or surface grant, compositor, window or input protocol, native presentation
+evidence bound to a live semantic transaction, stable ABI, or normal-image
+desktop service.
 
 ```mermaid
 flowchart TB
@@ -197,9 +209,16 @@ host-only exact eight-node scene whose human render/accessibility and machine
 projections share a committed revision, labels or redaction, focus, state, and
 action identity. ADR 0026 now composes that revision into one separately linked
 ring-3 renderer, discards a faulted private half-frame through bounded
-supervision, and publishes only the complete successful replacement. This is
-still not a deployed scene service, compositor, window protocol, focus policy,
-input/action path, or normal-image desktop.
+supervision, and publishes only the complete successful replacement. ADR 0027
+adds the distinct host-only transaction boundary: one private pending revision,
+strict owner-returning backpressure, one fresh renderer retry, and atomic paired
+semantic publication after a trusted-host presentation assertion. The local
+snapshot is neither a wire format nor native presentation evidence, and the
+trusted assertion does not verify the renderer, pixels, or scanout. A copied and
+versioned native live transport, task and surface authority, native presentation
+evidence bound to the transaction, compositor, window protocol,
+focus/input/action policy, display manager, and normal-image desktop service
+remain open.
 
 ## Observability
 

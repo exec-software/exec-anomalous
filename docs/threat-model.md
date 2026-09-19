@@ -182,6 +182,147 @@ effect binding, secure attention, a deployed accessibility service, side-channel
 resistance, secure erasure, or a native desktop boundary. Those remain required
 above the accepted host fixture.
 
+### Accepted fixed supervised semantic-renderer composition experiment
+
+[ADR 0026](adr/0026-compose-a-fixed-supervised-semantic-renderer.md) accepts one
+removable x86-64 composition proof, not a live desktop service. Its additional
+threats include moving canonical scene authority into a renderer, exposing
+protected source text through a generated artifact, accepting malformed or
+reordered render commands, letting a faulted renderer expose a partial frame,
+reusing stale task, channel, stage, or supervisor authority after replacement,
+publishing before terminal completion, and allowing feature-only code or data
+to enter the ordinary image.
+
+The host build step retains the ADR 0025 scene and both canonical projections.
+It emits only a bounded, feature-private capsule containing the already
+projected drawing subset and fixed protected-status redaction. The separately
+linked ring-3 renderer receives neither the scene owner, machine projection,
+action/focus handles, input authority, nor framebuffer mapping; its task-bound
+grant is limited to `display_update | task_exit`. Capsule fields, scene and node
+numbers, revision values, pixels, and addresses remain correlation data rather
+than authority.
+
+Each renderer incarnation writes sequentially into one supervisor-only complete
+frame stage rather than the live framebuffer. The first generation's exact
+contained fault withdraws and clears its half-complete stage before one fresh
+task, channel, sequence, and stage generation is created. Only the replacement's
+exact terminal completion can transfer a complete stage to the trusted kernel
+publication path. Fallible ownership, geometry, completeness, and presenter
+selection checks precede the first live framebuffer write; the final bounded
+copy is then non-rejecting in the proof's software model. This is not a hardware
+page flip, scanout atomicity, tear-free presentation, DMA isolation, or recovery
+from a machine check, power failure, or bug in the final copy.
+
+The fixed renderer and independent host oracle establish exact capsule and
+pixel agreement for this one fixture. They do not establish integrity of a
+general renderer, a live-scene protocol, arbitrary content, fonts, a compositor,
+or a production presenter. The kernel, host build step, oracle, supervision
+fixture, final copy, firmware, emulator, and hardware remain trusted within the
+stated proof. A malicious or compromised future renderer still requires
+isolation plus an authenticated, revision-bound presentation contract; pixel
+agreement alone grants no semantic, focus, action, consent, or machine-control
+authority.
+
+Protected source value and exact length do not enter the capsule, renderer
+image, kernel stage, structured transcript, or final frame. Mutable target and
+stage storage is cleared before successful reuse, but this is logical lifetime
+evidence rather than secure erasure or side-channel resistance. The one explicit
+post-success capture contains only the known public-redaction fixture and grants
+no ambient screenshot or retention authority. Dependency, symbol, marker, and
+image inspection keep the capsule, renderer payload, gates, and helpers out of
+the normal image; ADR 0026 does not add a normal-image renderer runtime.
+
+### Accepted host-only transactional semantic-surface publication experiment
+
+[ADR 0027](adr/0027-prove-bounded-transactional-semantic-surface-publication.md)
+accepts a separate `no_std`, allocation-free, unsafe-free host state machine.
+It addresses the live transaction threats that ADR 0026 deliberately leaves
+open: semantic revision N+1 becoming public before its presentation boundary,
+loss or silent replacement of the only prepared candidate, stale renderer work
+surviving replacement, replay through copied scalar identities, and divergence
+between the accessible and machine projections during publication. It does not
+link the service into the kernel, `anomalous-abi`, a vessel, a renderer image,
+or the ordinary image and defines no native transport or stable wire format.
+
+One private process-local service brand binds distinct move-only surface and
+presentation controls, the exact renderer endpoint, render lease,
+`prepared_presentation`, and presentation receipt. Public scene, surface,
+renderer, revision, attempt, node, action, geometry, and snapshot values do not
+confer authority. Equal public identifiers in separately branded services do
+not cross that boundary.
+Every transition rechecks the current phase and exact nonwrapping revision,
+renderer generation, and delivery attempt; move-only progression prevents a
+successful lease, prepared presentation, or receipt from being accepted twice.
+
+The service exposes exactly one complete committed semantic revision and keeps
+at most one complete prepared successor private. Queuing, leasing, renderer
+readiness, and trusted presentation attestation retain producer backpressure and
+do not expose the successor through the public human, accessibility, or machine
+views. Only consumption of the exact presentation receipt publishes the complete
+prepared scene and all three views together. Existing revision-bound local
+action and focus handles therefore remain valid while a successor is pending and
+become stale only after successful publication.
+
+The one-slot policy is strict rather than latest-wins. A full-slot, malformed,
+stale, foreign, wrong-control, or exhausted submission does not overwrite,
+coalesce, reorder, partially install, or compare against the pending candidate.
+Its rejection envelope returns the complete move-only candidate to its caller.
+Likewise, rejected completion, attestation, publication, and retirement paths
+return the lease, prepared presentation, receipt, or service/control owner
+needed for an explicit retry or teardown. Error and status metadata format only
+as static content-free codes; the returned envelope is still an owner and may
+contain private candidate text. It must not be treated as a safe diagnostic
+payload, logged, persisted, or transported merely because its error field is
+static.
+
+Surface control may replace the renderer once while the first attempt is leased
+or ready and before presentation attestation. Replacement preserves the same
+immutable redacted snapshot under a fresh endpoint and attempt while making the
+old endpoint, lease, and prepared presentation stale. A second replacement is
+denied. Once the trusted presentation control attests the prepared
+presentation, the service enters a distinct presented phase; renderer
+replacement is then forbidden so an already presented frame cannot be
+abandoned while the old semantic revision remains public.
+
+The presentation control is an explicit trust boundary, not evidence produced
+by the renderer or verified pixels. Renderer readiness proves only ownership
+progression, and host attestation does not inspect a framebuffer, authenticate
+the presenter, compare pixels, or prove scanout. A dishonest renderer may render
+the wrong content, and a dishonest or compromised holder of presentation control
+may attest work that never occurred. ADR 0027 proves host-side authority,
+freshness, backpressure, restart, and semantic commit ordering only; a future
+native composition must bind copied transport, task and surface authority,
+renderer supervision, actual presentation evidence, and privacy policy at the
+real operation boundary.
+
+Losing or dropping a lease, prepared presentation, or presentation receipt
+performs no cancellation, replacement, acknowledgement, or publication. In
+particular, a lost receipt leaves the sole successor in the presented phase and
+keeps the slot occupied until the exact receipt is published or the complete
+service is explicitly retired. This fail-closed ownership rule prevents
+implicit replay but does not provide crash recovery or liveness. One pending
+producer can hold the only slot indefinitely; the proof provides no fairness,
+deadline, admission, quota, cancellation, coalescing, or denial-of-service
+containment.
+
+Protected source bytes and exact length do not enter the renderer snapshot,
+public projections, static errors, endpoint, lease metadata, prepared
+presentation, or receipt. Otherwise identical protected values produce the
+same observable snapshot fields and fixed public redaction. This is content
+non-disclosure, not activity noninterference: submission, rejection, occupancy,
+revision progress,
+attempts, restart, retirement, result ordering, resource pressure, and host-added
+timing or cadence can reveal that protected work occurred. The service performs
+no padding, batching, traffic shaping, telemetry, screenshot, persistence, or
+secure erasure.
+
+ADR 0027's evidence is host testing, compile-fail ownership/privacy coverage,
+bounded-state checks, dependency inspection, and normal-image exclusion. It
+adds no kernel operation, Rite body, user task, framebuffer path, QEMU feature,
+or VirtualBox path. Passing the existing native regressions shows that the
+host-only crate did not disturb those images; it is not runtime evidence for a
+native semantic-surface service.
+
 ### Bootstrap command environment
 
 The current bootstrap shell executes in ring 0 and therefore provides no
@@ -633,12 +774,13 @@ stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
 limitations, not deferred documentation. ADRs 0014, 0015, 0018, 0019, and
-0020 provide only fixed kernel feature proofs; ADR 0024 adds only a fixed
-display-presentation feature proof. Their tables, schedulers, supervision
-relationship, rite gates, shell-vessel composition fixture, and presenter are
-not a general ABI, production scheduler, vessel runtime, authentication
-service, semantic shell or desktop, compositor, or DMA boundary. The
-kernel-private PS/2 decoder,
+0020 provide only fixed kernel feature proofs; ADR 0024 adds a fixed
+display-presentation feature proof, and ADR 0026 adds one removable fixed
+semantic-renderer composition. Their tables, schedulers, supervision
+relationship, rite gates, shell-vessel and renderer fixtures, stages, and
+presenters are not a general ABI, production scheduler, vessel runtime,
+authentication service, semantic shell or desktop, compositor, or DMA
+boundary. The kernel-private PS/2 decoder,
 provisional layout adapter, and ring-0 bootstrap shell are development aids
 rather than a complete input stack or user-isolation boundary.
 
@@ -652,12 +794,16 @@ authenticator, focus or secure-attention service, crash-safe session host,
 secret-input path, history policy, parser, evaluator, Canticle runtime, or
 stable ABI.
 
-ADR 0024 keeps raw framebuffer authority out of ring 3, but the ordinary image
-still has no user-space compositor, semantic object tree, focus or input
-policy, accessibility service, display manager, capture policy, KPTI boundary,
-or stable graphics ABI. Its accessible-neumorphic public fixture is evidence
-for one presentation path, not proof that future desktop state is private,
-machine-readable, or operable without pixels.
+ADR 0024 keeps raw framebuffer authority out of ring 3, ADR 0025 proves one
+host-only canonical semantic scene, and ADR 0027 proves one host-only
+transactional publication state machine. ADR 0026 composes only one fixed
+build-time scene capsule with the removable native renderer fixture. The
+ordinary image still has no live scene transport, user-space renderer or
+compositor, semantic object service, focus or input policy, accessibility
+service, display manager, capture policy, KPTI boundary, or stable graphics
+ABI. Host-side privacy and machine-readable projection evidence does not prove
+that a deployed native desktop preserves those properties or operates without
+pixel-derived inference.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

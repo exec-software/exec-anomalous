@@ -227,6 +227,32 @@ protected-source sentinels. This remains a fixed proof rather than a live scene
 transport, compositor, window protocol, input/action path, or normal-image
 desktop runtime.
 
+**Transactional semantic-surface service implemented and accepted:** ADR 0027
+adds the host-only, `no_std`, allocation-free, unsafe-free
+`anomalous-desktop-service` proof around ADR 0025's fixed 1024x768, eight-node
+scene profile. One complete committed revision remains public while at most one
+complete successor occupies the service's queued, leased, ready, or presented
+phase. Full capacity returns the candidate owner unchanged; renderer readiness
+does not publish; and only an exact trusted presentation receipt commits the
+new human, accessibility, and machine projections together.
+
+The service gives one immutable redacted snapshot to one exact renderer
+endpoint at a time. One controller-authorized replacement preserves that
+snapshot under a fresh renderer generation and second delivery attempt while
+old endpoints and progression owners remain stale. Its branded action/focus
+facade exposes only the committed scene and makes revision-old handles stale at
+publication without executing an effect. Host validation covers all 64 valid
+initial states, all 32 invalid focus states, all 64-by-64 valid transitions,
+strict one-slot backpressure through every occupied phase, directed restart and
+retirement paths, equal-public-ID/different-brand denial, protected-value and
+length noninterference, static errors, and move-only ownership constraints.
+
+This acceptance changes no kernel, `anomalous-abi`, Rite, renderer image,
+ADR 0026 capsule, boot path, or normal-image runtime. The presentation receipt
+is deliberately a trusted host assertion rather than pixel or scanout proof,
+and the service defines no wire format, native transport, compositor, window
+lifecycle, input/focus policy, or stable graphics ABI.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
@@ -237,10 +263,12 @@ supervision policy, production authenticated session router, production
 semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
 policy. ADR 0023 accepts only a host model that consumes an external
 authentication assertion; it does not authenticate credentials or deploy that
-router as a runtime service. ADRs 0025 and 0026 provide only one fixed host
-scene and its removable renderer composition; they do not provide a live
-accessibility service, focus/input policy, window lifecycle, display familiar,
-production compositor, or stable graphics ABI.
+router as a runtime service. ADRs 0025 through 0027 now provide one fixed host
+scene, its removable renderer composition, and a bounded host publication
+transaction. They do not provide a native live-scene transport, actual
+presentation-attestation boundary, deployed accessibility service, focus/input
+policy, window lifecycle, display familiar, production compositor, or stable
+graphics ABI.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -251,9 +279,9 @@ production compositor, or stable graphics ABI.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
   and ADR 0023's accepted bounded host router into a production session path
   before moving a real shell session out of ring 0.
-- Generalize the fixed ADR 0025/0026 scene-to-renderer composition into a live,
-  versioned scene and surface service with explicit window, focus, action,
-  privacy, and backpressure policy.
+- Bridge ADR 0027's fixed host transaction to a copied, versioned native
+  scene/surface transport and actual presentation evidence, then define window
+  lifecycle, focus, action, input, and privacy policy separately.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

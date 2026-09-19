@@ -21,9 +21,12 @@ AI is a normal participant in computing.
 > waiting contract. A removable supervised ring-3 renderer now consumes a
 > host-derived semantic-scene capsule, discards one faulted half-frame, and
 > publishes an exactly verified replacement frame without mapping the
-> framebuffer. It still has no compositor, general process runtime, production
-> scheduler, filesystem, package manager, compatibility layer, or production
-> security. Do not use it for production or sensitive workloads.
+> framebuffer. A separate host-only desktop service now proves strict
+> one-successor backpressure, one renderer replacement, and atomic semantic
+> publication after a trusted presentation receipt. It still has no native
+> scene transport, compositor, general process runtime, production scheduler,
+> filesystem, package manager, compatibility layer, or production security. Do
+> not use it for production or sensitive workloads.
 
 ## What boots today
 
@@ -99,6 +102,14 @@ The repository produces a bootable 16 MiB disk image:
   renderer receives neither scene authority nor framebuffer access. This is a
   removable composition proof, not a live scene service, compositor, window
   server, or normal-image desktop.
+- The host-only, allocation-free `anomalous-desktop-service` crate keeps one
+  complete semantic revision public while at most one successor moves through
+  queued, leased, ready, and presented phases. It returns exact
+  backpressure ownership, permits one fresh renderer retry over the same
+  immutable redacted snapshot, and publishes human, accessibility, and machine
+  semantics together only after consuming the presentation receipt. It is not
+  linked into the kernel or a renderer image and does not define native
+  transport, verified pixels, a window server, or a stable graphics ABI.
 - The host-only, allocation-free `anomalous-session` crate proves bounded
   semantic actions, private move-only storage, exact FIFO backpressure,
   generational session replacement, and one lost-wake-safe consumer wait. It is

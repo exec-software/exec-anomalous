@@ -218,6 +218,30 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   tests, 56 `xtask` tests, 8 renderer-base tests, and 9 scene-conformance tests,
   plus the full established non-VirtualBox QEMU matrix. VirtualBox was not used
   for this slice.
+- ADR 0027 accepts the separate host-only `anomalous-desktop-service` proof.
+  It owns ADR 0025's fixed 1024x768, eight-node scene profile, exposes exactly
+  one complete committed human/accessibility/machine revision, and retains at
+  most one complete private successor through queued, leased, ready, and
+  presented phases.
+- Strict backpressure returns a competing candidate owner unchanged. One exact
+  renderer endpoint may lease an immutable redacted snapshot; one authorized
+  renderer replacement preserves that snapshot under a fresh generation and
+  second attempt; and renderer readiness alone cannot publish. Only an exact
+  receipt minted through the separate trusted presentation control commits the
+  prepared semantics and releases producer capacity.
+- The service's action/focus facade wraps the scene's move-only local handles,
+  exposes only the committed revision, performs no effect, and makes old
+  revision handles stale only when publication succeeds. Host evidence covers
+  64 valid and 32 invalid initial states, every 64-by-64 valid transition,
+  full-slot rejection in every occupied phase, owner-drop non-transitions,
+  directed restart and retirement paths, stale and foreign owners, equal public
+  IDs under distinct private brands, protected values of unequal lengths,
+  static errors, and compile-fail ownership/privacy boundaries.
+- ADR 0027 changes no native operation or image. The kernel, `anomalous-abi`,
+  Rite layout, ADR 0026 capsule and renderer, framebuffer presentation path,
+  boot artifacts, and normal runtime remain unchanged. Its presentation
+  receipt is a trusted host assertion, not framebuffer, scanout, or renderer-
+  correctness evidence.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -242,7 +266,8 @@ its implementation checkpoint is `83caf3f` and its acceptance checkpoint is
 `e9e1f7c`. ADR 0024 was proposed at `b0f7032`; its reviewed implementation
 checkpoint is `b6546cc`. ADR 0025's reviewed, accepted host-scene checkpoint is
 `2857d8c`. ADR 0026's reviewed supervised-renderer implementation checkpoint is
-`562d5a4`.
+`562d5a4`. ADR 0027 was proposed at `9d14a7a`; its host-service implementation
+checkpoint is `2076eba`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -324,15 +349,27 @@ eight-node scene revision derives a 25-command standard-depth or 21-command
 flat accessible render plan, an eight-node accessibility tree, and an
 eight-node/two-action machine projection together. Its complete 96-state
 matrix, atomic replacement, protected-label redaction, and exact focus/action
-parity are implemented and exhaustively tested, but the crate is not a native
-renderer or deployed desktop service.
+parity are implemented and exhaustively tested. ADR 0027 now owns this exact
+profile inside a bounded host service, but neither crate is deployed in the
+normal image.
 
 ADR 0026 accepts the bounded native composition without moving that scene
 authority into ring 0 or the pixel worker. Its build-time conformance step emits
 a stripped redacted capsule; two supervised renderer incarnations write only
 fresh kernel-owned full-frame stages; and only the successfully exited
 replacement publishes. This remains a removable feature proof, not a
-normal-image compositor, window server, display manager, or live scene service.
+normal-image compositor, window server, display manager, or live native scene
+transport.
+
+ADR 0027 accepts one host-only transactional surface service around the fixed
+scene. It preserves one committed public revision while one complete successor
+is queued, leased, ready, or presented; applies strict one-slot backpressure;
+permits one fresh renderer retry; and commits semantics only after a trusted
+presentation receipt. Its action/focus facade is revision-bound and
+effect-free. It does not copy a snapshot into a vessel, verify rendered pixels,
+bind a receipt to ADR 0024's presenter, define a native ABI, manage windows, or
+route input. Those are the next desktop boundaries rather than implied
+capabilities of the host proof.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -342,10 +379,11 @@ a secure user shell or a vessel.
 
 The product-facing destination is a usable user-space desktop and shell with
 simple commands, with the same authoritative semantics available to people and
-machines. The current bootstrap interface and display fixture are deliberately
-bounded feature proofs; the foundational question is which minimum mechanisms
-and semantic contracts must exist before a real shell, compositor, and display
-manager can move into supervised unprivileged vessels.
+machines. The current bootstrap interface, display fixtures, and host-only
+surface transaction are deliberately bounded proofs; the foundational question
+is which minimum native mechanisms and semantic contracts must exist before a
+real shell, compositor, and display manager can move into supervised
+unprivileged vessels.
 
 A working dependency sketch, not yet an accepted plan:
 
@@ -393,9 +431,14 @@ A working dependency sketch, not yet an accepted plan:
     rendering and deployment remain open**);
 14. compose that exact scene with one supervised ring-3 renderer and
     failure-atomic full-frame publication
-    (**implemented and accepted in ADR 0026; compositor and live scene service
-    work remains open**); and
-15. compose real shell, window, focus, input, and machine clients over that
+    (**implemented and accepted in ADR 0026; a live native scene transport and
+    compositor remain open**);
+15. preserve one private successor across strict backpressure, one renderer
+    replacement, and a trusted presentation-receipt boundary before publishing
+    its paired human and machine semantics
+    (**implemented and accepted as the host-only ADR 0027 service; copied
+    native transport and real presentation evidence remain open**); and
+16. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -623,6 +666,12 @@ carries origin only. The accepted proof does not authenticate credentials,
 decide focus policy, provide secure attention or physical-input routing, define
 a wire or kernel ABI, or deploy a production session runtime.
 
+Desktop publication likewise remains host-local. The next bounded slice must
+connect ADR 0027's fixed redacted snapshot and freshness owners to a copied,
+versioned native scene/surface transport and to actual presentation evidence.
+Window lifecycle, input/focus arbitration, action execution, and general
+composition remain separate policy and authority decisions.
+
 ## Bounded user-space display presentation accepted
 
 ADR 0024 accepts a separate `display_vessel_test` image. Its fixed ring-3 task
@@ -678,9 +727,10 @@ confirms that the scene crate is absent from the normal image.
 
 This host scene proof itself has no renderer, pixels, hit testing, input route,
 action execution, authentication, secure attention, persistence, stable ABI,
-or normal-image linkage. ADR 0026 accepts its next use as a bounded supervised
-user-space renderer composition, without generalizing it into a window system
-or live scene service.
+or normal-image linkage. ADR 0026 accepts its use in a bounded supervised
+user-space renderer composition, and ADR 0027 accepts its use in a bounded host
+publication transaction. Neither generalizes it into a window system, native
+live-scene transport, or deployed desktop service.
 
 ## Supervised semantic renderer composition accepted
 
@@ -706,8 +756,56 @@ renderer-base tests, and 9 scene-conformance tests. The full established
 non-VirtualBox QEMU matrix and normal-image exclusion passed; exclusion includes
 the renderer glyph fingerprint and private source sentinels. VirtualBox was not
 used. This remains a removable fixed-fixture proof, not a compositor, window
-server, display manager, live scene service, general scene protocol, or
-normal-image desktop runtime.
+server, display manager, live native scene transport, general scene protocol,
+or normal-image desktop runtime.
+
+## Transactional semantic-surface service accepted
+
+ADR 0027 accepts the host-only, `no_std`, allocation-free, unsafe-free
+`anomalous-desktop-service` crate. It owns one exact ADR 0025 scene incarnation
+and keeps the complete committed render, accessibility, and machine projections
+public together. At most one complete successor exists, and it remains private
+while queued, leased, renderer-ready, or covered by a trusted presentation
+receipt. A second producer receives its complete candidate owner back rather
+than overwriting, coalescing, or dropping the pending revision.
+
+The renderer sees only a fixed, immutable, redacted snapshot of at most 1,024
+bytes. It receives no scene control, projection owner, local action/focus
+handle, protected source, or presentation authority. One surface-control-
+authorized replacement invalidates the first renderer generation and reoffers
+the same snapshot as attempt two. Old endpoints, leases, prepared
+presentations, and cross-service owners remain stale even when their public
+scene, surface, and renderer identifiers match. A second replacement is
+refused, and dropping a progression owner performs no protocol transition.
+
+The separate presentation control converts one exact `prepared_presentation`
+into a receipt only at the trusted host boundary. Attestation still leaves the
+old semantic revision public; successful receipt consumption alone commits the
+prepared scene and releases the one producer slot. The public action/focus
+facade delegates to the committed scene through service-branded move-only
+handles. Existing handles remain usable while a successor is private and
+become stale after publication; neither action resolution nor focus traversal
+executes an effect.
+
+The fixed-profile validation accepts all 64 valid scene states, rejects all 32
+focus-disabled states with ownership return, and covers every 64-by-64 valid
+transition while comparing the complete public projections before each
+publication boundary. Directed tests cover every declared transaction phase,
+one replacement from leased and ready states, strict backpressure, retirement,
+owner-drop non-transitions, stale/foreign and equal-public-ID/different-brand
+denial, publication freshness, protected-source values of unequal lengths,
+typed snapshot-field equality, content-free errors, and compile-fail
+authority/privacy constraints. This is directed bounded evidence, not a claim
+about arbitrary geometry, general scene graphs, concurrency, or exhaustive
+future service states.
+
+The crate has no kernel, `anomalous-abi`, vessel, Rite, framebuffer, renderer-
+image, capsule, or normal-image dependency. ADR 0026's 416-byte fixed capsule
+and native proof are unchanged. ADR 0027 defines no serialized layout or
+stable ABI, and its presentation receipt does not inspect pixels or prove
+scanout. The next gap is a copied/versioned native scene and surface transport
+bound to real presentation evidence; window lifecycle and input/focus/action
+policy remain separate work.
 
 ## Interactive proof implemented
 
@@ -761,4 +859,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-19 Canonical Semantic Desktop Scene Log.md`](../Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) — exhaustive state, projection-parity, privacy, review, and acceptance evidence
 - [`docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md`](../../docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md) — accepted fixed supervised semantic-renderer composition proof
 - [`notebook/Development/2026-09-19 Supervised Semantic Renderer Composition Log.md`](../Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) — deterministic build, native lifecycle, pixel oracle, restoration, privacy, and acceptance evidence
+- [`docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md`](../../docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md) — accepted host-only transactional semantic-surface publication proof
+- [`notebook/Development/2026-09-19 Transactional Semantic Surface Publication Log.md`](../Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) — proposal, host implementation, ownership/privacy review, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants
