@@ -1,9 +1,9 @@
 # ADR 0025: Prove a bounded canonical semantic desktop scene
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-19
 
-This record proposes one separate host proof in which a single immutable
+This record accepts one separate host proof in which a single immutable
 desktop-scene revision derives an accessible human render plan, a first-class
 accessibility tree, and a machine-readable semantic projection together. The
 proof has eight exact nodes, two actions, fixed logical geometry, explicit
@@ -79,11 +79,12 @@ The candidate state contains:
 
 Those dimensions form the complete declared UI-state matrix of exactly
 `4 * 3 * 2 * 2 * 2 = 96` candidates. Exactly 64 are valid. The other 32 focus
-a disabled control and must reject without changing the committed scene. This
-does not exhaust labels, identities, revisions, or malformed definitions.
-Motion never produces an animation command in version 1, so standard and
-reduced motion have byte-for-byte equal plans apart from their explicit
-projection-context tag.
+a disabled control and must reject. Construction therefore publishes no scene;
+replacement preparation must leave the existing committed scene unchanged.
+This does not exhaust labels, identities, revisions, or malformed definitions.
+Motion never produces an animation command in version 1, so corresponding
+commands and nodes have equal exposed fields; only the explicit motion value in
+their projection context differs.
 
 Focus is recorded canonical scene state, not focus discovery or arbitration.
 It is distinct from ADR 0023's session-route focus and cannot select an input
@@ -108,14 +109,17 @@ validation and projection derivation. Later replacement has two phases:
 2. `commit_revision` revalidates the private brand, scene identity, exact base
    and next revisions, and committed lifecycle before one infallible swap. The
    new canonical definition and both precomputed projections become visible
-   together. A stale, replayed, foreign, malformed, or exhausted preparation
-   returns its private owner and leaves the prior revision unchanged.
+   together. Preparation rejection, including malformed or exhausted input,
+   returns the candidate owner. Commit rejection returns a stale, competing,
+   or foreign prepared owner. Both leave the prior revision unchanged.
 
 Competing preparations may share a base revision; exactly the first valid
 commit succeeds. The scene revision never wraps. Consuming retirement remains
 available at the maximum revision without incrementing it, invalidates local
-handles before clearing owned label storage, and permits replacement only
-through a fresh scene generation and private brand.
+handles before clearing owned label storage, and permits replacement only by
+constructing a new privately branded owner. The trusted host remains
+responsible for reserving and advancing the public scene-identity lineage; the
+crate does not reject equal public identities across separately branded owners.
 
 Logical clearing is an owned-storage lifetime rule, not secure erasure of
 caller copies, compiler temporaries, caches, swap, or hardware.
@@ -172,7 +176,8 @@ The standard paint stream has this exact zero-based order:
 8. `label(status)`.
 
 Flat mode removes only standard indices 4, 6, 19, and 21: navigation and
-content shadow/highlight. Every other command is byte- and field-identical.
+content shadow/highlight. Every exposed field of each corresponding retained
+command is identical.
 Shadow precedes fill, highlight follows fill, and outline is the final shape
 command for each depth surface; a later label does not alter its geometry or
 depth. State and focus commands always occupy their fixed slots and carry an
@@ -379,6 +384,39 @@ Acceptance also requires formatting, warning-denied Clippy, the complete
 configured host suite, the established non-VirtualBox QEMU regression matrix,
 and normal-image exclusion. VirtualBox is not required because this host-only
 crate changes no boot, kernel, ABI, or image path.
+
+## Acceptance evidence
+
+Acceptance was established at implementation checkpoint `2857d8c`. The
+dependency-free `anomalous-desktop-scene` crate is `no_std`, allocation-free,
+unsafe-free, and absent from the kernel's normal dependency tree.
+
+The complete configured host check passed with 18 scene unit tests and the
+then-current 128 compile-fail documentation tests, alongside 22
+`anomalous-abi` unit tests plus 6 documentation tests, 51 `anomalous-session`
+unit tests plus 56 documentation tests, 24 `anomalous-session-router` unit
+tests plus 46 documentation tests, 307 focused display-feature kernel tests,
+and 46 `xtask` tests. The final symmetric raw-focus-reference boundary brought
+the scene documentation suite to 129 passing compile-fail tests. Formatting,
+script syntax, diff checks, and warning-denied host and x86-64 freestanding
+Clippy passed.
+
+The scene tests enumerate all 96 declared construction states, accept exactly
+64, and reject exactly 32 invalid focus states. Separate malformed and invalid
+replacement tests prove that preparation leaves the committed scene unchanged.
+Independent oracles verify the 25-command standard and 21-command flat plans,
+eight accessibility records, eight machine records, two action descriptors,
+fixed geometry, token/shape semantics, contrast, protected-label
+noninterference, revision lifecycle, and action/focus handle boundaries.
+Independent architecture and security reviews reported no unresolved P0, P1,
+or P2 finding.
+
+Every established non-VirtualBox QEMU lane passed serially: `smoke`,
+`fault-smoke`, `circle-smoke`, `control-smoke`, `rite-smoke`,
+`scheduler-smoke`, `supervision-smoke`, `shell-vessel-smoke`, `memory-smoke`,
+`interrupt-smoke`, `input-wait-smoke`, `shell-smoke`, and
+`display-vessel-smoke`. `normal-exclusion` also passed. VirtualBox was not run
+or required because the accepted crate changes no native image path.
 
 ## Consequences
 

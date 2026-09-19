@@ -297,16 +297,17 @@ semantic router, or real runtime owner enforcing orderly close before
 destruction. ADR 0023 accepts only the bounded host-side routing proof.
 
 The normal image also has no user-space compositor, window server, display
-manager, canonical semantic scene, accessibility service, or focus and input
-policy. ADR 0024 accepts only a removable presentation feature beneath those
-facilities.
+manager, deployed canonical semantic scene, accessibility service, or focus
+and input policy. ADR 0024 accepts only a removable presentation feature
+beneath those facilities.
 
-ADR 0025 now proposes the separate host proof for the next boundary: one exact
-eight-node scene revision will derive a 25-command standard-depth or 21-command
+ADR 0025 accepts the separate host proof for the next boundary: one exact
+eight-node scene revision derives a 25-command standard-depth or 21-command
 flat accessible render plan, an eight-node accessibility tree, and an
 eight-node/two-action machine projection together. Its complete 96-state
 matrix, atomic replacement, protected-label redaction, and exact focus/action
-parity must pass before the scene is treated as implemented.
+parity are implemented and exhaustively tested, but the crate is not a native
+renderer or deployed desktop service.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -363,7 +364,8 @@ A working dependency sketch, not yet an accepted plan:
 13. define one canonical bounded desktop scene whose committed revision derives
     both an accessible human render plan and a machine-readable semantic
     projection
-    (**proposed in ADR 0025; no implementation has been accepted yet**); and
+    (**implemented and accepted as a host-only proof in ADR 0025; native
+    rendering and deployment remain open**); and
 14. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
@@ -620,9 +622,34 @@ This is a bounded presentation mechanism, not a compositor, window server,
 semantic scene, focus or input policy, production graphics ABI, GPU path, or
 normal-image user-space runtime. The task root retains the supervisor-only low
 identity branch; CPL3 cannot access the framebuffer, but this is not a KPTI or
-Meltdown-class speculative-isolation claim. The next slice must define one
-canonical semantic desktop revision and derive both its accessible render plan
-and machine projection from that same state.
+Meltdown-class speculative-isolation claim. ADR 0025 now defines the separate
+host semantic revision; the next native slice must place it in a supervised
+user-space renderer and feed its plan through this presentation mechanism.
+
+## Canonical semantic scene proof implemented
+
+ADR 0025 accepts a dependency-free, `no_std`, allocation-free, unsafe-free
+host crate for one exact 1024x768 scene. Each privately branded, nonwrapping
+committed revision derives its accessible render plan, accessibility tree, and
+machine projection together. Public action and focus references remain
+correlation data; only revision- and instance-bound move-only handles resolve
+or traverse, and neither path executes an effect or grants authority.
+
+At checkpoint `2857d8c`, 18 unit tests and 129 compile-fail documentation tests
+passed. Independent oracles enumerate all 96 declared construction candidates,
+accept 64, reject the 32 focus-disabled states, and verify exact 25/21 paint
+budgets, eight accessible nodes, eight machine nodes, two actions, contrast,
+flat-mode differences, protected-label noninterference, lifecycle, and
+stale/foreign handle rejection. Separate malformed and invalid replacement
+tests prove failure-atomic preparation. The complete host check,
+warning-denied Clippy, every established QEMU regression, and the unchanged
+`normal-exclusion` regression passed; the kernel dependency tree separately
+confirms that the scene crate is absent from the normal image.
+
+This proof has no renderer, pixels, fonts, hit testing, input route, action
+execution, authentication, secure attention, persistence, stable ABI, or
+normal-image linkage. Its next use is a bounded supervised user-space renderer
+composition, not immediate generalization into a window system.
 
 ## Interactive proof implemented
 
@@ -672,4 +699,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-19 Authenticated Source Session Routing Log.md`](../Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) — implementation, security review, host evidence, regression evidence, and claim limits
 - [`docs/adr/0024-prove-bounded-user-space-display-presentation.md`](../../docs/adr/0024-prove-bounded-user-space-display-presentation.md) — accepted bounded ring-3 display-presentation proof
 - [`notebook/Development/2026-09-19 User-Space Display Presentation Log.md`](../Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) — implementation, visual artifact, QEMU evidence, security review, and claim limits
+- [`docs/adr/0025-prove-bounded-canonical-semantic-desktop-scene.md`](../../docs/adr/0025-prove-bounded-canonical-semantic-desktop-scene.md) — accepted host-only canonical semantic-scene proof
+- [`notebook/Development/2026-09-19 Canonical Semantic Desktop Scene Log.md`](../Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) — exhaustive state, projection-parity, privacy, review, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

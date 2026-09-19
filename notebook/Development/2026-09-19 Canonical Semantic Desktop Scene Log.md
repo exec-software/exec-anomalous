@@ -2,7 +2,7 @@
 title: "Canonical Semantic Desktop Scene Log"
 date: 2026-09-19
 tags: [development, desktop, scene, accessibility, ai, privacy, security]
-status: proposed
+status: accepted
 domain: semantic-control
 ---
 
@@ -21,11 +21,11 @@ and derive every client-facing view from the same committed revision. The proof
 must make divergence observable before introducing windows, input routing, or
 action execution.
 
-## Proposed experiment
+## Accepted experiment
 
-ADR 0025 proposes a dependency-free, host-only
-`anomalous-desktop-scene` crate. It will be `no_std`, allocation-free, and
-unsafe-free, and will remain absent from the kernel, ABI, native image, and ADR
+ADR 0025 accepts a dependency-free, host-only
+`anomalous-desktop-scene` crate. It is `no_std`, allocation-free, and
+unsafe-free, and remains absent from the kernel, ABI, native image, and ADR
 0024 transport.
 
 The proof uses eight exact semantic slots in canonical preorder within a fixed
@@ -35,7 +35,7 @@ atomically at a nonwrapping revision. A replacement is prepared and fully
 projected without changing the live owner, then becomes visible through one
 revalidated swap.
 
-Every committed revision will borrow as one paired projection:
+Every committed revision borrows as one paired projection:
 
 - a human render plan with semantic paint tokens and a first-class
   accessibility tree; and
@@ -95,4 +95,34 @@ non-VirtualBox QEMU regressions, and normal-image exclusion.
 
 ## Acceptance status
 
-**Proposed.** No implementation or evidence has been accepted yet.
+**Accepted at checkpoint `2857d8c`.** The implementation is a bounded semantic
+contract, not a compositor, window server, renderer, input router, action
+executor, stable ABI, or normal-image desktop.
+
+## Observed evidence
+
+- All 96 declared construction candidates were enumerated: exactly 64
+  committed and 32 focus-disabled candidates rejected. Separate malformed and
+  invalid replacement tests proved failure-atomic preparation against an
+  existing committed scene.
+- Eighteen unit tests and 129 compile-fail documentation tests passed. The
+  latter cover every sensitive owner plus raw action and focus references that
+  must not substitute for privately branded local handles.
+- Independent oracles verified the exact 25/21 paint budgets, eight accessible
+  nodes, eight machine nodes, two action descriptors, every valid-state token
+  and shape, fixed contrast requirements, and protected-label
+  noninterference.
+- The full configured host check, warning-denied host and x86-64 freestanding
+  Clippy, formatting, script syntax, and diff checks passed.
+- Every established QEMU regression from `smoke` through
+  `display-vessel-smoke` passed serially, and the unchanged `normal-exclusion`
+  regression passed. The kernel dependency tree separately confirms that the
+  scene crate is not linked into the ordinary image. VirtualBox was not run or
+  required for this host-only boundary.
+
+## Next experiment
+
+Place the accepted scene contract inside one bounded supervised user-space
+renderer and feed its semantic paint plan through ADR 0024's presentation
+mechanism. Keep window lifecycle, input/focus policy, action invocation,
+authentication, fonts, and general layout outside that composition proof.

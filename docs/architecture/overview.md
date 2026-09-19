@@ -37,8 +37,8 @@ credentials, decide focus policy, or define a deployed session service.
 [ADR 0024](../adr/0024-prove-bounded-user-space-display-presentation.md)
 accepts one removable ring-3 presentation proof beneath a semantic desktop.
 [ADR 0025](../adr/0025-prove-bounded-canonical-semantic-desktop-scene.md)
-proposes the separate host-only canonical-scene proof above it; no compositor,
-window protocol, or native scene integration is implemented yet.
+accepts the separate host-only canonical-scene proof above it; no compositor,
+window protocol, renderer, or native scene integration is implemented yet.
 
 ```mermaid
 flowchart TB
@@ -187,10 +187,11 @@ ADR 0021's removable host model gives later shell work a bounded semantic-action
 and exact wait/acknowledgement contract. ADR 0022 proves only the corresponding
 fixed native mechanism. Focus policy, production authenticated-source routing,
 parsing, evaluation, and real human or machine authentication remain open;
-ADR 0023 accepts only the local host routing boundary. ADR 0025 proposes one
-exact eight-node scene whose human render/accessibility and machine projections
-must share a committed revision, labels or redaction, focus, state, and action
-identity. It is not yet implemented or accepted.
+ADR 0023 accepts only the local host routing boundary. ADR 0025 accepts one
+host-only exact eight-node scene whose human render/accessibility and machine
+projections share a committed revision, labels or redaction, focus, state, and
+action identity. It is not a deployed renderer, scene service, focus policy,
+or normal-image desktop.
 
 ## Observability
 

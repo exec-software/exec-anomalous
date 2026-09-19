@@ -159,6 +159,29 @@ assistive-technology semantics, trusted confirmation surfaces, tamper-evident
 event sequencing, disclosure labels, redaction, retention policy, backpressure,
 and separate emergency diagnostics.
 
+ADR 0025 accepts only a host-side fixed semantic-scene proof. Its boundary
+addresses projection drift, ghost actions, stale or foreign prepared revisions,
+and public reference confusion by deriving the human render plan,
+accessibility tree, and machine projection from one immutable privately branded
+revision. Exact node, geometry, action, paint, and state budgets are checked
+before publication. Move-only instance- and revision-bound handles are required
+for local action resolution and focus traversal; raw references, source tags,
+labels, coordinates, scene focus, and session-route focus do not authenticate a
+principal, select an authority domain, prove presence, or execute an effect.
+
+Protected status bytes remain outside both projections and are replaced with
+one fixed placeholder. Different protected values and lengths are tested not to
+change geometry, counts, ordering, errors, observations, or action/focus paths.
+Fixed one-line UTF-8 rejection rules reduce control, bidirectional, and
+invisible-format spoofing, but do not solve homoglyphs or localization. The
+content-free observation type is caller-constructible safe shape, not trusted
+provenance or an audit receipt.
+
+This evidence does not establish renderer correctness, authentication, policy,
+effect binding, secure attention, a deployed accessibility service, side-channel
+resistance, secure erasure, or a native desktop boundary. Those remain required
+above the accepted host fixture.
+
 ### Bootstrap command environment
 
 The current bootstrap shell executes in ring 0 and therefore provides no
