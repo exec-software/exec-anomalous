@@ -20,6 +20,124 @@ pub(crate) enum display_error {
     out_of_bounds,
 }
 
+/// Fixed proof geometry for one complete canonical RGB8 desktop frame.
+///
+/// These values are an internal feature contract, not a public display ABI.
+pub(crate) const rgb8_frame_width: usize = 1024;
+pub(crate) const rgb8_frame_height: usize = 768;
+pub(crate) const rgb8_frame_row_bytes: usize = rgb8_frame_width * 3;
+pub(crate) const rgb8_frame_byte_length: usize = rgb8_frame_row_bytes * rgb8_frame_height;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum frame_stage_error {
+    invalid_storage,
+    invalid_row,
+    incomplete,
+    completion_already_issued,
+}
+
+/// Exclusive, move-only owner of one bounded kernel RGB8 staging frame.
+///
+/// The caller supplies and continues to own the backing allocation. While the
+/// stage is live, its unique borrow prevents any other safe reader or writer
+/// from observing or mutating a partially admitted frame. Rows are accepted in
+/// strict top-to-bottom order so completion has one unambiguous meaning.
+#[must_use = "a live frame stage must be completed or securely cleared"]
+pub(crate) struct rgb8_frame_stage<'storage> {
+    storage: &'storage mut [u8],
+    next_row: usize,
+    completion_issued: bool,
+}
+
+impl<'storage> rgb8_frame_stage<'storage> {
+    /// Borrow exactly one zeroed canonical-frame allocation.
+    pub(crate) fn try_new(storage: &'storage mut [u8]) -> Result<Self, frame_stage_error> {
+        if storage.len() != rgb8_frame_byte_length || storage.iter().any(|byte| *byte != 0) {
+            return Err(frame_stage_error::invalid_storage);
+        }
+
+        Ok(Self {
+            storage,
+            next_row: 0,
+            completion_issued: false,
+        })
+    }
+
+    /// Admit exactly the next complete RGB8 row.
+    ///
+    /// Every condition is validated before the first copy. A rejected row
+    /// therefore changes neither storage nor completion state.
+    pub(crate) fn stage_row(&mut self, y: usize, pixels: &[u8]) -> Result<(), frame_stage_error> {
+        if self.next_row >= rgb8_frame_height
+            || y >= rgb8_frame_height
+            || y != self.next_row
+            || pixels.len() != rgb8_frame_row_bytes
+        {
+            return Err(frame_stage_error::invalid_row);
+        }
+
+        let start = y * rgb8_frame_row_bytes;
+        let end = start + rgb8_frame_row_bytes;
+        self.storage[start..end].copy_from_slice(pixels);
+        self.next_row += 1;
+        Ok(())
+    }
+
+    #[must_use]
+    pub(crate) const fn rows_staged(&self) -> usize {
+        self.next_row
+    }
+
+    #[must_use]
+    pub(crate) const fn is_complete(&self) -> bool {
+        self.next_row == rgb8_frame_height
+    }
+
+    /// Produce unforgeable, borrow-scoped evidence of complete admission.
+    pub(crate) fn completion(&mut self) -> Result<complete_rgb8_frame<'_>, frame_stage_error> {
+        if !self.is_complete() {
+            return Err(frame_stage_error::incomplete);
+        }
+        if self.completion_issued {
+            return Err(frame_stage_error::completion_already_issued);
+        }
+        self.completion_issued = true;
+
+        Ok(complete_rgb8_frame {
+            pixels: self.storage,
+        })
+    }
+
+    /// Zero the complete allocation, verify it, and end stage ownership.
+    ///
+    /// Consuming `self` prevents a completed generation from being published
+    /// or reused after teardown. The backing allocation becomes available to
+    /// its external lease owner only after this method returns.
+    #[must_use]
+    pub(crate) fn clear_and_verify(self) -> bool {
+        for byte in self.storage.iter_mut() {
+            // SAFETY: The stage exclusively borrows every byte in `storage`.
+            // Volatile access keeps teardown clearing and verification
+            // observable even when the allocation is immediately released.
+            unsafe { ptr::write_volatile(byte, 0) };
+        }
+        self.storage.iter().all(|byte| {
+            // SAFETY: The same exclusive live allocation remains borrowed
+            // through this consuming method.
+            unsafe { ptr::read_volatile(byte) == 0 }
+        })
+    }
+}
+
+/// Borrow-scoped proof that every canonical frame row was admitted once.
+///
+/// Its field is private, so only `rgb8_frame_stage::completion` can construct
+/// it. It intentionally exposes neither the pixel slice nor an address.
+#[must_use = "completion evidence is required to preflight publication"]
+pub(crate) struct complete_rgb8_frame<'stage> {
+    pixels: &'stage [u8],
+}
+
 /// Unique kernel owner of one validated packed-pixel framebuffer aperture.
 ///
 /// The owner deliberately implements neither `Copy` nor `Clone` and exposes no
@@ -187,6 +305,42 @@ impl framebuffer_presenter {
         })
     }
 
+    /// Preflight one complete canonical RGB8 frame without writing a pixel.
+    ///
+    /// Completion evidence can only originate from a fully admitted stage.
+    /// The existing prepared-patch owner performs the eventual conversion and
+    /// commit; constructing it directly here avoids pretending that a complete
+    /// frame fits in the deliberately bounded per-Rite patch payload.
+    pub(crate) fn prepare_complete_rgb8_frame<'presenter, 'frame>(
+        &'presenter mut self,
+        frame: complete_rgb8_frame<'frame>,
+    ) -> Result<prepared_framebuffer_patch<'presenter, 'frame>, display_error> {
+        if self.width != rgb8_frame_width || self.height != rgb8_frame_height {
+            return Err(display_error::invalid_framebuffer);
+        }
+
+        let destination_last_row = (rgb8_frame_height - 1)
+            .checked_mul(self.pitch)
+            .ok_or(display_error::invalid_framebuffer)?;
+        let destination_row_end = rgb8_frame_width
+            .checked_mul(self.bytes_per_pixel)
+            .and_then(|span| destination_last_row.checked_add(span))
+            .ok_or(display_error::invalid_framebuffer)?;
+        if frame.pixels.len() != rgb8_frame_byte_length || destination_row_end > self.aperture_len {
+            return Err(display_error::invalid_framebuffer);
+        }
+
+        Ok(prepared_framebuffer_patch {
+            presenter: self,
+            pixels: frame.pixels,
+            x: 0,
+            y: 0,
+            width: rgb8_frame_width,
+            height: rgb8_frame_height,
+            row_bytes: rgb8_frame_row_bytes,
+        })
+    }
+
     fn write_pixel(&mut self, x: usize, y: usize, red: u8, green: u8, blue: u8) {
         let index = y * self.pitch + x * self.bytes_per_pixel;
         let packed = encode_channel(red, self.red)
@@ -262,8 +416,11 @@ fn proof_canary_byte(index: usize) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
     use anomalous_abi::{rite_display_patch_v1, rite_display_pixel_format};
+    use std::vec;
 
     const red_low: color_channel = color_channel {
         position: 0,
@@ -303,6 +460,235 @@ mod tests {
         // SAFETY: Each test passes one live uniquely borrowed byte slice whose
         // exact pitch-by-height extent outlives the returned local presenter.
         unsafe { framebuffer_presenter::try_new(info) }.expect("valid test framebuffer")
+    }
+
+    fn fill_patterned_row(row: &mut [u8], y: usize) {
+        assert_eq!(row.len(), rgb8_frame_row_bytes);
+        for (x, rgb) in row.chunks_exact_mut(3).enumerate() {
+            let x = x as u8;
+            let y = y as u8;
+            rgb[0] = x.wrapping_add(y);
+            rgb[1] = y.rotate_left(1) ^ 0x3c;
+            rgb[2] = x.rotate_right(1) ^ y ^ 0xa7;
+        }
+    }
+
+    #[test]
+    fn frame_stage_requires_exact_zeroed_heap_storage() {
+        let mut short = vec![0_u8; rgb8_frame_byte_length - 1];
+        let short_before = short.clone();
+        assert!(matches!(
+            rgb8_frame_stage::try_new(&mut short),
+            Err(frame_stage_error::invalid_storage)
+        ));
+        assert_eq!(short, short_before);
+
+        let mut long = vec![0_u8; rgb8_frame_byte_length + 1];
+        let long_before = long.clone();
+        assert!(matches!(
+            rgb8_frame_stage::try_new(&mut long),
+            Err(frame_stage_error::invalid_storage)
+        ));
+        assert_eq!(long, long_before);
+
+        let mut nonzero = vec![0_u8; rgb8_frame_byte_length];
+        nonzero[rgb8_frame_byte_length / 2] = 0x5a;
+        let nonzero_before = nonzero.clone();
+        assert!(matches!(
+            rgb8_frame_stage::try_new(&mut nonzero),
+            Err(frame_stage_error::invalid_storage)
+        ));
+        assert_eq!(nonzero, nonzero_before);
+
+        let mut exact = vec![0_u8; rgb8_frame_byte_length];
+        let stage = rgb8_frame_stage::try_new(&mut exact).expect("exact zeroed frame");
+        assert_eq!(stage.rows_staged(), 0);
+        assert!(!stage.is_complete());
+        assert!(stage.clear_and_verify());
+        assert!(exact.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn rejected_rows_are_stage_atomic_and_completion_is_exact() {
+        const prefix: usize = 17;
+        const suffix: usize = 19;
+        const guard: u8 = 0xc7;
+        let mut guarded = vec![guard; prefix + rgb8_frame_byte_length + suffix];
+        let storage = &mut guarded[prefix..prefix + rgb8_frame_byte_length];
+        storage.fill(0);
+        let mut stage = rgb8_frame_stage::try_new(&mut *storage).expect("zeroed stage");
+        let mut row = vec![0_u8; rgb8_frame_row_bytes];
+        fill_patterned_row(&mut row, 0);
+        stage.stage_row(0, &row).expect("first row");
+        assert_eq!(stage.rows_staged(), 1);
+
+        let admitted = stage.storage.to_vec();
+        for (y, pixels) in [
+            (0, row.as_slice()),
+            (2, row.as_slice()),
+            (rgb8_frame_height, row.as_slice()),
+            (1, &row[..rgb8_frame_row_bytes - 1]),
+        ] {
+            assert_eq!(
+                stage.stage_row(y, pixels),
+                Err(frame_stage_error::invalid_row)
+            );
+            assert_eq!(stage.rows_staged(), 1);
+            assert_eq!(stage.storage, admitted.as_slice());
+        }
+        assert_eq!(
+            stage.completion().err(),
+            Some(frame_stage_error::incomplete)
+        );
+
+        for y in 1..rgb8_frame_height {
+            fill_patterned_row(&mut row, y);
+            stage.stage_row(y, &row).expect("sequential row");
+        }
+        assert_eq!(stage.rows_staged(), rgb8_frame_height);
+        assert!(stage.is_complete());
+        assert!(stage.completion().is_ok());
+
+        assert_eq!(
+            stage.completion().err(),
+            Some(frame_stage_error::completion_already_issued)
+        );
+
+        let complete = stage.storage.to_vec();
+        fill_patterned_row(&mut row, rgb8_frame_height - 1);
+        assert_eq!(
+            stage.stage_row(rgb8_frame_height - 1, &row),
+            Err(frame_stage_error::invalid_row)
+        );
+        assert_eq!(stage.rows_staged(), rgb8_frame_height);
+        assert_eq!(stage.storage, complete.as_slice());
+
+        assert!(stage.clear_and_verify());
+        assert!(storage.iter().all(|byte| *byte == 0));
+        assert!(guarded[..prefix].iter().all(|byte| *byte == guard));
+        assert!(
+            guarded[prefix + rgb8_frame_byte_length..]
+                .iter()
+                .all(|byte| *byte == guard)
+        );
+    }
+
+    #[test]
+    fn partial_stage_cannot_produce_publication_evidence() {
+        let mut storage = vec![0_u8; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut storage).expect("zeroed stage");
+        let row = vec![0x7b_u8; rgb8_frame_row_bytes];
+        stage.stage_row(0, &row).expect("first row");
+
+        assert_eq!(
+            stage.completion().err(),
+            Some(frame_stage_error::incomplete)
+        );
+        assert_eq!(stage.rows_staged(), 1);
+        assert!(
+            stage.storage[..rgb8_frame_row_bytes]
+                .iter()
+                .all(|byte| *byte == 0x7b)
+        );
+        assert!(
+            stage.storage[rgb8_frame_row_bytes..]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+
+        assert!(stage.clear_and_verify());
+        assert!(storage.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn complete_frame_preflight_is_atomic_and_commit_converts_with_pitch_padding() {
+        const padding: usize = 7;
+        const padding_canary: u8 = 0xd3;
+        let pitch = rgb8_frame_row_bytes + padding;
+        let mut framebuffer = vec![padding_canary; pitch * rgb8_frame_height];
+        let info = info_for(
+            &mut framebuffer,
+            rgb8_frame_width,
+            rgb8_frame_height,
+            pitch,
+            blue_high,
+            green_middle,
+            red_low,
+        );
+        // SAFETY: `framebuffer` is the exact unique aperture described by
+        // `info`; it remains live until the presenter is dropped below.
+        let mut presenter = unsafe { presenter_for(info) };
+
+        let mut storage = vec![0_u8; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut storage).expect("zeroed stage");
+        let mut row = vec![0_u8; rgb8_frame_row_bytes];
+        for y in 0..rgb8_frame_height {
+            fill_patterned_row(&mut row, y);
+            stage.stage_row(y, &row).expect("sequential row");
+        }
+
+        let before_preflight = framebuffer.clone();
+        let evidence = stage.completion().expect("complete frame evidence");
+        let prepared = presenter
+            .prepare_complete_rgb8_frame(evidence)
+            .expect("exact complete-frame publication");
+        assert_eq!(framebuffer, before_preflight);
+        prepared.commit();
+        drop(presenter);
+
+        for y in 0..rgb8_frame_height {
+            let visible = &framebuffer[y * pitch..y * pitch + rgb8_frame_row_bytes];
+            for (x, bgr) in visible.chunks_exact(3).enumerate() {
+                let x = x as u8;
+                let y = y as u8;
+                let red = x.wrapping_add(y);
+                let green = y.rotate_left(1) ^ 0x3c;
+                let blue = x.rotate_right(1) ^ y ^ 0xa7;
+                assert_eq!(bgr, [blue, green, red]);
+            }
+            assert_eq!(
+                &framebuffer[y * pitch + rgb8_frame_row_bytes..(y + 1) * pitch],
+                &[padding_canary; padding]
+            );
+        }
+
+        assert!(stage.clear_and_verify());
+        assert!(storage.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn complete_frame_requires_exact_presenter_geometry_before_writing() {
+        let mut storage = vec![0_u8; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut storage).expect("zeroed stage");
+        let row = vec![0x42_u8; rgb8_frame_row_bytes];
+        for y in 0..rgb8_frame_height {
+            stage.stage_row(y, &row).expect("sequential row");
+        }
+
+        let width = rgb8_frame_width + 1;
+        let pitch = width * 3;
+        let mut framebuffer = vec![0x6d_u8; pitch * rgb8_frame_height];
+        let original = framebuffer.clone();
+        let info = info_for(
+            &mut framebuffer,
+            width,
+            rgb8_frame_height,
+            pitch,
+            red_low,
+            green_middle,
+            blue_high,
+        );
+        // SAFETY: `framebuffer` is the exact unique aperture described by
+        // `info`; rejected preflight performs no mutation.
+        let mut presenter = unsafe { presenter_for(info) };
+        assert!(matches!(
+            presenter.prepare_complete_rgb8_frame(stage.completion().expect("complete")),
+            Err(display_error::invalid_framebuffer)
+        ));
+        assert_eq!(framebuffer, original);
+        drop(presenter);
+
+        assert!(stage.clear_and_verify());
     }
 
     #[test]
