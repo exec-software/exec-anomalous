@@ -1,25 +1,48 @@
 use core::arch::{asm, global_asm};
 
 mod address_space;
-#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
+#[cfg(all(
+    feature = "circle_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test")
+))]
 mod circle_test;
-#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
+#[cfg(all(
+    feature = "control_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 mod control_test;
 mod descriptors;
-#[cfg(all(feature = "display_vessel_test", not(test)))]
+#[cfg(all(
+    feature = "display_vessel_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 mod display_vessel_test;
 mod exceptions;
 mod idt;
-#[cfg(all(feature = "input_wait_test", not(test)))]
+#[cfg(all(
+    feature = "input_wait_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 mod input_wait_test;
 mod interrupts;
-#[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
+#[cfg(all(
+    feature = "memory_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 mod memory_test;
 mod paging;
 #[cfg(all(
     feature = "rite_test",
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 mod rite_test;
@@ -27,30 +50,43 @@ mod rite_test;
     feature = "rite_test",
     feature = "shell_vessel_test",
     feature = "input_wait_test",
-    feature = "display_vessel_test"
+    feature = "display_vessel_test",
+    feature = "supervised_renderer_test"
 ))]
 mod rite_transport;
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",
     feature = "shell_vessel_test",
-    feature = "input_wait_test"
+    feature = "input_wait_test",
+    feature = "supervised_renderer_test"
 ))]
 #[cfg_attr(
-    any(feature = "shell_vessel_test", feature = "input_wait_test"),
+    any(
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
+    ),
     allow(dead_code)
 )]
 mod scheduler_test;
-#[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+#[cfg(all(
+    feature = "shell_vessel_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test")
+))]
 mod shell_vessel_test;
+#[cfg(all(feature = "supervised_renderer_test", not(test)))]
+mod supervised_renderer_test;
 #[cfg(all(
     feature = "supervision_test",
     not(feature = "shell_vessel_test"),
-    not(feature = "input_wait_test")
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test")
 ))]
 mod supervision_test;
 
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub use interrupts::external_interrupt_health;
 pub use interrupts::{external_interrupt_error, external_interrupt_state};
 
@@ -62,27 +98,40 @@ global_asm!(
     include_str!("x86_64/interrupt_entry.S"),
     options(att_syntax)
 );
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 global_asm!(
     include_str!("x86_64/interrupt_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(feature = "fault_test")]
+#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
 global_asm!(
     include_str!("x86_64/fault_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
+#[cfg(all(
+    feature = "circle_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test")
+))]
 global_asm!(
     include_str!("x86_64/circle_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
+#[cfg(all(
+    feature = "control_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/control_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "display_vessel_test", not(test)))]
+#[cfg(all(
+    feature = "display_vessel_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/display_vessel_test_entry.S"),
     options(att_syntax)
@@ -91,6 +140,7 @@ global_asm!(
     feature = "rite_test",
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 global_asm!(
@@ -102,7 +152,8 @@ global_asm!(
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
     ),
     not(test)
 ))]
@@ -114,6 +165,7 @@ global_asm!(
     feature = "supervision_test",
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 global_asm!(
@@ -123,15 +175,25 @@ global_asm!(
 #[cfg(all(
     feature = "shell_vessel_test",
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 global_asm!(
     include_str!("x86_64/shell_vessel_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "input_wait_test", not(test)))]
+#[cfg(all(
+    feature = "input_wait_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/input_wait_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "supervised_renderer_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/supervised_renderer_test_entry.S"),
     options(att_syntax)
 );
 
@@ -224,42 +286,60 @@ pub fn wait_for_interrupt_if_idle(work_ready_if_disabled: impl FnOnce() -> bool)
 }
 
 #[must_use]
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn read_external_interrupt_health() -> external_interrupt_health {
     interrupts::read_external_interrupt_health()
 }
 
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn run_interrupt_return_probe() -> bool {
     interrupts::run_interrupt_return_probe()
 }
 
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn interrupt_test_force_loss() -> bool {
     interrupts::interrupt_test_force_loss()
 }
 
-#[cfg(feature = "fault_test")]
+#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
 pub fn run_fault_test() {
     exceptions::run_invalid_opcode_test(descriptors::kernel_code_selector)
 }
 
-#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
+#[cfg(all(
+    feature = "circle_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test")
+))]
 pub fn run_circle_test() {
     circle_test::run()
 }
 
-#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
+#[cfg(all(
+    feature = "control_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 pub fn run_control_test() {
     control_test::run()
 }
 
-#[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
+#[cfg(all(
+    feature = "memory_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 pub fn run_memory_test() {
     memory_test::run()
 }
 
-#[cfg(all(feature = "display_vessel_test", not(test)))]
+#[cfg(all(
+    feature = "display_vessel_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 pub fn run_display_vessel_test(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
     display_vessel_test::run(framebuffer)
 }
@@ -268,6 +348,7 @@ pub fn run_display_vessel_test(framebuffer: crate::boot_omen::framebuffer_info) 
     feature = "rite_test",
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 pub fn run_rite_test(screen: crate::console::screen_console) {
@@ -279,6 +360,7 @@ pub fn run_rite_test(screen: crate::console::screen_console) {
     not(feature = "supervision_test"),
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 pub fn run_scheduler_test() {
@@ -289,6 +371,7 @@ pub fn run_scheduler_test() {
     feature = "supervision_test",
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 pub fn run_supervision_test() {
@@ -298,15 +381,25 @@ pub fn run_supervision_test() {
 #[cfg(all(
     feature = "shell_vessel_test",
     not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
     not(test)
 ))]
 pub fn run_shell_vessel_test(screen: crate::console::screen_console) {
     shell_vessel_test::run(screen)
 }
 
-#[cfg(all(feature = "input_wait_test", not(test)))]
+#[cfg(all(
+    feature = "input_wait_test",
+    not(feature = "supervised_renderer_test"),
+    not(test)
+))]
 pub fn run_input_wait_test() -> ! {
     input_wait_test::run()
+}
+
+#[cfg(all(feature = "supervised_renderer_test", not(test)))]
+pub fn run_supervised_renderer_test(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
+    supervised_renderer_test::run(framebuffer)
 }
 
 #[cfg(feature = "smoke_test")]

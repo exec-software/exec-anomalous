@@ -8,7 +8,8 @@ use anomalous_abi::{
     rite_reply, rite_rights, rite_status,
 };
 use anomalous_desktop_renderer::{
-    capsule_byte_count, frame_height, frame_width, render_capsule, render_row, row_byte_count,
+    capsule_byte_count, frame_height, frame_width, glyph_table_fingerprint, render_capsule,
+    render_row, row_byte_count,
 };
 use core::arch::{asm, global_asm};
 use core::mem;
@@ -40,6 +41,11 @@ const _: () = {
 #[unsafe(link_section = ".rodata.renderer_capsule")]
 static embedded_render_capsule: [u8; capsule_byte_count] =
     *include_bytes!(concat!(env!("OUT_DIR"), "/supervised_renderer_capsule.bin"));
+
+#[used]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".rodata.renderer_glyph_fingerprint")]
+pub static anomalous_supervised_renderer_glyph_fingerprint: [u8; 16] = glyph_table_fingerprint;
 
 global_asm!(
     include_str!("entry.S"),

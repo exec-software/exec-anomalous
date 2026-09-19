@@ -154,6 +154,18 @@ pub(crate) struct framebuffer_presenter {
     blue: color_channel,
 }
 
+struct validated_framebuffer {
+    aperture: NonNull<u8>,
+    aperture_len: usize,
+    pitch: usize,
+    width: usize,
+    height: usize,
+    bytes_per_pixel: usize,
+    red: color_channel,
+    green: color_channel,
+    blue: color_channel,
+}
+
 impl framebuffer_presenter {
     /// Take unique ownership of a previously validated boot framebuffer.
     ///
@@ -166,51 +178,18 @@ impl framebuffer_presenter {
     /// live, initialized, uniquely writable framebuffer aperture for the
     /// returned presenter's lifetime. No other writer may retain ownership.
     pub(crate) unsafe fn try_new(info: framebuffer_info) -> Result<Self, display_error> {
-        if !(24..=32).contains(&info.bits_per_pixel)
-            || info.width == 0
-            || info.height == 0
-            || info.address == 0
-            || !channel_is_valid(info.red, info.bits_per_pixel)
-            || !channel_is_valid(info.green, info.bits_per_pixel)
-            || !channel_is_valid(info.blue, info.bits_per_pixel)
-            || channels_overlap(info.red, info.green)
-            || channels_overlap(info.red, info.blue)
-            || channels_overlap(info.green, info.blue)
-        {
-            return Err(display_error::invalid_framebuffer);
-        }
-
-        let bytes_per_pixel = usize::from(info.bits_per_pixel).div_ceil(8);
-        let minimum_pitch = info
-            .width
-            .checked_mul(bytes_per_pixel)
-            .ok_or(display_error::invalid_framebuffer)?;
-        let aperture_len = info
-            .pitch
-            .checked_mul(info.height)
-            .ok_or(display_error::invalid_framebuffer)?;
-        let address =
-            usize::try_from(info.address).map_err(|_| display_error::invalid_framebuffer)?;
-        if info.pitch < minimum_pitch
-            || aperture_len > isize::MAX as usize
-            || address.checked_add(aperture_len).is_none()
-            || info.address.checked_add(aperture_len as u64).is_none()
-        {
-            return Err(display_error::invalid_framebuffer);
-        }
-        let aperture =
-            NonNull::new(address as *mut u8).ok_or(display_error::invalid_framebuffer)?;
+        let validated = validate_framebuffer(info)?;
 
         Ok(Self {
-            aperture,
-            aperture_len,
-            pitch: info.pitch,
-            width: info.width,
-            height: info.height,
-            bytes_per_pixel,
-            red: info.red,
-            green: info.green,
-            blue: info.blue,
+            aperture: validated.aperture,
+            aperture_len: validated.aperture_len,
+            pitch: validated.pitch,
+            width: validated.width,
+            height: validated.height,
+            bytes_per_pixel: validated.bytes_per_pixel,
+            red: validated.red,
+            green: validated.green,
+            blue: validated.blue,
         })
     }
 
@@ -390,6 +369,109 @@ impl prepared_framebuffer_patch<'_, '_> {
     }
 }
 
+fn validate_framebuffer(info: framebuffer_info) -> Result<validated_framebuffer, display_error> {
+    if !(24..=32).contains(&info.bits_per_pixel)
+        || info.width == 0
+        || info.height == 0
+        || info.address == 0
+        || !channel_is_valid(info.red, info.bits_per_pixel)
+        || !channel_is_valid(info.green, info.bits_per_pixel)
+        || !channel_is_valid(info.blue, info.bits_per_pixel)
+        || channels_overlap(info.red, info.green)
+        || channels_overlap(info.red, info.blue)
+        || channels_overlap(info.green, info.blue)
+    {
+        return Err(display_error::invalid_framebuffer);
+    }
+
+    let bytes_per_pixel = usize::from(info.bits_per_pixel).div_ceil(8);
+    let minimum_pitch = info
+        .width
+        .checked_mul(bytes_per_pixel)
+        .ok_or(display_error::invalid_framebuffer)?;
+    let aperture_len = info
+        .pitch
+        .checked_mul(info.height)
+        .ok_or(display_error::invalid_framebuffer)?;
+    let aperture_len_u64 =
+        u64::try_from(aperture_len).map_err(|_| display_error::invalid_framebuffer)?;
+    let address = usize::try_from(info.address).map_err(|_| display_error::invalid_framebuffer)?;
+    if info.pitch < minimum_pitch
+        || aperture_len > isize::MAX as usize
+        || address.checked_add(aperture_len).is_none()
+        || info.address.checked_add(aperture_len_u64).is_none()
+    {
+        return Err(display_error::invalid_framebuffer);
+    }
+    let aperture = NonNull::new(address as *mut u8).ok_or(display_error::invalid_framebuffer)?;
+
+    Ok(validated_framebuffer {
+        aperture,
+        aperture_len,
+        pitch: info.pitch,
+        width: info.width,
+        height: info.height,
+        bytes_per_pixel,
+        red: info.red,
+        green: info.green,
+        blue: info.blue,
+    })
+}
+
+/// Initialize ADR 0026's deterministic pre-presenter framebuffer baseline.
+///
+/// Validation completes before the first write. The canary covers the complete
+/// `pitch * height` aperture, including every scanline's non-visible padding,
+/// so later rejection checks do not infer atomicity from visible pixels alone.
+///
+/// # Safety
+///
+/// `info` must name a live, initialized, uniquely writable framebuffer for its
+/// complete pitch-by-height extent. No presenter, console, failure path, or
+/// device writer may access the aperture concurrently.
+#[cfg(any(test, all(feature = "supervised_renderer_test", not(test))))]
+pub(crate) unsafe fn initialize_supervised_renderer_baseline(
+    info: framebuffer_info,
+) -> Result<(), display_error> {
+    let validated = validate_framebuffer(info)?;
+    for index in 0..validated.aperture_len {
+        // SAFETY: The caller grants this operation unique access to the whole
+        // validated aperture, and `index` is bounded by that exact extent.
+        unsafe {
+            ptr::write_volatile(
+                validated.aperture.as_ptr().add(index),
+                proof_canary_byte(index),
+            )
+        };
+    }
+    Ok(())
+}
+
+/// Verify ADR 0026's deterministic pre-presenter framebuffer baseline.
+///
+/// The complete metadata is revalidated before the first read, and every byte
+/// in `pitch * height`, including padding, participates in the result.
+///
+/// # Safety
+///
+/// `info` must name the same live, initialized framebuffer aperture previously
+/// initialized by `initialize_supervised_renderer_baseline`. No writer may
+/// access it for the duration of this inspection.
+#[cfg(any(test, all(feature = "supervised_renderer_test", not(test))))]
+pub(crate) unsafe fn supervised_renderer_baseline_is_intact(
+    info: framebuffer_info,
+) -> Result<bool, display_error> {
+    let validated = validate_framebuffer(info)?;
+    let mut intact = true;
+    for index in 0..validated.aperture_len {
+        // SAFETY: The caller grants stable access to the whole validated
+        // aperture, and `index` is bounded by that exact extent.
+        let observed = unsafe { ptr::read_volatile(validated.aperture.as_ptr().add(index)) };
+        intact &= observed == proof_canary_byte(index);
+    }
+    Ok(intact)
+}
+
 fn channel_is_valid(channel: color_channel, bits_per_pixel: u8) -> bool {
     channel.size != 0
         && channel.size <= 16
@@ -409,7 +491,11 @@ fn encode_channel(value: u8, channel: color_channel) -> u32 {
     scaled << channel.position
 }
 
-#[cfg(all(feature = "display_vessel_test", not(test)))]
+#[cfg(any(
+    test,
+    all(feature = "display_vessel_test", not(test)),
+    all(feature = "supervised_renderer_test", not(test))
+))]
 fn proof_canary_byte(index: usize) -> u8 {
     (index as u8).rotate_left(3) ^ 0xa5
 }
@@ -419,6 +505,8 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::boot_omen::memory_region;
+    use crate::memory::physical::{frame_allocator, frame_error, frame_purpose};
     use anomalous_abi::{rite_display_patch_v1, rite_display_pixel_format};
     use std::vec;
 
@@ -471,6 +559,90 @@ mod tests {
             rgb[1] = y.rotate_left(1) ^ 0x3c;
             rgb[2] = x.rotate_right(1) ^ y ^ 0xa7;
         }
+    }
+
+    #[test]
+    fn supervised_renderer_baseline_covers_every_aperture_byte() {
+        const prefix: usize = 11;
+        const suffix: usize = 13;
+        const width: usize = 3;
+        const height: usize = 4;
+        const pitch: usize = width * 3 + 5;
+        const guard: u8 = 0x3d;
+        let aperture_len = pitch * height;
+        let mut guarded = vec![guard; prefix + aperture_len + suffix];
+        let info = {
+            let aperture = &mut guarded[prefix..prefix + aperture_len];
+            info_for(
+                aperture,
+                width,
+                height,
+                pitch,
+                red_low,
+                green_middle,
+                blue_high,
+            )
+        };
+
+        // SAFETY: The guarded vector owns the exact live aperture described by
+        // `info`, and no other framebuffer owner exists in this test.
+        unsafe { initialize_supervised_renderer_baseline(info) }.expect("valid baseline");
+        assert!(guarded[..prefix].iter().all(|byte| *byte == guard));
+        assert!(
+            guarded[prefix + aperture_len..]
+                .iter()
+                .all(|byte| *byte == guard)
+        );
+        for index in 0..aperture_len {
+            assert_eq!(guarded[prefix + index], proof_canary_byte(index));
+        }
+        // SAFETY: The same aperture remains live and has no concurrent writer.
+        assert_eq!(
+            unsafe { supervised_renderer_baseline_is_intact(info) },
+            Ok(true)
+        );
+
+        // Mutate every visible and padding byte independently. Each mutation
+        // must be observed, proving the verifier does not sample or stop at
+        // `width * bytes_per_pixel` within a pitched row.
+        for index in 0..aperture_len {
+            guarded[prefix + index] ^= 0xff;
+            // SAFETY: The same aperture remains live and stable during each
+            // complete inspection.
+            assert_eq!(
+                unsafe { supervised_renderer_baseline_is_intact(info) },
+                Ok(false),
+                "mutation at aperture byte {index} was not observed"
+            );
+            guarded[prefix + index] ^= 0xff;
+        }
+        // SAFETY: Every mutation was restored before this final inspection.
+        assert_eq!(
+            unsafe { supervised_renderer_baseline_is_intact(info) },
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn supervised_renderer_baseline_rejects_before_writing() {
+        let mut aperture = [0x6d_u8; 32];
+        let original = aperture;
+        let mut invalid = info_for(&mut aperture, 3, 2, 10, red_low, green_middle, blue_high);
+        invalid.pitch = 8;
+
+        // SAFETY: The backing array is live, but malformed pitch metadata must
+        // be rejected before the helper follows it or writes any byte.
+        assert_eq!(
+            unsafe { initialize_supervised_renderer_baseline(invalid) },
+            Err(display_error::invalid_framebuffer)
+        );
+        assert_eq!(aperture, original);
+        // SAFETY: Verification shares the same reject-before-access boundary.
+        assert_eq!(
+            unsafe { supervised_renderer_baseline_is_intact(invalid) },
+            Err(display_error::invalid_framebuffer)
+        );
+        assert_eq!(aperture, original);
     }
 
     #[test]
@@ -654,6 +826,86 @@ mod tests {
 
         assert!(stage.clear_and_verify());
         assert!(storage.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn postpublication_clear_failure_keeps_frame_and_quarantines_stage_lease() {
+        const frame_size: usize = 4096;
+        const frames_per_ledger_byte: usize = 4;
+        const pixel: [u8; 3] = [0x12, 0x34, 0x56];
+        let stage_frames = rgb8_frame_byte_length / frame_size;
+        assert_eq!(rgb8_frame_byte_length % frame_size, 0);
+
+        let represented_frames = stage_frames.div_ceil(frames_per_ledger_byte);
+        let mut ledger = vec![0_u8; represented_frames];
+        let usable = memory_region {
+            base: 0,
+            length: (represented_frames * frames_per_ledger_byte * frame_size) as u64,
+            kind: 1,
+            attributes: 1,
+        };
+        let mut allocator =
+            frame_allocator::initialize(&mut ledger, &[usable], &[]).expect("test allocator");
+        // SAFETY: This host test owns the isolated logical ledger and models
+        // successful initialization without exposing a physical alias.
+        let mut lease =
+            unsafe { allocator.allocate_with(stage_frames, 1, frame_purpose::data, |_| true) }
+                .expect("stage lease");
+        let retained_accounting = allocator.accounting();
+        let retained_range = lease.range().expect("active stage lease");
+
+        let mut storage = vec![0_u8; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut storage).expect("zeroed stage");
+        let row = vec![pixel[0], pixel[1], pixel[2]].repeat(rgb8_frame_width);
+        for y in 0..rgb8_frame_height {
+            stage.stage_row(y, &row).expect("sequential row");
+        }
+
+        let mut framebuffer = vec![0xa5_u8; rgb8_frame_byte_length];
+        let info = info_for(
+            &mut framebuffer,
+            rgb8_frame_width,
+            rgb8_frame_height,
+            rgb8_frame_row_bytes,
+            red_low,
+            green_middle,
+            blue_high,
+        );
+        // SAFETY: `framebuffer` is the exact unique aperture described by
+        // `info` and remains live for the complete prepared publication.
+        let mut presenter = unsafe { presenter_for(info) };
+        let completion = stage.completion().expect("complete frame evidence");
+        let prepared_frame = presenter
+            .prepare_complete_rgb8_frame(completion)
+            .expect("complete publication preflight");
+        let prepared_release = allocator
+            .prepare_release(&mut lease)
+            .expect("stage release preflight");
+        assert_eq!(prepared_release.range(), retained_range);
+
+        prepared_frame.commit();
+        drop(presenter);
+        let published = framebuffer.clone();
+        let mut stage = Some(stage);
+        // SAFETY: The deliberate `false` result models a failed complete
+        // physical clear/readback. It authorizes neither metadata retirement
+        // nor reuse, and the callback retains no physical range.
+        assert_eq!(
+            unsafe {
+                prepared_release.clear_and_release_with(|range| {
+                    assert_eq!(range, retained_range);
+                    drop(stage.take());
+                    false
+                })
+            },
+            Err(frame_error::clearing_failed)
+        );
+
+        assert_eq!(framebuffer, published);
+        assert!(framebuffer.chunks_exact(3).all(|rgb| rgb == pixel));
+        assert_eq!(allocator.accounting(), retained_accounting);
+        assert_eq!(lease.range(), Some(retained_range));
+        assert!(storage.iter().any(|byte| *byte != 0));
     }
 
     #[test]

@@ -3,24 +3,38 @@
 // lint builds, leaving otherwise reachable normal and older proof paths unused.
 #![cfg_attr(
     all(
-        any(feature = "input_wait_test", feature = "display_vessel_test"),
+        any(
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test"
+        ),
         not(test)
     ),
     allow(dead_code)
 )]
-#![cfg_attr(all(feature = "display_vessel_test", not(test)), allow(unused_imports))]
+#![cfg_attr(
+    all(
+        any(feature = "display_vessel_test", feature = "supervised_renderer_test"),
+        not(test)
+    ),
+    allow(unused_imports)
+)]
 #![no_std]
 
 mod arch;
 mod boot_omen;
 mod circle;
 mod console;
-#[cfg(any(test, feature = "display_vessel_test"))]
+#[cfg(any(
+    test,
+    feature = "display_vessel_test",
+    feature = "supervised_renderer_test"
+))]
 mod display;
 mod event;
 mod identity;
 mod input;
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 mod interrupt_test;
 mod ipc;
 mod memory;
@@ -174,7 +188,11 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
 
-    #[cfg(all(feature = "display_vessel_test", not(test)))]
+    #[cfg(all(
+        feature = "display_vessel_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     match framebuffer {
         Some(framebuffer) => arch::run_display_vessel_test(framebuffer),
         None => {
@@ -187,18 +205,36 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         }
     }
 
-    #[cfg(any(not(feature = "display_vessel_test"), test))]
+    #[cfg(any(
+        feature = "supervised_renderer_test",
+        not(feature = "display_vessel_test"),
+        test
+    ))]
     {
-        #[cfg(all(feature = "fault_test", not(feature = "input_wait_test")))]
+        #[cfg(all(
+            feature = "fault_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test")
+        ))]
         arch::run_fault_test();
-        #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
+        #[cfg(all(
+            feature = "circle_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test")
+        ))]
         arch::run_circle_test();
-        #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
+        #[cfg(all(
+            feature = "control_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
+            not(test)
+        ))]
         arch::run_control_test();
         #[cfg(all(
             feature = "rite_test",
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
             not(test)
         ))]
         {
@@ -211,7 +247,12 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             };
             arch::run_rite_test(screen);
         }
-        #[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
+        #[cfg(all(
+            feature = "memory_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
+            not(test)
+        ))]
         arch::run_memory_test();
 
         let interrupts = match arch::initialize_external_interrupts() {
@@ -246,11 +287,26 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             );
         }
 
+        #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+        match framebuffer {
+            Some(framebuffer) => arch::run_supervised_renderer_test(framebuffer),
+            None => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.supervised_renderer_test.failed","level":"fatal","reason":"framebuffer_unavailable"}}"#
+                );
+                arch::disable_external_interrupts();
+                arch::qemu_exit_failure();
+                arch::halt_forever();
+            }
+        }
+
         #[cfg(all(
             feature = "scheduler_test",
             not(feature = "supervision_test"),
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
             not(test)
         ))]
         arch::run_scheduler_test();
@@ -258,12 +314,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             feature = "supervision_test",
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
             not(test)
         ))]
         arch::run_supervision_test();
         #[cfg(all(
             feature = "shell_vessel_test",
             not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
             not(test)
         ))]
         {
@@ -277,14 +335,24 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             arch::run_shell_vessel_test(screen);
         }
 
-        #[cfg(all(feature = "interrupt_test", not(feature = "input_wait_test")))]
+        #[cfg(all(
+            feature = "interrupt_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test")
+        ))]
         interrupt_test::run(&mut serial);
 
         // QEMU terminates here for smoke images. In normal images this is a no-op,
         // and the same built kernel enters the interactive environment.
-        #[cfg(not(feature = "input_wait_test"))]
+        #[cfg(all(
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test")
+        ))]
         arch::qemu_exit_success();
-        #[cfg(not(feature = "input_wait_test"))]
+        #[cfg(all(
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test")
+        ))]
         let screen = if let Some(framebuffer) = framebuffer {
             // SAFETY: Boot drawing released its temporary canvas, leaving the
             // validated framebuffer uniquely owned by this console.
@@ -292,6 +360,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         } else {
             console::screen_console::with_vga_text()
         };
+        #[cfg(not(feature = "supervised_renderer_test"))]
         match () {
             #[cfg(not(feature = "input_wait_test"))]
             () => shell::run(screen, &mut serial, input_available),
@@ -300,6 +369,8 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             #[cfg(all(feature = "input_wait_test", test))]
             () => arch::halt_forever(),
         }
+        #[cfg(all(feature = "supervised_renderer_test", test))]
+        arch::halt_forever()
     }
 }
 

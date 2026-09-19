@@ -6,3 +6,6 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
+
+[dev-dependencies]
+anomalous-desktop-renderer = { path = "../../crates/anomalous-desktop-renderer", default-features = false, features = ["scene_conformance"] }

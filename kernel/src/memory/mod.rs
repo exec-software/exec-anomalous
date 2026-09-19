@@ -14,7 +14,8 @@ use crate::boot_omen::memory_region;
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         )
     )
 ))]
@@ -33,7 +34,8 @@ use core::{
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         )
     )
 ))]
@@ -61,7 +63,8 @@ pub(crate) enum memory_error {
                 feature = "scheduler_test",
                 feature = "supervision_test",
                 feature = "shell_vessel_test",
-                feature = "input_wait_test"
+                feature = "input_wait_test",
+                feature = "supervised_renderer_test"
             )
         ),
         all(
@@ -75,7 +78,8 @@ pub(crate) enum memory_error {
                     feature = "scheduler_test",
                     feature = "supervision_test",
                     feature = "shell_vessel_test",
-                    feature = "input_wait_test"
+                    feature = "input_wait_test",
+                    feature = "supervised_renderer_test"
                 )
             )
         )
@@ -100,7 +104,8 @@ impl memory_error {
                         feature = "scheduler_test",
                         feature = "supervision_test",
                         feature = "shell_vessel_test",
-                        feature = "input_wait_test"
+                        feature = "input_wait_test",
+                        feature = "supervised_renderer_test"
                     )
                 ),
                 all(
@@ -114,7 +119,8 @@ impl memory_error {
                             feature = "scheduler_test",
                             feature = "supervision_test",
                             feature = "shell_vessel_test",
-                            feature = "input_wait_test"
+                            feature = "input_wait_test",
+                            feature = "supervised_renderer_test"
                         )
                     )
                 )
@@ -164,7 +170,8 @@ const allocator_ready: u8 = 2;
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
     )
 ))]
 const allocator_borrowed: u8 = 3;
@@ -392,7 +399,8 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         )
     )
 ))]
@@ -423,7 +431,8 @@ pub(crate) fn with_frame_allocator<R>(
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
     )
 ))]
 pub(crate) fn with_frame_allocator<R>(
@@ -450,7 +459,8 @@ pub(crate) fn with_frame_allocator<R>(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         )
     )
 ))]
@@ -495,7 +505,8 @@ pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
     )
 ))]
 pub(crate) unsafe fn clear_and_verify(_range: physical_range) -> bool {

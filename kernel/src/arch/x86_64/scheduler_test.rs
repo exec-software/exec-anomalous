@@ -689,18 +689,31 @@ impl scheduler_runtime {
 }
 
 pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_frame) -> bool {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        return super::supervised_renderer_test::user_interrupt_frame_is_valid(frame);
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         return super::input_wait_test::user_interrupt_frame_is_valid(frame);
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::user_interrupt_frame_is_valid(frame);
     }
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::user_interrupt_frame_is_valid(frame);
@@ -722,18 +735,31 @@ pub(super) fn dispatch_timer_interrupt(
     frame: *mut interrupts::interrupt_frame,
     observed_at: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        return super::supervised_renderer_test::dispatch_timer_interrupt(frame, observed_at);
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         return super::input_wait_test::dispatch_timer_interrupt(frame, observed_at);
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::dispatch_timer_interrupt(frame, observed_at);
     }
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::dispatch_timer_interrupt(frame, observed_at);
@@ -845,18 +871,31 @@ pub(super) fn contain_expected_user_exception(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        return super::supervised_renderer_test::contain_expected_user_exception(frame, snapshot);
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         return super::input_wait_test::contain_expected_user_exception(frame, snapshot);
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::contain_expected_user_exception(frame, snapshot);
     }
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::contain_expected_user_exception(frame, snapshot);
@@ -873,18 +912,31 @@ pub(super) fn contain_expected_user_exception(
 }
 
 pub(super) fn scheduler_is_active() -> bool {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        return true;
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         return true;
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return true;
     }
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return true;
@@ -893,18 +945,31 @@ pub(super) fn scheduler_is_active() -> bool {
 }
 
 pub(super) fn reject_unexpected_exception() -> ! {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        super::supervised_renderer_test::reject_unexpected_exception()
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         super::input_wait_test::reject_unexpected_exception()
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         super::shell_vessel_test::reject_unexpected_exception()
     }
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         super::supervision_test::reject_unexpected_exception()
@@ -965,13 +1030,27 @@ fn contain_user_exception(
 unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
-    #[cfg(all(feature = "input_wait_test", not(test)))]
+    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    if super::supervised_renderer_test::supervised_renderer_is_active() {
+        // SAFETY: The shared entry supplied the live 22-qword frame. The
+        // renderer runtime validates it and owns the selected return.
+        return unsafe { super::supervised_renderer_test::gate_dispatch(frame) };
+    }
+    #[cfg(all(
+        feature = "input_wait_test",
+        not(feature = "supervised_renderer_test"),
+        not(test)
+    ))]
     if super::input_wait_test::input_wait_is_active() {
         // SAFETY: The shared entry supplied the live 22-qword frame. The
         // input-wait runtime validates it and owns the selected return.
         return unsafe { super::input_wait_test::gate_dispatch(frame) };
     }
-    #[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
+    ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         // SAFETY: The shared entry supplied the live 22-qword frame. The
         // composition runtime owns exact validation and the selected return.
@@ -980,7 +1059,8 @@ unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
-        not(feature = "input_wait_test")
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         // SAFETY: The shared assembly entry supplied the complete live frame;

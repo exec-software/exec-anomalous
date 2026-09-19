@@ -168,6 +168,27 @@ pub(crate) struct frame_allocator<'ledger> {
     leases: [lease_record; lease_record_capacity],
 }
 
+/// Exclusively borrowed, fully validated authority to clear and retire a lease.
+///
+/// Construction performs every allocator-owned rejection: provenance,
+/// generation, extent, frame state, purpose, activity, and binding. Holding the
+/// token prevents either allocator metadata or the lease handle from changing.
+/// Completion can therefore fail only when the caller's physical clear and
+/// verification callback reports failure; that failure leaves the lease
+/// quarantined and all authoritative metadata unchanged.
+///
+/// This deliberately does not call physical clearing “infallible.” Doing so
+/// would either trust an unchecked success assertion or release frames after a
+/// detected clear failure, weakening the allocator's reuse invariant.
+#[must_use = "a prepared release must be completed or deliberately abandoned"]
+pub(crate) struct prepared_frame_release<'owner, 'ledger> {
+    allocator: &'owner mut frame_allocator<'ledger>,
+    lease: &'owner mut frame_lease,
+    record_index: usize,
+    record: lease_record,
+    range: physical_range,
+}
+
 impl<'ledger> frame_allocator<'ledger> {
     /// Normalize firmware regions and fixed reservations into a fresh ledger.
     ///
@@ -350,6 +371,33 @@ impl<'ledger> frame_allocator<'ledger> {
         Ok(self.leases[index].bound)
     }
 
+    /// Validate and exclusively reserve an unbound lease for later release.
+    ///
+    /// No physical bytes are read or changed. This is suitable for a
+    /// pre-publication phase that must remove allocator-owned rejection paths
+    /// from a later teardown boundary.
+    pub fn prepare_release<'owner>(
+        &'owner mut self,
+        lease: &'owner mut frame_lease,
+    ) -> Result<prepared_frame_release<'owner, 'ledger>, frame_error> {
+        let record_index = self.validate_lease(lease)?;
+        let record = self.leases[record_index];
+        if record.bound {
+            return Err(frame_error::lease_bound);
+        }
+
+        Ok(prepared_frame_release {
+            allocator: self,
+            lease,
+            record_index,
+            record,
+            range: physical_range {
+                base: frame_address(record.base_frame),
+                length: frame_address(record.frame_count),
+            },
+        })
+    }
+
     /// Clear, verify, and return an unbound lease to the free pool.
     ///
     /// Metadata remains owned if validation or clearing fails. On success the
@@ -363,35 +411,15 @@ impl<'ledger> frame_allocator<'ledger> {
     pub unsafe fn release_with<F>(
         &mut self,
         lease: &mut frame_lease,
-        mut clear_and_verify: F,
+        clear_and_verify: F,
     ) -> Result<(), frame_error>
     where
         F: FnMut(physical_range) -> bool,
     {
-        let record_index = self.validate_lease(lease)?;
-        let record = self.leases[record_index];
-        if record.bound {
-            return Err(frame_error::lease_bound);
-        }
-
-        let range = physical_range {
-            base: frame_address(record.base_frame),
-            length: frame_address(record.frame_count),
-        };
-        if !clear_and_verify(range) {
-            return Err(frame_error::clearing_failed);
-        }
-
-        for index in record.base_frame..record.base_frame + record.frame_count {
-            self.set_state(index, frame_state::free);
-        }
-        self.leases[record_index] = lease_record {
-            generation: record.generation,
-            ..lease_record::empty()
-        };
-        lease.active = false;
-        lease.retire_metadata();
-        Ok(())
+        let prepared = self.prepare_release(lease)?;
+        // SAFETY: `release_with` has the same callback contract as the
+        // prepared token's completion operation.
+        unsafe { prepared.clear_and_release_with(clear_and_verify) }
     }
 
     fn apply_usable_region(&mut self, base: u64, length: u64) {
@@ -505,6 +533,50 @@ impl<'ledger> frame_allocator<'ledger> {
         let byte = &mut self.ledger[frame / frames_per_ledger_byte];
         let shift = (frame % frames_per_ledger_byte) * 2;
         *byte = (*byte & !(frame_state_mask << shift)) | ((state as u8) << shift);
+    }
+}
+
+impl prepared_frame_release<'_, '_> {
+    /// Return the exact already-validated physical extent to clear.
+    #[must_use]
+    #[cfg(any(test, feature = "supervised_renderer_test"))]
+    pub const fn range(&self) -> physical_range {
+        self.range
+    }
+
+    /// Clear, verify, and retire the exclusively prepared lease.
+    ///
+    /// All allocator metadata checks happened during `prepare_release`. A
+    /// callback failure is the sole error path and leaves the lease active and
+    /// owned. Once the callback reports verified clearing, metadata retirement
+    /// contains no further fallible decision.
+    ///
+    /// # Safety
+    ///
+    /// The callback must have exclusive writable access to the supplied range,
+    /// clear its complete extent, return `true` only after verifying the
+    /// required initialization state, and retain no raw range or hidden owner.
+    pub unsafe fn clear_and_release_with<F>(
+        self,
+        mut clear_and_verify: F,
+    ) -> Result<(), frame_error>
+    where
+        F: FnMut(physical_range) -> bool,
+    {
+        if !clear_and_verify(self.range) {
+            return Err(frame_error::clearing_failed);
+        }
+
+        for index in self.record.base_frame..self.record.base_frame + self.record.frame_count {
+            self.allocator.set_state(index, frame_state::free);
+        }
+        self.allocator.leases[self.record_index] = lease_record {
+            generation: self.record.generation,
+            ..lease_record::empty()
+        };
+        self.lease.active = false;
+        self.lease.retire_metadata();
+        Ok(())
     }
 }
 
@@ -981,6 +1053,73 @@ mod tests {
         assert_eq!(lease.range(), Some(physical_range::new(0, page)));
         assert_eq!(allocator.accounting().data_owned, 1);
         assert_eq!(allocator.accounting().free, 3);
+        release_for_test(&mut allocator, &mut lease, |_| true).unwrap();
+        assert_eq!(allocator.accounting().free, 4);
+    }
+
+    #[test]
+    fn prepared_release_is_exclusive_and_retires_only_after_verified_clear() {
+        let mut ledger = [0; 1];
+        let mut backing = vec![0xa5; 4 * page as usize];
+        let mut allocator =
+            frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
+        let mut lease = allocate_for_test(&mut allocator, 2, 1, frame_purpose::data, |range| {
+            zero_backing(&mut backing, range)
+        })
+        .unwrap();
+        let expected = physical_range::new(0, 2 * page);
+        backing[..expected.length as usize].fill(0x7b);
+
+        let prepared = allocator
+            .prepare_release(&mut lease)
+            .expect("valid unbound release");
+        assert_eq!(prepared.range(), expected);
+        // SAFETY: The backing vector models the token's exact exclusive
+        // physical extent, and the callback clears and verifies every byte.
+        unsafe { prepared.clear_and_release_with(|range| zero_backing(&mut backing, range)) }
+            .expect("verified prepared release");
+
+        assert!(
+            backing[..expected.length as usize]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+        assert!(lease.range().is_none());
+        assert_eq!(allocator.accounting().free, 4);
+        assert_eq!(allocator.accounting().active_leases, 0);
+    }
+
+    #[test]
+    fn prepared_release_rejects_bound_and_quarantines_clear_failure() {
+        let mut ledger = [0; 1];
+        let mut allocator =
+            frame_allocator::initialize(&mut ledger, &[all_usable(4)], &[]).unwrap();
+        let mut lease =
+            allocate_for_test(&mut allocator, 1, 1, frame_purpose::data, |_| true).unwrap();
+        allocator.bind(&lease).unwrap();
+
+        assert!(matches!(
+            allocator.prepare_release(&mut lease),
+            Err(frame_error::lease_bound)
+        ));
+        assert_eq!(allocator.accounting().data_owned, 1);
+        assert_eq!(allocator.accounting().bound_leases, 1);
+
+        allocator.unbind(&lease).unwrap();
+        let owned = allocator.accounting();
+        let prepared = allocator
+            .prepare_release(&mut lease)
+            .expect("unbound release can be prepared");
+        assert_eq!(prepared.range(), physical_range::new(0, page));
+        // SAFETY: This deliberate false callback exercises failure handling;
+        // it claims no clear and therefore authorizes no frame reuse.
+        assert_eq!(
+            unsafe { prepared.clear_and_release_with(|_| false) },
+            Err(frame_error::clearing_failed)
+        );
+
+        assert_eq!(lease.range(), Some(physical_range::new(0, page)));
+        assert_eq!(allocator.accounting(), owned);
         release_for_test(&mut allocator, &mut lease, |_| true).unwrap();
         assert_eq!(allocator.accounting().free, 4);
     }

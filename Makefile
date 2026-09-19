@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-inspect supervision-smoke virtualbox
+.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -48,6 +48,15 @@ display-demo:
 supervised-renderer-inspect:
 	cargo xtask supervised-renderer-inspect
 
+supervised-renderer-all-features-link:
+	cargo xtask supervised-renderer-all-features-link
+
+supervised-renderer-smoke:
+	cargo xtask supervised-renderer-smoke
+
+supervised-renderer-demo:
+	cargo xtask supervised-renderer-demo
+
 normal-exclusion:
 	cargo xtask normal-exclusion
 
@@ -76,8 +85,10 @@ check:
 	cargo test --package kernel --lib --features interrupt_test
 	cargo test --package kernel --lib --features input_wait_test
 	cargo test --package kernel --lib --features display_vessel_test
+	cargo test --package kernel --lib --features supervised_renderer_test
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
+	cargo xtask supervised-renderer-all-features-link
 	cargo xtask normal-exclusion
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings

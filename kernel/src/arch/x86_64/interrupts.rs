@@ -138,7 +138,7 @@ pub struct external_interrupt_state {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub struct external_interrupt_health {
     pub master_spurious: u64,
     pub slave_spurious: u64,
@@ -181,7 +181,8 @@ enum interrupt_origin {
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         ),
         not(test)
     ))]
@@ -295,7 +296,7 @@ static master_spurious: AtomicU64 = AtomicU64::new(0);
 static slave_spurious: AtomicU64 = AtomicU64::new(0);
 static empty_keyboard_interrupts: AtomicU64 = AtomicU64::new(0);
 static empty_keyboard_streak: AtomicU8 = AtomicU8::new(0);
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 #[unsafe(no_mangle)]
 static x86_64_timer_interrupt_count: AtomicU64 = AtomicU64::new(0);
 
@@ -316,7 +317,7 @@ unsafe extern "C" {
     fn x86_64_interrupt_stub_45();
     fn x86_64_interrupt_stub_46();
     fn x86_64_interrupt_stub_47();
-    #[cfg(feature = "interrupt_test")]
+    #[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
     fn x86_64_interrupt_test_register_probe() -> u64;
 }
 
@@ -436,7 +437,8 @@ pub fn enable_external_interrupts() -> bool {
     feature = "scheduler_test",
     feature = "supervision_test",
     feature = "shell_vessel_test",
-    feature = "input_wait_test"
+    feature = "input_wait_test",
+    feature = "supervised_renderer_test"
 ))]
 pub(super) fn restrict_to_scheduler_timer() -> bool {
     let was_enabled = disable_interrupts_and_read_previous();
@@ -456,7 +458,8 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
     feature = "scheduler_test",
     feature = "supervision_test",
     feature = "shell_vessel_test",
-    feature = "input_wait_test"
+    feature = "input_wait_test",
+    feature = "supervised_renderer_test"
 ))]
 pub(super) fn scheduler_interrupts_are_masked() -> bool {
     master_mask.load(Ordering::Acquire) == pic_all_masked
@@ -564,7 +567,7 @@ pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
 
 /// Force one feature-only capacity loss through the same containment path used
 /// by IRQ1. The caller must hold the architecture interrupt critical section.
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn interrupt_test_force_loss() -> bool {
     if interrupts_enabled()
         || initialization.load(Ordering::Acquire) != initialization_ready
@@ -606,7 +609,7 @@ pub fn wait_for_interrupt_if_idle(work_ready_if_disabled: impl FnOnce() -> bool)
 }
 
 #[must_use]
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn read_external_interrupt_health() -> external_interrupt_health {
     external_interrupt_health {
         master_spurious: master_spurious.load(Ordering::Relaxed),
@@ -649,13 +652,14 @@ const fn critical_section_available(state: u8, was_enabled: bool) -> bool {
     feature = "scheduler_test",
     feature = "supervision_test",
     feature = "shell_vessel_test",
-    feature = "input_wait_test"
+    feature = "input_wait_test",
+    feature = "supervised_renderer_test"
 ))]
 const fn scheduler_timer_master_mask() -> u8 {
     pic_all_masked & !pic_timer_mask
 }
 
-#[cfg(feature = "interrupt_test")]
+#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
 pub fn run_interrupt_return_probe() -> bool {
     if !interrupts_enabled() || initialization.load(Ordering::Acquire) != initialization_ready {
         return false;
@@ -695,7 +699,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         ),
         not(test)
     )))]
@@ -705,7 +710,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         ),
         not(test)
     ))]
@@ -728,7 +734,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         ),
         not(test)
     ))]
@@ -754,7 +761,7 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             if instant.is_saturated() {
                 interrupt_fatal(interrupt_fatal_reason::time_exhausted);
             }
-            #[cfg(feature = "interrupt_test")]
+            #[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
             increment_saturating(&x86_64_timer_interrupt_count);
             acknowledge(interrupt_acknowledgement::master);
             #[cfg(all(
@@ -762,7 +769,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
                     feature = "scheduler_test",
                     feature = "supervision_test",
                     feature = "shell_vessel_test",
-                    feature = "input_wait_test"
+                    feature = "input_wait_test",
+                    feature = "supervised_renderer_test"
                 ),
                 not(test)
             ))]
@@ -815,7 +823,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         feature = "scheduler_test",
         feature = "supervision_test",
         feature = "shell_vessel_test",
-        feature = "input_wait_test"
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test"
     ),
     not(test)
 ))]
@@ -859,7 +868,8 @@ fn interrupt_frame_origin(frame: &interrupt_frame) -> Option<interrupt_origin> {
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
-            feature = "input_wait_test"
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test"
         ),
         not(test)
     ))]

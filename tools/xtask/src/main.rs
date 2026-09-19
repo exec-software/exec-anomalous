@@ -10,6 +10,8 @@ use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod supervised_renderer_oracle;
+
 const sector_size: u64 = 512;
 const disk_size: u64 = 16 * 1024 * 1024;
 const manifest_lba: u64 = 1;
@@ -704,9 +706,28 @@ const expected_display_vessel_serial_events: &[&str] = &[
 ];
 
 const supervised_renderer_feature: &str = "supervised_renderer_test";
+const all_kernel_features: &[&str] = &[
+    "smoke_test",
+    "fault_test",
+    "circle_test",
+    "control_test",
+    "rite_test",
+    "memory_test",
+    "interrupt_test",
+    "scheduler_test",
+    "supervision_test",
+    "shell_vessel_test",
+    "input_wait_test",
+    "display_vessel_test",
+    supervised_renderer_feature,
+];
 const supervised_renderer_package: &str = "anomalous-supervised-renderer";
 const supervised_renderer_target_name: &str = "x86_64-anomalous-renderer";
 const supervised_renderer_target_spec: &str = "targets/x86_64-anomalous-renderer.json";
+const supervised_renderer_source_variant_environment: &str =
+    "ANOMALOUS_RENDERER_PROTECTED_SOURCE_VARIANT";
+const supervised_renderer_source_variant_first: &str = "first";
+const supervised_renderer_source_variant_second: &str = "second";
 const supervised_renderer_image_base: u64 = 0x0000_6000_0000_1000;
 const supervised_renderer_generation_2_entry: u64 = supervised_renderer_image_base + 0x200;
 const supervised_renderer_image_page_limit: u64 = 64;
@@ -721,11 +742,27 @@ const supervised_renderer_capsule_header: [u8; 16] = [
 const supervised_renderer_generation_1_canary_a: u64 = 0x72d1_5ca8_4e30_b691;
 const supervised_renderer_generation_1_canary_b: u64 = 0xc438_9fe2_17a6_5bd0;
 const supervised_renderer_generation_1_arm: u64 = 0xa671_3dc9_e254_8b0f;
+const supervised_renderer_supervisor_value_a: u64 = 0x196b_f3a0_4d72_c85e;
+const supervised_renderer_supervisor_value_b: u64 = 0xd4a7_0e5b_832c_61f9;
+const supervised_renderer_supervisor_continuity: u64 = 0x5ec1_28a7_f40d_936b;
+const supervised_renderer_glyph_fingerprint: [u8; 16] = [
+    0x58, 0x8d, 0x26, 0x27, 0xb9, 0x45, 0x4b, 0x5f, 0x50, 0x39, 0xff, 0xaf, 0x7c, 0xc4, 0xe3, 0x53,
+];
+const supervised_renderer_private_source_sentinels: &[&[u8]] = &[
+    b"tahovcjqxelszgnubipwdkryfmtahovcjqxel",
+    b"xitepalwhsdozkvgrcnyjufqbmxitepalwhsd",
+];
 const supervised_renderer_forbidden_binary_strings: &[&[u8]] = &[
     &supervised_renderer_capsule_header,
     &supervised_renderer_generation_1_canary_a.to_le_bytes(),
     &supervised_renderer_generation_1_canary_b.to_le_bytes(),
     &supervised_renderer_generation_1_arm.to_le_bytes(),
+    &supervised_renderer_supervisor_value_a.to_le_bytes(),
+    &supervised_renderer_supervisor_value_b.to_le_bytes(),
+    &supervised_renderer_supervisor_continuity.to_le_bytes(),
+    &supervised_renderer_glyph_fingerprint,
+    b"kernel.supervised_renderer_test.",
+    b"initial_renderer_state_invalid",
 ];
 const supervised_renderer_binary_name: &str = "supervised_renderer.bin";
 const supervised_renderer_elf_name: &str = "supervised_renderer.elf";
@@ -734,6 +771,282 @@ const supervised_renderer_payload_section: &str = ".rodata.supervised_renderer.p
 const supervised_renderer_payload_start: &str = "x86_64_supervised_renderer_payload_start";
 const supervised_renderer_payload_end: &str = "x86_64_supervised_renderer_payload_end";
 const supervised_renderer_payload_size: &str = "x86_64_supervised_renderer_payload_size";
+const supervised_renderer_event_prefix: &str = "kernel.supervised_renderer_test.";
+const supervised_renderer_failed_event: &str = "kernel.supervised_renderer_test.failed";
+const supervised_renderer_passed_event: &str =
+    r#""event":"kernel.supervised_renderer_test.passed""#;
+const supervised_renderer_transcript_limit: usize = 64 * 1024;
+const supervised_renderer_stderr_limit: usize = 64 * 1024;
+const supervised_renderer_private_fields: &[&str] = &[
+    "address",
+    "body",
+    "buffer",
+    "capsule",
+    "content",
+    "handle",
+    "label",
+    "marker",
+    "payload",
+    "physical",
+    "pixel",
+    "pointer",
+    "protected",
+    "screenshot",
+    "trace",
+];
+const expected_supervised_renderer_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.supervised_renderer_test.ready",
+    "kernel.supervised_renderer_test.renderer.entered",
+    "kernel.supervised_renderer_test.renderer.preempted",
+    "kernel.supervised_renderer_test.generation.staged",
+    "kernel.supervised_renderer_test.generation.faulted",
+    "kernel.supervised_renderer_test.generation.released",
+    "kernel.supervised_renderer_test.renderer.restarted",
+    "kernel.supervised_renderer_test.generation.staged",
+    "kernel.supervised_renderer_test.renderer.exited",
+    "kernel.supervised_renderer_test.supervisor.completed",
+    "kernel.supervised_renderer_test.frame.committed",
+    "kernel.supervised_renderer_test.released",
+    "kernel.supervised_renderer_test.passed",
+];
+const expected_supervised_renderer_serial_fields: &[&[&str]] = &[
+    &["schema", "event", "level", "arch"],
+    &[
+        "schema",
+        "event",
+        "level",
+        "vectors",
+        "tss",
+        "double_fault_ist",
+        "nmi_ist",
+        "nmi_masked",
+    ],
+    &["schema", "event", "level", "version", "boot_drive"],
+    &["schema", "event", "level", "regions", "usable_bytes"],
+    &[
+        "schema",
+        "event",
+        "level",
+        "frame_size",
+        "address_limit",
+        "total_frames",
+        "free_frames",
+        "unavailable_frames",
+        "data_owned_frames",
+        "table_owned_frames",
+    ],
+    &[
+        "schema", "event", "level", "width", "height", "pitch", "bpp",
+    ],
+    &["schema", "event", "level", "control_abi", "framebuffer"],
+    &[
+        "schema",
+        "event",
+        "level",
+        "backend",
+        "vector_base",
+        "vector_count",
+        "pit_input_hz",
+        "pit_divisor",
+        "timebase_generation",
+        "initial_master_mask",
+        "initial_slave_mask",
+        "master_mask",
+        "slave_mask",
+        "input_available",
+        "input_source_generation",
+        "input_queue_capacity",
+        "nmi_masked",
+        "if_enabled",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "arch",
+        "grant",
+        "image_pages",
+        "mappings",
+        "mailbox_pages",
+        "stack_pages",
+        "stage_frames",
+        "supervisors",
+        "renderer_limit",
+        "restart_budget",
+        "timer_budget",
+        "nmi_masked",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "origin",
+        "image_pages",
+        "mappings",
+        "code_permissions",
+        "mailbox_permissions",
+        "stack_permissions",
+        "guards_absent",
+        "stage_generation",
+        "sequence_start",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "timer_interrupts",
+        "timer_masked",
+        "flags_normalized",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "rows",
+        "complete",
+        "surface_unchanged",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "vector",
+        "kind",
+        "contained",
+        "supervisor_woken",
+        "fault_site_verified",
+        "saved_frame_verified",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "stage_cleared",
+        "channel_retired",
+        "mappings_removed",
+        "root_withdrawn",
+        "privilege_stack_wiped",
+        "mailbox_wiped",
+        "image_wiped",
+        "scratch_wiped",
+        "task_destroyed",
+        "circle_destroyed",
+        "surface_unchanged",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "fresh_task",
+        "fresh_circle",
+        "fresh_channel",
+        "fresh_stage",
+        "sequence_start",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "rows",
+        "complete",
+        "surface_unchanged",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generation",
+        "terminal",
+        "replied",
+        "supervisor_woken",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "observations",
+        "faults",
+        "restarts",
+        "completions",
+        "success",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "frames",
+        "rows",
+        "surface_withdrawn",
+        "preflight_complete",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "stages",
+        "tasks",
+        "circles",
+        "channels",
+        "free_frames",
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_endpoints",
+        "active_sigils",
+        "active_bindings",
+        "active_lineages",
+        "active_supervisions",
+        "supervision_children",
+        "scheduler_depth",
+        "attached_contexts",
+        "active_rite_channels",
+        "stage_cleared",
+        "resources_restored",
+        "interrupts_masked",
+        "supervisor_retired",
+        "channels_retired",
+        "mailboxes_wiped",
+        "stacks_wiped",
+        "images_wiped",
+        "scratch_wiped",
+        "kernel_cr3_restored",
+        "tss_rsp0_restored",
+        "ts_restored",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "generations",
+        "timer_interrupts",
+        "rows_generation_1",
+        "rows_generation_2",
+        "faults",
+        "restarts",
+        "terminal_exits",
+        "frame_commits",
+        "resources_restored",
+    ],
+];
 const supervised_renderer_linked_symbols: &[supervised_renderer_linked_symbol] = &[
     supervised_renderer_linked_symbol {
         elf_name: "anomalous_supervised_renderer_generation_1_entry",
@@ -787,6 +1100,10 @@ const supervised_renderer_linked_symbols: &[supervised_renderer_linked_symbol] =
         elf_name: "anomalous_supervised_renderer_task_exit_rite_return",
         wrapper_name: "x86_64_supervised_renderer_task_exit_rite_return",
     },
+    supervised_renderer_linked_symbol {
+        elf_name: "anomalous_supervised_renderer_glyph_fingerprint",
+        wrapper_name: "x86_64_supervised_renderer_glyph_fingerprint",
+    },
 ];
 const supervised_renderer_required_symbols: &[&str] = &[
     "anomalous_supervised_renderer_image_start",
@@ -807,6 +1124,18 @@ const supervised_renderer_required_symbols: &[&str] = &[
     "anomalous_supervised_renderer_display_rite_return",
     "anomalous_supervised_renderer_submit_exit_rite",
     "anomalous_supervised_renderer_task_exit_rite_return",
+    "anomalous_supervised_renderer_glyph_fingerprint",
+];
+const supervised_renderer_kernel_required_symbols: &[&str] = &[
+    "x86_64_supervised_renderer_payload_start",
+    "x86_64_supervised_renderer_payload_end",
+    "x86_64_supervised_renderer_payload_size",
+    "x86_64_supervised_renderer_generation_1_entry",
+    "x86_64_supervised_renderer_generation_2_entry",
+    "x86_64_supervised_renderer_rite_gate_entry",
+    "x86_64_supervised_renderer_supervisor_start",
+    "x86_64_supervised_renderer_supervisor_end",
+    "x86_64_supervised_renderer_glyph_fingerprint",
 ];
 const supervised_renderer_allowed_target_dependencies: &[&str] = &[
     "anomalous-abi",
@@ -842,6 +1171,11 @@ struct supervised_renderer_inspection {
     generation_1_fault: u64,
     linked_symbol_offsets: Vec<u64>,
     capsule: Vec<u8>,
+}
+
+struct built_image {
+    path: PathBuf,
+    supervised_renderer: Option<supervised_renderer_artifact>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1516,6 +1850,32 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("supervised-renderer-all-features-link") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(all_kernel_features)?;
+            println!(
+                "all kernel features linked with supervised-renderer precedence: {}",
+                image.display()
+            );
+            Ok(())
+        }
+        Some("supervised-renderer-smoke") => {
+            reject_extra_arguments(arguments)?;
+            remove_supervised_renderer_capture_artifacts()?;
+            build_and_inspect_normal_image()?;
+            let image = build_image_with_artifacts(&[supervised_renderer_feature])?;
+            let image_pages = image
+                .supervised_renderer
+                .as_ref()
+                .ok_or_else(|| "supervised renderer metadata is missing".to_string())?
+                .image_pages;
+            run_qemu_supervised_renderer_smoke(&image.path, image_pages)
+        }
+        Some("supervised-renderer-demo") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&[supervised_renderer_feature])?;
+            run_qemu_supervised_renderer_demo(&image)
+        }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
                 "verify-shell-vessel-transcript requires one log path".to_string()
@@ -1687,6 +2047,10 @@ fn acquire_workspace_lock() -> Result<workspace_lock, String> {
 }
 
 fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
+    build_image_with_artifacts(kernel_features).map(|image| image.path)
+}
+
+fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, String> {
     let root = repository_root()?;
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
@@ -1708,6 +2072,9 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
         inspect_linked_supervised_renderer_payload(&root, &kernel_elf, renderer)?;
     }
     let kernel = binary_from_elf(&root, &kernel_elf, &build.join("kernel.bin"))?;
+    if supervised_renderer.is_some() {
+        inspect_supervised_renderer_feature_image(&root, &kernel_elf, &kernel)?;
+    }
     let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
     let kernel_image_start = symbol_u32(&root, &kernel_elf, "kernel_image_start")?;
@@ -1759,7 +2126,10 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
     let stage_1 = build_stage_1(&root, &build)?;
     let image = build.join("anomalous.img");
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
-    Ok(image)
+    Ok(built_image {
+        path: image,
+        supervised_renderer,
+    })
 }
 
 fn build_and_inspect_normal_image() -> Result<(), String> {
@@ -1889,22 +2259,25 @@ fn build_and_package_supervised_renderer_inner(
     verify_supervised_renderer_dependencies(root, &target_spec)?;
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    run_checked(
+    let cargo_arguments = vec![
+        OsString::from("-Zjson-target-spec"),
+        OsString::from("-Zbuild-std=core,compiler_builtins"),
+        OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
+        OsString::from("build"),
+        OsString::from("--release"),
+        OsString::from("--package"),
+        OsString::from(supervised_renderer_package),
+        OsString::from("--target"),
+        target_spec.clone().into_os_string(),
+        OsString::from("--locked"),
+        OsString::from("--no-default-features"),
+    ];
+    run_checked_with_environment(
         root,
-        cargo,
-        [
-            OsString::from("-Zjson-target-spec"),
-            OsString::from("-Zbuild-std=core,compiler_builtins"),
-            OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
-            OsString::from("build"),
-            OsString::from("--release"),
-            OsString::from("--package"),
-            OsString::from(supervised_renderer_package),
-            OsString::from("--target"),
-            target_spec.clone().into_os_string(),
-            OsString::from("--locked"),
-            OsString::from("--no-default-features"),
-        ],
+        &cargo,
+        cargo_arguments.clone(),
+        supervised_renderer_source_variant_environment,
+        supervised_renderer_source_variant_first,
     )?;
 
     let cargo_elf = root
@@ -1918,13 +2291,27 @@ fn build_and_package_supervised_renderer_inner(
             cargo_elf.display()
         ));
     }
-    fs::copy(&cargo_elf, &stable_elf).map_err(|error| {
-        format!(
-            "copy {} to {}: {error}",
-            cargo_elf.display(),
-            stable_elf.display()
-        )
-    })?;
+    let first_elf =
+        fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
+    reject_supervised_renderer_protected_sources(&first_elf, "first protected-source ELF")?;
+
+    run_checked_with_environment(
+        root,
+        &cargo,
+        cargo_arguments,
+        supervised_renderer_source_variant_environment,
+        supervised_renderer_source_variant_second,
+    )?;
+    let second_elf =
+        fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
+    reject_supervised_renderer_protected_sources(&second_elf, "second protected-source ELF")?;
+    if first_elf != second_elf {
+        return Err(
+            "protected-source variants produced different supervised renderer target ELFs".into(),
+        );
+    }
+    fs::write(&stable_elf, &first_elf)
+        .map_err(|error| format!("write {}: {error}", stable_elf.display()))?;
 
     let (inspection, load_bytes) = inspect_supervised_renderer_elf(root, &stable_elf)?;
     run_checked(
@@ -2294,6 +2681,12 @@ fn inspect_supervised_renderer_elf(
 
     let load_bytes =
         elf_virtual_bytes(&bytes, load, image_start, load.file_size as usize)?.to_vec();
+    if count_subslice(&load_bytes, &supervised_renderer_glyph_fingerprint) != 1 {
+        return Err(
+            "supervised renderer image does not contain exactly one frozen glyph fingerprint"
+                .into(),
+        );
+    }
     let image_pages = image_end
         .checked_sub(image_start)
         .map(|length| length / circle_page_size)
@@ -2499,6 +2892,9 @@ fn package_supervised_renderer_binary(
     if inspection.linked_symbol_offsets.len() != supervised_renderer_linked_symbols.len() {
         return Err("supervised renderer linked-symbol metadata is incomplete".into());
     }
+    let stack_note = build.join("supervised_renderer_gnu_stack.note");
+    fs::write(&stack_note, [])
+        .map_err(|error| format!("write {}: {error}", stack_note.display()))?;
     let mut arguments = vec![
         OsString::from("-I"),
         OsString::from("binary"),
@@ -2510,6 +2906,10 @@ fn package_supervised_renderer_binary(
         OsString::from(format!(
             ".data={supervised_renderer_payload_section},alloc,load,readonly,data,contents"
         )),
+        OsString::from("--add-section"),
+        OsString::from(format!(".note.GNU-stack={}", stack_note.display())),
+        OsString::from("--set-section-flags"),
+        OsString::from(".note.GNU-stack=readonly"),
         OsString::from("--redefine-sym"),
         OsString::from(format!(
             "_binary_supervised_renderer_bin_start={supervised_renderer_payload_start}"
@@ -2541,7 +2941,9 @@ fn package_supervised_renderer_binary(
     }
     arguments.push(OsString::from(supervised_renderer_binary_name));
     arguments.push(OsString::from(supervised_renderer_object_name));
-    run_checked(build, "objcopy", arguments)
+    let result = run_checked(build, "objcopy", arguments);
+    let cleanup = remove_optional_file(&stack_note);
+    result.and(cleanup)
 }
 
 fn inspect_supervised_renderer_wrapper(
@@ -2567,6 +2969,20 @@ fn inspect_supervised_renderer_wrapper(
         .any(|section| matches!(section.kind, 4 | 9))
     {
         return Err("supervised renderer wrapper contains relocation records".into());
+    }
+    let stack_notes = parsed
+        .section_headers
+        .iter()
+        .filter(|section| section.name == ".note.GNU-stack")
+        .collect::<Vec<_>>();
+    if stack_notes.len() != 1
+        || stack_notes[0].kind != 1
+        || stack_notes[0].flags != 0
+        || stack_notes[0].size != 0
+    {
+        return Err(
+            "supervised renderer wrapper lacks its exact non-executable-stack declaration".into(),
+        );
     }
     let mut allocated = parsed
         .section_headers
@@ -3337,6 +3753,66 @@ fn inspect_display_vessel_feature_image() -> Result<(), String> {
     verify_display_vessel_bytes_present(&bytes)
 }
 
+fn inspect_supervised_renderer_feature_image(
+    root: &Path,
+    elf: &Path,
+    binary: &Path,
+) -> Result<(), String> {
+    let symbol_output = run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?;
+    let symbol_listing = String::from_utf8(symbol_output)
+        .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
+    verify_supervised_renderer_symbols_present(&symbol_listing)?;
+    let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    verify_supervised_renderer_bytes_present(&bytes)?;
+    reject_supervised_renderer_protected_sources(&bytes, "feature kernel image")
+}
+
+fn verify_supervised_renderer_symbols_present(listing: &str) -> Result<(), String> {
+    for required in supervised_renderer_kernel_required_symbols {
+        let present = listing.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|symbol| symbol == *required)
+        });
+        if !present {
+            return Err(format!(
+                "supervised-renderer kernel does not define required symbol `{required}`"
+            ));
+        }
+    }
+    if !listing.lines().any(|line| {
+        line.split_whitespace()
+            .next()
+            .is_some_and(|symbol| symbol.contains("supervised_renderer_test"))
+    }) {
+        return Err("supervised-renderer kernel has no feature runtime symbol".into());
+    }
+    Ok(())
+}
+
+fn verify_supervised_renderer_bytes_present(bytes: &[u8]) -> Result<(), String> {
+    for required in supervised_renderer_forbidden_binary_strings {
+        if !bytes
+            .windows(required.len())
+            .any(|window| window == *required)
+        {
+            return Err(format!(
+                "supervised-renderer kernel does not contain required payload `{}`",
+                display_probe(required)
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn verify_display_vessel_symbols_present(listing: &str) -> Result<(), String> {
     for required in display_vessel_required_symbols {
         let present = listing.lines().any(|line| {
@@ -3701,7 +4177,10 @@ fn verify_supervised_renderer_symbols_absent(listing: &str) -> Result<(), String
 }
 
 fn verify_supervised_renderer_bytes_absent(bytes: &[u8]) -> Result<(), String> {
-    for forbidden in supervised_renderer_forbidden_binary_strings {
+    for forbidden in supervised_renderer_forbidden_binary_strings
+        .iter()
+        .chain(supervised_renderer_private_source_sentinels)
+    {
         if bytes
             .windows(forbidden.len())
             .any(|window| window == *forbidden)
@@ -4152,6 +4631,287 @@ fn run_qemu_display_demo(image: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("QEMU display demo exited with {status}"))
+    }
+}
+
+fn run_qemu_supervised_renderer_smoke(
+    image: &Path,
+    inspected_image_pages: u64,
+) -> Result<(), String> {
+    let root = repository_root()?;
+    let serial_log = root.join("build/qemu_supervised_renderer.log");
+    let frame_path = root.join("build/supervised_renderer.ppm");
+    let serial_part = root.join("build/qemu_supervised_renderer.log.part");
+    let frame_part = root.join("build/supervised_renderer.ppm.part");
+    remove_supervised_renderer_capture_artifacts()?;
+    create_private_capture_file(&serial_part)?;
+    create_private_capture_file(&frame_part)?;
+
+    let mut child = Command::new("qemu-system-x86_64")
+        .current_dir(&root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", serial_part.display()))
+        .arg("-monitor")
+        .arg("stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("launch QEMU supervised-renderer smoke test: {error}"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "capture QEMU supervised-renderer stderr".to_string())?;
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut bounded = stderr.take((supervised_renderer_stderr_limit + 1) as u64);
+        bounded.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let discard_unverified_artifacts = || {
+        let _ = fs::remove_file(&serial_part);
+        let _ = fs::remove_file(&frame_part);
+        let _ = fs::remove_file(&serial_log);
+        let _ = fs::remove_file(&frame_path);
+    };
+
+    let deadline = Instant::now() + smoke_timeout;
+    let capture_result =
+        capture_supervised_renderer_frame(&mut child, &serial_part, &frame_part, deadline);
+    if capture_result.is_err() {
+        let _ = child.kill();
+    }
+    let status_result =
+        wait_for_supervised_renderer_exit(&mut child, Instant::now() + smoke_timeout);
+    if status_result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let stderr = match stderr_reader.join() {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => {
+            discard_unverified_artifacts();
+            return Err(format!("read QEMU supervised-renderer stderr: {error}"));
+        }
+        Err(_) => {
+            discard_unverified_artifacts();
+            return Err("QEMU supervised-renderer stderr reader panicked".into());
+        }
+    };
+    let status = match status_result {
+        Ok(status) => status,
+        Err(error) => {
+            discard_unverified_artifacts();
+            return Err(error);
+        }
+    };
+    if let Err(error) = capture_result {
+        discard_unverified_artifacts();
+        return Err(error);
+    }
+    if stderr.len() > supervised_renderer_stderr_limit {
+        discard_unverified_artifacts();
+        return Err("QEMU supervised-renderer stderr exceeded its bounded limit".into());
+    }
+    if !status.success() {
+        discard_unverified_artifacts();
+        return Err(format!(
+            "QEMU supervised-renderer capture exited with {status}; bounded stderr was redacted"
+        ));
+    }
+    let transcript =
+        match read_bounded_optional_utf8_file(&serial_part, supervised_renderer_transcript_limit) {
+            Ok(transcript) => transcript,
+            Err(error) => {
+                discard_unverified_artifacts();
+                return Err(error);
+            }
+        };
+    if verify_supervised_renderer_transcript(&transcript, inspected_image_pages).is_err() {
+        discard_unverified_artifacts();
+        return Err(
+            "supervised-renderer transcript was rejected; unverified content was not echoed and artifacts were removed"
+                .into(),
+        );
+    }
+    if verify_supervised_renderer_frame_file(&frame_part).is_err() {
+        discard_unverified_artifacts();
+        return Err(
+            "supervised-renderer frame was rejected; unverified pixels were not echoed and artifacts were removed"
+                .into(),
+        );
+    }
+    if let Err(error) =
+        fs::rename(&serial_part, &serial_log).and_then(|()| fs::rename(&frame_part, &frame_path))
+    {
+        discard_unverified_artifacts();
+        return Err(format!(
+            "publish verified supervised-renderer capture artifacts: {error}"
+        ));
+    }
+    print!("{transcript}");
+    println!(
+        "supervised renderer matched the independent {}x{} semantic oracle; retained {} and {}",
+        supervised_renderer_oracle::frame_width,
+        supervised_renderer_oracle::frame_height,
+        frame_path.display(),
+        serial_log.display()
+    );
+    Ok(())
+}
+
+fn remove_supervised_renderer_capture_artifacts() -> Result<(), String> {
+    let root = repository_root()?;
+    for path in [
+        root.join("build/qemu_supervised_renderer.log"),
+        root.join("build/supervised_renderer.ppm"),
+        root.join("build/qemu_supervised_renderer.log.part"),
+        root.join("build/supervised_renderer.ppm.part"),
+    ] {
+        remove_optional_file(&path)?;
+    }
+    Ok(())
+}
+
+fn create_private_capture_file(path: &Path) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .map(|_| ())
+        .map_err(|error| format!("create private capture {}: {error}", path.display()))
+}
+
+fn capture_supervised_renderer_frame(
+    child: &mut Child,
+    serial_log: &Path,
+    frame_path: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    wait_for_supervised_renderer_event(
+        child,
+        serial_log,
+        supervised_renderer_passed_event,
+        deadline,
+    )?;
+    let mut monitor = child
+        .stdin
+        .take()
+        .ok_or_else(|| "capture QEMU supervised-renderer monitor input".to_string())?;
+    writeln!(monitor, "screendump {}", frame_path.display())
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU supervised-renderer screendump: {error}"))?;
+    writeln!(monitor, "quit")
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU supervised-renderer quit: {error}"))
+}
+
+fn wait_for_supervised_renderer_event(
+    child: &mut Child,
+    serial_log: &Path,
+    event: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    loop {
+        let transcript =
+            read_bounded_optional_utf8_file(serial_log, supervised_renderer_transcript_limit)?;
+        if transcript.contains(event) {
+            return Ok(());
+        }
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("poll QEMU supervised-renderer smoke test: {error}"))?
+        {
+            return Err(format!(
+                "QEMU supervised-renderer smoke test exited with {status} before `{event}`"
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "QEMU supervised-renderer smoke test exceeded its {}-second deadline waiting for `{event}`",
+                smoke_timeout.as_secs_f64()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_supervised_renderer_exit(
+    child: &mut Child,
+    deadline: Instant,
+) -> Result<ExitStatus, String> {
+    loop {
+        match child
+            .try_wait()
+            .map_err(|error| format!("wait for QEMU supervised-renderer smoke test: {error}"))?
+        {
+            Some(status) => return Ok(status),
+            None if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "QEMU supervised-renderer smoke test exceeded its {}-second exit deadline",
+                    smoke_timeout.as_secs_f64()
+                ));
+            }
+        }
+    }
+}
+
+fn verify_supervised_renderer_frame_file(path: &Path) -> Result<(), String> {
+    let expected_pixels = supervised_renderer_oracle::frame_width
+        .checked_mul(supervised_renderer_oracle::frame_height)
+        .and_then(|pixels| pixels.checked_mul(supervised_renderer_oracle::channel_count))
+        .ok_or_else(|| "supervised-renderer PPM extent overflowed".to_string())?;
+    let expected_length = supervised_renderer_oracle::ppm_header
+        .len()
+        .checked_add(expected_pixels)
+        .ok_or_else(|| "supervised-renderer PPM length overflowed".to_string())?;
+    let actual_length = fs::metadata(path)
+        .map_err(|error| format!("inspect {}: {error}", path.display()))?
+        .len();
+    if actual_length != expected_length as u64 {
+        return Err(format!(
+            "supervised-renderer PPM has {actual_length} bytes; expected exactly {expected_length}"
+        ));
+    }
+    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    supervised_renderer_oracle::verify_ppm(&bytes)
+}
+
+fn run_qemu_supervised_renderer_demo(image: &Path) -> Result<(), String> {
+    println!(
+        "supervised renderer demo will retain the verified public frame until the QEMU window is closed"
+    );
+    let mut command = qemu_command(image)?;
+    command
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("launch QEMU supervised-renderer demo: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "QEMU supervised-renderer demo exited with {status}"
+        ))
     }
 }
 
@@ -8762,6 +9522,556 @@ fn verify_display_vessel_transcript_redacted(transcript: &str) -> Result<(), Str
     })
 }
 
+fn verify_supervised_renderer_transcript(
+    transcript: &str,
+    inspected_image_pages: u64,
+) -> Result<(), String> {
+    for protected in [
+        renderer_protected_source(7, 19),
+        renderer_protected_source(11, 23),
+    ] {
+        if transcript
+            .as_bytes()
+            .windows(protected.len())
+            .any(|window| window == protected)
+        {
+            return Err("supervised-renderer transcript exposed protected fixture source".into());
+        }
+    }
+
+    let transcript_body = transcript.strip_suffix("\r\n").ok_or_else(|| {
+        "supervised-renderer transcript lacks canonical CRLF termination".to_string()
+    })?;
+    let mut records = Vec::new();
+    for (index, line) in transcript_body.split("\r\n").enumerate() {
+        if line.is_empty() {
+            return Err(format!(
+                "supervised-renderer transcript contains an empty record at position {}",
+                index + 1
+            ));
+        }
+        let fields = supervised_renderer_canonical_fields(line).map_err(|error| {
+            format!(
+                "noncanonical supervised-renderer record at position {}: {error}",
+                index + 1
+            )
+        })?;
+        let expected_fields = expected_supervised_renderer_serial_fields
+            .get(index)
+            .ok_or_else(|| "supervised-renderer transcript contains extra records".to_string())?;
+        if fields.as_slice() != *expected_fields {
+            return Err(format!(
+                "supervised-renderer record at position {} has noncanonical fields or ordering",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed supervised-renderer record on line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == supervised_renderer_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "supervised-renderer transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" || record_u64(&record, "schema") != Some(1) {
+            return Err(format!(
+                "supervised-renderer event `{event}` lacks its exact info/schema header"
+            ));
+        }
+        if event.starts_with(supervised_renderer_event_prefix) {
+            for field in record.keys() {
+                if supervised_renderer_private_fields
+                    .iter()
+                    .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "supervised-renderer event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_supervised_renderer_serial_events {
+        return Err(format!(
+            "supervised-renderer lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_supervised_renderer_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_control_boot_records(&records[..7])?;
+    validate_scheduler_interrupt_ready(&records[7])?;
+    let renderer = &records[8..];
+    validate_supervised_renderer_ready(&renderer[0], inspected_image_pages)?;
+    validate_supervised_renderer_entered(&renderer[1], inspected_image_pages)?;
+    validate_supervised_renderer_preempted(&renderer[2])?;
+    validate_supervised_renderer_stage(&renderer[3], 1, 384, false, true)?;
+    validate_supervised_renderer_faulted(&renderer[4])?;
+    validate_supervised_renderer_generation_released(&renderer[5])?;
+    validate_supervised_renderer_restarted(&renderer[6])?;
+    validate_supervised_renderer_stage(&renderer[7], 2, 768, true, true)?;
+    validate_supervised_renderer_exited(&renderer[8])?;
+    validate_supervised_renderer_supervisor_completed(&renderer[9])?;
+    validate_supervised_renderer_committed(&renderer[10])?;
+    validate_supervised_renderer_released(&records[4], &renderer[11])?;
+    validate_supervised_renderer_passed(&renderer[12])
+}
+
+fn supervised_renderer_canonical_fields(line: &str) -> Result<Vec<&str>, String> {
+    let bytes = line.as_bytes();
+    if bytes.iter().any(u8::is_ascii_whitespace) {
+        return Err("ASCII whitespace is forbidden".into());
+    }
+    if bytes.contains(&b'\\') {
+        return Err("JSON escape spellings are forbidden".into());
+    }
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return Err("record is not a JSON object".into());
+    }
+
+    let mut fields = Vec::new();
+    let mut cursor = 1usize;
+    loop {
+        if cursor == bytes.len() - 1 {
+            return Ok(fields);
+        }
+        if bytes.get(cursor) != Some(&b'"') {
+            return Err("field name does not begin with a quote".into());
+        }
+        cursor += 1;
+        let field_start = cursor;
+        while bytes.get(cursor).is_some_and(|byte| *byte != b'"') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'"') {
+            return Err("field name is unterminated".into());
+        }
+        let field = str::from_utf8(&bytes[field_start..cursor])
+            .map_err(|_| "field name is not UTF-8".to_string())?;
+        cursor += 1;
+        if bytes.get(cursor) != Some(&b':') {
+            return Err("field name is not followed by a colon".into());
+        }
+        cursor += 1;
+
+        if bytes.get(cursor) == Some(&b'"') {
+            cursor += 1;
+            while bytes.get(cursor).is_some_and(|byte| *byte != b'"') {
+                cursor += 1;
+            }
+            if bytes.get(cursor) != Some(&b'"') {
+                return Err("string value is unterminated".into());
+            }
+            cursor += 1;
+        } else {
+            let value_start = cursor;
+            while bytes
+                .get(cursor)
+                .is_some_and(|byte| !matches!(*byte, b',' | b'}'))
+            {
+                cursor += 1;
+            }
+            if cursor == value_start {
+                return Err("scalar value is empty".into());
+            }
+        }
+        fields.push(field);
+
+        match bytes.get(cursor) {
+            Some(b',') => cursor += 1,
+            Some(b'}') if cursor == bytes.len() - 1 => return Ok(fields),
+            _ => return Err("field is not followed by a comma or final brace".into()),
+        }
+    }
+}
+
+fn validate_supervised_renderer_ready(
+    record: &structured_record,
+    inspected_image_pages: u64,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.ready";
+    require_control_header(
+        record,
+        event,
+        &[
+            "arch",
+            "grant",
+            "image_pages",
+            "mappings",
+            "mailbox_pages",
+            "stack_pages",
+            "stage_frames",
+            "supervisors",
+            "renderer_limit",
+            "restart_budget",
+            "timer_budget",
+            "nmi_masked",
+        ],
+    )?;
+    require_string(record, event, "arch", "x86_64")?;
+    for (field, expected) in [
+        ("grant", 20),
+        ("image_pages", inspected_image_pages),
+        ("mappings", 3),
+        ("mailbox_pages", 1),
+        ("stack_pages", 4),
+        ("stage_frames", 576),
+        ("supervisors", 1),
+        ("renderer_limit", 1),
+        ("restart_budget", 1),
+        ("timer_budget", 1),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "nmi_masked", true)
+}
+
+fn validate_supervised_renderer_entered(
+    record: &structured_record,
+    inspected_image_pages: u64,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.renderer.entered";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generation",
+            "origin",
+            "image_pages",
+            "mappings",
+            "code_permissions",
+            "mailbox_permissions",
+            "stack_permissions",
+            "guards_absent",
+            "stage_generation",
+            "sequence_start",
+        ],
+    )?;
+    require_number(record, event, "generation", 1)?;
+    require_string(record, event, "origin", "user")?;
+    require_number(record, event, "image_pages", inspected_image_pages)?;
+    require_number(record, event, "mappings", 3)?;
+    require_string(record, event, "code_permissions", "user_rx")?;
+    require_string(record, event, "mailbox_permissions", "user_rw_nx")?;
+    require_string(record, event, "stack_permissions", "user_rw_nx")?;
+    require_bool(record, event, "guards_absent", true)?;
+    require_number(record, event, "stage_generation", 1)?;
+    require_number(record, event, "sequence_start", 1)
+}
+
+fn validate_supervised_renderer_preempted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.renderer.preempted";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generation",
+            "timer_interrupts",
+            "timer_masked",
+            "flags_normalized",
+        ],
+    )?;
+    require_number(record, event, "generation", 1)?;
+    require_number(record, event, "timer_interrupts", 1)?;
+    require_bool(record, event, "timer_masked", true)?;
+    require_bool(record, event, "flags_normalized", true)
+}
+
+fn validate_supervised_renderer_stage(
+    record: &structured_record,
+    generation: u64,
+    rows: u64,
+    complete: bool,
+    surface_unchanged: bool,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.generation.staged";
+    let fields: &[&str] = if surface_unchanged {
+        &["generation", "rows", "complete", "surface_unchanged"]
+    } else {
+        &["generation", "rows", "complete"]
+    };
+    require_control_header(record, event, fields)?;
+    require_number(record, event, "generation", generation)?;
+    require_number(record, event, "rows", rows)?;
+    require_bool(record, event, "complete", complete)?;
+    if surface_unchanged {
+        require_bool(record, event, "surface_unchanged", true)?;
+    }
+    Ok(())
+}
+
+fn validate_supervised_renderer_faulted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.generation.faulted";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generation",
+            "vector",
+            "kind",
+            "fault_site_verified",
+            "saved_frame_verified",
+            "contained",
+            "supervisor_woken",
+        ],
+    )?;
+    require_number(record, event, "generation", 1)?;
+    require_number(record, event, "vector", 6)?;
+    require_string(record, event, "kind", "invalid_opcode")?;
+    require_bool(record, event, "fault_site_verified", true)?;
+    require_bool(record, event, "saved_frame_verified", true)?;
+    require_bool(record, event, "contained", true)?;
+    require_bool(record, event, "supervisor_woken", true)
+}
+
+fn validate_supervised_renderer_generation_released(
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.generation.released";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generation",
+            "stage_cleared",
+            "channel_retired",
+            "mappings_removed",
+            "root_withdrawn",
+            "privilege_stack_wiped",
+            "mailbox_wiped",
+            "image_wiped",
+            "scratch_wiped",
+            "task_destroyed",
+            "circle_destroyed",
+            "surface_unchanged",
+        ],
+    )?;
+    require_number(record, event, "generation", 1)?;
+    for field in [
+        "stage_cleared",
+        "channel_retired",
+        "mappings_removed",
+        "root_withdrawn",
+        "privilege_stack_wiped",
+        "mailbox_wiped",
+        "image_wiped",
+        "scratch_wiped",
+        "task_destroyed",
+        "circle_destroyed",
+        "surface_unchanged",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_supervised_renderer_restarted(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.renderer.restarted";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generation",
+            "fresh_task",
+            "fresh_circle",
+            "fresh_channel",
+            "fresh_stage",
+            "sequence_start",
+        ],
+    )?;
+    require_number(record, event, "generation", 2)?;
+    for field in ["fresh_task", "fresh_circle", "fresh_channel", "fresh_stage"] {
+        require_bool(record, event, field, true)?;
+    }
+    require_number(record, event, "sequence_start", 1)
+}
+
+fn validate_supervised_renderer_exited(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.renderer.exited";
+    require_control_header(
+        record,
+        event,
+        &["generation", "terminal", "replied", "supervisor_woken"],
+    )?;
+    require_number(record, event, "generation", 2)?;
+    require_bool(record, event, "terminal", true)?;
+    require_bool(record, event, "replied", false)?;
+    require_bool(record, event, "supervisor_woken", true)
+}
+
+fn validate_supervised_renderer_supervisor_completed(
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.supervisor.completed";
+    require_control_header(
+        record,
+        event,
+        &[
+            "observations",
+            "faults",
+            "restarts",
+            "completions",
+            "success",
+        ],
+    )?;
+    for (field, expected) in [
+        ("observations", 2),
+        ("faults", 1),
+        ("restarts", 1),
+        ("completions", 1),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "success", true)
+}
+
+fn validate_supervised_renderer_committed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.frame.committed";
+    require_control_header(
+        record,
+        event,
+        &["frames", "rows", "surface_withdrawn", "preflight_complete"],
+    )?;
+    require_number(record, event, "frames", 1)?;
+    require_number(record, event, "rows", 768)?;
+    require_bool(record, event, "surface_withdrawn", true)?;
+    require_bool(record, event, "preflight_complete", true)
+}
+
+fn validate_supervised_renderer_released(
+    memory_ready: &structured_record,
+    record: &structured_record,
+) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.released";
+    require_control_header(
+        record,
+        event,
+        &[
+            "stages",
+            "tasks",
+            "circles",
+            "channels",
+            "stage_cleared",
+            "resources_restored",
+            "interrupts_masked",
+            "free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "active_circles",
+            "active_tasks",
+            "active_mappings",
+            "active_endpoints",
+            "active_sigils",
+            "active_bindings",
+            "active_lineages",
+            "active_supervisions",
+            "supervision_children",
+            "scheduler_depth",
+            "attached_contexts",
+            "active_rite_channels",
+            "supervisor_retired",
+            "channels_retired",
+            "mailboxes_wiped",
+            "stacks_wiped",
+            "images_wiped",
+            "scratch_wiped",
+            "kernel_cr3_restored",
+            "tss_rsp0_restored",
+            "ts_restored",
+        ],
+    )?;
+    for (field, expected) in [("stages", 2), ("tasks", 2), ("circles", 2), ("channels", 2)] {
+        require_number(record, event, field, expected)?;
+    }
+    for field in ["stage_cleared", "resources_restored", "interrupts_masked"] {
+        require_bool(record, event, field, true)?;
+    }
+    let initial_free = required_number(memory_ready, "kernel.memory.ready", "free_frames")?;
+    require_number(record, event, "free_frames", initial_free)?;
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+        "active_circles",
+        "active_tasks",
+        "active_mappings",
+        "active_endpoints",
+        "active_sigils",
+        "active_bindings",
+        "active_lineages",
+        "active_supervisions",
+        "supervision_children",
+        "scheduler_depth",
+        "attached_contexts",
+        "active_rite_channels",
+    ] {
+        require_number(record, event, field, 0)?;
+    }
+    for field in [
+        "supervisor_retired",
+        "channels_retired",
+        "mailboxes_wiped",
+        "stacks_wiped",
+        "images_wiped",
+        "scratch_wiped",
+        "kernel_cr3_restored",
+        "tss_rsp0_restored",
+        "ts_restored",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_supervised_renderer_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.supervised_renderer_test.passed";
+    require_control_header(
+        record,
+        event,
+        &[
+            "generations",
+            "timer_interrupts",
+            "rows_generation_1",
+            "rows_generation_2",
+            "faults",
+            "restarts",
+            "terminal_exits",
+            "frame_commits",
+            "resources_restored",
+        ],
+    )?;
+    for (field, expected) in [
+        ("generations", 2),
+        ("timer_interrupts", 1),
+        ("rows_generation_1", 384),
+        ("rows_generation_2", 768),
+        ("faults", 1),
+        ("restarts", 1),
+        ("terminal_exits", 1),
+        ("frame_commits", 1),
+    ] {
+        require_number(record, event, field, expected)?;
+    }
+    require_bool(record, event, "resources_restored", true)
+}
+
 fn validate_display_vessel_ready(record: &structured_record) -> Result<(), String> {
     let event = "kernel.display_vessel_test.ready";
     require_control_header(
@@ -10088,6 +11398,37 @@ where
     }
 }
 
+fn run_checked_with_environment<I, S, K, V>(
+    directory: &Path,
+    program: S,
+    arguments: I,
+    key: K,
+    value: V,
+) -> Result<(), String>
+where
+    I: IntoIterator<Item = OsString>,
+    S: AsRef<OsStr>,
+    K: AsRef<OsStr>,
+    V: AsRef<OsStr>,
+{
+    let program = program.as_ref();
+    let status = Command::new(program)
+        .current_dir(directory)
+        .args(arguments)
+        .env("SOURCE_DATE_EPOCH", "0")
+        .env(key, value)
+        .status()
+        .map_err(|error| format!("launch {}: {error}", program.to_string_lossy()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} exited with {status}",
+            program.to_string_lossy()
+        ))
+    }
+}
+
 fn run_output_checked<I, S>(directory: &Path, program: S, arguments: I) -> Result<Vec<u8>, String>
 where
     I: IntoIterator<Item = OsString>,
@@ -10151,6 +11492,9 @@ Usage:\n\
   cargo xtask display-vessel-smoke prove bounded ring-3 display presentation\n\
   cargo xtask display-demo boot the display-vessel fixture in a visible QEMU window\n\
   cargo xtask supervised-renderer-inspect build and inspect the fixed ring-3 renderer image\n\
+  cargo xtask supervised-renderer-all-features-link link every kernel feature with renderer precedence\n\
+  cargo xtask supervised-renderer-smoke prove supervised rendering and verify the captured frame\n\
+  cargo xtask supervised-renderer-demo boot the supervised renderer in a visible QEMU window\n\
   cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
   cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
@@ -10226,6 +11570,35 @@ mod tests {
             r#"{"schema":1,"event":"kernel.display_vessel_test.passed","level":"info","calls":772,"rejections":3,"commits":768,"terminal":true}"#,
         ]
         .join("\n")
+    }
+
+    fn valid_supervised_renderer_transcript() -> String {
+        let mut transcript = [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.ready","level":"info","arch":"x86_64","grant":20,"image_pages":2,"mappings":3,"mailbox_pages":1,"stack_pages":4,"stage_frames":576,"supervisors":1,"renderer_limit":1,"restart_budget":1,"timer_budget":1,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.renderer.entered","level":"info","generation":1,"origin":"user","image_pages":2,"mappings":3,"code_permissions":"user_rx","mailbox_permissions":"user_rw_nx","stack_permissions":"user_rw_nx","guards_absent":true,"stage_generation":1,"sequence_start":1}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.renderer.preempted","level":"info","generation":1,"timer_interrupts":1,"timer_masked":true,"flags_normalized":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.generation.staged","level":"info","generation":1,"rows":384,"complete":false,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.generation.faulted","level":"info","generation":1,"vector":6,"kind":"invalid_opcode","contained":true,"supervisor_woken":true,"fault_site_verified":true,"saved_frame_verified":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.generation.released","level":"info","generation":1,"stage_cleared":true,"channel_retired":true,"mappings_removed":true,"root_withdrawn":true,"privilege_stack_wiped":true,"mailbox_wiped":true,"image_wiped":true,"scratch_wiped":true,"task_destroyed":true,"circle_destroyed":true,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.renderer.restarted","level":"info","generation":2,"fresh_task":true,"fresh_circle":true,"fresh_channel":true,"fresh_stage":true,"sequence_start":1}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.generation.staged","level":"info","generation":2,"rows":768,"complete":true,"surface_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.renderer.exited","level":"info","generation":2,"terminal":true,"replied":false,"supervisor_woken":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.supervisor.completed","level":"info","observations":2,"faults":1,"restarts":1,"completions":1,"success":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.frame.committed","level":"info","frames":1,"rows":768,"surface_withdrawn":true,"preflight_complete":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.released","level":"info","stages":2,"tasks":2,"circles":2,"channels":2,"free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_endpoints":0,"active_sigils":0,"active_bindings":0,"active_lineages":0,"active_supervisions":0,"supervision_children":0,"scheduler_depth":0,"attached_contexts":0,"active_rite_channels":0,"stage_cleared":true,"resources_restored":true,"interrupts_masked":true,"supervisor_retired":true,"channels_retired":true,"mailboxes_wiped":true,"stacks_wiped":true,"images_wiped":true,"scratch_wiped":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.supervised_renderer_test.passed","level":"info","generations":2,"timer_interrupts":1,"rows_generation_1":384,"rows_generation_2":768,"faults":1,"restarts":1,"terminal_exits":1,"frame_commits":1,"resources_restored":true}"#,
+        ]
+        .join("\r\n");
+        transcript.push_str("\r\n");
+        transcript
     }
 
     fn valid_input_wait_transcript() -> String {
@@ -10713,6 +12086,117 @@ mod tests {
     }
 
     #[test]
+    fn supervised_renderer_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_supervised_renderer_transcript();
+        verify_supervised_renderer_transcript(&transcript, 2)
+            .expect("valid supervised-renderer lifecycle");
+        assert!(verify_supervised_renderer_transcript(&transcript, 3).is_err());
+
+        let committed = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.supervised_renderer_test.frame.committed""#)
+            })
+            .expect("frame commit record");
+        let duplicate = transcript.replacen(committed, &format!("{committed}\n{committed}"), 1);
+        assert!(verify_supervised_renderer_transcript(&duplicate, 2).is_err());
+        assert!(
+            verify_supervised_renderer_transcript(&transcript.replacen(committed, "", 1), 2)
+                .is_err()
+        );
+
+        let faulted = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.supervised_renderer_test.generation.faulted""#)
+            })
+            .expect("fault record");
+        let restarted = transcript
+            .lines()
+            .find(|line| {
+                line.contains(r#""event":"kernel.supervised_renderer_test.renderer.restarted""#)
+            })
+            .expect("restart record");
+        let reordered = transcript
+            .replacen(faulted, "__faulted__", 1)
+            .replacen(restarted, faulted, 1)
+            .replacen("__faulted__", restarted, 1);
+        assert!(verify_supervised_renderer_transcript(&reordered, 2).is_err());
+    }
+
+    #[test]
+    fn supervised_renderer_transcript_rejects_mutated_private_and_failed_evidence() {
+        for (original, replacement) in [
+            (r#""grant":20"#, r#""grant":19"#),
+            (r#""image_pages":2"#, r#""image_pages":3"#),
+            (r#""timer_interrupts":1"#, r#""timer_interrupts":2"#),
+            (r#""rows":384"#, r#""rows":383"#),
+            (r#""contained":true"#, r#""contained":false"#),
+            (r#""stage_cleared":true"#, r#""stage_cleared":false"#),
+            (r#""fresh_task":true"#, r#""fresh_task":false"#),
+            (r#""rows":768"#, r#""rows":767"#),
+            (r#""replied":false"#, r#""replied":true"#),
+            (r#""observations":2"#, r#""observations":1"#),
+            (
+                r#""surface_withdrawn":true"#,
+                r#""surface_withdrawn":false"#,
+            ),
+            (r#""free_frames":20000"#, r#""free_frames":19999"#),
+            (r#""frame_commits":1"#, r#""frame_commits":2"#),
+        ] {
+            let transcript = valid_supervised_renderer_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_supervised_renderer_transcript(
+                    &transcript.replacen(original, replacement, 1),
+                    2,
+                )
+                .is_err(),
+                "accepted supervised-renderer mutation {original} -> {replacement}"
+            );
+        }
+
+        let private = valid_supervised_renderer_transcript()
+            .replace(r#""grant":20"#, r#""grant":20,"payload":"secret""#);
+        assert!(verify_supervised_renderer_transcript(&private, 2).is_err());
+
+        let protected = std::str::from_utf8(&renderer_protected_source(7, 19))
+            .expect("protected source is ASCII")
+            .to_string();
+        let leaked = valid_supervised_renderer_transcript().replace("x86_64", &protected);
+        assert!(verify_supervised_renderer_transcript(&leaked, 2).is_err());
+
+        let unstructured = format!("{}\nleak", valid_supervised_renderer_transcript());
+        assert!(verify_supervised_renderer_transcript(&unstructured, 2).is_err());
+        let leading_whitespace = valid_supervised_renderer_transcript().replacen('{', " {", 1);
+        assert!(verify_supervised_renderer_transcript(&leading_whitespace, 2).is_err());
+        let internal_whitespace =
+            valid_supervised_renderer_transcript().replacen(",\"event\"", ", \"event\"", 1);
+        assert!(verify_supervised_renderer_transcript(&internal_whitespace, 2).is_err());
+        let blank_record = valid_supervised_renderer_transcript().replacen("\r\n", "\r\n\r\n", 1);
+        assert!(verify_supervised_renderer_transcript(&blank_record, 2).is_err());
+        let lf_only = valid_supervised_renderer_transcript().replace("\r\n", "\n");
+        assert!(verify_supervised_renderer_transcript(&lf_only, 2).is_err());
+        let reordered_fields = valid_supervised_renderer_transcript().replacen(
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"event":"boot.kernel.enter","schema":1,"level":"info","arch":"x86_64"}"#,
+            1,
+        );
+        assert!(verify_supervised_renderer_transcript(&reordered_fields, 2).is_err());
+        let escaped_spelling = valid_supervised_renderer_transcript().replacen(
+            r#""arch":"x86_64""#,
+            r#""arch":"x86_\u0036\u0034""#,
+            1,
+        );
+        assert!(verify_supervised_renderer_transcript(&escaped_spelling, 2).is_err());
+        let failed = valid_supervised_renderer_transcript().replace(
+            r#""event":"kernel.supervised_renderer_test.passed","level":"info""#,
+            r#""event":"kernel.supervised_renderer_test.failed","level":"fatal""#,
+        );
+        assert!(verify_supervised_renderer_transcript(&failed, 2).is_err());
+    }
+
+    #[test]
     fn display_vessel_serial_reads_are_hard_bounded() {
         let path = temporary_file("bounded-serial");
         fs::write(&path, b"123456789").expect("write oversized serial fixture");
@@ -10793,6 +12277,46 @@ mod tests {
         verify_supervised_renderer_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
         for bytes in supervised_renderer_forbidden_binary_strings {
             assert!(verify_supervised_renderer_bytes_absent(bytes).is_err());
+        }
+        for bytes in supervised_renderer_private_source_sentinels {
+            assert!(verify_supervised_renderer_bytes_absent(bytes).is_err());
+        }
+
+        let mut feature_symbols = supervised_renderer_kernel_required_symbols
+            .iter()
+            .map(|symbol| format!("{symbol} R 1000"))
+            .collect::<Vec<_>>();
+        feature_symbols.push(
+            "_ZN17anomalous_kernel4arch6x86_6424supervised_renderer_test3run17h1234567890abcdefE T 2000"
+                .into(),
+        );
+        let feature_symbols = feature_symbols.join("\n");
+        verify_supervised_renderer_symbols_present(&feature_symbols)
+            .expect("feature runtime symbols present");
+        for required in supervised_renderer_kernel_required_symbols {
+            let missing = feature_symbols
+                .lines()
+                .filter(|line| line.split_whitespace().next() != Some(*required))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(verify_supervised_renderer_symbols_present(&missing).is_err());
+        }
+
+        let mut feature_bytes = Vec::new();
+        for required in supervised_renderer_forbidden_binary_strings {
+            feature_bytes.extend_from_slice(required);
+            feature_bytes.push(0);
+        }
+        verify_supervised_renderer_bytes_present(&feature_bytes)
+            .expect("feature runtime bytes present");
+        for required in supervised_renderer_forbidden_binary_strings {
+            let offset = feature_bytes
+                .windows(required.len())
+                .position(|window| window == *required)
+                .expect("required feature payload");
+            let mut missing = feature_bytes.clone();
+            missing[offset] ^= 1;
+            assert!(verify_supervised_renderer_bytes_present(&missing).is_err());
         }
     }
 
@@ -12309,6 +13833,14 @@ mod tests {
         assert_eq!(first.len(), 37);
         assert_eq!(second.len(), 37);
         assert_ne!(first, second);
+        assert_eq!(
+            first.as_slice(),
+            supervised_renderer_private_source_sentinels[0]
+        );
+        assert_eq!(
+            second.as_slice(),
+            supervised_renderer_private_source_sentinels[1]
+        );
         assert!(first.iter().all(u8::is_ascii_lowercase));
         assert!(second.iter().all(u8::is_ascii_lowercase));
         reject_supervised_renderer_protected_sources(b"public renderer bytes", "test artifact")

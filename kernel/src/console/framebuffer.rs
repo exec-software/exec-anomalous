@@ -35,15 +35,52 @@ struct interrupt_failure_surface {
     framebuffer: UnsafeCell<Option<framebuffer_info>>,
 }
 
+impl interrupt_failure_surface {
+    const fn empty() -> Self {
+        Self {
+            framebuffer: UnsafeCell::new(None),
+        }
+    }
+
+    /// Replace the retained metadata under the caller's exclusive BSP access.
+    ///
+    /// # Safety
+    ///
+    /// No other execution context may read, write, or withdraw this cell.
+    unsafe fn register(&self, info: Option<framebuffer_info>) {
+        // SAFETY: The caller grants exclusive access to the cell.
+        unsafe { *self.framebuffer.get() = info };
+    }
+
+    /// Consume the retained metadata under the caller's exclusive BSP access.
+    ///
+    /// # Safety
+    ///
+    /// No other execution context may read, write, or withdraw this cell.
+    #[cfg(any(test, all(feature = "supervised_renderer_test", not(test))))]
+    unsafe fn withdraw(&self) -> Option<framebuffer_info> {
+        // SAFETY: The caller grants exclusive access to the cell.
+        unsafe { (&mut *self.framebuffer.get()).take() }
+    }
+
+    /// Copy the retained metadata for a terminal draw.
+    ///
+    /// # Safety
+    ///
+    /// No other execution context may write or withdraw this cell.
+    unsafe fn retained(&self) -> Option<framebuffer_info> {
+        // SAFETY: The caller excludes concurrent mutation of the cell.
+        unsafe { *self.framebuffer.get() }
+    }
+}
+
 // SAFETY: Registration occurs once on the BSP before IF is enabled. The only
 // later access is a terminal IF-clear failure path while NMI remains masked and
 // no application processor exists.
 unsafe impl Sync for interrupt_failure_surface {}
 
 static registered_interrupt_failure_surface: interrupt_failure_surface =
-    interrupt_failure_surface {
-        framebuffer: UnsafeCell::new(None),
-    };
+    interrupt_failure_surface::empty();
 
 /// Retain only the validated aperture description needed by a later terminal
 /// interrupt failure. This does not create a live framebuffer writer.
@@ -55,7 +92,28 @@ static registered_interrupt_failure_surface: interrupt_failure_surface =
 /// ownership checks.
 pub unsafe fn register_interrupt_failure_surface(info: Option<framebuffer_info>) {
     // SAFETY: The caller guarantees one-time exclusive initialization.
-    unsafe { *registered_interrupt_failure_surface.framebuffer.get() = info };
+    unsafe { registered_interrupt_failure_surface.register(info) };
+}
+
+/// Withdraw the retained interrupt-failure aperture before another owner is
+/// constructed.
+///
+/// The returned metadata carries no write authority by itself. A caller must
+/// still validate the complete aperture and establish unique ownership before
+/// following its address. Withdrawal is consuming: every later registered
+/// failure draw falls back to VGA text rather than retaining a second path to
+/// the packed-pixel surface.
+///
+/// # Safety
+///
+/// IF must be clear, NMI must remain masked, and no other processor, terminal
+/// failure path, or display owner may access the registration concurrently.
+/// The caller must not re-register the aperture after transferring ownership.
+#[cfg(all(feature = "supervised_renderer_test", not(test)))]
+pub unsafe fn withdraw_interrupt_failure_surface() -> Option<framebuffer_info> {
+    // SAFETY: The caller provides exclusive access to the single BSP-owned
+    // registration cell for this consuming transition.
+    unsafe { registered_interrupt_failure_surface.withdraw() }
 }
 
 /// Replace any interrupted human surface with the terminal interrupt failure.
@@ -68,7 +126,7 @@ pub unsafe fn draw_registered_interrupt_failure() {
     // SAFETY: The caller provides terminal exclusion from registration and all
     // live display writers. Reading the Copy metadata creates no aliasing
     // reference to the aperture.
-    let framebuffer = unsafe { *registered_interrupt_failure_surface.framebuffer.get() };
+    let framebuffer = unsafe { registered_interrupt_failure_surface.retained() };
     if let Some(framebuffer) = framebuffer {
         // SAFETY: Registration retained a validated aperture and the caller
         // transferred terminal ownership of its display writes.
@@ -1048,5 +1106,54 @@ fn glyph(character: char) -> [u8; 7] {
             0b00000, 0b00000, 0b01001, 0b10110, 0b00000, 0b00000, 0b00000,
         ],
         _ => [0; 7],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_framebuffer() -> framebuffer_info {
+        framebuffer_info {
+            address: 0x1234_5000,
+            pitch: 16,
+            width: 4,
+            height: 3,
+            bits_per_pixel: 24,
+            red: color_channel {
+                position: 16,
+                size: 8,
+            },
+            green: color_channel {
+                position: 8,
+                size: 8,
+            },
+            blue: color_channel {
+                position: 0,
+                size: 8,
+            },
+        }
+    }
+
+    #[test]
+    fn interrupt_failure_surface_withdrawal_is_single_consumption() {
+        let failure_registration = interrupt_failure_surface::empty();
+        let expected = test_framebuffer();
+
+        // SAFETY: This test owns the local cell and performs no concurrent
+        // access to it.
+        unsafe { failure_registration.register(Some(expected)) };
+        // SAFETY: The local cell remains exclusively test-owned.
+        let withdrawn = unsafe { failure_registration.withdraw() }.expect("registered surface");
+        assert_eq!(withdrawn.address, expected.address);
+        assert_eq!(withdrawn.pitch, expected.pitch);
+        assert_eq!(withdrawn.width, expected.width);
+        assert_eq!(withdrawn.height, expected.height);
+
+        // SAFETY: The local cell remains exclusively test-owned. A consuming
+        // withdrawal must leave no retained metadata for any later path.
+        assert!(unsafe { failure_registration.withdraw() }.is_none());
+        // SAFETY: The local cell remains exclusively test-owned.
+        assert!(unsafe { failure_registration.retained() }.is_none());
     }
 }

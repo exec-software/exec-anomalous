@@ -27,6 +27,7 @@ pub use capsule::{
     capsule_byte_count, capsule_color, capsule_command_kind, capsule_rect, capsule_shape,
     capsule_slot, fixture_command_count, fixture_state_ordinal, projection_command, render_capsule,
 };
+pub use font::glyph_table_fingerprint;
 pub use raster::{frame_height, frame_width, render_row, row_byte_count};
 
 use core::fmt;
