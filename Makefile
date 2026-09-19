@@ -57,6 +57,7 @@ virtualbox: image
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
+	cargo test --package anomalous-desktop-scene
 	cargo test --package anomalous-session
 	cargo test --package anomalous-session-router
 	cargo test --package kernel --lib
@@ -72,6 +73,7 @@ check:
 	cargo test --package kernel --lib --features display_vessel_test
 	cargo test --package xtask
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings
 	cargo clippy --package anomalous-session-router --all-targets -- -D warnings
 	cargo clippy \

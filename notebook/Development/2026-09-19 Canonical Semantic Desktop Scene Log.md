@@ -28,11 +28,12 @@ ADR 0025 proposes a dependency-free, host-only
 unsafe-free, and will remain absent from the kernel, ABI, native image, and ADR
 0024 transport.
 
-The proof uses eight exact semantic slots in a fixed 1024x768 logical scene:
-root, masthead, navigation, content, heading, status, primary action, and
-secondary action. One complete definition commits atomically at a nonwrapping
-revision. A replacement is prepared and fully projected without changing the
-live owner, then becomes visible through one revalidated swap.
+The proof uses eight exact semantic slots in canonical preorder within a fixed
+1024x768 logical scene: root, masthead, navigation, primary action, secondary
+action, content, heading, and status. One complete definition commits
+atomically at a nonwrapping revision. A replacement is prepared and fully
+projected without changing the live owner, then becomes visible through one
+revalidated swap.
 
 Every committed revision will borrow as one paired projection:
 
@@ -46,7 +47,7 @@ accepted.
 
 ## Bounded state matrix
 
-The complete candidate alphabet is:
+The complete declared UI-state matrix is:
 
 - four primary/secondary enabled combinations;
 - focus at none, primary, or secondary;
@@ -69,14 +70,15 @@ machine projection contains exactly two ordered action descriptors.
 Declared-public text is a caller assertion and local disclosure boundary, not
 proof that data is nonsecret or permission to log it. Protected text remains
 owned and move-only; both projections receive one constant redaction token.
-Protected byte content and length cannot affect geometry, order, counts,
-errors, observations, or focus/action mechanics. Only the nonactionable status
-slot may be protected in this first proof.
+Different valid protected byte contents and lengths under otherwise identical
+state cannot affect geometry, order, counts, errors, observations, or
+focus/action mechanics. Only the nonactionable status slot may be protected in
+this first proof.
 
 Public scene, node, action, revision, coordinate, role, and focus values are
-selectors or data, never authority. Local resolution, if implemented, requires
-a separate move-only handle bound to an unexposed scene instance and current
-revision. It returns semantic metadata only and executes nothing.
+selectors or data, never authority. Local resolution requires a separate
+move-only handle bound to an unexposed scene instance and current revision. It
+returns semantic metadata only and executes nothing.
 
 Scene focus is recorded state and deterministic traversal, not policy. It is a
 different type and authority domain from the session router's focus and cannot

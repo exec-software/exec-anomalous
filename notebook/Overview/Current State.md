@@ -302,11 +302,11 @@ policy. ADR 0024 accepts only a removable presentation feature beneath those
 facilities.
 
 ADR 0025 now proposes the separate host proof for the next boundary: one exact
-eight-node scene revision will derive a 25-command accessible render plan, an
-eight-node accessibility tree, and an eight-node/two-action machine projection
-together. Its complete 96-state matrix, atomic replacement, protected-label
-redaction, and exact focus/action parity must pass before the scene is treated
-as implemented.
+eight-node scene revision will derive a 25-command standard-depth or 21-command
+flat accessible render plan, an eight-node accessibility tree, and an
+eight-node/two-action machine projection together. Its complete 96-state
+matrix, atomic replacement, protected-label redaction, and exact focus/action
+parity must pass before the scene is treated as implemented.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as

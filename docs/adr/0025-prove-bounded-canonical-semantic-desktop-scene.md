@@ -46,16 +46,16 @@ does not introduce a new occult platform abstraction.
 The crate owns one exact logical scene with a 1024x768 viewport and these slots
 in canonical preorder:
 
-| Order | Slot | Role | Parent |
-| ---: | --- | --- | --- |
-| 0 | root | desktop | none |
-| 1 | masthead | region | root |
-| 2 | navigation | region | root |
-| 3 | content | region | root |
-| 4 | heading | heading | content |
-| 5 | status | status | content |
-| 6 | primary action | control | navigation |
-| 7 | secondary action | control | navigation |
+| Order | Slot | Role | Parent | Logical rectangle `(x, y, w, h)` |
+| ---: | --- | --- | --- | --- |
+| 0 | root | desktop | none | `(0, 0, 1024, 768)` |
+| 1 | masthead | region | root | `(32, 24, 960, 88)` |
+| 2 | navigation | region | root | `(32, 136, 256, 600)` |
+| 3 | primary action | control | navigation | `(56, 184, 208, 64)` |
+| 4 | secondary action | control | navigation | `(56, 272, 208, 64)` |
+| 5 | content | region | root | `(312, 136, 680, 600)` |
+| 6 | heading | heading | content | `(352, 176, 600, 48)` |
+| 7 | status | status | content | `(352, 248, 600, 96)` |
 
 Every slot has fixed checked integer geometry and one nonzero generational node
 identity. The primary and secondary controls have exactly one nonzero
@@ -77,11 +77,13 @@ The candidate state contains:
 - standard or flat neumorphic depth; and
 - standard or reduced motion preference.
 
-Those dimensions form exactly `4 * 3 * 2 * 2 * 2 = 96` candidates. Exactly 64
-are valid. The other 32 focus a disabled control and must reject without
-changing the committed scene. Motion never produces an animation command in
-version 1, so standard and reduced motion have byte-for-byte equal plans apart
-from their explicit projection-context tag.
+Those dimensions form the complete declared UI-state matrix of exactly
+`4 * 3 * 2 * 2 * 2 = 96` candidates. Exactly 64 are valid. The other 32 focus
+a disabled control and must reject without changing the committed scene. This
+does not exhaust labels, identities, revisions, or malformed definitions.
+Motion never produces an animation command in version 1, so standard and
+reduced motion have byte-for-byte equal plans apart from their explicit
+projection-context tag.
 
 Focus is recorded canonical scene state, not focus discovery or arbitration.
 It is distinct from ADR 0023's session-route focus and cannot select an input
@@ -127,6 +129,11 @@ Every committed scene owns one precomputed projection pair. Borrowing it gives:
 - a `machine_scene_projection` containing the same eight nodes plus two ordered
   action descriptors.
 
+Structural records and paint commands are precomputed. Both label APIs borrow
+through one shared projection function from the same immutable committed
+definition; they do not keep independently mutable or separately authored
+label copies that could drift.
+
 Both carry the exact scene identity, revision, fixed viewport, depth and motion
 context, canonical node order, parentage, roles, disclosure, enabled state,
 focus, and revision-bound action references. No caller can supply an
@@ -134,16 +141,80 @@ independent accessibility label, tree, state, focus, or action set. Projection
 after commit is infallible; one side cannot succeed without the other.
 
 Standard depth produces exactly 25 paint commands. Flat depth removes only the
-two highlight and two shadow commands, producing 21. Both modes retain labels,
-region borders, control outlines, enabled-state markers, and the explicit
-focus outline. Each projection always contains eight accessibility records,
-eight machine-semantic records, and two machine action descriptors. Protected
-label length or content changes none of those counts, geometry, order, or
-tokens.
+two highlight and two shadow commands, producing 21. Focus and enabled state
+use fixed command slots whose active state and token change without changing
+the count. Both modes retain labels, region borders, control outlines,
+enabled-state markers, and the explicit focus outline. Each projection always
+contains eight accessibility records, eight machine-semantic records, and two
+machine action descriptors. Different valid protected labels under otherwise
+identical state change none of those counts, geometry, order, tokens, errors,
+or observations.
+
+Every paint command binds its canonical node identity and slot. A control
+command also binds the exact revision-scoped action reference. The
+accessibility and machine records independently carry the same tuple so the
+cross-check covers visible controls rather than only comparing aggregate
+counts.
 
 Paint commands carry semantic color and shape tokens rather than pixels,
 device formats, font metrics, locale state, callbacks, or Rite payloads. ADR
 0024 remains the separate presentation mechanism beneath a future renderer.
+
+The standard paint stream has this exact zero-based order:
+
+1. `fill(root)`;
+2. `fill`, `outline`, `label` for masthead;
+3. `shadow`, `fill`, `highlight`, `outline`, `label` for navigation;
+4. `fill`, `outline`, `label`, `enabled_marker`, `focus_outline` for primary;
+5. the same five commands for secondary;
+6. `shadow`, `fill`, `highlight`, `outline` for content;
+7. `label(heading)`; and
+8. `label(status)`.
+
+Flat mode removes only standard indices 4, 6, 19, and 21: navigation and
+content shadow/highlight. Every other command is byte- and field-identical.
+Shadow precedes fill, highlight follows fill, and outline is the final shape
+command for each depth surface; a later label does not alter its geometry or
+depth. State and focus commands always occupy their fixed slots and carry an
+explicit state-active boolean, so enabled/focused changes never alter the
+stream length. That boolean is not a command-presence or renderer-skip flag: a
+false enabled marker still renders its explicit disabled shape; a false focus
+slot carries `focus_absent`. Focus is a shape-redundant double outline rather
+than a color-only cue.
+
+The fixed palette is:
+
+| Token | RGB |
+| --- | --- |
+| canvas | `#E7ECF3` |
+| surface | `#F5F7FB` |
+| primary fill | `#1E40AF` |
+| secondary fill | `#E2E8F0` |
+| disabled | `#CBD5E1` |
+| primary text | `#172033` |
+| secondary text | `#405168` |
+| on-accent text | `#FFFFFF` |
+| outline | `#52657A` |
+| focus outer | `#111827` |
+| focus inner | `#FFFFFF` |
+| public status | `#14532D` |
+| protected status | `#6B21A8` |
+| decorative shadow | `#A9B4C4` |
+| decorative highlight | `#FFFFFF` |
+
+The independent fixture oracle requires at least 4.5:1 for every actual text
+pair: primary text against surface, secondary fill, and disabled fill;
+secondary text against disabled fill; on-accent text against primary fill; and
+public-status and protected-status text against surface. It requires at least
+3:1 for each state marker: on-accent against primary fill, public-status
+against secondary fill, and outline against disabled fill. A component
+boundary passes when either its fill contrasts with its parent by at least 3:1
+or its outline contrasts with both fill and parent by at least 3:1. The explicit
+double focus ring places focus-inner beside the component outline, focus-outer
+beside focus-inner, and focus-outer beside the parent surface; each adjacency
+must reach 3:1. The deliberately decorative shadow and highlight are exempt
+and forbidden from carrying state. These are scoped fixture checks, not
+accessibility certification.
 
 ### Keep action and focus references non-authoritative
 
@@ -152,12 +223,26 @@ revision, node identity, action identity, and action kind. It is a selector,
 not authority. Equal scalar values, labels, coordinates, focus positions,
 pixels, or role tags never invoke anything.
 
-If the local proof resolves an action or traverses focus, it uses a separate
-move-only handle bound to the unexposed scene instance and exact revision. The
-owner rejects a stale or foreign handle before inspecting current node state.
-Resolution returns semantic metadata only and performs no effect. A future
+Both committed projections may mint separate move-only local handles for an
+exact action record. The handle binds the unexposed scene instance, committed
+revision, node, action, and enabled-state tuple. `resolve_action` consumes it,
+rejects a stale or foreign owner before inspecting current node state, rejects
+a disabled action, and otherwise returns move-only semantic metadata only. A
+rejection returns the complete handle. Resolution performs no effect. A future
 invocation path must still revalidate the current scene and enabled state,
 authenticate its principal, and pass sigil and policy checks.
+
+The resolution-source tag records only whether the accessible or machine
+projection minted the handle. It is not caller provenance, human presence, an
+authenticated machine identity, a principal, or authority, and policy must
+never branch on it as though it were one.
+
+Both projections also mint instance- and revision-bound local focus handles.
+Forward or reverse traversal consumes one valid handle and returns the next
+enabled control handle with wrap; rejection returns the original. Projection
+may mint the first handle when no control is currently focused. Traversal does
+not mutate canonical focus: changing recorded focus requires a newly prepared
+and committed scene revision.
 
 Canonical focus traversal visits enabled controls in primary-then-secondary
 preorder, wraps in both directions, and never sorts by geometry, label content,
@@ -174,10 +259,15 @@ The proof has two move-only bounded UTF-8 text owners:
 - `protected_text` owns bytes that never enter either projection. Both sides
   receive only the same fixed typed redaction placeholder.
 
-Both types accept at most 96 bytes, require nonempty UTF-8, and reject tabs,
-line breaks, control scalars, bidirectional overrides, and the frozen invisible
-format set. This reduces spoofing in the one-line fixture but does not claim
-homoglyph resistance or locale-aware text security.
+Both types accept at most 96 bytes, require nonempty UTF-8, and reject tab,
+line and paragraph separators, the frozen control scalars, bidirectional
+overrides, and the invisible-format set enumerated by ADR 0021's
+`private_text` contract: `U+0000..U+0008`, `U+000B..U+001F`,
+`U+007F..U+009F`, `U+00AD`, `U+034F`, `U+061C`, `U+180E`, `U+FEFF`,
+`U+200B..U+200F`, `U+202A..U+202E`, and `U+2060..U+206F`. This one-line scene
+policy additionally rejects `U+0009`, `U+000A`, `U+2028`, `U+2029`, and the
+interlinear annotation controls `U+FFF9..U+FFFB`. This reduces spoofing in the
+fixture but does not claim homoglyph resistance or locale-aware text security.
 
 Only the nonactionable status slot may carry protected text. A protected
 actionable or focusable node is rejected because neither a person nor a machine
@@ -191,11 +281,15 @@ policy result. Version 1 has no such role.
 
 ### Keep diagnostics content-free
 
-Errors format only as static codes. The optional privacy observation contains
+Errors format only as static codes. The privacy observation contains
 only a closed event and result plus `content_redacted=true` and
 `history_persisted=false`. It omits labels, disclosure class, identities,
 revisions, counts, geometry, lengths, excerpts, digests, and timestamps.
 Neither safe formatting shape authorizes a telemetry sink or retention.
+The public constructor makes event and result caller-selected shape data, not
+an authentic operation receipt, audit record, or proof that an event occurred.
+A future trusted observer must stamp observations at the operation boundary;
+policy and audit cannot rely on this proof value's provenance.
 
 Prepared definitions, rejections that return private ownership, scene owners,
 projection owners, local action/focus handles, resolution owners, and
@@ -221,6 +315,10 @@ no API accepts them alone as authority.
   content, geometry, order, count, error, observation, or action/focus path.
 - Rejection is failure-atomic and returns private ownership. Retirement remains
   possible after revision exhaustion and clears owned storage.
+- Definitions, candidates, prepared revisions, stale rejections, committed
+  owners, projection owners, successful replacement, `Drop`, and retirement
+  share one logical-clear path for owned text. Prepared projections remain
+  inaccessible until successful commit.
 - Scene focus cannot select a session route. Action and focus references cannot
   execute an effect or grant authority.
 
@@ -247,8 +345,10 @@ This decision does not define or implement:
 
 Host tests must cover:
 
-- zero, duplicate, wrong-slot, wrong-role, wrong-parent, wrong-geometry, stale,
-  cross-scene, and exhausted scene, node, action, and revision identities;
+- zero and exhausted generational identities and revisions; wrong-slot,
+  wrong-role, wrong-parent, stale, and cross-scene inputs; equal public scene
+  identities isolated by distinct private brands; and zero or duplicate
+  node/action identities;
 - empty, exact-limit, over-limit, malformed UTF-8, control, line-break, bidi,
   and invisible-format text plus complete logical clearing;
 - the complete 96-candidate matrix with exactly 64 accepts and 32
@@ -269,9 +369,11 @@ Host tests must cover:
   remaining independent of human focus;
 - fixed palette contrast for the fixture, while making no certification claim;
   and
-- compile-fail ownership/privacy coverage for every sensitive owner and
-  absence of implicit formatting, hashing, dereference, conversion, cloning,
-  or construction surface.
+- compile-fail ownership/privacy coverage for every sensitive owner: no
+  cloning, formatting, or hashing; no implicit string-like dereference or
+  conversion for content-bearing text and projection labels; and no public
+  field construction surface for private authority, preparation, handle, or
+  projection owners.
 
 Acceptance also requires formatting, warning-denied Clippy, the complete
 configured host suite, the established non-VirtualBox QEMU regression matrix,
