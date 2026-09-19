@@ -37,13 +37,13 @@ credentials, decide focus policy, or define a deployed session service.
 [ADR 0024](../adr/0024-prove-bounded-user-space-display-presentation.md)
 accepts one removable ring-3 presentation proof beneath a semantic desktop.
 [ADR 0025](../adr/0025-prove-bounded-canonical-semantic-desktop-scene.md)
-accepts the separate host-only canonical-scene proof above it; no compositor,
-window protocol, renderer, or native scene integration is implemented yet.
+accepts the separate host-only canonical-scene proof above it.
 [ADR 0026](../adr/0026-compose-a-fixed-supervised-semantic-renderer.md)
-proposes one removable composition proof with a host-derived redacted capsule,
-a supervised ring-3 renderer, per-generation full-frame staging, and publication
-only after a successful replacement. It remains proposed and defines no live
-scene service or normal-image desktop path.
+accepts one removable composition proof with a host-derived redacted capsule,
+a supervised ring-3 renderer, per-generation full-frame staging, and
+publication only after a successful replacement. It defines no live scene
+service, compositor, window protocol, input/action path, or normal-image
+desktop.
 
 ```mermaid
 flowchart TB
@@ -195,9 +195,11 @@ parsing, evaluation, and real human or machine authentication remain open;
 ADR 0023 accepts only the local host routing boundary. ADR 0025 accepts one
 host-only exact eight-node scene whose human render/accessibility and machine
 projections share a committed revision, labels or redaction, focus, state, and
-action identity. It is not a deployed renderer, scene service, focus policy,
-or normal-image desktop. ADR 0026 proposes the next fixed composition proof;
-it has no accepted implementation or evidence yet.
+action identity. ADR 0026 now composes that revision into one separately linked
+ring-3 renderer, discards a faulted private half-frame through bounded
+supervision, and publishes only the complete successful replacement. This is
+still not a deployed scene service, compositor, window protocol, focus policy,
+input/action path, or normal-image desktop.
 
 ## Observability
 

@@ -36,7 +36,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Accepted two-route human-focus and machine-explicit routing proof with private incarnation and per-source sequencing |
 | [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Accepted bounded ring-3 RGB presentation path, exact QEMU frame evidence, and interactive review command |
 | [Canonical Semantic Desktop Scene Log](Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) | Accepted eight-node canonical scene contract, paired human/machine projections, and exhaustive bounded state proof |
-| [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Proposed build-time scene capsule, supervised ring-3 renderer, and whole-frame failure boundary |
+| [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Accepted deterministic scene capsule, supervised two-generation ring-3 renderer, and verified whole-frame publication |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -70,9 +70,9 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > session-input and exact-wake bridge is accepted in ADR 0022, and the bounded
 > host authenticated-source router is accepted in ADR 0023. ADR 0024 accepts
 > the first bounded ring-3 display-presentation path. ADR 0025 accepts the first
-> bounded canonical semantic desktop scene contract; Canticle remains a
-> proposed user-space design. ADR 0026 proposes the next removable supervised
-> renderer composition; it is not yet implemented or accepted.
+> bounded canonical semantic desktop scene contract. ADR 0026 accepts its next
+> removable supervised renderer composition; Canticle remains a proposed
+> user-space design.
 >
 > **Observed:** At display implementation checkpoint `b6546cc`, `make check`
 > passed 22 `anomalous-abi` unit tests plus 6 compile-fail documentation tests;
@@ -96,8 +96,18 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > warning-denied Clippy, all established QEMU lanes, and the unchanged
 > `normal-exclusion` regression passed.
 >
-> **Open:** ADR 0026's proposed supervised user-space renderer composition, a
-> compositor, window server, focus or input policy, production display
+> ADR 0026 accepts a 6,469-byte, two-page fixed renderer load image and its
+> complete two-generation native lifecycle: one real PIT, 384 staged rows, exact `#UD`
+> containment and withdrawal, then a fresh 768-row terminal generation and one
+> full-frame commit. Two protected-source builds were byte-identical, and an
+> independent oracle matched all 786,432 captured pixels. Exact resource
+> restoration and normal-image exclusion include the private sentinels and
+> renderer glyph fingerprint. `make check` passed with 329 all-feature kernel,
+> 56 `xtask`, 8 renderer-base, and 9 scene-conformance tests; the full
+> established non-VirtualBox QEMU matrix passed. VirtualBox was not used.
+>
+> **Open:** A compositor, window server, live scene service, focus or input
+> policy, production display
 > manager, stable graphics ABI, Canticle, credential authentication, production
 > scheduling and supervision, general vessel launch, and a real normal-image
 > shell runtime remain open.

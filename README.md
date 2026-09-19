@@ -18,11 +18,12 @@ AI is a normal participant in computing.
 > bootstrap command environment. It now has bounded proofs for memory,
 > interrupts, scheduling, supervision, a first native rite gate, one fixed
 > composed shell-vessel lifecycle, and a host-only private session-ingress and
-> waiting contract. A removable ring-3 display vessel can now present one
-> exactly verified public frame without mapping the framebuffer. It still has
-> no compositor, general process runtime, production scheduler, filesystem,
-> package manager, compatibility layer, or production security. Do not use it
-> for production or sensitive workloads.
+> waiting contract. A removable supervised ring-3 renderer now consumes a
+> host-derived semantic-scene capsule, discards one faulted half-frame, and
+> publishes an exactly verified replacement frame without mapping the
+> framebuffer. It still has no compositor, general process runtime, production
+> scheduler, filesystem, package manager, compatibility layer, or production
+> security. Do not use it for production or sensitive workloads.
 
 ## What boots today
 
@@ -88,6 +89,16 @@ The repository produces a bootable 16 MiB disk image:
   calls, commits 768 rows, tears down the task, and independently matches all
   786,432 captured pixels. This is a removable presentation proof, not a
   compositor, window server, or semantic desktop.
+- A separate `supervised_renderer_test` image composes the canonical host-only
+  scene with a fixed-address ring-3 renderer and one persistent supervisor.
+  Generation 1 survives one real PIT preemption, stages 384 private rows, then
+  faults at an exact `#UD`; its whole stage and task state are withdrawn before
+  a fresh generation stages all 768 rows and exits terminally. Only that
+  complete replacement frame is published. The retained strict-P6 capture
+  matches an independent semantic oracle at all 786,432 pixels, while the
+  renderer receives neither scene authority nor framebuffer access. This is a
+  removable composition proof, not a live scene service, compositor, window
+  server, or normal-image desktop.
 - The host-only, allocation-free `anomalous-session` crate proves bounded
   semantic actions, private move-only storage, exact FIFO backpressure,
   generational session replacement, and one lost-wake-safe consumer wait. It is
@@ -152,6 +163,8 @@ make rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
 make shell-vessel-smoke # compose rites, scheduling, restart, and terminal wake
 make display-vessel-smoke # prove bounded ring-3 framebuffer presentation
 make display-demo # leave the proved public frame visible in a QEMU window
+make supervised-renderer-smoke # prove fault-discard and replacement publication
+make supervised-renderer-demo # display the same inspected supervised frame
 make scheduler-smoke # prove bounded preemption and contained user failure
 make supervision-smoke # prove one bounded supervised-vessel restart
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
@@ -182,6 +195,16 @@ image.
 1024x768 strict-P6 capture must match an independent oracle at every pixel.
 `make display-demo` boots the same inspected feature image for end-user visual
 review; it does not add desktop semantics or framebuffer authority to ring 3.
+
+`make supervised-renderer-smoke` builds the composition proof accepted by ADR
+0026. It compares two protected-source target ELFs byte for byte, inspects a
+6,469-byte two-page executable load image, exercises one real preemption and
+one exact fault across two renderer incarnations, and requires exact teardown before and
+after one full-frame publication. The retained 1024x768 strict-P6 capture must
+match the independent canonical-scene oracle at every pixel.
+`make supervised-renderer-demo` boots that same inspected payload for visual
+review; it does not create a general renderer protocol or grant scene/action
+authority to pixels.
 
 ADR 0021 accepts the host-only `anomalous-session` proof at implementation
 checkpoint `a2c72b2`. Its 51 unit tests and 56 compile-fail documentation tests
@@ -217,6 +240,8 @@ cargo xtask --help
 | [docs/architecture/kernel.md](docs/architecture/kernel.md) | Implemented fault, circle, memory, and interrupt/input proofs |
 | [crates/anomalous-abi](crates/anomalous-abi) | Experimental control-plane wire layout |
 | [crates/anomalous-session](crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
+| [crates/anomalous-desktop-renderer](crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
+| [vessels/anomalous-supervised-renderer](vessels/anomalous-supervised-renderer) | Separately linked fixed-address renderer proof image |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |

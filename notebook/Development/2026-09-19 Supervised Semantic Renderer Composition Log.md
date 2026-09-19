@@ -2,93 +2,76 @@
 title: "Supervised Semantic Renderer Composition Log"
 date: 2026-09-19
 tags: [development, desktop, renderer, supervision, privacy, security, ring3]
-status: proposed
+status: accepted
 domain: semantic-control
 ---
 
 # Supervised Semantic Renderer Composition Log
 
-## Starting point
+## Accepted composition
 
-ADR 0025 accepts the host-only canonical scene and its paired accessible and
-machine projections. ADR 0024 accepts copied, bounded RGB8 presentation without
-mapping the framebuffer into ring 3. ADR 0020 accepts a persistent supervisor,
-one destructive restart, and terminal wake. None yet proves a supervised
-semantic renderer, and ADR 0024's per-patch atomicity does not make a complete
-768-row frame atomic across a renderer fault.
+ADR 0026 now accepts the bounded bridge between ADR 0025's canonical scene and
+ADR 0024's copied presentation path. A build-time conformance step derives a
+private, redacted render capsule from the actual eight-node scene fixture. A
+separately linked, fixed-address, freestanding x86-64 `no_std` renderer consumes
+that capsule without moving scene ownership, protected source, framebuffer
+authority, or presentation policy into ring 3.
 
-## Proposed experiment
+The target ELF's sole RX load segment is 6,469 bytes and spans two image pages.
+The task has three logical mappings: bounded RX image, one RW+NX Rite mailbox,
+and a four-page RW+NX stack. Its only grant is `display_update | task_exit`; the
+framebuffer and supervisor-owned RGB8 stage are not mapped into its address
+space.
 
-ADR 0026 proposes a separate `supervised_renderer_test` feature. A host
-conformance step will construct the actual ADR 0025 revision-1 fixture, verify
-its eight-node accessible/machine parity and two actions, and emit one private
-immutable render capsule from its 25-command standard-depth plan. The exact
-fixture uses reduced motion, an enabled and focused primary action, a disabled
-secondary action, and protected status disclosure.
+## Native lifecycle evidence
 
-The host-only scene crate and its canonical owner do not move into the kernel
-or target renderer. The capsule strips private branding, controls, protected
-source, machine/action/focus handles, and other authority-bearing state. It
-contains only bounded public drawing fields and the fixed `Protected status`
-redaction. This is a build-time conformance bridge, not a scene IPC protocol or
-runtime service.
+Generation 1 passed one controlled real PIT preemption, staged rows 0 through
+383 in strict order, and reached the exact linked `ud2`. The kernel contained
+that `#UD`, consumed the supervisor observation, and fully withdrew and cleared
+the generation's channel, address space, image, mailbox, stacks, scratch, task,
+circle, and incomplete 576-page stage. The live framebuffer remained unchanged.
 
-A separately linked, fixed-address `no_std` x86-64 image will consume that
-capsule through a small deterministic renderer. Its ELF and mappings will be
-inspected for fixed bounds, no relocation, no dynamic surface, no W+X, and no
-framebuffer or staging mapping. The task receives only
-`display_update | task_exit`.
+The persistent supervisor then authorized one fresh generation with new task,
+circle, channel, sequence, and stage identity. Generation 2 staged all 768 rows
+and exited terminally through the Rite gate without a reply or return to dead
+task state. Only after the successful observation and complete prepublication
+validation did the kernel perform one full-frame commit. An independent
+1024x768 oracle matched all 786,432 captured pixels.
 
-## Whole-frame failure boundary
+Every tracked frame, lease, mapping, channel, task, circle, authority,
+supervision, scheduler, context, CR3, privilege-stack, and task-switched datum
+returned to its exact initial state on success. Publication makes every
+selection, geometry, ownership, and copy-shaping decision before the first
+framebuffer write. A hypothetical post-copy stage-clear failure remains a
+terminal quarantine path and cannot emit success or resource-restoration
+evidence.
 
-Each renderer generation receives one supervisor-only contiguous RGB8 stage:
-exactly 576 pages for 1024x768x3 bytes. Display updates must be complete rows in
-strict ascending order and write only that stage.
+## Privacy and reproducibility evidence
 
-Generation 1 will first survive one controlled real PIT preemption. With the
-timer then masked, it will stage rows 0 through 383 and execute the exact
-expected `ud2`. The persistent supervisor will consume the fault,
-destructively withdraw and clear the task, circle, channel, address space,
-scratch, and stage at a safe kernel-stack checkpoint, and verify that the live
-framebuffer is unchanged.
+Two builds that differed only in protected source produced byte-identical
+complete target ELFs. Their capsules, renderer behavior, and final pixels are
+therefore noninterfering for the protected value represented by this fixture.
+Feature-owned transcript records are private-content-free, mutable generation
+state is cleared before reuse, and the normal image excludes the feature
+namespace and code, the private source sentinels, and the renderer glyph
+fingerprint.
 
-Generation 2 will receive fresh task, circle, channel, sequence, and stage
-ownership under the persistent supervision relationship, stage all 768 rows,
-and exit terminally. Only after the supervisor consumes that successful
-complete-stage observation will the kernel mask interrupts, withdraw the
-registered feature interrupt/failure surface, finish every fallible check,
-construct the unique presenter, and perform one infallible full-frame copy.
+## Acceptance evidence
 
-This is software framebuffer failure-atomicity for the bounded proof. It does
-not claim a hardware page flip, vsync, tear-free scanout, power-loss atomicity,
-or recovery from a fault in the final copy.
+Reviewed implementation checkpoint `562d5a4` passed `make check`, including
+329 all-feature kernel tests, 56 `xtask` tests, 8 renderer-base tests, and 9
+scene-conformance tests. The full established non-VirtualBox QEMU matrix
+passed, including strict renderer lifecycle, framebuffer capture/oracle
+comparison, all-feature linking, regressions, and normal-image exclusion.
+The final strict run freshly observed 65,099 free frames after release and
+accepted only the exact canonical 21-record transcript. VirtualBox was not
+used for this acceptance slice.
 
-## Privacy and evidence plan
+## Claim boundary
 
-Different protected source values must produce identical capsules and pixels,
-and neither source may enter generated artifacts, the native image, kernel,
-serial records, or capture. Success telemetry remains content-free. Mutable
-mailbox, stack, scratch, stage, and lifecycle state must be cleared before
-reuse.
-
-Host evidence will inspect the separate ELF, exhaust malformed capsule and
-stage transitions, and compare every pixel against an independently
-implemented oracle that begins with the actual ADR 0025 scene. The QEMU proof
-will verify the exact preemption, fault, restart, terminal exit, delayed
-publication, teardown, resource accounting, and one explicit public-redaction
-strict-P6 capture. Existing QEMU regressions, all-feature linking, and normal-
-image exclusion remain required. VirtualBox is not required for this proposed
-removable composition proof.
-
-## Acceptance status
-
-**Proposed.** No implementation or native evidence has been accepted yet.
-
-## Open implementation details
-
-- Freeze the private capsule layout and exact raster rules without exposing a
-  stable format.
-- Choose exact fixed user virtual addresses and post-link image/stack page
-  counts beneath ADR 0026's caps.
-- Make the final publication path structurally free of fallible transitions
-  after its first framebuffer write.
+This is a removable, fixed-fixture composition proof. It is not yet a
+compositor, window server, display manager, live scene service, general scene
+IPC protocol, stable graphics ABI, GPU path, focus/input policy, or normal-image
+desktop runtime. It proves that one protected canonical scene can cross a
+redacted build-time boundary, survive supervised renderer failure and
+destructive replacement, and publish exactly one complete verified frame.

@@ -212,17 +212,20 @@ semantic render plan and a machine-readable projection together, with exact
 action/focus parity and protected-label redaction across the complete 96-state
 matrix. The proof passed 18 unit tests, 129 ownership/privacy compile-fail
 tests, the complete configured host checks, every established QEMU regression,
-and normal-image exclusion. It is not yet a renderer, compositor, window
+and normal-image exclusion. It is not itself a renderer, compositor, window
 protocol, input/focus policy, or deployed desktop service.
 
-**Supervised semantic renderer proposed:** ADR 0026 proposes one removable
-bridge from that accepted scene to native pixels. A host conformance step would
-emit only a bounded redacted render capsule; a separately linked ring-3 image
-would render into a fresh kernel-owned full-frame stage; and one persistent
-supervisor would discard the faulted generation before publishing only the
-complete successful replacement. No implementation or evidence is accepted
-yet, and the proposal defines no live scene transport, compositor, window
-protocol, input/action path, or normal-image desktop runtime.
+**Supervised semantic renderer implemented and accepted:** ADR 0026 composes
+that accepted scene into native pixels through a bounded redacted capsule and
+a separately linked 6,469-byte, two-page executable load image. One persistent
+supervisor discards generation 1 after a real PIT preemption, 384 private rows,
+and an exact `#UD`; a fresh generation stages 768 rows, exits terminally, and
+alone authorizes one full-frame publication. The strict capture matches the
+independent oracle at all 786,432 pixels, complete resource accounting is
+restored, and ordinary images exclude the feature, glyph fingerprint, and
+protected-source sentinels. This remains a fixed proof rather than a live scene
+transport, compositor, window protocol, input/action path, or normal-image
+desktop runtime.
 
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
@@ -234,7 +237,8 @@ supervision policy, production authenticated session router, production
 semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
 policy. ADR 0023 accepts only a host model that consumes an external
 authentication assertion; it does not authenticate credentials or deploy that
-router as a runtime service. ADR 0024 does not provide a semantic scene,
+router as a runtime service. ADRs 0025 and 0026 provide only one fixed host
+scene and its removable renderer composition; they do not provide a live
 accessibility service, focus/input policy, window lifecycle, display familiar,
 production compositor, or stable graphics ABI.
 
@@ -247,9 +251,9 @@ production compositor, or stable graphics ABI.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
   and ADR 0023's accepted bounded host router into a production session path
   before moving a real shell session out of ring 0.
-- Define one canonical bounded desktop revision that derives both an accessible
-  human render plan and a machine-readable semantic projection before adding
-  window or focus policy above ADR 0024's presentation boundary.
+- Generalize the fixed ADR 0025/0026 scene-to-renderer composition into a live,
+  versioned scene and surface service with explicit window, focus, action,
+  privacy, and backpressure policy.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

@@ -1,9 +1,9 @@
 # ADR 0026: Compose a fixed supervised semantic renderer
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-19
 
-This record proposes one removable x86-64 proof in which a generated,
+This record accepts one removable x86-64 proof in which a generated,
 feature-private rendering capsule from ADR 0025 is consumed by a separately
 linked ring-3 renderer, staged through ADR 0024's bounded display operation,
 and recovered once under ADR 0020's supervision model. The proof keeps the
@@ -210,26 +210,49 @@ stage owner; it does not transfer task authority or make renderer-supplied
 identities trustworthy.
 
 The resumed supervisor consumes the exact success observation and reaches a
-safe kernel-stack checkpoint. With interrupts masked, it first withdraws the
-registered feature interrupt/failure surface, then completes all fallible
-framebuffer, stage, geometry, ownership, and canary checks. Only after those
-checks does it construct the unique kernel presenter and perform one
-infallible full-frame publication from the prepared stage. No renderer task,
-Rite handler, scheduler callback, or registered feature exception path remains
-able to interleave with that commit.
+safe kernel-stack checkpoint. With interrupts masked and the registered
+interrupt-failure surface still present, it first retires the renderer,
+supervisor, scheduler and supervision state, task and circle ownership,
+mappings, Rite channel, and private task storage while retaining only the
+successful unbound stage owner. It validates that pre-withdraw teardown and
+the resulting retained-stage accounting exactly, then rechecks the complete
+pre-proof framebuffer baseline. Only then does it consume the registered
+interrupt-failure surface.
 
-This is framebuffer failure-atomicity for the declared software transitions:
-every modeled rejection or generation-1 fault occurs before the first live
-framebuffer write, and no modeled fallible decision remains after publication
-begins. It is not a hardware page flip, scanout atomicity, vsync, tear-free
+After withdrawal, from the safe kernel stack, the kernel completes the
+remaining fallible publication preflight: it revalidates the exact successful
+stage identity and completeness, constructs the unique presenter, proves the
+framebuffer geometry and complete write extent, obtains complete-frame
+publication evidence, and prepares and range-checks the allocator metadata
+transition for the stage lease. Only after those choices are fixed does it
+perform one non-rejecting full-frame copy from the prepared stage. No renderer
+task, Rite handler, scheduler callback, registered framebuffer failure path,
+or feature exception path remains able to interleave with that copy.
+
+This is framebuffer-content failure-atomicity for the declared software
+transitions. Every modeled rejection or generation-1 fault occurs before the
+first live framebuffer write. After the first write, no fallible
+publication-selection, source-completeness, geometry, ownership-metadata, or
+copy-shaping decision remains; the already bounded copy runs to completion
+under the proof's software model.
+
+That scoped claim does not pretend that all later lifetime work is infallible.
+After the complete frame has been copied, physical stage clear and readback
+can still report failure. Such a failure does not reject, shorten, or roll back
+the completed publication: the complete selected frame remains published, the
+stage lease remains active and allocator-owned in quarantine, no physical
+reuse is authorized, and the proof emits neither success nor exact-restoration
+evidence before halting. If clear and readback succeed, metadata retirement is
+non-rejecting, the lease is released, and exact allocator accounting is
+restored.
+
+The claim is not a hardware page flip, scanout atomicity, vsync, tear-free
 presentation, power-loss atomicity, machine-check recovery, or proof against a
 bug in the final copy. A display engine may scan different rows while the
-infallible copy is in progress.
-
-After publication, the kernel clears and releases the prepared stage, retires
-the supervisor and all feature ownership, and restores exact allocator,
-scheduler, supervision, task, circle, mapping, Rite-channel, and interrupt
-accounting.
+non-rejecting copy is in progress. Successful proof completion additionally
+requires retirement of all feature ownership and exact restoration of
+scheduler, supervision, task, circle, mapping, Rite-channel, allocator, and
+interrupt accounting.
 
 ### Keep the proof private by default and capture explicit
 
@@ -294,15 +317,22 @@ cap is not authority to exceed it.
   stack checkpoint.
 - Generation 2 terminally exits without return; only the supervisor can
   consume its successful complete-stage observation.
-- The feature interrupt/failure surface is withdrawn under masked interrupts
-  before unique presenter construction and final publication.
-- All fallible publication checks precede the first framebuffer write. The
-  resulting claim is software failure-atomic, not scanout-atomic or tear-free.
+- Pre-withdraw teardown leaves only the successful unbound stage owner and
+  proves exact retained-stage accounting. The interrupt-failure surface is
+  then withdrawn under masked interrupts before the remaining publication
+  preflight, unique presenter construction, and final copy.
+- All fallible publication-selection, source-completeness, geometry,
+  ownership-metadata, and copy-shaping decisions precede the first framebuffer
+  write. Post-copy stage clear/readback failure preserves the complete
+  published frame, keeps the lease owned and quarantined, authorizes no reuse,
+  and prevents proof success. The resulting claim is software framebuffer-
+  content failure-atomicity, not scanout-atomic or tear-free.
 - The complete frame matches an independent oracle, while pixels and capsule
   fields confer no semantic or action authority.
-- Teardown clears private mutable storage and restores every tracked resource;
-  the normal image contains no feature code, capsule, target payload, gate,
-  marker, or helper.
+- Successful teardown clears private mutable storage and restores every
+  tracked resource. A failed verified clear retains allocator ownership in
+  quarantine and cannot report restoration or success; the normal image
+  contains no feature code, capsule, target payload, gate, marker, or helper.
 
 ## Non-goals
 
@@ -340,10 +370,11 @@ Host and build tests must cover:
   eight accessible/machine nodes, both actions, focus, state, disclosure,
   geometry, labels/redaction, and the 25-command standard plan before capsule
   emission;
-- two different protected source labels producing byte-identical capsules,
-  target images apart from reproducible build metadata, final pixels, error
-  shapes, and observation shapes, with neither source present in generated
-  artifacts or logs;
+- two otherwise identical target builds differing only in their valid
+  protected source label, with byte-identical capsules and an exact
+  byte-for-byte comparison of the complete target ELF files, plus identical
+  final pixels, error shapes, and observation shapes, with neither source
+  present in generated artifacts or logs;
 - exact capsule size and budget plus rejection of wrong count/order, enum,
   shape, color, state, slot/node binding, geometry, label, UTF-8, truncation,
   trailing data, and viewport values;
@@ -356,14 +387,18 @@ Host and build tests must cover:
   atomicity;
 - fault and restart transitions, single-supervisor ownership, exact successful
   stage transfer, no publication before success, presenter uniqueness,
-  interrupt-surface withdrawal, and no fallible branch after publication
-  starts;
+  interrupt-surface withdrawal, and no fallible publication-selection,
+  source-completeness, geometry, ownership-metadata, or copy-shaping decision
+  after the first framebuffer write;
+- injected post-copy clear/readback failure proving that the complete selected
+  frame remains published, the stage lease remains owned and quarantined, no
+  reuse is authorized, and no success or exact-restoration evidence is emitted;
 - ELF machine, fixed entry/address, segment bounds, page permissions, guard
   gaps, no relocation/dynamic/TLS surface, no W+X or writable immutable alias,
   exact dependency direction, and absence of the scene crate from target and
   kernel links; and
 - ordinary-image exclusion of every feature gate, helper, capsule, renderer
-  payload, glyph table, marker, private source sentinel, and dedicated
+  payload, glyph fingerprint, marker, private source sentinel, and dedicated
   operation path.
 
 The QEMU proof must show the exact narrow grant and inspected user extents,
@@ -373,9 +408,12 @@ complete destructive cleanup, and a byte-for-byte unchanged framebuffer. It
 must then show fresh generation-2 ownership, 768 staged rows, terminal exit
 without return, persistent-supervisor wake and success consumption, masked
 withdrawal of the registered interrupt/failure surface, one prepared
-full-frame publication, complete teardown, and exact resource restoration.
-The successful transcript must contain no error, fatal, pixel, label, address,
-trace, capsule, or protected-source record.
+full-frame publication, successful stage clear and release, complete teardown,
+and exact resource restoration. The complete successful transcript must
+contain no error or fatal record and no protected-source bytes anywhere.
+Feature-owned `kernel.supervised_renderer_test.*` records must contain no
+pixel, label, address, trace, capsule, protected-source, or other declared
+private field.
 
 The retained strict-P6 capture must be exactly 1024x768 RGB8 and match the
 independent semantic-scene oracle at every pixel. The interactive command must
@@ -387,13 +425,38 @@ the established non-VirtualBox QEMU regression matrix, script checks, and
 `normal-exclusion`. VirtualBox is not required for this removable QEMU
 composition proof.
 
+## Acceptance evidence
+
+Accepted on 2026-09-19 against reviewed implementation checkpoint `562d5a4`.
+`make check` passed with 329 all-feature kernel tests, 56 `xtask` tests, 8
+renderer-base tests, 9 scene-conformance tests, the dual protected-source ELF
+comparison, the explicit all-feature freestanding link, normal-image exclusion,
+script checks, formatting, and warning-denied Clippy. The full established
+non-VirtualBox QEMU regression matrix also passed. VirtualBox was not used for
+this slice.
+
+The final bounded `supervised-renderer-smoke` run observed the exact 21-record
+canonical lifecycle, freshly measured final allocator restoration to 65,099
+free frames with no active ownership, and matched all 786,432 pixels against
+the independent 1024x768 oracle. The retained mode-0600 P6 capture has SHA-256
+`4ada99e89a6beb3966a093b493b03e49c81b32de64c609ae457c00a56b76302c`; the
+mode-0600 structured transcript has SHA-256
+`5c164acf88fe3092ff66cbb13cbac5d7a08bbb3ae681f4165466bd8eab061ab9`.
+Both remain ignored local evidence under `build/`, and no partial capture file
+remained.
+
+Independent final runtime and tooling reviews found no remaining actionable
+P0, P1, or P2 issue after post-publication evidence was bound to a fresh
+allocator observation and retained transcripts were restricted to exact CRLF
+framing, fixed field order, and canonical spellings.
+
 ## Consequences
 
-If accepted, Anomalous will have one falsifiable bridge from a canonical
+Anomalous now has one falsifiable bridge from a canonical
 human/machine scene revision to supervised unprivileged pixels without moving
 scene authority or framebuffer ownership into the kernel. A renderer crash
-will be shown to discard its complete staged frame before one bounded restart,
-and only a successfully exited replacement can publish.
+is shown to discard its entire incomplete private stage before one bounded
+restart, and only a successfully exited replacement can publish.
 
 The build-time capsule deliberately avoids deciding the harder live-runtime
 contract. It proves that the accepted semantic plan can drive a native

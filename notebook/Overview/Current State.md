@@ -202,6 +202,22 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   QEMU window for end-user review. The pixels remain presentation evidence,
   not an authoritative desktop scene, accessibility tree, focus model, or
   window protocol.
+- ADR 0026 accepts the removable supervised semantic-renderer composition. Its
+  separately linked freestanding x86-64 load image is 6,469 bytes, occupies two
+  image pages, and receives only bounded RX image, RW+NX mailbox, and four-page
+  RW+NX stack mappings with `display_update | task_exit` authority.
+- Generation 1 survived one real PIT preemption, staged exactly 384 rows,
+  reached the exact linked `#UD`, and was fully withdrawn without changing the
+  live framebuffer. A fresh generation 2 staged all 768 rows and exited
+  terminally before the kernel made one full-frame commit.
+- Two protected-source target ELFs were byte-identical. The independent 1024x768
+  oracle matched all 786,432 captured pixels, all tracked resources returned
+  to their exact initial state, and normal-image exclusion covered the feature,
+  private sentinels, and renderer glyph fingerprint.
+- The ADR 0026 acceptance run passed `make check` with 329 all-feature kernel
+  tests, 56 `xtask` tests, 8 renderer-base tests, and 9 scene-conformance tests,
+  plus the full established non-VirtualBox QEMU matrix. VirtualBox was not used
+  for this slice.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -224,7 +240,9 @@ composition implementation checkpoint is `8da910a`. ADR 0021 was proposed at
 implementation checkpoint is `fcb3578`. ADR 0023 was proposed at `6e6ac14`;
 its implementation checkpoint is `83caf3f` and its acceptance checkpoint is
 `e9e1f7c`. ADR 0024 was proposed at `b0f7032`; its reviewed implementation
-checkpoint is `b6546cc`.
+checkpoint is `b6546cc`. ADR 0025's reviewed, accepted host-scene checkpoint is
+`2857d8c`. ADR 0026's reviewed supervised-renderer implementation checkpoint is
+`562d5a4`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -309,12 +327,12 @@ matrix, atomic replacement, protected-label redaction, and exact focus/action
 parity are implemented and exhaustively tested, but the crate is not a native
 renderer or deployed desktop service.
 
-ADR 0026 now proposes the bounded native composition without moving that scene
-authority into ring 0 or the pixel worker. A build-time conformance step would
-emit a stripped redacted capsule, two supervised renderer incarnations would
-write only fresh kernel-owned full-frame stages, and only the successfully
-exited replacement could publish. This remains proposed: no native renderer,
-stage transaction, separate user image, or QEMU evidence is accepted yet.
+ADR 0026 accepts the bounded native composition without moving that scene
+authority into ring 0 or the pixel worker. Its build-time conformance step emits
+a stripped redacted capsule; two supervised renderer incarnations write only
+fresh kernel-owned full-frame stages; and only the successfully exited
+replacement publishes. This remains a removable feature proof, not a
+normal-image compositor, window server, display manager, or live scene service.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -371,11 +389,12 @@ A working dependency sketch, not yet an accepted plan:
 13. define one canonical bounded desktop scene whose committed revision derives
     both an accessible human render plan and a machine-readable semantic
     projection
-    (**implemented and accepted as a host-only proof in ADR 0025; native
+    (**implemented and accepted as a host-only proof in ADR 0025; live scene
     rendering and deployment remain open**);
 14. compose that exact scene with one supervised ring-3 renderer and
     failure-atomic full-frame publication
-    (**proposed in ADR 0026; no implementation has been accepted yet**); and
+    (**implemented and accepted in ADR 0026; compositor and live scene service
+    work remains open**); and
 15. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
@@ -632,10 +651,10 @@ This is a bounded presentation mechanism, not a compositor, window server,
 semantic scene, focus or input policy, production graphics ABI, GPU path, or
 normal-image user-space runtime. The task root retains the supervisor-only low
 identity branch; CPL3 cannot access the framebuffer, but this is not a KPTI or
-Meltdown-class speculative-isolation claim. ADR 0025 now defines the separate
-host semantic revision. ADR 0026 proposes a host-derived redacted capsule,
-supervised renderer, and staged publication bridge through this presentation
-mechanism; that bridge is not implemented or accepted yet.
+Meltdown-class speculative-isolation claim. ADR 0025 defines the separate host
+semantic revision, and ADR 0026 now accepts the host-derived redacted capsule,
+supervised renderer, and staged whole-frame publication bridge through this
+presentation mechanism.
 
 ## Canonical semantic scene proof implemented
 
@@ -657,11 +676,38 @@ warning-denied Clippy, every established QEMU regression, and the unchanged
 `normal-exclusion` regression passed; the kernel dependency tree separately
 confirms that the scene crate is absent from the normal image.
 
-This proof has no renderer, pixels, fonts, hit testing, input route, action
-execution, authentication, secure attention, persistence, stable ABI, or
-normal-image linkage. ADR 0026 proposes its next use as a bounded supervised
-user-space renderer composition, not immediate generalization into a window
-system; that proposal has no accepted implementation yet.
+This host scene proof itself has no renderer, pixels, hit testing, input route,
+action execution, authentication, secure attention, persistence, stable ABI,
+or normal-image linkage. ADR 0026 accepts its next use as a bounded supervised
+user-space renderer composition, without generalizing it into a window system
+or live scene service.
+
+## Supervised semantic renderer composition accepted
+
+ADR 0026 accepts a private build-time conformance bridge from the exact ADR
+0025 scene to a separately linked freestanding renderer. Two protected-source
+builds produced byte-identical complete target ELFs. The inspected sole RX
+load segment is 6,469 bytes across two pages, and inspection rejects every
+dynamic or relocation surface. The task runs with only a bounded RX image, one
+RW+NX mailbox, a four-page RW+NX stack, and the `display_update | task_exit`
+grant. Neither framebuffer nor supervisor-owned stage is mapped into ring 3.
+
+In the strict QEMU proof, generation 1 took exactly one real PIT preemption,
+staged rows 0 through 383, and reached its exact linked `ud2`. The supervisor
+contained the fault and fully withdrew and cleared the incomplete generation
+while the live framebuffer remained unchanged. Fresh generation 2 staged all
+768 rows, exited terminally without reply, and enabled exactly one complete
+frame commit. The independent oracle matched all 786,432 pixels, and exact
+allocator, mapping, task, circle, channel, authority, supervision, scheduler,
+context, CR3, privilege-stack, and task-switched state was restored.
+
+`make check` passed with 329 all-feature kernel tests, 56 `xtask` tests, 8
+renderer-base tests, and 9 scene-conformance tests. The full established
+non-VirtualBox QEMU matrix and normal-image exclusion passed; exclusion includes
+the renderer glyph fingerprint and private source sentinels. VirtualBox was not
+used. This remains a removable fixed-fixture proof, not a compositor, window
+server, display manager, live scene service, general scene protocol, or
+normal-image desktop runtime.
 
 ## Interactive proof implemented
 
@@ -713,4 +759,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-19 User-Space Display Presentation Log.md`](../Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) — implementation, visual artifact, QEMU evidence, security review, and claim limits
 - [`docs/adr/0025-prove-bounded-canonical-semantic-desktop-scene.md`](../../docs/adr/0025-prove-bounded-canonical-semantic-desktop-scene.md) — accepted host-only canonical semantic-scene proof
 - [`notebook/Development/2026-09-19 Canonical Semantic Desktop Scene Log.md`](../Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) — exhaustive state, projection-parity, privacy, review, and acceptance evidence
+- [`docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md`](../../docs/adr/0026-compose-a-fixed-supervised-semantic-renderer.md) — accepted fixed supervised semantic-renderer composition proof
+- [`notebook/Development/2026-09-19 Supervised Semantic Renderer Composition Log.md`](../Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) — deterministic build, native lifecycle, pixel oracle, restoration, privacy, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants
