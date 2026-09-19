@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/anomalous-abi", "crates/anomalous-session", "kernel", "tools/xtask"]
+members = [
+    "crates/anomalous-abi",
+    "crates/anomalous-session",
+    "crates/anomalous-session-router",
+    "kernel",
+    "tools/xtask",
+]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +16,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 anomalous-abi = { path = "crates/anomalous-abi" }
+anomalous-session = { path = "crates/anomalous-session" }
 
 [profile.dev]
 panic = "abort"

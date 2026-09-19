@@ -37,8 +37,8 @@ route.
 Implementing passwords, device attestation, remote cryptography, physical
 input, a focus manager, and native publication together would conceal those
 smaller state-machine obligations. The first proof should instead make the
-trusted assertion boundary explicit and exhaustively test what happens after
-that assertion is admitted.
+trusted assertion boundary explicit and test the bounded transitions that
+follow admission.
 
 ## Decision
 
@@ -66,7 +66,19 @@ delegation format.
 ### Consume, but do not perform, authentication
 
 Constructing a router returns the router and one move-only `router_control`.
-Only that control may admit or revoke a source or transfer human focus. The
+Each successful construction also allocates an unexposed, nonzero,
+nonwrapping, process-local instance brand. Every control, source, focus, and
+routed-preparation stamp binds that private brand as well as the public router
+identity. Two routers with equal public identities therefore cannot exchange
+authority. Brand exhaustion rejects construction; the brand is not serialized,
+stable across process restart, cryptographic, or a public identity.
+
+Construction rejects an equal session-slot lineage or equal consumer-value
+lineage between A and B inside one router, including aliases from different
+generations. The trusted host must reserve both complete lineages across every
+concurrently live router because this crate has no global route registry.
+
+Only router control may admit or revoke a source or change human focus. The
 trusted host calls a deliberately named admission operation only after an
 external authentication decision has succeeded. The operation accepts these
 asserted facts:
@@ -75,16 +87,20 @@ asserted facts:
 - one exact vacant source slot selected by the trusted host.
 
 The human-focus slot fixes `human_text` origin and focus-following routing. The
-machine-explicit slot fixes `machine_text` origin and exact route B. No source
-receives an API for choosing its origin or routing mode.
+machine-explicit admission operation has no route parameter: it fixes
+`machine_text` origin and the current exact route B. No source receives an API
+for choosing its origin or routing mode.
 
 Successful admission allocates one nonzero generational source identity and
 returns a move-only `host_verified_source` authority. Its name records the
 trusted assertion consumed by this proof, not credential verification. It binds
 the exact router incarnation, principal, source generation, origin, and next
 nonzero request sequence. The source cannot alter any of those parts or use the
-authority with another router. Revocation invalidates the exact source
-generation before any later preparation can succeed.
+authority with another router. Controller-authorized revocation selects the
+fixed source slot by kind and does not require possession or cooperation of the
+source token. It invalidates the exact source generation before any later
+preparation or publication can succeed, but does not close a route, revoke
+focus, or retract content already accepted into a session queue.
 
 Principal, source, route, and request identities remain non-secret correlation
 and freshness data. Equal numeric values grant no authority. The local
@@ -94,13 +110,15 @@ that the asserting host made a correct real-world decision.
 
 ### Bind two routes and one human focus domain
 
-The router owns exact routes A and B. The human-focus source begins on A and
-follows one controller-authorized A-to-B focus transfer. Initial activation
-returns a move-only `focus_authority`; transfer consumes it and returns the next
-exact authority. The active focus binding captures the focus generation,
-session identity, consumer identity, and route epoch. Human preparation then
-combines that binding with the independently validated principal, source
-generation, and fixed human origin.
+The router owns exact routes A and B. Human admission creates no focus by
+itself. A live human binding is required before controller activation, which
+has no target parameter and creates the initial move-only A
+`focus_authority`. The only transfer consumes that exact A authority and
+returns the exact B authority; repeated or reverse transfer is rejected. A
+live human binding is also required at transfer. The active focus binding
+captures the focus generation, session identity, consumer identity, and route
+epoch. Human preparation then combines that binding with the independently
+validated principal, source generation, and fixed human origin.
 
 The machine-explicit source is independently bound to exact route B. Its
 binding captures the exact principal, source generation, machine origin,
@@ -169,9 +187,10 @@ and counts A's queued typeahead, advances the focus generation, and publishes
 the exact B focus authority. Every existing human-A preparation is then stale.
 
 Before closing A, the router validates that exact B is live, open, and empty,
-and preflights the next nonwrapping focus generation. Every fallible target
-check precedes the A close, so a rejected transfer changes neither route nor
-focus.
+and preflights the next nonwrapping focus generation. Those fallible target and
+generation checks precede the A close. The underlying close can still reject,
+for example on revision exhaustion, but is itself failure-atomic; the router
+then returns the unchanged A authority and changes neither route nor focus.
 
 Route B is not closed, replaced, or relabeled by this operation. A prepared
 machine action bound to unchanged B therefore remains valid and retryable
@@ -186,9 +205,17 @@ later preparation and publication but does not retract already accepted queue
 content. Explicit retirement closes the affected exact route when clearing
 accepted content is required. A revoked source slot cannot bind a new principal
 to the same live route incarnation: human reuse requires focus retirement, and
-machine reuse requires a different exact route or close-and-replace of the old
-one. Repeated transfer or retirement is idempotent or returns one static typed
-error; it never creates overlapping human focus.
+machine reuse requires close-and-replace of fixed route B. The machine source
+cannot hop through A to bypass this rule. Repeated transfer or retirement is
+idempotent or returns one static typed error; it never creates overlapping
+human focus.
+
+After human focus reaches B, that route is shared with any live machine
+binding. Focus revocation then returns `shared_route_active` with the unchanged
+focus authority and does not alter either source or B. The host must explicitly
+revoke the machine slot first, then revoke focus to close and clear B. Thus
+ordinary human focus transfer never changes machine authority, and shared-route
+retirement requires an explicit coordinated controller decision.
 
 Dropping the router or a private preparation uses the underlying logical-clear
 path as a privacy fail-safe. It is not protocol close and does not establish
@@ -209,22 +236,27 @@ and origin. Connecting local
 principal attribution to a future user-space or kernel transport requires a
 separate versioned decision and cannot be inferred from matching integers.
 
-Errors use static content-free codes, and this proof adds no observation API.
-They contain no private text, action or origin tag, principal or source
-identity, route or request sequence, exact length or erase count, timestamp,
-excerpt, or digest. A safe format authorizes no telemetry sink or retention.
+Errors use static content-free codes, and this proof adds no ambient
+content-observation or telemetry API. Named lifecycle getters expose public
+router/session/consumer/route identities, while named local disclosures on
+private owners expose only the attribution or action discriminator explicitly
+requested by the caller. Errors contain no private text, action or origin tag,
+principal or source identity, route or request sequence, exact length or erase
+count, timestamp, excerpt, or digest. A safe format authorizes no telemetry
+sink or retention.
 
 ## Required invariants
 
-- Only the move-only router control admits or revokes sources; human focus
-  activation, transfer, and revocation additionally consume the exact move-only
+- Only the move-only router control admits or revokes sources. Control creates
+  the initial A focus authority; transfer and revocation consume the exact live
   focus authority.
 - A source cannot self-select its principal, origin, session, route, or focus.
 - Numeric identities and sequences never confer authority.
 - Every preparation and publication binds the exact live principal/source,
   routing mode, session, consumer, and route.
-- Focus transfer makes a prepared human-A action stale without mutating either
-  session, while an unchanged machine-B preparation remains valid.
+- Successful focus transfer closes and clears A before installing B. Later
+  rejection of an old human-A preparation is failure-atomic, while an unchanged
+  machine-B preparation remains valid.
 - A source request sequence is exact-next, advances only after successful
   publication, never wraps, and is never accepted twice.
 - Publication preserves ADR 0021 ownership return, FIFO, revision, wait, and
@@ -232,7 +264,9 @@ excerpt, or digest. A safe format authorizes no telemetry sink or retention.
 - Human focus transfer closes and clears A before human input can resolve to B.
 - An A terminal waiter is acknowledged exactly once before A replacement or
   destruction.
-- Machine-explicit B authority never derives from or changes with human focus.
+- Machine-explicit B authority never derives from human focus and is unchanged
+  by the A-to-B transfer; shared-B retirement requires explicit machine
+  revocation before focus revocation.
 - Human and machine sources follow the same mechanism while retaining distinct
   attribution.
 - Local principal attribution never appears in the current native delivery or
@@ -282,11 +316,18 @@ Host tests must cover:
 - queue pressure plus session sequence and revision exhaustion without partial
   router or session mutation;
 - exact local attribution without adding it to the native version-1 body;
-- bounded exhaustive traces over admission, selection, preparation,
-  publication, revocation, retirement, acknowledgement, receive, and
-  replacement; and
+- exhaustive enumeration of the declared bounded critical routing subset, plus
+  directed admission, held-preparation, revocation, wait, acknowledgement,
+  cancellation, retirement, and replacement tests; and
 - static content-free errors against private sentinels and absence of an
   ambient observation surface.
+
+The declared exhaustive subset is all `7^4 = 2,401` four-step post-admission
+traces over immediate human prepare/publish, immediate machine prepare/publish,
+one focus-transfer attempt, A receive, B receive, machine revocation, and
+eligible B retire/replace/re-admit. This does not claim exhaustive coverage of
+admission, held preparations, human or focus revocation, wait lifecycle, or A
+replacement; the directed tests above cover those transitions.
 
 Compile-fail documentation tests must independently show that router control,
 focus authority and receipts, source authority, routed preparations, private

@@ -107,6 +107,12 @@ impl prepared_submission {
     pub fn action_kind(&self) -> Option<semantic_action_kind> {
         self.action.kind()
     }
+
+    /// Returns the private action to its owner without exposing its contents.
+    #[must_use]
+    pub fn into_action(self) -> semantic_action {
+        self.action
+    }
 }
 
 pub struct prepare_rejection {
@@ -575,6 +581,20 @@ impl shell_session {
             return Err(session_error::invariant_violation);
         }
         self.revision = u64::MAX - 2;
+        Ok(())
+    }
+
+    /// Exhausts revision space in a pristine session so a composite owner can
+    /// prove that a rejected close preserves its surrounding authority state.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_exhausted_revision_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.revision = u64::MAX;
         Ok(())
     }
 

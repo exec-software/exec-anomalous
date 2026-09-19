@@ -11,6 +11,13 @@ name = "anomalous-session"
 version = "0.1.0"
 
 [[package]]
+name = "anomalous-session-router"
+version = "0.1.0"
+dependencies = [
+ "anomalous-session",
+]
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [

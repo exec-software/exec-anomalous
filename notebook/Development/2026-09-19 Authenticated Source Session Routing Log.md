@@ -2,7 +2,7 @@
 title: "Authenticated-Source Session Routing Log"
 date: 2026-09-19
 tags: [development, session, routing, authentication, focus, privacy, security]
-status: proposed
+status: implementing
 domain: semantic-control
 ---
 
@@ -133,10 +133,54 @@ warning-denied Clippy. The complete existing QEMU matrix and normal-image
 exclusion remain regression evidence, but this host-only proposal needs no new
 QEMU feature or VirtualBox run.
 
+## Implementation checkpoint
+
+The host-only `anomalous-session-router` crate now implements the bounded proof
+without entering the kernel, ABI, vessel graph, or normal image. It owns A and
+B directly, requires live human admission before creating fixed A focus,
+permits only the one A-to-B transfer, and binds machine admission to fixed B
+without a route selector. Controller revocation selects a fixed source slot by
+kind and does not depend on retaining or recovering the source token.
+
+Security review changed four parts of the first implementation before its
+checkpoint:
+
+- every router now receives a private, nonwrapping process-local instance
+  brand, so a second router with the same public identity cannot mint authority
+  for the first;
+- construction rejects A/B aliases from the same session-slot or consumer-value
+  lineage, while the trusted host remains responsible for reserving those
+  complete lineages across separate live routers;
+- machine routing is fixed to B and machine-principal reuse requires B
+  close-and-replace, eliminating route hopping as a reuse bypass; and
+- once human focus reaches shared B, focus revocation returns
+  `shared_route_active` until control explicitly revokes the machine binding.
+
+The focused evidence currently passes 24 router unit tests, 46 independent
+compile-fail ownership/privacy cases, and warning-denied all-target Clippy. The
+unit suite includes every semantic action through both source classes, exact
+wait/wake parity, equal backpressure retry, stale and cross-router owners,
+controller revocation, request/session/revision exhaustion, failure-atomic
+transfer close rejection, shared-B revocation ordering, terminal-wake
+acknowledgement before replacement, and static formatting of every router
+error.
+
+The exhaustive subset is deliberately narrower than the directed lifecycle
+suite: all `7^4 = 2,401` four-step post-admission traces over immediate human
+prepare/publish, immediate machine prepare/publish, one transfer attempt, A
+receive, B receive, machine revocation, and eligible B
+retire/replace/re-admit. Admission, held preparations, human/focus revocation,
+wait lifecycle, and A replacement are covered by directed tests rather than
+claimed as part of that exhaustive alphabet.
+
+Full `make check`, the established QEMU regression matrix, and normal-image
+exclusion remain pending before ADR 0023 can move from Proposed to Accepted.
+
 ## Claim boundary
 
-**Proposed only:** no router crate or authority exists yet. Even a passing proof
-would not authenticate a password, passkey, biometric, person, machine, model,
-device, accessibility service, paste source, or remote peer. It would not
-provide a physical-input familiar, focus policy, secure attention, native
-principal transport, Canticle, a production session host, or a secure shell.
+**Implemented host proof, not yet accepted:** the crate and local authorities
+now exist, but they do not authenticate a password, passkey, biometric, person,
+machine, model, device, accessibility service, paste source, or remote peer.
+They do not provide a physical-input familiar, focus policy, secure attention,
+native principal transport, Canticle, a production session host, or a secure
+shell.
