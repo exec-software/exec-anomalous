@@ -1,0 +1,268 @@
+# ADR 0024: Prove bounded user-space display presentation
+
+- Status: Proposed
+- Date: 2026-09-19
+
+This record proposes one removable x86-64 proof in which a fixed ring-3
+display vessel submits versioned, bounded RGB8 patches through the existing
+`display_update` rite and a kernel-owned presenter converts them into the
+validated boot framebuffer. The proof will render one declared nonsecret,
+desktop-shaped fixture that can be captured automatically and opened
+interactively for human review. It does not define a compositor, window
+protocol, semantic desktop tree, production display manager, stable ABI, or
+normal-image user-space runtime.
+
+## Context
+
+Threshold already transfers one validated packed-pixel framebuffer to the
+kernel. The kernel owns that aperture exclusively and uses a private canvas for
+boot diagnostics and the bootstrap shell. Ring-3 tasks never receive its
+address. ADR 0019 reserves a `display_update` right, operation, and payload
+class, but the kernel currently admits any nonempty payload in that class and
+has no versioned body, handler, or user-space display proof.
+
+The first visible user-space step must not turn a framebuffer address, a
+caller-provided rights mask, or an unvalidated rectangle into authority. It
+must also avoid treating pixels as the machine-facing desktop model. A future
+compositor should own one canonical semantic scene and derive both accessible
+human presentation and machine-readable state from it; this lower boundary
+should remain a deliberately narrow presentation mechanism beneath that scene.
+
+Mapping the boot framebuffer into a client would expose unrelated pixels,
+firmware geometry, and device layout while allowing an uncontained writer to
+overwrite secure or diagnostic surfaces. Interpreting a rich drawing language
+in the kernel would add avoidable privileged attack surface. Committing from a
+live user mapping would permit mutation during validation. Logging payloads,
+trace identifiers, pixels, geometry, or screenshots by default would create a
+privacy leak before a desktop privacy policy exists.
+
+## Decision
+
+### Add a versioned RGB8 patch body
+
+Add `rite_display_patch_v1`, a fixed 40-byte little-endian header followed by
+canonical tightly packed RGB8 pixels. Its exact fields are:
+
+- `u16 structure_size` with value 40;
+- `u16 version` with value 1;
+- zero `u32 flags`;
+- `u32 x`, `y`, `width`, and `height`;
+- `u32 row_bytes`, equal to `width * 3`;
+- `u16 pixel_format`, with version-1 value `rgb8 = 1`;
+- zero `u16 reserved`;
+- `u32 pixel_byte_length`, equal to `row_bytes * height`; and
+- zero `u32 reserved_2`.
+
+Width and height are nonzero. Every multiplication, addition, conversion, and
+rectangle endpoint is checked. The outer Rite payload size must equal the
+40-byte header plus `pixel_byte_length`, and its caller-declared payload limit
+must equal that exact size. The existing one-page mailbox therefore limits one
+patch to at most 4,016 pixel bytes after the header. Version 1 has no padding,
+compression, alpha, palette, commands, shared-memory reference, or implicit
+row stride.
+
+Unknown versions, formats, flags, reserved values, inconsistent lengths,
+wrapped geometry, empty rectangles, out-of-output rectangles, and any payload
+that crosses the mailbox or kernel cap are rejected before presentation.
+Unknown integer tags remain ordinary data; arbitrary bytes are never decoded
+directly into a Rust enum discriminant.
+
+This is an experimental pre-alpha body, not a stable application or driver
+ABI. RGB8 is the canonical boundary format for this proof, not a promise about
+future color management or GPU surfaces.
+
+### Retain exclusive framebuffer ownership in the kernel
+
+Add a move-only kernel presenter over the already validated framebuffer
+description. Construction receives the unique aperture ownership currently
+transferred by `kernel_main`; no second live writer is created. The presenter
+retains the physical address, pitch, bits per pixel, and channel masks. None of
+those values or mappings enter the ring-3 task.
+
+The client keeps exactly the existing three user mappings: one RX code page,
+one RW+NX Rite mailbox, and one RW+NX stack page. The borrowed supervisor
+address-space branch remains supervisor-only. The boot framebuffer remains
+reserved from the frame allocator.
+
+After a successful Rite admission, architecture code copies the complete body
+into the fixed kernel scratch page and stops consulting user memory. It decodes
+and validates the header and pixel extent against the presenter's actual
+output. Every fallible check occurs before the first framebuffer write. The
+commit then converts canonical RGB8 through the trusted channel masks and
+writes exactly the accepted rectangle. Under the proof's exclusive mapping
+contract, that commit is infallible; hardware failure is fail-stop.
+
+A successful Rite reply is created only after the complete patch commit.
+Malformed, denied, stale, out-of-bounds, or failed-copy calls leave every
+framebuffer byte unchanged. Scratch containing copied pixels is logically
+cleared before reuse and teardown. This is disciplined lifetime handling, not
+a secure-erasure claim for caches, registers, speculation, or hardware.
+
+### Prove one fixed ring-3 display vessel
+
+Add a `display_vessel_test` feature separate from the accepted `rite_test` and
+`shell_vessel_test` features. It reuses their fixed x86-64 address-space and
+Rite transport mechanisms but has its own closed-world task, gate lifecycle,
+transcript, and normal-image exclusion evidence.
+
+The task receives only `display_update | task_exit`. In particular it receives
+neither console output, raw physical input, semantic session input, task yield,
+nor ambient framebuffer authority. It submits a fixed sequence of valid
+patches that covers one declared 1024x768 public desktop-like fixture, observes
+the replies, and exits through the Rite gate. The fixture uses the project's
+accessible neumorphic direction for visual review, including explicit border
+and focus geometry in addition to light and shadow. Its content is nonsecret
+and contains no user, credential, application, model, or session data.
+
+The proof also exercises denied authority, malformed body, and out-of-bounds
+rejection before the valid presentation, and proves those attempts leave a
+canary-backed test surface unchanged. The production-shaped QEMU path records
+only bounded lifecycle counts and public fixture dimensions. It never emits
+pixel bytes, mailbox bytes, trace identifiers, addresses, caller-selected
+labels, or sampled content.
+
+The automated smoke target boots without a debug-exit device, waits until the
+guest has completed the ring-3 lifecycle and teardown, captures the retained
+public frame with QEMU `screendump`, asks QEMU to quit, strictly parses the P6
+file, and compares every RGB8 pixel with an independent fixture oracle. The
+artifact remains under ignored `build/`. A companion interactive command boots
+the same proved image in a normal QEMU window and leaves the completed frame
+visible for end-user review.
+
+Eidolon is not linked into the kernel or required by this acceptance path.
+Future explicit capture workflows may feed a user-selected public frame into
+Eidolon under ADR 0017's limits and privacy rules.
+
+### Keep pixels subordinate to semantic state
+
+This rite proves presentation only. A pixel, color, shadow, rectangle, trace,
+sequence, or screenshot confers no focus, input, action, identity, consent, or
+control authority. Machine clients must not scrape the framebuffer to discover
+desktop state, and the kernel does not accept a caller-asserted accessibility
+tree alongside unrelated pixels.
+
+A later decision must define a bounded user-space desktop scene whose single
+committed revision derives both an accessible render plan and a semantic
+machine projection. That layer must make keyboard traversal, focus, action
+sets, labels, state, reduced motion, depth-disabled legibility, privacy, and
+human/machine equivalence first-class. The present patch boundary can carry
+that compositor's final pixels without becoming its semantic protocol.
+
+## Required invariants
+
+- Only an exact live task incarnation with a trusted `display_update` grant
+  may reach patch decoding or framebuffer mutation.
+- Caller-declared rights, numeric identities, sequences, traces, addresses,
+  geometry, and pixel contents never confer authority.
+- Ring 3 has no framebuffer mapping and learns no physical address, pitch, or
+  channel-mask layout through this operation.
+- A complete body is copied into bounded kernel storage before decoding; user
+  memory is never consulted during validation or commit.
+- Header, wire length, row length, pixel length, rectangle endpoints, output
+  bounds, mailbox span, and operation cap agree exactly before mutation.
+- Every rejected operation is framebuffer-failure-atomic. Every accepted
+  operation writes exactly one fully validated rectangle and only then replies.
+- Unique presenter ownership prevents concurrent framebuffer writers during
+  the proof. Retirement clears copied pixel scratch and invalidates the exact
+  task, channel, mappings, and address space before their storage is reused.
+- Serial evidence is structured, content-free, and free of pixels, private
+  transport data, traces, addresses, and screenshots.
+- The normal image contains no display-test gate, fixture, helper, private
+  marker, or feature-only user payload.
+- Human-visible pixels are presentation evidence only; authoritative semantic
+  state and machine control remain outside this ABI.
+
+## Non-goals
+
+This decision does not define or implement:
+
+- a compositor, window server, desktop shell, general display manager, stable
+  surface protocol, or normal-image user-space runtime;
+- a semantic scene, accessibility tree or service, focus policy, hit testing,
+  z-order, window lifecycle, keyboard traversal, secure attention, or consent
+  surface;
+- input routing, pointer/touch/IME support, clipboard, drag and drop, remote
+  desktop, screen reading, application launch, or shell integration;
+- shared pixel buffers, zero-copy presentation, GPU command submission, DMA,
+  acceleration, page flipping, vsync, damage tracking, fences, multi-monitor,
+  scaling, rotation, HDR, profiles, alpha composition, or color management;
+- screenshot/capture authority, telemetry, history, recording, Oracle output,
+  or ambient Eidolon tracing;
+- supervision, restart, multiple display clients, concurrency, SMP ordering,
+  production scheduling, crash recovery, or secure erasure; or
+- a complete accessible-neumorphic component system or any WCAG/platform
+  accessibility certification.
+
+## Acceptance requirements
+
+Host tests must cover:
+
+- exact size, offset, little-endian decode, format-tag, flag, reserved, and
+  supported-body rules for the version-1 header;
+- zero and maximum valid dimensions, multiplication/addition overflow,
+  inconsistent row/pixel/payload lengths, payload-cap edges, and every
+  rectangle-boundary edge;
+- synthetic RGB/BGR channel masks, pitch padding, clipped-canary protection,
+  exact accepted-region mutation, and complete rejection atomicity;
+- Rite right subsets, stale task incarnations, error precedence, exact payload
+  limits, sequence behavior, and scratch clearing; and
+- ordinary-image exclusion of every feature-only symbol, string, fixture, and
+  payload marker.
+
+The QEMU proof must show one RX code page, one RW+NX mailbox, one RW+NX stack,
+no user framebuffer mapping, the exact narrow grant, ordered rejection and
+commit counts, terminal exit without returning to the exited task, complete
+task/channel/address-space teardown, restored allocator/object accounting, and
+no error, fatal, or private-content record. Its captured strict P6 frame must
+have the expected 1024x768 RGB8 geometry and match the complete independent
+public-fixture oracle.
+
+Acceptance also requires formatting, warning-denied host and x86-64 Clippy,
+the established host and QEMU regression matrix, an explicit all-feature link,
+and `normal-exclusion`. VirtualBox is not required for this removable QEMU
+mechanism proof.
+
+## Consequences
+
+Anomalous gains its first visible output produced by an isolated user task
+without weakening framebuffer ownership. The screenshot and interactive image
+give human collaborators an early review surface, while the narrow raw-pixel
+boundary stays independent of the future semantic desktop model.
+
+The proof is intentionally inefficient: full-frame RGB8 rows require many
+Rite calls and privileged pixel conversion. That cost is acceptable evidence
+for the ownership and validation boundary, but it is not the design for a
+production compositor. A later decision must build the bounded semantic scene;
+another must compose it with supervised vessels, input/focus policy, and a
+more capable display transport before Anomalous can claim a user-space desktop.
+
+## Alternatives considered
+
+### Map the framebuffer into the display vessel
+
+Rejected for this slice. It exposes device layout and unrelated screen content
+and permits unrestricted writes outside an owned surface.
+
+### Add a kernel drawing-command language
+
+Rejected. It increases privileged parser and renderer complexity and risks
+making kernel commands the long-term UI model.
+
+### Define the full semantic desktop before any native presentation
+
+Deferred, not rejected. That model is essential, but this independent lower
+boundary first proves that its eventual renderer can present without raw
+framebuffer authority. The presentation ABI is explicitly not the semantic
+model.
+
+### Extend the accepted Rite proof in place
+
+Rejected. ADR 0019's shell grant and strict transcript are closed evidence.
+The display client needs a distinct narrow grant, payload, visual artifact, and
+normal-image exclusion boundary.
+
+### Use GRUB, a hosted window, or an existing desktop stack
+
+Rejected as acceptance evidence. A host preview may help design work later,
+but it would not prove Threshold's framebuffer ownership or an Anomalous
+ring-3-to-kernel presentation path.

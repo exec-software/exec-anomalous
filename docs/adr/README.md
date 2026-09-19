@@ -28,3 +28,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0021](0021-prove-bounded-private-shell-session-ingress.md) | Accepted | Prove bounded private shell-session ingress and waiting |
 | [0022](0022-prove-bounded-native-session-input-and-exact-wake.md) | Accepted | Prove bounded native session input and exact wake |
 | [0023](0023-prove-bounded-authenticated-source-session-routing.md) | Accepted | Prove bounded authenticated-source session routing |
+| [0024](0024-prove-bounded-user-space-display-presentation.md) | Proposed | Prove bounded user-space display presentation |

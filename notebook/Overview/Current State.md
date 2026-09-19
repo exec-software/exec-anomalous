@@ -186,6 +186,13 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   and complete feature-helper exclusion gaps before that QEMU and VirtualBox
   evidence was regenerated.
 
+ADR 0024 now proposes the next removable x86-64 slice: one narrowly granted
+ring-3 display vessel copies versioned RGB8 patches through the Rite mailbox to
+an exclusive kernel framebuffer presenter. Its public desktop-shaped fixture
+will provide strict screenshot evidence and an interactive review image while
+remaining explicitly subordinate to a future authoritative semantic desktop
+scene.
+
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
 `603381e`; the first-circle implementation checkpoint is `1d11e3b`; its
