@@ -43,10 +43,57 @@ pub(super) struct mapping_evidence {
     pub permissions: effective_permissions,
 }
 
-struct mapped_page {
+struct mapped_extent {
     virtual_address: u64,
     data_lease: frame_lease,
     permissions: page_permissions,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct virtual_extent {
+    base: u64,
+    length: u64,
+}
+
+impl virtual_extent {
+    fn end(self) -> Option<u64> {
+        self.base.checked_add(self.length)
+    }
+
+    fn page_count(self) -> Option<usize> {
+        if self.length == 0 || !self.length.is_multiple_of(page_size) {
+            return None;
+        }
+        usize::try_from(self.length / page_size).ok()
+    }
+
+    fn page_address(self, page: usize) -> Option<u64> {
+        if page >= self.page_count()? {
+            return None;
+        }
+        let offset = u64::try_from(page).ok()?.checked_mul(page_size)?;
+        self.base.checked_add(offset)
+    }
+
+    fn contains_page(self, virtual_address: u64) -> bool {
+        virtual_address & (page_size - 1) == 0
+            && virtual_address >= self.base
+            && self.end().is_some_and(|end| virtual_address < end)
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        match (self.end(), other.end()) {
+            (Some(end), Some(other_end)) => self.base < other_end && other.base < end,
+            _ => false,
+        }
+    }
+
+    fn contains_leaf_index(self, index: usize) -> bool {
+        let start = paging::indexes(self.base).table;
+        self.page_count()
+            .and_then(|count| start.checked_add(count))
+            .is_some_and(|end| (start..end).contains(&index))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,18 +119,19 @@ impl mapping_branch {
     }
 }
 
-/// One allocator-backed x86-64 root with three deliberately bounded mappings.
+/// One allocator-backed x86-64 root with three deliberately bounded extents.
 ///
 /// The root borrows only the active kernel's PML4 entry zero. Its four-frame
 /// table lease owns the root and one PML4/PDPT/PD branch ending in one leaf
-/// table. Up to three mappings may occupy distinct leaves in that shared two-MiB
-/// branch. A successful mapping transfers its non-copyable data lease into this
-/// owner. The lease returns to the caller only after `unmap_owned` clears its
-/// leaf and withdraws the allocator binding.
+/// table. Up to three logical mappings may each occupy one or more consecutive
+/// leaves in that shared two-MiB branch. A successful mapping transfers its
+/// non-copyable contiguous data lease into this owner. The lease returns to the
+/// caller only after `unmap_owned` clears every owned leaf and withdraws the
+/// allocator binding.
 pub(super) struct address_space {
     table_lease: frame_lease,
     borrowed_kernel_entry: u64,
-    mappings: [Option<mapped_page>; mapping_capacity],
+    mappings: [Option<mapped_extent>; mapping_capacity],
     mapping_count: usize,
 }
 
@@ -192,6 +240,26 @@ impl address_space {
         if let Err(error) = validate_virtual_mapping(virtual_address, &data_lease, permissions) {
             return Err((error, data_lease));
         }
+        self.map_owned_extent(allocator, virtual_address, data_lease, permissions)
+    }
+
+    /// Bind one contiguous owned data extent to consecutive managed leaves.
+    ///
+    /// The lease remains caller-owned on every rejection. Shape, ownership,
+    /// capacity, overlap, branch, table integrity, and every target leaf are
+    /// validated before the allocator binding or any page-table entry changes.
+    pub(super) fn map_owned_extent(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        virtual_address: u64,
+        data_lease: frame_lease,
+        permissions: page_permissions,
+    ) -> Result<(), (address_space_error, frame_lease)> {
+        let virtual_extent =
+            match validate_virtual_extent(virtual_address, &data_lease, permissions) {
+                Ok(extent) => extent,
+                Err(error) => return Err((error, data_lease)),
+            };
         match self.is_active() {
             Ok(true) => return Err((address_space_error::active_root, data_lease)),
             Ok(false) => {}
@@ -210,7 +278,7 @@ impl address_space {
         if let Err(error) = self.validate_structure() {
             return Err((error, data_lease));
         }
-        let slot = match select_mapping_slot(&self.mapping_addresses(), virtual_address) {
+        let slot = match select_mapping_slot(&self.mapping_extents(), virtual_extent) {
             Ok(slot) => slot,
             Err(error) => return Err((error, data_lease)),
         };
@@ -244,13 +312,24 @@ impl address_space {
             return Err((address_space_error::write_execute, data_lease));
         };
         let leaf_flags = leaf_flags | ownership_marker;
+        let Some(page_count) = virtual_extent.page_count() else {
+            return Err((address_space_error::invalid_virtual_address, data_lease));
+        };
+        // SAFETY: Shape validation proved every page lies in the one owned
+        // leaf table, whose live table lease was validated above.
+        if !unsafe { extent_leaves_are_absent(table, virtual_extent, page_count) } {
+            return Err((address_space_error::mapping_mismatch, data_lease));
+        }
+        if let Err(error) = validate_unbound_lease(allocator, &data_lease) {
+            return Err((error, data_lease));
+        }
         if let Err(error) = allocator.bind(&data_lease) {
             return Err((address_space_error::frame(error), data_lease));
         }
 
         // SAFETY: Every fallible precondition was checked before binding. All
         // four frames are exclusively table-owned and identity mapped, and the
-        // fixed mapping set reserves this vacant leaf in the shared branch.
+        // fixed mapping set reserves every target leaf in the shared branch.
         unsafe {
             write_table_entry(root, indexes.pml4, directory_pointer | parent_flags);
             write_table_entry(
@@ -259,9 +338,9 @@ impl address_space {
                 directory | parent_flags,
             );
             write_table_entry(directory, indexes.directory, table | parent_flags);
-            write_table_entry(table, indexes.table, data_range.base | leaf_flags);
+            install_extent_leaves(table, virtual_extent, data_range, leaf_flags, page_count);
         }
-        self.mappings[slot] = Some(mapped_page {
+        self.mappings[slot] = Some(mapped_extent {
             virtual_address,
             data_lease,
             permissions,
@@ -274,14 +353,20 @@ impl address_space {
         &self,
         virtual_address: u64,
     ) -> Result<mapping_evidence, address_space_error> {
+        if !paging::is_canonical(virtual_address) || virtual_address & (page_size - 1) != 0 {
+            return Err(address_space_error::invalid_virtual_address);
+        }
         self.validate_all_mappings()?;
         let mapping = self
             .mappings
             .iter()
             .flatten()
-            .find(|mapping| mapping.virtual_address == virtual_address)
+            .find(|mapping| {
+                mapping_virtual_extent(mapping)
+                    .is_ok_and(|extent| extent.contains_page(virtual_address))
+            })
             .ok_or(address_space_error::mapping_missing)?;
-        self.mapping_evidence(mapping)
+        self.mapping_evidence(mapping, virtual_address)
     }
 
     /// Prove that an identity-mapped low-memory range cannot be reached from
@@ -324,12 +409,10 @@ impl address_space {
             return Err(address_space_error::invalid_virtual_address);
         }
         self.validate_all_mappings()?;
-        if self
-            .mappings
-            .iter()
-            .flatten()
-            .any(|mapping| mapping.virtual_address == virtual_address)
-        {
+        if self.mappings.iter().flatten().any(|mapping| {
+            mapping_virtual_extent(mapping)
+                .is_ok_and(|extent| extent.contains_page(virtual_address))
+        }) {
             return Err(address_space_error::mapping_exists);
         }
         let indexes = paging::indexes(virtual_address);
@@ -357,13 +440,22 @@ impl address_space {
 
     fn mapping_evidence(
         &self,
-        mapping: &mapped_page,
+        mapping: &mapped_extent,
+        virtual_address: u64,
     ) -> Result<mapping_evidence, address_space_error> {
         let data_range = mapping
             .data_lease
             .range()
             .ok_or(address_space_error::invalid_data_lease)?;
-        let indexes = paging::indexes(mapping.virtual_address);
+        let virtual_extent = mapping_virtual_extent(mapping)?;
+        if !virtual_extent.contains_page(virtual_address) {
+            return Err(address_space_error::mapping_missing);
+        }
+        let physical_address = data_range
+            .base
+            .checked_add(virtual_address - mapping.virtual_address)
+            .ok_or(address_space_error::invalid_data_lease)?;
+        let indexes = paging::indexes(virtual_address);
         let root = self.table_address(0)?;
         let directory_pointer = self.table_address(1)?;
         let directory = self.table_address(2)?;
@@ -390,7 +482,7 @@ impl address_space {
         if !entry_matches(path[0], directory_pointer | parent_flags, accessed)
             || !entry_matches(path[1], directory | parent_flags, accessed)
             || !entry_matches(path[2], table | parent_flags, accessed)
-            || !entry_matches(path[3], data_range.base | leaf_flags, accessed | dirty)
+            || !entry_matches(path[3], physical_address | leaf_flags, accessed | dirty)
         {
             return Err(address_space_error::corrupt_tables);
         }
@@ -405,8 +497,8 @@ impl address_space {
             return Err(address_space_error::corrupt_tables);
         }
         Ok(mapping_evidence {
-            virtual_address: mapping.virtual_address,
-            physical_address: data_range.base,
+            virtual_address,
+            physical_address,
             permissions,
         })
     }
@@ -465,6 +557,14 @@ impl address_space {
         let mapping = self.mappings[mapping_index]
             .as_ref()
             .ok_or(address_space_error::mapping_missing)?;
+        let virtual_extent = mapping_virtual_extent(mapping)?;
+        let page_count = virtual_extent
+            .page_count()
+            .ok_or(address_space_error::invalid_virtual_address)?;
+        let data_range = mapping
+            .data_lease
+            .range()
+            .ok_or(address_space_error::invalid_data_lease)?;
         if !allocator
             .is_bound(&mapping.data_lease)
             .map_err(address_space_error::frame)?
@@ -477,17 +577,26 @@ impl address_space {
         let directory_pointer = self.table_address(1)?;
         let directory = self.table_address(2)?;
         let table = self.table_address(3)?;
-        // SAFETY: Exact validation above proved these entries belong to this
-        // inactive address space. Preserve their hardware-set bits so a failed
-        // allocator withdrawal can restore the byte-for-byte prior mapping.
-        let old_path = unsafe {
+        // SAFETY: Exact validation above proved these parent entries belong to
+        // this inactive address space. Preserve their hardware-set bits so a
+        // failed allocator withdrawal can restore the byte-for-byte path.
+        let old_parent_path = unsafe {
             [
                 read_table_entry(root, indexes.pml4),
                 read_table_entry(directory_pointer, indexes.directory_pointer),
                 read_table_entry(directory, indexes.directory),
-                read_table_entry(table, indexes.table),
             ]
         };
+        let mut leaf_runtime_bits = [0u8; entries_per_table];
+        for (page, runtime_bits) in leaf_runtime_bits.iter_mut().enumerate().take(page_count) {
+            let virtual_page = virtual_extent
+                .page_address(page)
+                .ok_or(address_space_error::invalid_virtual_address)?;
+            // SAFETY: Full mapping validation proved each target leaf belongs
+            // to this extent and only A/D may differ from its owned value.
+            let entry = unsafe { read_table_entry(table, paging::indexes(virtual_page).table) };
+            *runtime_bits = (entry & (accessed | dirty)) as u8;
+        }
         let last_mapping = self.mapping_count == 1;
         let remaining_user_mapping = self.mappings.iter().enumerate().any(|(index, mapping)| {
             index != mapping_index
@@ -495,13 +604,16 @@ impl address_space {
                     .as_ref()
                     .is_some_and(|mapping| mapping.permissions.user)
         });
+        let leaf_flags = paging::leaf_flags(mapping.permissions)
+            .ok_or(address_space_error::write_execute)?
+            | ownership_marker;
 
         // SAFETY: The root is inactive and all four table frames are
-        // exclusively owned. Remove the leaf first. Parent entries remain
-        // present while another leaf uses the branch, with their user bit
+        // exclusively owned. Remove every leaf first. Parent entries remain
+        // present while another extent uses the branch, with their user bit
         // narrowed when the final user mapping leaves.
         unsafe {
-            write_table_entry(table, indexes.table, 0);
+            clear_extent_leaves(table, virtual_extent, page_count);
             if last_mapping {
                 write_table_entry(directory, indexes.directory, 0);
                 write_table_entry(directory_pointer, indexes.directory_pointer, 0);
@@ -519,13 +631,25 @@ impl address_space {
         }
         if let Err(error) = allocator.unbind(&mapping.data_lease) {
             // SAFETY: Failed unbinding changed no ownership. The inactive
-            // tables can therefore restore the exact saved path before the
-            // still-bound mapping remains observable through this owner.
+            // tables can therefore restore the exact saved parents and each
+            // leaf, including hardware A/D bits, before the still-bound extent
+            // remains observable through this owner.
             unsafe {
-                write_table_entry(root, indexes.pml4, old_path[0]);
-                write_table_entry(directory_pointer, indexes.directory_pointer, old_path[1]);
-                write_table_entry(directory, indexes.directory, old_path[2]);
-                write_table_entry(table, indexes.table, old_path[3]);
+                write_table_entry(root, indexes.pml4, old_parent_path[0]);
+                write_table_entry(
+                    directory_pointer,
+                    indexes.directory_pointer,
+                    old_parent_path[1],
+                );
+                write_table_entry(directory, indexes.directory, old_parent_path[2]);
+                restore_extent_leaves(
+                    table,
+                    virtual_extent,
+                    data_range,
+                    leaf_flags,
+                    &leaf_runtime_bits,
+                    page_count,
+                );
             }
             return Err(address_space_error::frame(error));
         }
@@ -633,15 +757,15 @@ impl address_space {
             };
         }
 
-        let branch = self.common_branch()?;
         for mapping in self.mappings.iter().flatten() {
-            validate_virtual_mapping(
+            validate_virtual_extent(
                 mapping.virtual_address,
                 &mapping.data_lease,
                 mapping.permissions,
             )
             .map_err(|_| address_space_error::corrupt_tables)?;
         }
+        let branch = self.common_branch()?;
         let root = self.table_address(0)?;
         let directory_pointer = self.table_address(1)?;
         let directory = self.table_address(2)?;
@@ -676,7 +800,16 @@ impl address_space {
         }
 
         for mapping in self.mappings.iter().flatten() {
-            self.mapping_evidence(mapping)?;
+            let extent = mapping_virtual_extent(mapping)?;
+            let page_count = extent
+                .page_count()
+                .ok_or(address_space_error::corrupt_tables)?;
+            for page in 0..page_count {
+                let virtual_address = extent
+                    .page_address(page)
+                    .ok_or(address_space_error::corrupt_tables)?;
+                self.mapping_evidence(mapping, virtual_address)?;
+            }
         }
         Ok(())
     }
@@ -687,16 +820,25 @@ impl address_space {
             let Some(mapping) = mapping else {
                 continue;
             };
-            let indexes = paging::indexes(mapping.virtual_address);
+            let extent = mapping_virtual_extent(mapping)?;
+            let indexes = paging::indexes(extent.base);
             let candidate = mapping_branch::from_indexes(indexes);
-            if branch.is_some_and(|branch: mapping_branch| !branch.contains(indexes)) {
+            let last_page = extent
+                .page_address(
+                    extent
+                        .page_count()
+                        .and_then(|count| count.checked_sub(1))
+                        .ok_or(address_space_error::corrupt_tables)?,
+                )
+                .ok_or(address_space_error::corrupt_tables)?;
+            if !candidate.contains(paging::indexes(last_page))
+                || branch.is_some_and(|branch: mapping_branch| branch != candidate)
+            {
                 return Err(address_space_error::corrupt_tables);
             }
-            if self.mappings[..index]
-                .iter()
-                .flatten()
-                .any(|existing| paging::indexes(existing.virtual_address).table == indexes.table)
-            {
+            if self.mappings[..index].iter().flatten().any(|existing| {
+                mapping_virtual_extent(existing).is_ok_and(|existing| existing.overlaps(extent))
+            }) {
                 return Err(address_space_error::corrupt_tables);
             }
             branch = Some(candidate);
@@ -704,12 +846,14 @@ impl address_space {
         branch.ok_or(address_space_error::mapping_missing)
     }
 
-    fn mapping_addresses(&self) -> [Option<u64>; mapping_capacity] {
-        let mut addresses = [None; mapping_capacity];
+    fn mapping_extents(&self) -> [Option<virtual_extent>; mapping_capacity] {
+        let mut extents = [None; mapping_capacity];
         for (index, mapping) in self.mappings.iter().enumerate() {
-            addresses[index] = mapping.as_ref().map(|mapping| mapping.virtual_address);
+            extents[index] = mapping
+                .as_ref()
+                .and_then(|mapping| mapping_virtual_extent(mapping).ok());
         }
-        addresses
+        extents
     }
 
     fn empty_tables_are_valid(&self) -> Result<bool, address_space_error> {
@@ -750,11 +894,10 @@ impl address_space {
                     0 => index == 0 || index == branch.pml4,
                     1 => index == branch.directory_pointer,
                     2 => index == branch.directory,
-                    3 => self
-                        .mappings
-                        .iter()
-                        .flatten()
-                        .any(|mapping| paging::indexes(mapping.virtual_address).table == index),
+                    3 => self.mappings.iter().flatten().any(|mapping| {
+                        mapping_virtual_extent(mapping)
+                            .is_ok_and(|extent| extent.contains_leaf_index(index))
+                    }),
                     _ => false,
                 };
                 if expected {
@@ -771,10 +914,10 @@ impl address_space {
 }
 
 fn select_mapping_slot<const capacity: usize>(
-    mappings: &[Option<u64>; capacity],
-    virtual_address: u64,
+    mappings: &[Option<virtual_extent>; capacity],
+    candidate: virtual_extent,
 ) -> Result<usize, address_space_error> {
-    let candidate = mapping_branch::from_indexes(paging::indexes(virtual_address));
+    let candidate_branch = mapping_branch::from_indexes(paging::indexes(candidate.base));
     let mut vacant = None;
     let mut existing_branch = None;
     for (index, mapping) in mappings.iter().enumerate() {
@@ -782,13 +925,13 @@ fn select_mapping_slot<const capacity: usize>(
             vacant.get_or_insert(index);
             continue;
         };
-        if *mapping == virtual_address {
+        if mapping.overlaps(candidate) {
             return Err(address_space_error::mapping_exists);
         }
         existing_branch
-            .get_or_insert_with(|| mapping_branch::from_indexes(paging::indexes(*mapping)));
+            .get_or_insert_with(|| mapping_branch::from_indexes(paging::indexes(mapping.base)));
     }
-    if existing_branch.is_some_and(|branch| branch != candidate) {
+    if existing_branch.is_some_and(|branch| branch != candidate_branch) {
         return Err(address_space_error::mapping_branch_mismatch);
     }
     vacant.ok_or(address_space_error::mapping_capacity_exhausted)
@@ -811,6 +954,17 @@ fn validate_virtual_mapping(
     lease: &frame_lease,
     permissions: page_permissions,
 ) -> Result<(), address_space_error> {
+    if lease.frame_count() != 1 {
+        return Err(address_space_error::invalid_data_lease);
+    }
+    validate_virtual_extent(virtual_address, lease, permissions).map(|_| ())
+}
+
+fn validate_virtual_extent(
+    virtual_address: u64,
+    lease: &frame_lease,
+    permissions: page_permissions,
+) -> Result<virtual_extent, address_space_error> {
     if !paging::is_canonical(virtual_address) || virtual_address & (page_size - 1) != 0 {
         return Err(address_space_error::invalid_virtual_address);
     }
@@ -823,17 +977,148 @@ fn validate_virtual_mapping(
     let range = lease
         .range()
         .ok_or(address_space_error::invalid_data_lease)?;
+    let expected_length = u64::try_from(lease.frame_count())
+        .ok()
+        .and_then(|count| count.checked_mul(page_size))
+        .ok_or(address_space_error::invalid_data_lease)?;
     if lease.purpose() != frame_purpose::data
-        || lease.frame_count() != 1
+        || lease.frame_count() == 0
         || range.base & (page_size - 1) != 0
-        || range.length != page_size
+        || range.length == 0
+        || range.length & (page_size - 1) != 0
+        || range.length != expected_length
         || range
             .end()
             .is_none_or(|end| end > paging::identity_map_limit)
     {
         return Err(address_space_error::invalid_data_lease);
     }
-    Ok(())
+    let extent = virtual_extent {
+        base: virtual_address,
+        length: range.length,
+    };
+    let end = extent
+        .end()
+        .ok_or(address_space_error::invalid_virtual_address)?;
+    let last_page = end
+        .checked_sub(page_size)
+        .ok_or(address_space_error::invalid_virtual_address)?;
+    if !paging::is_canonical(end - 1) {
+        return Err(address_space_error::invalid_virtual_address);
+    }
+    if !mapping_branch::from_indexes(paging::indexes(virtual_address))
+        .contains(paging::indexes(last_page))
+    {
+        return Err(address_space_error::mapping_branch_mismatch);
+    }
+    Ok(extent)
+}
+
+fn mapping_virtual_extent(mapping: &mapped_extent) -> Result<virtual_extent, address_space_error> {
+    let range = mapping
+        .data_lease
+        .range()
+        .ok_or(address_space_error::invalid_data_lease)?;
+    Ok(virtual_extent {
+        base: mapping.virtual_address,
+        length: range.length,
+    })
+}
+
+fn validate_unbound_lease(
+    allocator: &frame_allocator<'_>,
+    lease: &frame_lease,
+) -> Result<(), address_space_error> {
+    match allocator.is_bound(lease) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(address_space_error::frame(frame_error::lease_already_bound)),
+        Err(error) => Err(address_space_error::frame(error)),
+    }
+}
+
+fn extent_page_pair(
+    extent: virtual_extent,
+    physical: physical_range,
+    page: usize,
+) -> Option<(u64, u64)> {
+    let virtual_address = extent.page_address(page)?;
+    if physical.length != extent.length {
+        return None;
+    }
+    let offset = u64::try_from(page).ok()?.checked_mul(page_size)?;
+    let physical_address = physical.base.checked_add(offset)?;
+    if physical_address >= physical.end()? {
+        return None;
+    }
+    Some((virtual_address, physical_address))
+}
+
+unsafe fn extent_leaves_are_absent(table: u64, extent: virtual_extent, page_count: usize) -> bool {
+    for page in 0..page_count {
+        let virtual_page = extent.base + page as u64 * page_size;
+        // SAFETY: The caller guarantees that `table` names the exclusively
+        // owned leaf table containing every page in the validated extent.
+        if unsafe { read_table_entry(table, paging::indexes(virtual_page).table) } != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+unsafe fn install_extent_leaves(
+    table: u64,
+    extent: virtual_extent,
+    physical: physical_range,
+    leaf_flags: u64,
+    page_count: usize,
+) {
+    for page in 0..page_count {
+        let offset = page as u64 * page_size;
+        let virtual_page = extent.base + offset;
+        let physical_page = physical.base + offset;
+        // SAFETY: The caller guarantees that the target leaves are vacant and
+        // that `table` exclusively owns the validated managed branch.
+        unsafe {
+            write_table_entry(
+                table,
+                paging::indexes(virtual_page).table,
+                physical_page | leaf_flags,
+            )
+        };
+    }
+}
+
+unsafe fn clear_extent_leaves(table: u64, extent: virtual_extent, page_count: usize) {
+    for page in 0..page_count {
+        let virtual_page = extent.base + page as u64 * page_size;
+        // SAFETY: The caller guarantees that every target leaf belongs to this
+        // extent in the exclusively owned inactive table.
+        unsafe { write_table_entry(table, paging::indexes(virtual_page).table, 0) };
+    }
+}
+
+unsafe fn restore_extent_leaves(
+    table: u64,
+    extent: virtual_extent,
+    physical: physical_range,
+    leaf_flags: u64,
+    runtime_bits: &[u8; entries_per_table],
+    page_count: usize,
+) {
+    for (page, runtime_bits_for_page) in runtime_bits.iter().enumerate().take(page_count) {
+        let offset = page as u64 * page_size;
+        let virtual_page = extent.base + offset;
+        let physical_page = physical.base + offset;
+        // SAFETY: The caller guarantees that failed allocator withdrawal left
+        // ownership intact and that every target leaf is exclusively writable.
+        unsafe {
+            write_table_entry(
+                table,
+                paging::indexes(virtual_page).table,
+                physical_page | leaf_flags | u64::from(*runtime_bits_for_page),
+            )
+        };
+    }
 }
 
 unsafe fn initialize_empty_tables(
@@ -872,16 +1157,32 @@ mod tests {
     use super::*;
     use crate::boot_omen::memory_region;
 
-    #[test]
-    fn managed_mapping_validation_rejects_unsafe_shapes() {
-        let mut ledger = [0; 4];
+    const test_virtual_base: u64 = 0x0000_5000_0000_0000;
+
+    const fn test_extent(base: u64, pages: u64) -> virtual_extent {
+        virtual_extent {
+            base,
+            length: pages * page_size,
+        }
+    }
+
+    #[repr(align(4096))]
+    struct aligned_test_table([u64; entries_per_table]);
+
+    fn test_allocator<'ledger>(ledger: &'ledger mut [u8]) -> frame_allocator<'ledger> {
         let regions = [memory_region {
             base: 0,
-            length: 16 * page_size,
+            length: ledger.len() as u64 * 4 * page_size,
             kind: 1,
             attributes: 1,
         }];
-        let mut allocator = frame_allocator::initialize(&mut ledger, &regions, &[]).unwrap();
+        frame_allocator::initialize(ledger, &regions, &[]).expect("test allocator")
+    }
+
+    #[test]
+    fn managed_mapping_validation_rejects_unsafe_shapes() {
+        let mut ledger = [0; 4];
+        let mut allocator = test_allocator(&mut ledger);
         // SAFETY: This logical unit test has no physical users; successful
         // callbacks model complete clearing of its ledger-only frame extents.
         let data = unsafe { allocator.allocate_with(1, 1, frame_purpose::data, |_| true) }.unwrap();
@@ -893,7 +1194,7 @@ mod tests {
             unsafe { allocator.allocate_with(2, 1, frame_purpose::data, |_| true) }.unwrap();
         assert_eq!(
             validate_virtual_mapping(
-                0x0000_5000_0000_0000,
+                test_virtual_base,
                 &data,
                 page_permissions::supervisor_read_write,
             ),
@@ -901,7 +1202,7 @@ mod tests {
         );
         assert_eq!(
             validate_virtual_mapping(
-                0x0000_5000_0000_0001,
+                test_virtual_base + 1,
                 &data,
                 page_permissions::supervisor_read_write,
             ),
@@ -913,7 +1214,7 @@ mod tests {
         );
         assert_eq!(
             validate_virtual_mapping(
-                0x0000_5000_0000_0000,
+                test_virtual_base,
                 &data,
                 page_permissions {
                     user: false,
@@ -925,7 +1226,7 @@ mod tests {
         );
         assert_eq!(
             validate_virtual_mapping(
-                0x0000_5000_0000_0000,
+                test_virtual_base,
                 &table,
                 page_permissions::supervisor_read_write,
             ),
@@ -933,11 +1234,95 @@ mod tests {
         );
         assert_eq!(
             validate_virtual_mapping(
-                0x0000_5000_0000_0000,
+                test_virtual_base,
                 &two_frames,
                 page_permissions::supervisor_read_write,
             ),
             Err(address_space_error::invalid_data_lease)
+        );
+        assert_eq!(
+            validate_virtual_extent(
+                test_virtual_base + 0x4000,
+                &two_frames,
+                page_permissions::supervisor_read_write,
+            ),
+            Ok(test_extent(test_virtual_base + 0x4000, 2))
+        );
+        assert_eq!(
+            validate_virtual_extent(
+                test_virtual_base + 0x1f_f000,
+                &two_frames,
+                page_permissions::supervisor_read_write,
+            ),
+            Err(address_space_error::mapping_branch_mismatch)
+        );
+        assert_eq!(
+            validate_virtual_extent(
+                0x0000_7fff_ffff_f000,
+                &two_frames,
+                page_permissions::supervisor_read_write,
+            ),
+            Err(address_space_error::invalid_virtual_address)
+        );
+    }
+
+    #[test]
+    fn extent_validation_rejects_inactive_foreign_bound_and_unsafe_leases() {
+        let mut first_ledger = [0; 8];
+        let mut second_ledger = [0; 8];
+        let mut first = test_allocator(&mut first_ledger);
+        let second = test_allocator(&mut second_ledger);
+        // SAFETY: These logical tests have no physical consumers; the callback
+        // models complete synchronous clearing of each ledger-only extent.
+        let mut inactive = unsafe {
+            first
+                .allocate_with(2, 1, frame_purpose::data, |_| true)
+                .expect("inactive probe")
+        };
+        // SAFETY: The unbound logical lease has no physical consumer.
+        unsafe {
+            first
+                .release_with(&mut inactive, |_| true)
+                .expect("retire inactive probe")
+        };
+        assert_eq!(
+            validate_virtual_extent(
+                test_virtual_base,
+                &inactive,
+                page_permissions::supervisor_read_write,
+            ),
+            Err(address_space_error::invalid_data_lease)
+        );
+
+        // SAFETY: The remaining logical lease is isolated from physical users.
+        let bound = unsafe {
+            first
+                .allocate_with(3, 1, frame_purpose::data, |_| true)
+                .expect("bound probe")
+        };
+        assert_eq!(validate_unbound_lease(&first, &bound), Ok(()));
+        first.bind(&bound).expect("bind probe");
+        assert_eq!(
+            validate_unbound_lease(&first, &bound),
+            Err(address_space_error::frame(frame_error::lease_already_bound))
+        );
+        assert_eq!(
+            validate_unbound_lease(&second, &bound),
+            Err(address_space_error::frame(frame_error::foreign_lease))
+        );
+        assert!(first.is_bound(&bound).expect("bound state preserved"));
+
+        assert_eq!(
+            validate_virtual_extent(
+                test_virtual_base,
+                &bound,
+                page_permissions {
+                    user: true,
+                    writable: true,
+                    executable: true,
+                },
+            ),
+            Err(address_space_error::write_execute)
         );
     }
 
@@ -999,34 +1384,227 @@ mod tests {
     }
 
     #[test]
-    fn mapping_slot_selection_enforces_one_branch_and_three_leaves() {
-        const base: u64 = 0x0000_5000_0000_0000;
+    fn mapping_slot_selection_enforces_one_branch_and_three_logical_extents() {
+        const base: u64 = test_virtual_base;
         let empty = [None; mapping_capacity];
-        assert_eq!(select_mapping_slot(&empty, base + 0x1000), Ok(0));
-
-        let one = [Some(base + 0x1000), None, None];
         assert_eq!(
-            select_mapping_slot(&one, base + 0x1000),
+            select_mapping_slot(&empty, test_extent(base + 0x1000, 2)),
+            Ok(0)
+        );
+
+        let one = [Some(test_extent(base + 0x4000, 2)), None, None];
+        assert_eq!(
+            select_mapping_slot(&one, test_extent(base + 0x4000, 2)),
             Err(address_space_error::mapping_exists)
         );
-        assert_eq!(select_mapping_slot(&one, base + 0x3000), Ok(1));
         assert_eq!(
-            select_mapping_slot(&one, base + 0x20_0000),
+            select_mapping_slot(&one, test_extent(base + 0x3000, 1)),
+            Ok(1)
+        );
+        assert_eq!(
+            select_mapping_slot(&one, test_extent(base + 0x6000, 3)),
+            Ok(1)
+        );
+        assert_eq!(
+            select_mapping_slot(&one, test_extent(base + 0x20_0000, 1)),
             Err(address_space_error::mapping_branch_mismatch)
         );
 
-        let with_hole = [Some(base + 0x1000), None, Some(base + 0x5000)];
-        assert_eq!(select_mapping_slot(&with_hole, base + 0x3000), Ok(1));
-
-        let full = [
-            Some(base + 0x1000),
-            Some(base + 0x3000),
-            Some(base + 0x5000),
+        let with_hole = [
+            Some(test_extent(base + 0x1000, 2)),
+            None,
+            Some(test_extent(base + 0x7000, 2)),
         ];
         assert_eq!(
-            select_mapping_slot(&full, base + 0x7000),
+            select_mapping_slot(&with_hole, test_extent(base + 0x4000, 2)),
+            Ok(1)
+        );
+
+        let full = [
+            Some(test_extent(base + 0x1000, 1)),
+            Some(test_extent(base + 0x3000, 2)),
+            Some(test_extent(base + 0x7000, 3)),
+        ];
+        assert_eq!(
+            select_mapping_slot(&full, test_extent(base + 0xb000, 2)),
             Err(address_space_error::mapping_capacity_exhausted)
         );
+        assert_eq!(
+            select_mapping_slot(&full, test_extent(base + 0x4000, 1)),
+            Err(address_space_error::mapping_exists)
+        );
+    }
+
+    #[test]
+    fn transactional_overlap_preflight_rejects_every_shape_but_accepts_adjacency() {
+        let existing = test_extent(test_virtual_base + 0x8000, 4);
+        let mappings = [Some(existing), None, None];
+        let original = mappings;
+        for candidate in [
+            test_extent(test_virtual_base + 0x7000, 2),
+            test_extent(test_virtual_base + 0x9000, 1),
+            test_extent(test_virtual_base + 0xa000, 4),
+            test_extent(test_virtual_base + 0x7000, 6),
+        ] {
+            assert_eq!(
+                select_mapping_slot(&mappings, candidate),
+                Err(address_space_error::mapping_exists)
+            );
+            assert_eq!(mappings, original);
+        }
+        assert_eq!(
+            select_mapping_slot(&mappings, test_extent(test_virtual_base + 0x6000, 2)),
+            Ok(1)
+        );
+        assert_eq!(
+            select_mapping_slot(&mappings, test_extent(test_virtual_base + 0xc000, 2)),
+            Ok(1)
+        );
+    }
+
+    #[test]
+    fn extent_page_plan_progresses_virtual_and_physical_pages_exactly() {
+        let extent = test_extent(test_virtual_base + 0x11_000, 4);
+        let physical = physical_range {
+            base: 0x40_000,
+            length: 4 * page_size,
+        };
+        for page in 0..4 {
+            assert_eq!(
+                extent_page_pair(extent, physical, page),
+                Some((
+                    extent.base + page as u64 * page_size,
+                    physical.base + page as u64 * page_size,
+                ))
+            );
+        }
+        assert_eq!(extent_page_pair(extent, physical, 4), None);
+        assert_eq!(
+            extent_page_pair(
+                extent,
+                physical_range {
+                    length: 3 * page_size,
+                    ..physical
+                },
+                0,
+            ),
+            None
+        );
+        assert!(extent.contains_leaf_index(paging::indexes(extent.base).table));
+        assert!(extent.contains_leaf_index(paging::indexes(extent.base).table + 3));
+        assert!(!extent.contains_leaf_index(paging::indexes(extent.base).table + 4));
+    }
+
+    #[test]
+    fn multi_page_leaf_transaction_installs_clears_and_restores_every_page() {
+        let extent = test_extent(test_virtual_base + 0x20_000, 5);
+        let page_count = extent.page_count().unwrap();
+        let physical = physical_range {
+            base: 0x80_000,
+            length: extent.length,
+        };
+        let permissions = page_permissions {
+            user: true,
+            writable: true,
+            executable: false,
+        };
+        let leaf_flags = paging::leaf_flags(permissions).unwrap() | ownership_marker;
+        let mut table = aligned_test_table([0; entries_per_table]);
+        let table_address = table.0.as_mut_ptr() as u64;
+        let mut runtime_bits = [0u8; entries_per_table];
+
+        // SAFETY: The aligned local array exclusively backs the complete test
+        // table, and the validated test extent stays inside its leaf indexes.
+        assert!(unsafe { extent_leaves_are_absent(table_address, extent, page_count) });
+        // SAFETY: The same exclusive aligned table and valid extent apply.
+        unsafe { install_extent_leaves(table_address, extent, physical, leaf_flags, page_count) };
+        for page in 0..page_count {
+            let (virtual_page, physical_page) = extent_page_pair(extent, physical, page).unwrap();
+            assert_eq!(
+                table.0[paging::indexes(virtual_page).table],
+                physical_page | leaf_flags
+            );
+            let bits = if page % 2 == 0 { accessed } else { dirty };
+            let index = paging::indexes(virtual_page).table;
+            table.0[index] |= bits;
+            runtime_bits[page] = bits as u8;
+        }
+        let installed = table.0;
+        // SAFETY: Every target leaf was installed above and the table remains
+        // exclusively borrowed by this test.
+        unsafe { clear_extent_leaves(table_address, extent, page_count) };
+        assert!((0..page_count).all(|page| {
+            table.0[paging::indexes(extent.page_address(page).unwrap()).table] == 0
+        }));
+        assert_eq!(
+            table.0[paging::indexes(extent.base).table - 1],
+            installed[paging::indexes(extent.base).table - 1]
+        );
+        assert_eq!(
+            table.0[paging::indexes(extent.base).table + page_count],
+            installed[paging::indexes(extent.base).table + page_count]
+        );
+
+        // SAFETY: A modeled unbind failure leaves the extent owned and permits
+        // exact restoration into the still-exclusive table.
+        unsafe {
+            restore_extent_leaves(
+                table_address,
+                extent,
+                physical,
+                leaf_flags,
+                &runtime_bits,
+                page_count,
+            )
+        };
+        assert_eq!(table.0, installed);
+    }
+
+    #[test]
+    fn multi_page_owned_lease_unbind_and_release_cover_the_complete_extent() {
+        let mut ledger = [0; 8];
+        let mut allocator = test_allocator(&mut ledger);
+        let initial = allocator.accounting();
+        // SAFETY: This logical test has no physical users; the callback models
+        // complete initialization of the ledger-only extent.
+        let mut lease = unsafe {
+            allocator
+                .allocate_with(5, 1, frame_purpose::data, |_| true)
+                .expect("multi-page lease")
+        };
+        let complete_range = lease.range().expect("live complete range");
+        assert_eq!(complete_range.length, 5 * page_size);
+        allocator.bind(&lease).expect("bind complete extent");
+        allocator.unbind(&lease).expect("unbind complete extent");
+        let before_failed_release = allocator.accounting();
+        let mut rejected_range = None;
+        // SAFETY: The logical lease is unbound and has no physical consumer;
+        // returning false deliberately models an incomplete wipe.
+        let error = unsafe {
+            allocator.release_with(&mut lease, |range| {
+                rejected_range = Some(range);
+                false
+            })
+        }
+        .unwrap_err();
+        assert_eq!(error, frame_error::clearing_failed);
+        assert_eq!(rejected_range, Some(complete_range));
+        assert_eq!(lease.range(), Some(complete_range));
+        assert_eq!(allocator.accounting(), before_failed_release);
+
+        let mut released_range = None;
+        // SAFETY: The logical lease is unbound and has no physical consumer.
+        unsafe {
+            allocator
+                .release_with(&mut lease, |range| {
+                    released_range = Some(range);
+                    range == complete_range
+                })
+                .expect("release complete extent")
+        };
+        assert_eq!(released_range, Some(complete_range));
+        assert_eq!(allocator.accounting(), initial);
+        assert_eq!(lease.range(), None);
     }
 
     #[test]
