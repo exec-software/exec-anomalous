@@ -1,31 +1,50 @@
 use core::arch::{asm, global_asm};
 
 mod address_space;
-#[cfg(feature = "circle_test")]
+#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
 mod circle_test;
-#[cfg(all(feature = "control_test", not(test)))]
+#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 mod control_test;
 mod descriptors;
 mod exceptions;
 mod idt;
+#[cfg(all(feature = "input_wait_test", not(test)))]
+mod input_wait_test;
 mod interrupts;
-#[cfg(all(feature = "memory_test", not(test)))]
+#[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
 mod memory_test;
 mod paging;
-#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+#[cfg(all(
+    feature = "rite_test",
+    not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
+    not(test)
+))]
 mod rite_test;
-#[cfg(any(feature = "rite_test", feature = "shell_vessel_test"))]
+#[cfg(any(
+    feature = "rite_test",
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
+))]
 mod rite_transport;
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "shell_vessel_test"
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
 ))]
-#[cfg_attr(feature = "shell_vessel_test", allow(dead_code))]
+#[cfg_attr(
+    any(feature = "shell_vessel_test", feature = "input_wait_test"),
+    allow(dead_code)
+)]
 mod scheduler_test;
-#[cfg(feature = "shell_vessel_test")]
+#[cfg(all(feature = "shell_vessel_test", not(feature = "input_wait_test")))]
 mod shell_vessel_test;
-#[cfg(all(feature = "supervision_test", not(feature = "shell_vessel_test")))]
+#[cfg(all(
+    feature = "supervision_test",
+    not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test")
+))]
 mod supervision_test;
 
 #[cfg(feature = "interrupt_test")]
@@ -50,17 +69,22 @@ global_asm!(
     include_str!("x86_64/fault_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(feature = "circle_test")]
+#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
 global_asm!(
     include_str!("x86_64/circle_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "control_test", not(test)))]
+#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 global_asm!(
     include_str!("x86_64/control_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+#[cfg(all(
+    feature = "rite_test",
+    not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/rite_test_entry.S"),
     options(att_syntax)
@@ -69,7 +93,8 @@ global_asm!(
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     ),
     not(test)
 ))]
@@ -80,15 +105,25 @@ global_asm!(
 #[cfg(all(
     feature = "supervision_test",
     not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
     not(test)
 ))]
 global_asm!(
     include_str!("x86_64/supervision_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "shell_vessel_test", not(test)))]
+#[cfg(all(
+    feature = "shell_vessel_test",
+    not(feature = "input_wait_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/shell_vessel_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(feature = "input_wait_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/input_wait_test_entry.S"),
     options(att_syntax)
 );
 
@@ -201,22 +236,27 @@ pub fn run_fault_test() {
     exceptions::run_invalid_opcode_test(descriptors::kernel_code_selector)
 }
 
-#[cfg(feature = "circle_test")]
+#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
 pub fn run_circle_test() {
     circle_test::run()
 }
 
-#[cfg(all(feature = "control_test", not(test)))]
+#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 pub fn run_control_test() {
     control_test::run()
 }
 
-#[cfg(all(feature = "memory_test", not(test)))]
+#[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
 pub fn run_memory_test() {
     memory_test::run()
 }
 
-#[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+#[cfg(all(
+    feature = "rite_test",
+    not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
+    not(test)
+))]
 pub fn run_rite_test(screen: crate::console::screen_console) {
     rite_test::run(screen)
 }
@@ -225,6 +265,7 @@ pub fn run_rite_test(screen: crate::console::screen_console) {
     feature = "scheduler_test",
     not(feature = "supervision_test"),
     not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
     not(test)
 ))]
 pub fn run_scheduler_test() {
@@ -234,15 +275,25 @@ pub fn run_scheduler_test() {
 #[cfg(all(
     feature = "supervision_test",
     not(feature = "shell_vessel_test"),
+    not(feature = "input_wait_test"),
     not(test)
 ))]
 pub fn run_supervision_test() {
     supervision_test::run()
 }
 
-#[cfg(all(feature = "shell_vessel_test", not(test)))]
+#[cfg(all(
+    feature = "shell_vessel_test",
+    not(feature = "input_wait_test"),
+    not(test)
+))]
 pub fn run_shell_vessel_test(screen: crate::console::screen_console) {
     shell_vessel_test::run(screen)
+}
+
+#[cfg(all(feature = "input_wait_test", not(test)))]
+pub fn run_input_wait_test() -> ! {
+    input_wait_test::run()
 }
 
 #[cfg(feature = "smoke_test")]

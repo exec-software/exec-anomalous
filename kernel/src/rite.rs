@@ -10,15 +10,24 @@
 
 use anomalous_abi::{
     id_128, rite_call, rite_exit_payload, rite_operation, rite_payload_kind, rite_reply,
-    rite_rights, rite_status,
+    rite_rights, rite_session_input_delivery_v1, rite_session_input_request_v1, rite_status,
 };
 use core::mem::size_of;
+#[cfg(any(test, feature = "input_wait_test"))]
+use core::num::NonZeroU64;
 
 use crate::identity::task_identity;
+#[cfg(any(test, feature = "input_wait_test"))]
+use crate::session_input::{
+    session_input_binding, session_input_blocked_wait, session_input_prepared_wait,
+    session_input_readiness_identity, session_input_wait_identity,
+};
 use crate::task::{task_state, task_table};
 
 const first_rite_sequence: u64 = 1;
 const task_exit_payload_size: u32 = size_of::<rite_exit_payload>() as u32;
+const session_input_request_size: u32 = size_of::<rite_session_input_request_v1>() as u32;
+const session_input_delivery_size: u32 = size_of::<rite_session_input_delivery_v1>() as u32;
 
 /// Independent kernel cap for every variable-length first-wave rite payload.
 pub(crate) const max_rite_payload_size: u32 = 4 * 1024;
@@ -32,6 +41,17 @@ pub(crate) enum rite_error {
     sequence_exhausted,
     stale_admission,
     invalid_completion,
+    invalid_mapping_identity,
+    session_input_not_pending,
+    wrong_pending_correlation,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum rite_channel_state {
+    idle,
+    admitted,
+    session_input_pending,
+    closed,
 }
 
 /// Rights recovered from trusted kernel state for one exact task incarnation.
@@ -105,16 +125,161 @@ impl rite_sequencer {
     }
 }
 
+/// Generational identity of one task-owned Rite mailbox mapping.
+///
+/// This value contains no user pointer or Rust reference. Architecture code
+/// must rederive the fixed virtual address and supervisor physical alias from
+/// the exact live task-space owner before every copy.
+#[cfg(any(test, feature = "input_wait_test"))]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct rite_mailbox_mapping_identity {
+    vessel: task_identity,
+    generation: NonZeroU64,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl rite_mailbox_mapping_identity {
+    pub(crate) const fn try_new(
+        vessel: task_identity,
+        generation: u64,
+    ) -> Result<Self, rite_error> {
+        let Some(generation) = NonZeroU64::new(generation) else {
+            return Err(rite_error::invalid_mapping_identity);
+        };
+        Ok(Self { vessel, generation })
+    }
+
+    #[must_use]
+    pub(crate) const fn vessel(self) -> task_identity {
+        self.vessel
+    }
+
+    #[must_use]
+    pub(crate) const fn generation(self) -> u64 {
+        self.generation.get()
+    }
+}
+
+/// Copyable freshness view of one kernel-owned pending semantic read.
+///
+/// Equality proves correlation only. Completion authority remains the mutable
+/// channel owner plus the exact endpoint and scheduler tokens retained by the
+/// stable outer runtime.
+#[cfg(any(test, feature = "input_wait_test"))]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct rite_session_input_pending_view {
+    vessel: task_identity,
+    binding: session_input_binding,
+    wait: session_input_wait_identity,
+    readiness: session_input_readiness_identity,
+    mapping: rite_mailbox_mapping_identity,
+    sequence: u64,
+    trace_id: id_128,
+    reply_capacity: u32,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl rite_session_input_pending_view {
+    #[must_use]
+    pub(crate) const fn vessel(self) -> task_identity {
+        self.vessel
+    }
+
+    #[must_use]
+    pub(crate) const fn binding(self) -> session_input_binding {
+        self.binding
+    }
+
+    #[must_use]
+    pub(crate) const fn wait(self) -> session_input_wait_identity {
+        self.wait
+    }
+
+    #[must_use]
+    pub(crate) const fn readiness(self) -> session_input_readiness_identity {
+        self.readiness
+    }
+
+    #[must_use]
+    pub(crate) const fn mapping(self) -> rite_mailbox_mapping_identity {
+        self.mapping
+    }
+
+    #[must_use]
+    pub(crate) const fn sequence(self) -> u64 {
+        self.sequence
+    }
+
+    #[must_use]
+    pub(crate) const fn trace_id(self) -> id_128 {
+        self.trace_id
+    }
+
+    #[must_use]
+    pub(crate) const fn reply_capacity(self) -> u32 {
+        self.reply_capacity
+    }
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+struct rite_session_input_pending {
+    blocked_wait: session_input_blocked_wait,
+    mapping: rite_mailbox_mapping_identity,
+    sequence: u64,
+    trace_id: id_128,
+    reply_capacity: u32,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl rite_session_input_pending {
+    fn view(&self) -> rite_session_input_pending_view {
+        rite_session_input_pending_view {
+            vessel: self.blocked_wait.binding().task(),
+            binding: self.blocked_wait.binding(),
+            wait: self.blocked_wait.identity(),
+            readiness: self.blocked_wait.readiness(),
+            mapping: self.mapping,
+            sequence: self.sequence,
+            trace_id: self.trace_id,
+            reply_capacity: self.reply_capacity,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.sequence = 0;
+        self.trace_id.bytes.fill(0);
+        self.reply_capacity = 0;
+    }
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl Drop for rite_session_input_pending {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// Kernel-owned rite state for one exact vessel incarnation.
 ///
 /// A replacement incarnation receives a fresh channel, grant, and sequence. The
 /// channel is intentionally neither Copy nor Clone.
-#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct rite_channel {
     grant: rite_grant,
     sequencer: rite_sequencer,
-    pending: bool,
-    closed: bool,
+    state: rite_channel_state,
+    #[cfg(any(test, feature = "input_wait_test"))]
+    session_input_pending: Option<rite_session_input_pending>,
+}
+
+/// Exact logical channel state used only by failure-atomic unit tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct rite_channel_test_snapshot {
+    grant: rite_grant,
+    next_sequence: u64,
+    sequence_exhausted: bool,
+    state: rite_channel_state,
+    session_input_pending: Option<rite_session_input_pending_view>,
 }
 
 impl rite_channel {
@@ -126,9 +291,24 @@ impl rite_channel {
         Ok(Self {
             grant,
             sequencer: rite_sequencer::new(),
-            pending: false,
-            closed: false,
+            state: rite_channel_state::idle,
+            #[cfg(any(test, feature = "input_wait_test"))]
+            session_input_pending: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_snapshot(&self) -> rite_channel_test_snapshot {
+        rite_channel_test_snapshot {
+            grant: self.grant,
+            next_sequence: self.sequencer.next,
+            sequence_exhausted: self.sequencer.exhausted,
+            state: self.state,
+            session_input_pending: self
+                .session_input_pending
+                .as_ref()
+                .map(rite_session_input_pending::view),
+        }
     }
 
     /// Validate one call without reading payload bytes or producing side effects.
@@ -142,19 +322,23 @@ impl rite_channel {
         caller: task_identity,
         call: rite_call,
     ) -> Result<rite_decision<'_>, rite_error> {
-        if self.closed {
-            return Err(rite_error::channel_closed);
-        }
-        if self.pending {
-            self.closed = true;
-            return Err(rite_error::admission_pending);
+        match self.state {
+            rite_channel_state::idle => {}
+            rite_channel_state::admitted => {
+                self.state = rite_channel_state::closed;
+                return Err(rite_error::admission_pending);
+            }
+            rite_channel_state::session_input_pending => {
+                return Err(rite_error::admission_pending);
+            }
+            rite_channel_state::closed => return Err(rite_error::channel_closed),
         }
 
         let sequence = self.sequencer.issue()?;
         let status = validate_call(&call, tasks, caller, self.grant);
 
         if status == rite_status::ok {
-            self.pending = true;
+            self.state = rite_channel_state::admitted;
             return Ok(rite_decision::admitted(rite_admission {
                 channel: self,
                 vessel: caller,
@@ -175,6 +359,113 @@ impl rite_channel {
             call.trace_id,
         )))
     }
+
+    /// Return the complete freshness correlation for one live pending read.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn session_input_pending(
+        &self,
+    ) -> Result<rite_session_input_pending_view, rite_error> {
+        if self.state != rite_channel_state::session_input_pending {
+            return Err(rite_error::session_input_not_pending);
+        }
+        self.session_input_pending
+            .as_ref()
+            .map(rite_session_input_pending::view)
+            .ok_or(rite_error::session_input_not_pending)
+    }
+
+    /// Preflight settlement of one exact pending semantic-session read.
+    ///
+    /// The returned guard borrows the stable channel. Dropping it leaves the
+    /// pending owner intact; only `commit` consumes that owner and reopens the
+    /// channel after the endpoint transaction has completed.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn prepare_session_input_completion(
+        &mut self,
+        expected: rite_session_input_pending_view,
+        outcome: rite_session_input_completion_outcome,
+    ) -> Result<prepared_rite_session_input_completion<'_>, rite_error> {
+        let actual = self.session_input_pending()?;
+        if actual != expected {
+            return Err(rite_error::wrong_pending_correlation);
+        }
+        let reply = match outcome {
+            rite_session_input_completion_outcome::delivery => rite_reply::new(
+                rite_status::ok,
+                rite_payload_kind::session_input_delivery,
+                session_input_delivery_size,
+                actual.sequence,
+                actual.trace_id,
+            ),
+            rite_session_input_completion_outcome::interrupted => rite_reply::new(
+                rite_status::interrupted,
+                rite_payload_kind::none,
+                0,
+                actual.sequence,
+                actual.trace_id,
+            ),
+        };
+        Ok(prepared_rite_session_input_completion {
+            channel: self,
+            expected,
+            outcome,
+            reply,
+        })
+    }
+
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn close_idle(&mut self) -> Result<(), rite_error> {
+        if self.state != rite_channel_state::idle || self.session_input_pending.is_some() {
+            return Err(rite_error::invalid_completion);
+        }
+        self.state = rite_channel_state::closed;
+        Ok(())
+    }
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum rite_session_input_completion_outcome {
+    delivery,
+    interrupted,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+#[must_use = "dropping a prepared completion preserves the pending Rite"]
+pub(crate) struct prepared_rite_session_input_completion<'a> {
+    channel: &'a mut rite_channel,
+    expected: rite_session_input_pending_view,
+    outcome: rite_session_input_completion_outcome,
+    reply: rite_reply,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl prepared_rite_session_input_completion<'_> {
+    #[must_use]
+    pub(crate) const fn reply(&self) -> rite_reply {
+        self.reply
+    }
+
+    #[must_use]
+    pub(crate) const fn outcome(&self) -> rite_session_input_completion_outcome {
+        self.outcome
+    }
+
+    /// Settle after the exact scheduler selection and endpoint acknowledgement.
+    pub(crate) fn commit(self) -> rite_reply {
+        debug_assert!(
+            self.channel.session_input_pending().ok() == Some(self.expected),
+            "prepared Rite session completion correlation changed"
+        );
+        let pending = self
+            .channel
+            .session_input_pending
+            .take()
+            .expect("prepared pending Rite disappeared");
+        drop(pending);
+        self.channel.state = rite_channel_state::idle;
+        self.reply
+    }
 }
 
 /// Sanitized metadata for one single-pending operation-specific preflight.
@@ -182,7 +473,6 @@ impl rite_channel {
 /// This is not a completed operation or a success reply. No claimed-rights
 /// mask, payload pointer, or payload bytes cross the admission boundary.
 #[must_use = "an admitted rite must be completed or rejected explicitly"]
-#[derive(Debug)]
 pub(crate) struct rite_admission<'a> {
     channel: &'a mut rite_channel,
     vessel: task_identity,
@@ -194,7 +484,7 @@ pub(crate) struct rite_admission<'a> {
     settled: bool,
 }
 
-impl rite_admission<'_> {
+impl<'a> rite_admission<'a> {
     pub(crate) const fn vessel(&self) -> task_identity {
         self.vessel
     }
@@ -219,6 +509,44 @@ impl rite_admission<'_> {
         self.trace_id
     }
 
+    /// Convert a fully staged, exact semantic-session wait request into a
+    /// preparation that can be committed without retaining any user pointer.
+    ///
+    /// The request body must already have been copied into kernel scratch. A
+    /// malformed body should normally be completed through
+    /// `reject_after_revalidation`; invoking this method with one is an
+    /// integration error and closes the channel.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn prepare_session_input_pending(
+        mut self,
+        request: &rite_session_input_request_v1,
+        binding: session_input_binding,
+        prepared_wait: &session_input_prepared_wait,
+        mapping: rite_mailbox_mapping_identity,
+    ) -> Result<prepared_rite_session_input_pending<'a>, rite_error> {
+        if self.operation != rite_operation::session_input_read
+            || self.payload_kind != rite_payload_kind::session_input_request
+            || self.payload_size != session_input_request_size
+            || !request.has_supported_body()
+            || !request.wait_if_empty()
+            || request.reply_capacity() != session_input_delivery_size
+            || binding.task() != self.vessel
+            || prepared_wait.binding() != binding
+            || mapping.vessel() != self.vessel
+        {
+            return self.close_with(rite_error::invalid_completion);
+        }
+
+        Ok(prepared_rite_session_input_pending {
+            admission: self,
+            binding,
+            wait: prepared_wait.proposed_wait(),
+            readiness: prepared_wait.proposed_readiness(),
+            mapping,
+            reply_capacity: request.reply_capacity(),
+        })
+    }
+
     /// Commit a successful operation whose reply carries no payload.
     ///
     /// All fallible payload validation and execution preflight must finish
@@ -235,7 +563,9 @@ impl rite_admission<'_> {
     where
         F: FnOnce(&mut task_table, task_identity),
     {
-        if self.operation == rite_operation::input_read {
+        if self.operation == rite_operation::input_read
+            || self.operation == rite_operation::session_input_read
+        {
             return self.close_with(rite_error::invalid_completion);
         }
         if !task_is_running(tasks, self.vessel) {
@@ -260,6 +590,104 @@ impl rite_admission<'_> {
         }
 
         Ok(self.settle_empty(rite_status::would_block))
+    }
+
+    /// Complete an empty semantic-session poll without installing a wait.
+    pub(crate) fn finish_session_input_would_block(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::session_input_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+
+        Ok(self.settle_empty(rite_status::would_block))
+    }
+
+    /// Complete an authorized semantic-session read after exact route closure.
+    pub(crate) fn finish_session_input_interrupted(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::session_input_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+
+        Ok(self.settle_empty(rite_status::interrupted))
+    }
+
+    /// Construct the exact nonempty reply prefix before the caller's complete
+    /// body-copy/source-consume transaction.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn session_input_delivery_reply(&self) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::session_input_read {
+            return Err(rite_error::invalid_completion);
+        }
+        Ok(rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::session_input_delivery,
+            session_input_delivery_size,
+            self.sequence,
+            self.trace_id,
+        ))
+    }
+
+    /// Construct a payload-free semantic-session reply before the fixed body
+    /// area is cleared and its header is published last.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn session_input_empty_reply(
+        &self,
+        status: rite_status,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::session_input_read
+            || !matches!(status, rite_status::would_block | rite_status::interrupted)
+        {
+            return Err(rite_error::invalid_completion);
+        }
+        Ok(rite_reply::new(
+            status,
+            rite_payload_kind::none,
+            0,
+            self.sequence,
+            self.trace_id,
+        ))
+    }
+
+    /// Settle one synchronous semantic-session delivery after its complete
+    /// copy and source commit. The callback is the infallible linearization
+    /// point supplied by the serialized endpoint/transport integration.
+    #[cfg(any(test, feature = "input_wait_test"))]
+    pub(crate) fn finish_session_input_delivery<F>(
+        mut self,
+        tasks: &task_table,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(),
+    {
+        if self.operation != rite_operation::session_input_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit();
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::session_input_delivery,
+            session_input_delivery_size,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
     }
 
     /// Return a canonical payload-free error after body copy or preflight fails.
@@ -289,30 +717,95 @@ impl rite_admission<'_> {
             self.sequence,
             self.trace_id,
         );
-        self.channel.pending = false;
+        self.channel.state = rite_channel_state::idle;
         self.settled = true;
         reply
     }
 
     fn close_with<T>(&mut self, error: rite_error) -> Result<T, rite_error> {
-        self.channel.pending = false;
-        self.channel.closed = true;
+        self.channel.state = rite_channel_state::closed;
         self.settled = true;
         Err(error)
+    }
+}
+
+/// Synchronous admission transformed into stable, pointer-free pending state.
+///
+/// The wrapper remains stack-local only until the endpoint and scheduler
+/// preparations are ready. Its commit consumes the admission and stores all
+/// future correlation inside the channel before any selected-frame return.
+#[cfg(any(test, feature = "input_wait_test"))]
+#[must_use = "commit pending state before returning another task frame"]
+pub(crate) struct prepared_rite_session_input_pending<'a> {
+    admission: rite_admission<'a>,
+    binding: session_input_binding,
+    wait: session_input_wait_identity,
+    readiness: session_input_readiness_identity,
+    mapping: rite_mailbox_mapping_identity,
+    reply_capacity: u32,
+}
+
+#[cfg(any(test, feature = "input_wait_test"))]
+impl prepared_rite_session_input_pending<'_> {
+    #[must_use]
+    pub(crate) const fn binding(&self) -> session_input_binding {
+        self.binding
+    }
+
+    #[must_use]
+    pub(crate) const fn mapping(&self) -> rite_mailbox_mapping_identity {
+        self.mapping
+    }
+
+    #[must_use]
+    pub(crate) const fn wait(&self) -> session_input_wait_identity {
+        self.wait
+    }
+
+    #[must_use]
+    pub(crate) const fn readiness(&self) -> session_input_readiness_identity {
+        self.readiness
+    }
+
+    /// Install the endpoint-owned exact wait into the stable channel.
+    ///
+    /// The exact binding, wait sequence, and readiness generation are captured
+    /// from the same endpoint preparation used by the scheduler. A mismatch is
+    /// a terminal kernel integration defect, not an untrusted recoverable
+    /// condition after the endpoint has mutated.
+    pub(crate) fn commit(mut self, blocked_wait: session_input_blocked_wait) {
+        assert!(
+            blocked_wait.binding() == self.binding
+                && blocked_wait.identity() == self.wait
+                && blocked_wait.readiness() == self.readiness,
+            "pending Rite and endpoint wait correlation diverged"
+        );
+        assert!(
+            self.admission.channel.state == rite_channel_state::admitted
+                && self.admission.channel.session_input_pending.is_none(),
+            "Rite channel changed during pending conversion"
+        );
+        self.admission.channel.session_input_pending = Some(rite_session_input_pending {
+            blocked_wait,
+            mapping: self.mapping,
+            sequence: self.admission.sequence,
+            trace_id: self.admission.trace_id,
+            reply_capacity: self.reply_capacity,
+        });
+        self.admission.channel.state = rite_channel_state::session_input_pending;
+        self.admission.settled = true;
     }
 }
 
 impl Drop for rite_admission<'_> {
     fn drop(&mut self) {
         if !self.settled {
-            self.channel.pending = false;
-            self.channel.closed = true;
+            self.channel.state = rite_channel_state::closed;
         }
     }
 }
 
 #[must_use = "a rite decision must be rejected or completed explicitly"]
-#[derive(Debug)]
 pub(crate) enum rite_decision<'a> {
     admitted(rite_admission<'a>),
     rejected(rite_reply),
@@ -359,6 +852,11 @@ fn validate_call(
     {
         return rite_status::limit_exceeded;
     }
+    if call.operation == rite_operation::session_input_read
+        && call.payload_limit != session_input_request_size
+    {
+        return rite_status::bad_payload;
+    }
 
     rite_status::ok
 }
@@ -391,6 +889,10 @@ fn payload_metadata_shape_is_valid(
         value if value == rite_operation::display_update.raw() => {
             payload_kind == rite_payload_kind::display_patch && payload_size > 0
         }
+        value if value == rite_operation::session_input_read.raw() => {
+            payload_kind == rite_payload_kind::session_input_request
+                && payload_size == session_input_request_size
+        }
         _ => false,
     }
 }
@@ -400,6 +902,7 @@ const fn operation_payload_cap(operation: rite_operation) -> u32 {
         value if value == rite_operation::input_read.raw() => 0,
         value if value == rite_operation::task_exit.raw() => task_exit_payload_size,
         value if value == rite_operation::task_yield.raw() => 0,
+        value if value == rite_operation::session_input_read.raw() => session_input_request_size,
         _ => max_rite_payload_size,
     }
 }
@@ -896,8 +1399,8 @@ mod tests {
         let mut channel = rite_channel {
             grant,
             sequencer: rite_sequencer::try_from_next(u64::MAX).expect("nonzero sequence"),
-            pending: false,
-            closed: false,
+            state: rite_channel_state::idle,
+            session_input_pending: None,
         };
         let request = call(
             rite_operation::console_write,
@@ -1036,12 +1539,347 @@ mod tests {
     }
 
     #[test]
+    fn session_input_outer_shape_and_error_precedence_are_exact() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let valid = call_with_limit(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            session_input_request_size,
+            session_input_request_size,
+        );
+
+        let mut accepted_channel =
+            rite_channel::try_new(vessel, rite_rights::session_input_read).expect("grant");
+        admitted(
+            accepted_channel
+                .assess(&tasks, vessel, valid)
+                .expect("valid outer request"),
+        )
+        .finish_session_input_would_block(&tasks)
+        .expect("empty poll completion");
+
+        for (mutated, expected) in [
+            (
+                call_with_limit(
+                    rite_operation::session_input_read,
+                    rite_payload_kind::input_request,
+                    rite_rights::session_input_read,
+                    session_input_request_size,
+                    session_input_request_size,
+                ),
+                rite_status::bad_payload,
+            ),
+            (
+                call_with_limit(
+                    rite_operation::session_input_read,
+                    rite_payload_kind::session_input_request,
+                    rite_rights::session_input_read,
+                    session_input_request_size - 1,
+                    session_input_request_size,
+                ),
+                rite_status::bad_payload,
+            ),
+            (
+                call_with_limit(
+                    rite_operation::session_input_read,
+                    rite_payload_kind::session_input_request,
+                    rite_rights::session_input_read,
+                    session_input_request_size,
+                    session_input_request_size + 1,
+                ),
+                rite_status::bad_payload,
+            ),
+            (
+                call_with_limit(
+                    rite_operation::session_input_read,
+                    rite_payload_kind::session_input_request,
+                    rite_rights::session_input_read,
+                    session_input_request_size,
+                    session_input_request_size - 1,
+                ),
+                rite_status::limit_exceeded,
+            ),
+        ] {
+            let mut channel =
+                rite_channel::try_new(vessel, rite_rights::session_input_read).expect("grant");
+            assert_eq!(
+                rejected(
+                    channel
+                        .assess(&tasks, vessel, mutated)
+                        .expect("rejection sequence")
+                )
+                .status,
+                expected
+            );
+        }
+
+        let mut denied_channel = rite_channel::try_new(vessel, 0).expect("empty grant");
+        let mut malformed_denied = valid;
+        malformed_denied.payload_kind = rite_payload_kind::from_raw(u16::MAX);
+        malformed_denied.payload_size = u32::MAX;
+        assert_eq!(
+            rejected(
+                denied_channel
+                    .assess(&tasks, vessel, malformed_denied)
+                    .expect("denied sequence")
+            )
+            .status,
+            rite_status::bad_payload,
+            "structural metadata precedes uniform authority denial"
+        );
+        let mut denied = valid;
+        denied.rights_present = 0;
+        assert_eq!(
+            rejected(
+                denied_channel
+                    .assess(&tasks, vessel, denied)
+                    .expect("denied sequence")
+            )
+            .status,
+            rite_status::denied
+        );
+    }
+
+    #[test]
+    fn session_input_admission_becomes_owned_exact_pending_state() {
+        use crate::session_input::{
+            session_input_consumer_identity, session_input_endpoint,
+            session_input_endpoint_identity, session_input_receive_preparation,
+            session_input_route_epoch, session_input_session_identity, session_input_wait_commit,
+        };
+
+        let (_circles, tasks, vessel) = running_fixture();
+        let binding = session_input_binding::new(
+            session_input_endpoint_identity::try_new(0, 1).expect("endpoint"),
+            session_input_session_identity::try_new(1, 1).expect("session"),
+            session_input_consumer_identity::try_new(1, 1).expect("consumer"),
+            session_input_route_epoch::try_new(1).expect("route"),
+            vessel,
+        );
+        let mapping = rite_mailbox_mapping_identity::try_new(vessel, 1).expect("mapping");
+        let request_body = rite_session_input_request_v1::new(true);
+        let request = call_with_limit(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            session_input_request_size,
+            session_input_request_size,
+        );
+        let mut endpoint = session_input_endpoint::new(binding);
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::session_input_read).expect("channel");
+
+        let admission = admitted(
+            channel
+                .assess(&tasks, vessel, request)
+                .expect("outer admission"),
+        );
+        let wait_preparation = match endpoint.prepare_receive(binding).expect("receive prepare") {
+            session_input_receive_preparation::wait(prepared) => prepared,
+            session_input_receive_preparation::ready => panic!("unexpected input"),
+        };
+        let expected_wait = wait_preparation.proposed_wait();
+        let expected_readiness = wait_preparation.proposed_readiness();
+        let pending_preparation = admission
+            .prepare_session_input_pending(&request_body, binding, &wait_preparation, mapping)
+            .expect("pending preparation");
+        assert!(pending_preparation.wait() == expected_wait);
+        assert!(pending_preparation.readiness() == expected_readiness);
+        let blocked_wait = match endpoint.commit_wait(wait_preparation).expect("wait commit") {
+            session_input_wait_commit::blocked(blocked) => blocked,
+            session_input_wait_commit::ready => panic!("unexpected input"),
+        };
+        pending_preparation.commit(blocked_wait);
+
+        let pending = channel.session_input_pending().expect("owned pending read");
+        assert!(pending.vessel() == vessel);
+        assert!(pending.binding() == binding);
+        assert!(pending.wait().binding() == binding);
+        assert!(pending.readiness().binding() == binding);
+        assert!(pending.mapping() == mapping);
+        assert_eq!(pending.mapping().generation(), 1);
+        assert_eq!(pending.sequence(), 1);
+        assert_eq!(pending.trace_id(), trace(0x5a));
+        assert_eq!(pending.reply_capacity(), session_input_delivery_size);
+
+        assert!(matches!(
+            channel.assess(&tasks, vessel, request),
+            Err(rite_error::admission_pending)
+        ));
+        assert!(channel.session_input_pending().is_ok());
+
+        let mut wrong = pending;
+        wrong.sequence = 2;
+        assert!(matches!(
+            channel.prepare_session_input_completion(
+                wrong,
+                rite_session_input_completion_outcome::delivery,
+            ),
+            Err(rite_error::wrong_pending_correlation)
+        ));
+        let prepared = channel
+            .prepare_session_input_completion(
+                pending,
+                rite_session_input_completion_outcome::delivery,
+            )
+            .expect("completion preparation");
+        assert_eq!(prepared.reply().status, rite_status::ok);
+        assert_eq!(
+            prepared.reply().payload_kind,
+            rite_payload_kind::session_input_delivery
+        );
+        assert_eq!(prepared.reply().payload_size, session_input_delivery_size);
+        drop(prepared);
+        assert!(channel.session_input_pending().is_ok());
+
+        let reply = channel
+            .prepare_session_input_completion(
+                pending,
+                rite_session_input_completion_outcome::delivery,
+            )
+            .expect("completion preparation")
+            .commit();
+        assert_eq!(reply.sequence, 1);
+        assert_eq!(reply.trace_id, trace(0x5a));
+        assert!(matches!(
+            channel.session_input_pending(),
+            Err(rite_error::session_input_not_pending)
+        ));
+        channel.close_idle().expect("idle retirement");
+        assert!(matches!(
+            channel.assess(&tasks, vessel, request),
+            Err(rite_error::channel_closed)
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "pending Rite and endpoint wait correlation diverged")]
+    fn pending_session_input_rejects_a_later_same_binding_wait() {
+        use crate::session_input::{
+            session_input_action, session_input_consumer_identity, session_input_endpoint,
+            session_input_endpoint_identity, session_input_origin,
+            session_input_receive_preparation, session_input_route_epoch,
+            session_input_session_identity, session_input_wait_acknowledgement,
+            session_input_wait_commit,
+        };
+
+        let (_circles, tasks, vessel) = running_fixture();
+        let binding = session_input_binding::new(
+            session_input_endpoint_identity::try_new(0, 1).expect("endpoint"),
+            session_input_session_identity::try_new(1, 1).expect("session"),
+            session_input_consumer_identity::try_new(1, 1).expect("consumer"),
+            session_input_route_epoch::try_new(1).expect("route"),
+            vessel,
+        );
+        let mapping = rite_mailbox_mapping_identity::try_new(vessel, 1).expect("mapping");
+        let request_body = rite_session_input_request_v1::new(true);
+        let request = call_with_limit(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            session_input_request_size,
+            session_input_request_size,
+        );
+        let mut endpoint = session_input_endpoint::new(binding);
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::session_input_read).expect("channel");
+
+        let first_preparation = match endpoint.prepare_receive(binding).expect("first prepare") {
+            session_input_receive_preparation::wait(prepared) => prepared,
+            session_input_receive_preparation::ready => panic!("unexpected first input"),
+        };
+        let first_wait = first_preparation.proposed_wait();
+        let first_readiness = first_preparation.proposed_readiness();
+        let admission = admitted(
+            channel
+                .assess(&tasks, vessel, request)
+                .expect("outer admission"),
+        );
+        let pending_preparation = admission
+            .prepare_session_input_pending(&request_body, binding, &first_preparation, mapping)
+            .expect("first pending preparation");
+        let _first_blocked = match endpoint
+            .commit_wait(first_preparation)
+            .expect("first wait commit")
+        {
+            session_input_wait_commit::blocked(blocked) => blocked,
+            session_input_wait_commit::ready => panic!("unexpected first ready"),
+        };
+        let publication = endpoint
+            .prepare_publication(
+                binding,
+                session_input_origin::human_text,
+                session_input_action::try_insert_text(b"advance").expect("valid private action"),
+            )
+            .unwrap_or_else(|rejection| {
+                panic!("publication preparation: {}", rejection.error().code())
+            });
+        let publication = endpoint
+            .commit_publication(publication)
+            .unwrap_or_else(|rejection| panic!("publication commit: {}", rejection.error().code()));
+        drop(publication.into_wake());
+        let first_acknowledgement =
+            session_input_wait_acknowledgement::new(first_wait, first_readiness);
+        drop(
+            endpoint
+                .receive_with(binding, Some(&first_acknowledgement), |_| true, |_| {})
+                .expect("complete first wait"),
+        );
+        let second_preparation = match endpoint.prepare_receive(binding).expect("second prepare") {
+            session_input_receive_preparation::wait(prepared) => prepared,
+            session_input_receive_preparation::ready => panic!("unexpected second input"),
+        };
+        let second_wait = second_preparation.proposed_wait();
+        let second_readiness = second_preparation.proposed_readiness();
+        assert!(second_wait.sequence() == first_wait.sequence() + 1);
+        assert!(second_readiness.generation() == first_readiness.generation() + 1);
+        let second_blocked = match endpoint
+            .commit_wait(second_preparation)
+            .expect("second wait commit")
+        {
+            session_input_wait_commit::blocked(blocked) => blocked,
+            session_input_wait_commit::ready => panic!("unexpected second ready"),
+        };
+
+        pending_preparation.commit(second_blocked);
+    }
+
+    #[test]
+    fn malformed_session_body_is_rejected_before_pending_conversion() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::session_input_read).expect("channel");
+        let request = call_with_limit(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            session_input_request_size,
+            session_input_request_size,
+        );
+        let malformed = rite_session_input_request_v1::from_raw_parts(16, 1, 1 << 31, 280, 0);
+        assert!(!malformed.has_supported_body());
+        let reply = admitted(
+            channel
+                .assess(&tasks, vessel, request)
+                .expect("outer admission"),
+        )
+        .reject_after_revalidation(&tasks, rite_status::bad_payload)
+        .expect("body rejection");
+        assert_eq!(reply.status, rite_status::bad_payload);
+        assert!(matches!(
+            channel.session_input_pending(),
+            Err(rite_error::session_input_not_pending)
+        ));
+    }
+
+    #[test]
     fn unknown_kernel_grants_are_rejected_at_construction() {
         let (_circles, _tasks, vessel) = running_fixture();
-        assert_eq!(
+        assert!(matches!(
             rite_channel::try_new(vessel, rite_rights::known | (1 << 63)),
             Err(rite_error::invalid_grant)
-        );
+        ));
         assert!(rite_channel::try_new(vessel, 0).is_ok());
     }
 }

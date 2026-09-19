@@ -955,7 +955,7 @@ fn wait_install_reserves_two_future_revisions_failure_atomically() {
 }
 
 #[test]
-fn publish_reserves_two_future_revisions_failure_atomically() {
+fn publish_reserves_retirement_and_live_wait_completion_failure_atomically() {
     for revision in [u64::MAX - 3, u64::MAX - 2, u64::MAX - 1, u64::MAX] {
         let mut session = fixture();
         session.revision = revision;
@@ -986,7 +986,14 @@ fn publish_reserves_two_future_revisions_failure_atomically() {
         assert!(session.invariants_hold());
     }
 
-    for revision in [u64::MAX - 3, u64::MAX - 2, u64::MAX - 1, u64::MAX] {
+    for revision in [
+        u64::MAX - 5,
+        u64::MAX - 4,
+        u64::MAX - 3,
+        u64::MAX - 2,
+        u64::MAX - 1,
+        u64::MAX,
+    ] {
         let mut session = fixture();
         let wait = block(&mut session);
         session.revision = revision;
@@ -995,24 +1002,31 @@ fn publish_reserves_two_future_revisions_failure_atomically() {
             .unwrap_or_else(|_| panic!("prepare boundary wake"));
         let submission_next = session.submissions.next;
         let result = session.publish(prepared);
-        if revision == u64::MAX - 3 {
+        if revision == u64::MAX - 5 {
             let receipt = match result {
                 Ok(receipt) => receipt,
                 Err(_) => panic!("boundary wake publish rejected"),
             };
             assert!(receipt.wake() == Some(wait));
-            assert!(session.revision().get() == u64::MAX - 2);
+            assert!(session.revision().get() == u64::MAX - 4);
             assert!(session.wait == wait_state::wake_pending(wait));
-            let close = session
-                .close(close_reason::requested)
-                .expect("close boundary wake");
-            assert!(close.discarded_count() == 1);
-            assert!(close.terminal_wake() == Some(wait));
-            assert!(session.revision().get() == u64::MAX - 1);
             session
                 .acknowledge_wake(session.consumer(), wait)
-                .expect("acknowledge boundary terminal wake");
-            assert!(session.revision().get() == u64::MAX);
+                .expect("acknowledge boundary input wake");
+            assert!(session.revision().get() == u64::MAX - 3);
+            drop(
+                session
+                    .receive(session.consumer())
+                    .expect("receive boundary input"),
+            );
+            assert!(session.revision().get() == u64::MAX - 2);
+            assert!(session.queue_depth() == 0);
+            let close = session
+                .close(close_reason::requested)
+                .expect("close boundary completed wake");
+            assert!(close.discarded_count() == 0);
+            assert!(close.terminal_wake().is_none());
+            assert!(session.revision().get() == u64::MAX - 1);
         } else {
             let rejection = match result {
                 Ok(_) => panic!("unretireable wake publish accepted"),

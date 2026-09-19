@@ -1,4 +1,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
+// This terminal proof has deliberate highest precedence in combined-feature
+// lint builds, leaving otherwise reachable normal and older proof paths unused.
+#![cfg_attr(all(feature = "input_wait_test", not(test)), allow(dead_code))]
 #![no_std]
 
 mod arch;
@@ -14,6 +17,8 @@ mod ipc;
 mod memory;
 mod rite;
 mod scheduler;
+#[cfg(any(test, feature = "input_wait_test"))]
+mod session_input;
 mod shell;
 mod sigil;
 mod supervision;
@@ -160,13 +165,18 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         r#"{{"schema":1,"event":"boot.ready","level":"info","control_abi":"{abi_major}.{abi_minor}","framebuffer":{framebuffer_available}}}"#
     );
 
-    #[cfg(feature = "fault_test")]
+    #[cfg(all(feature = "fault_test", not(feature = "input_wait_test")))]
     arch::run_fault_test();
-    #[cfg(feature = "circle_test")]
+    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
     arch::run_circle_test();
-    #[cfg(all(feature = "control_test", not(test)))]
+    #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
     arch::run_control_test();
-    #[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+    #[cfg(all(
+        feature = "rite_test",
+        not(feature = "shell_vessel_test"),
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     {
         let screen = if let Some(framebuffer) = framebuffer {
             // SAFETY: Boot drawing released its temporary canvas, and this
@@ -177,7 +187,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         };
         arch::run_rite_test(screen);
     }
-    #[cfg(all(feature = "memory_test", not(test)))]
+    #[cfg(all(feature = "memory_test", not(feature = "input_wait_test"), not(test)))]
     arch::run_memory_test();
 
     let interrupts = match arch::initialize_external_interrupts() {
@@ -216,16 +226,22 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         feature = "scheduler_test",
         not(feature = "supervision_test"),
         not(feature = "shell_vessel_test"),
+        not(feature = "input_wait_test"),
         not(test)
     ))]
     arch::run_scheduler_test();
     #[cfg(all(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
+        not(feature = "input_wait_test"),
         not(test)
     ))]
     arch::run_supervision_test();
-    #[cfg(all(feature = "shell_vessel_test", not(test)))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     {
         let screen = if let Some(framebuffer) = framebuffer {
             // SAFETY: Boot drawing released its temporary canvas, and this
@@ -237,12 +253,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         arch::run_shell_vessel_test(screen);
     }
 
-    #[cfg(feature = "interrupt_test")]
+    #[cfg(all(feature = "interrupt_test", not(feature = "input_wait_test")))]
     interrupt_test::run(&mut serial);
 
     // QEMU terminates here for smoke images. In normal images this is a no-op,
     // and the same built kernel enters the interactive environment.
+    #[cfg(not(feature = "input_wait_test"))]
     arch::qemu_exit_success();
+    #[cfg(not(feature = "input_wait_test"))]
     let screen = if let Some(framebuffer) = framebuffer {
         // SAFETY: Boot drawing released its temporary canvas, leaving the
         // validated framebuffer uniquely owned by this console.
@@ -250,7 +268,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     } else {
         console::screen_console::with_vga_text()
     };
-    shell::run(screen, &mut serial, input_available)
+    match () {
+        #[cfg(not(feature = "input_wait_test"))]
+        () => shell::run(screen, &mut serial, input_available),
+        #[cfg(all(feature = "input_wait_test", not(test)))]
+        () => arch::run_input_wait_test(),
+        #[cfg(all(feature = "input_wait_test", test))]
+        () => arch::halt_forever(),
+    }
 }
 
 fn reject_interrupts(

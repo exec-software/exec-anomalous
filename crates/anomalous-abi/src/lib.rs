@@ -101,6 +101,8 @@ pub mod rite_rights {
     pub const task_yield: u64 = 1 << 3;
     /// Submit bounded display updates to a framebuffer/display vessel surface.
     pub const display_update: u64 = 1 << 4;
+    /// Consume bounded semantic actions from one authorized private session route.
+    pub const session_input_read: u64 = 1 << 5;
 
     /// The initial text-shell vessel grant: prompt/output, keyboard input, and
     /// explicit exit. Display update is deliberately separate.
@@ -110,7 +112,8 @@ pub mod rite_rights {
     /// Console text remains a separate diagnostic/debugging authority.
     pub const display_manager_minimum: u64 = display_update | input_read | task_exit;
 
-    pub const known: u64 = console_write | input_read | task_exit | task_yield | display_update;
+    pub const known: u64 =
+        console_write | input_read | task_exit | task_yield | display_update | session_input_read;
 }
 
 /// First-wave kernel operations available to supervised shell/display vessels.
@@ -132,6 +135,8 @@ impl rite_operation {
     pub const task_yield: Self = Self(4);
     /// Submit a bounded display update to the display substrate.
     pub const display_update: Self = Self(5);
+    /// Read one bounded semantic action from an authorized private session route.
+    pub const session_input_read: Self = Self(6);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -151,6 +156,7 @@ impl rite_operation {
             3 => Some(rite_rights::task_exit),
             4 => Some(rite_rights::task_yield),
             5 => Some(rite_rights::display_update),
+            6 => Some(rite_rights::session_input_read),
             _ => None,
         }
     }
@@ -175,6 +181,8 @@ impl rite_payload_kind {
     pub const input_request: Self = Self(3);
     pub const exit_status: Self = Self(4);
     pub const display_patch: Self = Self(5);
+    pub const session_input_request: Self = Self(6);
+    pub const session_input_delivery: Self = Self(7);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -188,8 +196,501 @@ impl rite_payload_kind {
 
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 0..=5)
+        matches!(self.0, 0..=7)
     }
+}
+
+/// Version shared by the first fixed semantic-session request and delivery bodies.
+pub const rite_session_input_version_1: u16 = 1;
+
+/// Fixed private text capacity of a version-1 semantic-session delivery.
+pub const rite_session_input_text_capacity: usize = 256;
+
+/// Flags accepted by [`rite_session_input_request_v1`].
+pub mod rite_session_input_request_flags {
+    /// Block the exact caller when its authorized session route is empty.
+    pub const wait_if_empty: u32 = 1 << 0;
+
+    pub const known: u32 = wait_if_empty;
+}
+
+/// Semantic action carried by a versioned session-input delivery.
+///
+/// Unknown wire values remain ordinary data and must be rejected before use.
+/// The wrapper deliberately has no formatting or hashing implementation because
+/// observing the action tag is a private-content disclosure.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_session_input_action(u16);
+
+impl rite_session_input_action {
+    pub const insert_text: Self = Self(1);
+    pub const erase_previous: Self = Self(2);
+    pub const submit: Self = Self(3);
+    pub const cancel_submission: Self = Self(4);
+    pub const source_discontinuity: Self = Self(5);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        matches!(self.0, 1..=5)
+    }
+}
+
+/// Private attribution carried by a versioned session-input delivery.
+///
+/// Unknown wire values remain ordinary data and must be rejected before use.
+/// An origin tag authenticates and authorizes nothing and deliberately has no
+/// formatting or hashing implementation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct rite_session_input_origin(u16);
+
+impl rite_session_input_origin {
+    pub const human_text: Self = Self(1);
+    pub const machine_text: Self = Self(2);
+    pub const paste: Self = Self(3);
+    pub const accessibility: Self = Self(4);
+    pub const remote_text: Self = Self(5);
+
+    #[must_use]
+    pub const fn from_raw(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        matches!(self.0, 1..=5)
+    }
+}
+
+/// Fixed request body for semantic-session input version 1.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_session_input_request_v1 {
+    structure_size: u16,
+    version: u16,
+    flags: u32,
+    reply_capacity: u32,
+    reserved: u32,
+}
+
+impl rite_session_input_request_v1 {
+    pub const reply_capacity_v1: u32 = size_of::<rite_session_input_delivery_v1>() as u32;
+
+    #[must_use]
+    pub const fn new(wait_if_empty: bool) -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_session_input_version_1,
+            flags: if wait_if_empty {
+                rite_session_input_request_flags::wait_if_empty
+            } else {
+                0
+            },
+            reply_capacity: Self::reply_capacity_v1,
+            reserved: 0,
+        }
+    }
+
+    /// Construct an untrusted decoded body without making it valid.
+    #[must_use]
+    pub const fn from_raw_parts(
+        structure_size: u16,
+        version: u16,
+        flags: u32,
+        reply_capacity: u32,
+        reserved: u32,
+    ) -> Self {
+        Self {
+            structure_size,
+            version,
+            flags,
+            reply_capacity,
+            reserved,
+        }
+    }
+
+    #[must_use]
+    pub const fn structure_size(&self) -> u16 {
+        self.structure_size
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u16 {
+        self.version
+    }
+
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    #[must_use]
+    pub const fn reply_capacity(&self) -> u32 {
+        self.reply_capacity
+    }
+
+    #[must_use]
+    pub const fn reserved(&self) -> u32 {
+        self.reserved
+    }
+
+    #[must_use]
+    pub const fn wait_if_empty(&self) -> bool {
+        self.flags & rite_session_input_request_flags::wait_if_empty != 0
+    }
+
+    #[must_use]
+    pub const fn has_supported_body(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_session_input_version_1
+            && self.flags & !rite_session_input_request_flags::known == 0
+            && self.reply_capacity == Self::reply_capacity_v1
+            && self.reserved == 0
+    }
+}
+
+/// Fixed move-only semantic-session input delivery version 1.
+///
+/// This private owner deliberately implements none of `Clone`, `Copy`, `Debug`,
+/// `Display`, or `Hash`. Content-derived accessors are named disclosure
+/// boundaries; callers decide where those values may flow.
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_session_input_delivery_v1;
+/// fn require_clone<T: Clone>() {}
+/// require_clone::<rite_session_input_delivery_v1>();
+/// ```
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_session_input_delivery_v1;
+/// fn require_copy<T: Copy>() {}
+/// require_copy::<rite_session_input_delivery_v1>();
+/// ```
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_session_input_delivery_v1;
+/// fn require_debug<T: core::fmt::Debug>() {}
+/// require_debug::<rite_session_input_delivery_v1>();
+/// ```
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_session_input_delivery_v1;
+/// fn require_display<T: core::fmt::Display>() {}
+/// require_display::<rite_session_input_delivery_v1>();
+/// ```
+///
+/// ```compile_fail
+/// use anomalous_abi::rite_session_input_delivery_v1;
+/// fn require_hash<T: core::hash::Hash>() {}
+/// require_hash::<rite_session_input_delivery_v1>();
+/// ```
+#[repr(C)]
+pub struct rite_session_input_delivery_v1 {
+    structure_size: u16,
+    version: u16,
+    action: rite_session_input_action,
+    origin: rite_session_input_origin,
+    text_byte_length: u16,
+    erase_scalar_count: u16,
+    reserved: u32,
+    delivery_sequence: u64,
+    text: [u8; rite_session_input_text_capacity],
+}
+
+impl rite_session_input_delivery_v1 {
+    /// Construct an untrusted decoded body without making it valid.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub const fn from_raw_parts(
+        structure_size: u16,
+        version: u16,
+        action: rite_session_input_action,
+        origin: rite_session_input_origin,
+        text_byte_length: u16,
+        erase_scalar_count: u16,
+        reserved: u32,
+        delivery_sequence: u64,
+        text: [u8; rite_session_input_text_capacity],
+    ) -> Self {
+        Self {
+            structure_size,
+            version,
+            action,
+            origin,
+            text_byte_length,
+            erase_scalar_count,
+            reserved,
+            delivery_sequence,
+            text,
+        }
+    }
+
+    #[must_use]
+    pub fn try_insert_text(
+        origin: rite_session_input_origin,
+        delivery_sequence: u64,
+        text: &[u8],
+    ) -> Option<Self> {
+        if text.is_empty() || text.len() > rite_session_input_text_capacity {
+            return None;
+        }
+        let mut owned_text = [0; rite_session_input_text_capacity];
+        owned_text[..text.len()].copy_from_slice(text);
+        let delivery = Self::from_raw_parts(
+            size_of::<Self>() as u16,
+            rite_session_input_version_1,
+            rite_session_input_action::insert_text,
+            origin,
+            text.len() as u16,
+            0,
+            0,
+            delivery_sequence,
+            owned_text,
+        );
+        delivery.has_supported_body().then_some(delivery)
+    }
+
+    #[must_use]
+    pub fn try_erase_previous(
+        origin: rite_session_input_origin,
+        delivery_sequence: u64,
+        erase_scalar_count: u16,
+    ) -> Option<Self> {
+        Self::try_empty_action(
+            rite_session_input_action::erase_previous,
+            origin,
+            delivery_sequence,
+            erase_scalar_count,
+        )
+    }
+
+    #[must_use]
+    pub fn try_submit(origin: rite_session_input_origin, delivery_sequence: u64) -> Option<Self> {
+        Self::try_empty_action(
+            rite_session_input_action::submit,
+            origin,
+            delivery_sequence,
+            0,
+        )
+    }
+
+    #[must_use]
+    pub fn try_cancel_submission(
+        origin: rite_session_input_origin,
+        delivery_sequence: u64,
+    ) -> Option<Self> {
+        Self::try_empty_action(
+            rite_session_input_action::cancel_submission,
+            origin,
+            delivery_sequence,
+            0,
+        )
+    }
+
+    #[must_use]
+    pub fn try_source_discontinuity(
+        origin: rite_session_input_origin,
+        delivery_sequence: u64,
+    ) -> Option<Self> {
+        Self::try_empty_action(
+            rite_session_input_action::source_discontinuity,
+            origin,
+            delivery_sequence,
+            0,
+        )
+    }
+
+    fn try_empty_action(
+        action: rite_session_input_action,
+        origin: rite_session_input_origin,
+        delivery_sequence: u64,
+        erase_scalar_count: u16,
+    ) -> Option<Self> {
+        let delivery = Self::from_raw_parts(
+            size_of::<Self>() as u16,
+            rite_session_input_version_1,
+            action,
+            origin,
+            0,
+            erase_scalar_count,
+            0,
+            delivery_sequence,
+            [0; rite_session_input_text_capacity],
+        );
+        delivery.has_supported_body().then_some(delivery)
+    }
+
+    #[must_use]
+    pub const fn structure_size(&self) -> u16 {
+        self.structure_size
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u16 {
+        self.version
+    }
+
+    /// Reveal the private semantic-action discriminator locally.
+    #[must_use]
+    pub const fn expose_action(&self) -> rite_session_input_action {
+        self.action
+    }
+
+    /// Reveal the private origin-attribution discriminator locally.
+    #[must_use]
+    pub const fn expose_origin(&self) -> rite_session_input_origin {
+        self.origin
+    }
+
+    /// Reveal the exact private text length locally.
+    #[must_use]
+    pub const fn expose_text_byte_length(&self) -> u16 {
+        self.text_byte_length
+    }
+
+    /// Reveal the exact private erase count locally.
+    #[must_use]
+    pub const fn expose_erase_scalar_count(&self) -> u16 {
+        self.erase_scalar_count
+    }
+
+    #[must_use]
+    pub const fn reserved(&self) -> u32 {
+        self.reserved
+    }
+
+    #[must_use]
+    pub const fn delivery_sequence(&self) -> u64 {
+        self.delivery_sequence
+    }
+
+    /// Reveal the complete fixed private text area locally for exact encoding.
+    #[must_use]
+    pub const fn expose_text_area(&self) -> &[u8; rite_session_input_text_capacity] {
+        &self.text
+    }
+
+    /// Reveal valid inserted text locally.
+    #[must_use]
+    pub fn expose_text(&self) -> Option<&str> {
+        if self.action != rite_session_input_action::insert_text || !self.has_supported_body() {
+            return None;
+        }
+        core::str::from_utf8(&self.text[..usize::from(self.text_byte_length)]).ok()
+    }
+
+    #[must_use]
+    pub fn has_supported_body(&self) -> bool {
+        if self.structure_size as usize != size_of::<Self>()
+            || self.version != rite_session_input_version_1
+            || !self.action.is_known()
+            || !self.origin.is_known()
+            || self.reserved != 0
+            || self.delivery_sequence == 0
+            || (self.origin == rite_session_input_origin::paste
+                && self.action != rite_session_input_action::insert_text)
+        {
+            return false;
+        }
+
+        let text_length = usize::from(self.text_byte_length);
+        match self.action.raw() {
+            value if value == rite_session_input_action::insert_text.raw() => {
+                text_length != 0
+                    && text_length <= rite_session_input_text_capacity
+                    && self.erase_scalar_count == 0
+                    && self.text[text_length..].iter().all(|byte| *byte == 0)
+                    && session_input_text_is_supported(&self.text[..text_length])
+            }
+            value if value == rite_session_input_action::erase_previous.raw() => {
+                self.text_byte_length == 0
+                    && (1..=rite_session_input_text_capacity as u16)
+                        .contains(&self.erase_scalar_count)
+                    && self.text.iter().all(|byte| *byte == 0)
+            }
+            value
+                if value == rite_session_input_action::submit.raw()
+                    || value == rite_session_input_action::cancel_submission.raw()
+                    || value == rite_session_input_action::source_discontinuity.raw() =>
+            {
+                self.text_byte_length == 0
+                    && self.erase_scalar_count == 0
+                    && self.text.iter().all(|byte| *byte == 0)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.structure_size = 0;
+        self.version = 0;
+        self.action = rite_session_input_action::from_raw(0);
+        self.origin = rite_session_input_origin::from_raw(0);
+        self.text_byte_length = 0;
+        self.erase_scalar_count = 0;
+        self.reserved = 0;
+        self.delivery_sequence = 0;
+        self.text.fill(0);
+    }
+
+    #[must_use]
+    pub fn is_clear(&self) -> bool {
+        self.structure_size == 0
+            && self.version == 0
+            && self.action.raw() == 0
+            && self.origin.raw() == 0
+            && self.text_byte_length == 0
+            && self.erase_scalar_count == 0
+            && self.reserved == 0
+            && self.delivery_sequence == 0
+            && self.text.iter().all(|byte| *byte == 0)
+    }
+}
+
+impl Drop for rite_session_input_delivery_v1 {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn session_input_text_is_supported(bytes: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return false;
+    };
+    !text.chars().any(session_input_forbidden_scalar)
+}
+
+fn session_input_forbidden_scalar(value: char) -> bool {
+    matches!(
+        value,
+        '\u{0000}'..='\u{0008}'
+            | '\u{000b}'..='\u{001f}'
+            | '\u{007f}'..='\u{009f}'
+            | '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{180e}'
+            | '\u{feff}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+    )
 }
 
 /// Fixed payload for an explicit task-exit rite.
@@ -368,6 +869,27 @@ impl rite_reply {
 }
 
 const _: () = {
+    assert!(size_of::<rite_session_input_action>() == 2);
+    assert!(size_of::<rite_session_input_origin>() == 2);
+
+    assert!(size_of::<rite_session_input_request_v1>() == 16);
+    assert!(core::mem::offset_of!(rite_session_input_request_v1, structure_size) == 0);
+    assert!(core::mem::offset_of!(rite_session_input_request_v1, version) == 2);
+    assert!(core::mem::offset_of!(rite_session_input_request_v1, flags) == 4);
+    assert!(core::mem::offset_of!(rite_session_input_request_v1, reply_capacity) == 8);
+    assert!(core::mem::offset_of!(rite_session_input_request_v1, reserved) == 12);
+
+    assert!(size_of::<rite_session_input_delivery_v1>() == 280);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, structure_size) == 0);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, version) == 2);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, action) == 4);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, origin) == 6);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, text_byte_length) == 8);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, erase_scalar_count) == 10);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, reserved) == 12);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, delivery_sequence) == 16);
+    assert!(core::mem::offset_of!(rite_session_input_delivery_v1, text) == 24);
+
     assert!(size_of::<rite_exit_payload>() == 8);
     assert!(core::mem::offset_of!(rite_exit_payload, code) == 0);
     assert!(core::mem::offset_of!(rite_exit_payload, reserved) == 4);
@@ -495,9 +1017,543 @@ mod tests {
         assert_eq!(size_of::<rite_operation>(), 2);
         assert_eq!(size_of::<rite_payload_kind>(), 2);
         assert_eq!(size_of::<rite_status>(), 2);
+        assert_eq!(size_of::<rite_session_input_action>(), 2);
+        assert_eq!(size_of::<rite_session_input_origin>(), 2);
+        assert_eq!(size_of::<rite_session_input_request_v1>(), 16);
+        assert_eq!(size_of::<rite_session_input_delivery_v1>(), 280);
         assert_eq!(size_of::<rite_exit_payload>(), 8);
         assert_eq!(size_of::<rite_call>(), 40);
         assert_eq!(size_of::<rite_reply>(), 40);
+        assert!(core::mem::needs_drop::<rite_session_input_delivery_v1>());
+    }
+
+    #[test]
+    fn session_input_numeric_values_and_outer_call_are_exact() {
+        assert_eq!(rite_rights::session_input_read, 1 << 5);
+        assert_eq!(rite_rights::known, 0b11_1111);
+        assert_eq!(rite_rights::shell_minimum, 0b000111);
+        assert_eq!(rite_rights::display_manager_minimum, 0b010110);
+        assert_eq!(rite_operation::session_input_read.raw(), 6);
+        assert_eq!(
+            rite_operation::session_input_read.required_right(),
+            Some(rite_rights::session_input_read)
+        );
+        assert_eq!(rite_payload_kind::session_input_request.raw(), 6);
+        assert_eq!(rite_payload_kind::session_input_delivery.raw(), 7);
+        assert!(rite_payload_kind::session_input_request.is_known());
+        assert!(rite_payload_kind::session_input_delivery.is_known());
+
+        for (action, value) in [
+            (rite_session_input_action::insert_text, 1),
+            (rite_session_input_action::erase_previous, 2),
+            (rite_session_input_action::submit, 3),
+            (rite_session_input_action::cancel_submission, 4),
+            (rite_session_input_action::source_discontinuity, 5),
+        ] {
+            assert!(action.is_known());
+            assert_eq!(action.raw(), value);
+        }
+        for value in [0, 6, u16::MAX] {
+            let unknown_action = rite_session_input_action::from_raw(value);
+            assert_eq!(unknown_action.raw(), value);
+            assert!(!unknown_action.is_known());
+        }
+
+        for (origin, value) in [
+            (rite_session_input_origin::human_text, 1),
+            (rite_session_input_origin::machine_text, 2),
+            (rite_session_input_origin::paste, 3),
+            (rite_session_input_origin::accessibility, 4),
+            (rite_session_input_origin::remote_text, 5),
+        ] {
+            assert!(origin.is_known());
+            assert_eq!(origin.raw(), value);
+        }
+        for value in [0, 6, u16::MAX] {
+            let unknown_origin = rite_session_input_origin::from_raw(value);
+            assert_eq!(unknown_origin.raw(), value);
+            assert!(!unknown_origin.is_known());
+        }
+
+        assert_eq!(rite_session_input_request_flags::wait_if_empty, 1);
+        assert_eq!(rite_session_input_request_flags::known, 1);
+        let call = rite_call::new(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            size_of::<rite_session_input_request_v1>() as u32,
+            size_of::<rite_session_input_request_v1>() as u32,
+            id_128::from_bytes([0x62; 16]),
+        );
+        assert_eq!(call.validate_prefix(), rite_status::ok);
+
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::session_input_delivery,
+            size_of::<rite_session_input_delivery_v1>() as u32,
+            7,
+            call.trace_id,
+        );
+        assert!(reply.has_supported_header());
+    }
+
+    #[test]
+    fn session_input_layout_offsets_are_exact() {
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_request_v1, structure_size),
+            0
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_request_v1, version),
+            2
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_request_v1, flags),
+            4
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_request_v1, reply_capacity),
+            8
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_request_v1, reserved),
+            12
+        );
+
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, structure_size),
+            0
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, version),
+            2
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, action),
+            4
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, origin),
+            6
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, text_byte_length),
+            8
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, erase_scalar_count),
+            10
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, reserved),
+            12
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, delivery_sequence),
+            16
+        );
+        assert_eq!(
+            core::mem::offset_of!(rite_session_input_delivery_v1, text),
+            24
+        );
+    }
+
+    #[test]
+    fn session_input_request_accepts_only_the_exact_version_1_shape() {
+        let poll = rite_session_input_request_v1::new(false);
+        assert!(poll.has_supported_body());
+        assert_eq!(poll.structure_size(), 16);
+        assert_eq!(poll.version(), rite_session_input_version_1);
+        assert_eq!(poll.flags(), 0);
+        assert_eq!(poll.reply_capacity(), 280);
+        assert_eq!(poll.reserved(), 0);
+        assert!(!poll.wait_if_empty());
+
+        let wait = rite_session_input_request_v1::new(true);
+        assert!(wait.has_supported_body());
+        assert_eq!(
+            wait.flags(),
+            rite_session_input_request_flags::wait_if_empty
+        );
+        assert!(wait.wait_if_empty());
+
+        for request in [
+            rite_session_input_request_v1::from_raw_parts(15, 1, 0, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(17, 1, 0, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 0, 0, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 2, 0, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 1, 1 << 1, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 1, 1 << 31, 280, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 1, 0, 279, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 1, 0, 281, 0),
+            rite_session_input_request_v1::from_raw_parts(16, 1, 0, 280, 1),
+        ] {
+            assert!(!request.has_supported_body());
+        }
+    }
+
+    fn session_input_origins() -> [rite_session_input_origin; 5] {
+        [
+            rite_session_input_origin::human_text,
+            rite_session_input_origin::machine_text,
+            rite_session_input_origin::paste,
+            rite_session_input_origin::accessibility,
+            rite_session_input_origin::remote_text,
+        ]
+    }
+
+    fn valid_insert() -> rite_session_input_delivery_v1 {
+        rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::human_text,
+            7,
+            b"private text",
+        )
+        .expect("valid insertion")
+    }
+
+    #[test]
+    fn every_valid_action_and_origin_pair_has_one_exact_shape() {
+        let mut accepted = 0;
+        for origin in session_input_origins() {
+            let insertion = rite_session_input_delivery_v1::try_insert_text(origin, 1, b"x")
+                .expect("every origin may insert text");
+            assert!(insertion.has_supported_body());
+            assert!(insertion.expose_action() == rite_session_input_action::insert_text);
+            assert!(insertion.expose_origin() == origin);
+            assert_eq!(insertion.expose_text(), Some("x"));
+            accepted += 1;
+
+            let nonpaste = origin != rite_session_input_origin::paste;
+            let deliveries = [
+                rite_session_input_delivery_v1::try_erase_previous(origin, 2, 1),
+                rite_session_input_delivery_v1::try_submit(origin, 3),
+                rite_session_input_delivery_v1::try_cancel_submission(origin, 4),
+                rite_session_input_delivery_v1::try_source_discontinuity(origin, 5),
+            ];
+            for delivery in deliveries {
+                assert_eq!(delivery.is_some(), nonpaste);
+                if let Some(delivery) = delivery {
+                    assert!(delivery.has_supported_body());
+                    assert!(delivery.expose_origin() == origin);
+                    accepted += 1;
+                }
+            }
+        }
+        assert_eq!(accepted, 21);
+    }
+
+    #[test]
+    fn insert_text_is_bounded_utf8_with_an_exact_zero_tail() {
+        let delivery = rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::paste,
+            9,
+            "human λ\tmachine\n".as_bytes(),
+        )
+        .expect("valid bounded text");
+        assert!(delivery.has_supported_body());
+        assert_eq!(delivery.structure_size(), 280);
+        assert_eq!(delivery.version(), rite_session_input_version_1);
+        assert_eq!(delivery.expose_text(), Some("human λ\tmachine\n"));
+        assert_eq!(delivery.expose_text_byte_length(), 17);
+        assert_eq!(delivery.expose_erase_scalar_count(), 0);
+        assert_eq!(delivery.reserved(), 0);
+        assert_eq!(delivery.delivery_sequence(), 9);
+        assert!(
+            delivery.expose_text_area()[17..]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+
+        let exact = [b'a'; rite_session_input_text_capacity];
+        let delivery = rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::remote_text,
+            u64::MAX,
+            &exact,
+        )
+        .expect("exact capacity");
+        assert_eq!(delivery.expose_text_byte_length(), 256);
+        assert_eq!(
+            delivery.expose_text().map(|text| text.as_bytes()),
+            Some(exact.as_slice())
+        );
+
+        assert!(
+            rite_session_input_delivery_v1::try_insert_text(
+                rite_session_input_origin::human_text,
+                1,
+                b""
+            )
+            .is_none()
+        );
+        assert!(
+            rite_session_input_delivery_v1::try_insert_text(
+                rite_session_input_origin::human_text,
+                1,
+                &[b'x'; rite_session_input_text_capacity + 1]
+            )
+            .is_none()
+        );
+        assert!(
+            rite_session_input_delivery_v1::try_insert_text(
+                rite_session_input_origin::human_text,
+                1,
+                &[0xf0, 0x28, 0x8c, 0x28]
+            )
+            .is_none()
+        );
+        assert!(
+            rite_session_input_delivery_v1::try_insert_text(
+                rite_session_input_origin::human_text,
+                0,
+                b"x"
+            )
+            .is_none()
+        );
+        assert!(
+            rite_session_input_delivery_v1::try_insert_text(
+                rite_session_input_origin::from_raw(u16::MAX),
+                1,
+                b"x"
+            )
+            .is_none()
+        );
+    }
+
+    fn frozen_forbidden_scalar(value: u32) -> bool {
+        matches!(
+            value,
+            0x0000..=0x0008
+                | 0x000b..=0x001f
+                | 0x007f..=0x009f
+                | 0x00ad
+                | 0x034f
+                | 0x061c
+                | 0x180e
+                | 0xfeff
+                | 0x200b..=0x200f
+                | 0x202a..=0x202e
+                | 0x2060..=0x206f
+        )
+    }
+
+    #[test]
+    fn version_1_scalar_policy_matches_the_frozen_adr_0021_set() {
+        let mut rejected = 0;
+        for value in 0..=0x10ffff {
+            let Some(scalar) = char::from_u32(value) else {
+                continue;
+            };
+            assert_eq!(
+                session_input_forbidden_scalar(scalar),
+                frozen_forbidden_scalar(value)
+            );
+            if !frozen_forbidden_scalar(value) {
+                continue;
+            }
+            let mut bytes = [0; 4];
+            let text = scalar.encode_utf8(&mut bytes);
+            assert!(
+                rite_session_input_delivery_v1::try_insert_text(
+                    rite_session_input_origin::human_text,
+                    1,
+                    text.as_bytes()
+                )
+                .is_none()
+            );
+            rejected += 1;
+        }
+        assert_eq!(rejected, 94);
+
+        for text in ["\t", "\n", "visible text", "λ"] {
+            assert!(
+                rite_session_input_delivery_v1::try_insert_text(
+                    rite_session_input_origin::paste,
+                    1,
+                    text.as_bytes()
+                )
+                .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn raw_delivery_validation_rejects_every_malformed_field_class() {
+        let mut mutation = valid_insert();
+        mutation.structure_size = 279;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.version = 2;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.action = rite_session_input_action::from_raw(u16::MAX);
+        assert!(!mutation.has_supported_body());
+
+        for value in [0, 6] {
+            let mut mutation = valid_insert();
+            mutation.action = rite_session_input_action::from_raw(value);
+            assert!(!mutation.has_supported_body());
+        }
+
+        let mut mutation = valid_insert();
+        mutation.origin = rite_session_input_origin::from_raw(u16::MAX);
+        assert!(!mutation.has_supported_body());
+
+        for value in [0, 6] {
+            let mut mutation = valid_insert();
+            mutation.origin = rite_session_input_origin::from_raw(value);
+            assert!(!mutation.has_supported_body());
+        }
+
+        let mutation = rite_session_input_delivery_v1::from_raw_parts(
+            280,
+            1,
+            rite_session_input_action::insert_text,
+            rite_session_input_origin::human_text,
+            0,
+            0,
+            0,
+            1,
+            [0; rite_session_input_text_capacity],
+        );
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.reserved = 1;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.delivery_sequence = 0;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.text_byte_length = 257;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.erase_scalar_count = 1;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.text[0] = 0xff;
+        assert!(!mutation.has_supported_body());
+
+        let mut mutation = valid_insert();
+        mutation.text[mutation.text_byte_length as usize] = 1;
+        assert!(!mutation.has_supported_body());
+
+        let mut forbidden = [0; rite_session_input_text_capacity];
+        forbidden[0] = b'\r';
+        let mutation = rite_session_input_delivery_v1::from_raw_parts(
+            280,
+            1,
+            rite_session_input_action::insert_text,
+            rite_session_input_origin::human_text,
+            1,
+            0,
+            0,
+            1,
+            forbidden,
+        );
+        assert!(!mutation.has_supported_body());
+
+        for action in [
+            rite_session_input_action::erase_previous,
+            rite_session_input_action::submit,
+            rite_session_input_action::cancel_submission,
+            rite_session_input_action::source_discontinuity,
+        ] {
+            let mutation = rite_session_input_delivery_v1::from_raw_parts(
+                280,
+                1,
+                action,
+                rite_session_input_origin::paste,
+                0,
+                u16::from(action == rite_session_input_action::erase_previous),
+                0,
+                1,
+                [0; rite_session_input_text_capacity],
+            );
+            assert!(!mutation.has_supported_body());
+        }
+    }
+
+    #[test]
+    fn nontext_action_shapes_are_exact() {
+        for count in [1, 256] {
+            let erase = rite_session_input_delivery_v1::try_erase_previous(
+                rite_session_input_origin::human_text,
+                1,
+                count,
+            )
+            .expect("valid erase");
+            assert!(erase.has_supported_body());
+            assert_eq!(erase.expose_erase_scalar_count(), count);
+            assert_eq!(erase.expose_text(), None);
+        }
+        for count in [0, 257, u16::MAX] {
+            assert!(
+                rite_session_input_delivery_v1::try_erase_previous(
+                    rite_session_input_origin::human_text,
+                    1,
+                    count
+                )
+                .is_none()
+            );
+        }
+
+        let mut erase = rite_session_input_delivery_v1::try_erase_previous(
+            rite_session_input_origin::human_text,
+            1,
+            1,
+        )
+        .expect("valid erase");
+        erase.text[0] = 1;
+        assert!(!erase.has_supported_body());
+
+        for mut delivery in [
+            rite_session_input_delivery_v1::try_submit(rite_session_input_origin::human_text, 1)
+                .expect("submit"),
+            rite_session_input_delivery_v1::try_cancel_submission(
+                rite_session_input_origin::machine_text,
+                2,
+            )
+            .expect("cancel"),
+            rite_session_input_delivery_v1::try_source_discontinuity(
+                rite_session_input_origin::remote_text,
+                3,
+            )
+            .expect("discontinuity"),
+        ] {
+            assert!(delivery.has_supported_body());
+            assert_eq!(delivery.expose_text(), None);
+            delivery.erase_scalar_count = 1;
+            assert!(!delivery.has_supported_body());
+        }
+    }
+
+    #[test]
+    fn delivery_clear_removes_content_and_metadata() {
+        let mut delivery = valid_insert();
+        assert!(!delivery.is_clear());
+        delivery.clear();
+        assert!(delivery.is_clear());
+        assert!(!delivery.has_supported_body());
+        assert_eq!(delivery.expose_text(), None);
+        assert!(delivery.expose_text_area().iter().all(|byte| *byte == 0));
+
+        let mut erase = rite_session_input_delivery_v1::try_erase_previous(
+            rite_session_input_origin::machine_text,
+            u64::MAX,
+            256,
+        )
+        .expect("valid erase");
+        assert_eq!(erase.expose_erase_scalar_count(), 256);
+        erase.clear();
+        assert!(erase.is_clear());
+        assert_eq!(erase.expose_erase_scalar_count(), 0);
+        assert_eq!(erase.delivery_sequence(), 0);
     }
 
     #[test]

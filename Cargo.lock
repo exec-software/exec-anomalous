@@ -15,6 +15,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "anomalous-abi",
+ "anomalous-session",
 ]
 
 [[package]]

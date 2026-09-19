@@ -11,17 +11,25 @@ use crate::console::serial_port;
 use super::{descriptors, idt};
 
 const architectural_exception_count: usize = 32;
-#[cfg(feature = "circle_test")]
+#[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
 pub(super) const circle_report_vector: usize = 0xf0;
-#[cfg(all(feature = "control_test", not(test)))]
+#[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
 pub(super) const control_gate_vector: usize = 0xf1;
-#[cfg(all(any(feature = "rite_test", feature = "shell_vessel_test"), not(test)))]
+#[cfg(all(
+    any(
+        feature = "rite_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
+    ),
+    not(test)
+))]
 pub(super) const rite_gate_vector: usize = 0xf3;
 #[cfg(all(
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     ),
     not(test)
 ))]
@@ -88,7 +96,10 @@ impl page_fault_cause {
 
 #[derive(Clone, Copy)]
 pub(super) struct exception_snapshot {
-    #[cfg_attr(not(feature = "circle_test"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "circle_test", feature = "input_wait_test")),
+        allow(dead_code)
+    )]
     pub accumulator: u64,
     pub vector: u64,
     pub error_code: u64,
@@ -151,19 +162,31 @@ unsafe extern "C" {
     fn x86_64_exception_stub_31();
     #[cfg(feature = "fault_test")]
     fn x86_64_fault_test_invalid_opcode();
-    #[cfg(feature = "circle_test")]
+    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
     fn x86_64_circle_report_entry();
-    #[cfg(all(feature = "control_test", not(test)))]
+    #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
     fn x86_64_control_gate_entry();
-    #[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+    #[cfg(all(
+        feature = "rite_test",
+        not(feature = "shell_vessel_test"),
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     fn x86_64_rite_gate_entry();
-    #[cfg(all(feature = "shell_vessel_test", not(test)))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     fn x86_64_shell_vessel_rite_gate_entry();
+    #[cfg(all(feature = "input_wait_test", not(test)))]
+    fn x86_64_input_wait_rite_gate_entry();
     #[cfg(all(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -226,7 +249,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(feature = "circle_test")]
+    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
     {
         // SAFETY: The feature-local vector lies within the fixed IDT, its
         // assembly entry is resident, and initialization still owns the table.
@@ -242,7 +265,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "control_test", not(test)))]
+    #[cfg(all(feature = "control_test", not(feature = "input_wait_test"), not(test)))]
     {
         // SAFETY: The feature-local vector lies within the fixed IDT, its
         // assembly entry is resident, and initialization still owns the table.
@@ -258,7 +281,12 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "rite_test", not(feature = "shell_vessel_test"), not(test)))]
+    #[cfg(all(
+        feature = "rite_test",
+        not(feature = "shell_vessel_test"),
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     {
         // SAFETY: The feature-local vector lies outside architectural and PIC
         // vectors. The resident fixed-task entry owns its complete proof.
@@ -274,7 +302,11 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "shell_vessel_test", not(test)))]
+    #[cfg(all(
+        feature = "shell_vessel_test",
+        not(feature = "input_wait_test"),
+        not(test)
+    ))]
     {
         // SAFETY: The composition feature has explicit all-features precedence
         // for this vector. Its entry returns only a runtime-validated scheduled
@@ -291,11 +323,28 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
+    #[cfg(all(feature = "input_wait_test", not(test)))]
+    {
+        // SAFETY: The input-wait proof owns the highest-precedence Rite gate.
+        // Its resident entry returns only a runtime-validated scheduled frame.
+        let installed = unsafe {
+            idt::install_gate(
+                rite_gate_vector,
+                x86_64_input_wait_rite_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
     #[cfg(all(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -374,7 +423,8 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -394,9 +444,9 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         }
         super::scheduler_test::reject_unexpected_exception();
     }
-    #[cfg(feature = "circle_test")]
+    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
     let expected_circle_fault = super::circle_test::matches_expected_fault(snapshot);
-    #[cfg(not(feature = "circle_test"))]
+    #[cfg(not(all(feature = "circle_test", not(feature = "input_wait_test"))))]
     let expected_circle_fault = false;
     let expected_fault_test = consume_expected_fault(snapshot);
     let disposition = if expected_circle_fault {
@@ -410,7 +460,7 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     serial.initialize();
     write_exception_record(&mut serial, snapshot, disposition);
 
-    #[cfg(feature = "circle_test")]
+    #[cfg(all(feature = "circle_test", not(feature = "input_wait_test")))]
     if expected_circle_fault {
         super::circle_test::contain_expected_fault(snapshot, &mut serial);
     }
@@ -433,7 +483,8 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     ),
     not(test)
 ))]
@@ -445,7 +496,8 @@ fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "shell_vessel_test"
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
 ))]
 fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
     frame.error_code == 0

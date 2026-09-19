@@ -28,8 +28,13 @@ make smoke
 make fault-smoke
 make circle-smoke
 make control-smoke
+make rite-smoke
+make scheduler-smoke
+make supervision-smoke
+make shell-vessel-smoke
 make memory-smoke
 make interrupt-smoke
+make input-wait-smoke
 make shell-smoke
 make normal-exclusion
 ```

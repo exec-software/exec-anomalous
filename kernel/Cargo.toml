@@ -26,6 +26,10 @@ interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]
 supervision_test = ["smoke_test"]
 shell_vessel_test = ["smoke_test"]
+input_wait_test = ["smoke_test"]
 
 [dependencies]
 anomalous-abi.workspace = true
+
+[dev-dependencies]
+anomalous-session = { path = "../crates/anomalous-session", features = ["kernel_conformance_test_support"] }

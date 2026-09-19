@@ -514,6 +514,99 @@ impl shell_session {
         session_revision(self.revision)
     }
 
+    /// Places a pristine session at its final submission sequence.
+    ///
+    /// This is deliberately available only to the kernel's differential test
+    /// harness. It exposes no private content or state and is absent from the
+    /// default crate surface.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_final_submission_sequence_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.submissions = sequence_cursor {
+            next: u64::MAX,
+            exhausted: false,
+        };
+        Ok(())
+    }
+
+    /// Places a pristine session at its final wait sequence.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_final_wait_sequence_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.waits = sequence_cursor {
+            next: u64::MAX,
+            exhausted: false,
+        };
+        Ok(())
+    }
+
+    /// Leaves exactly three revision advances for wait, close, and terminal
+    /// acknowledgement in a pristine session.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_revision_retirement_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.revision = u64::MAX - 3;
+        Ok(())
+    }
+
+    /// Leaves close headroom but rejects every ordinary mutation in a pristine
+    /// session.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_close_only_revision_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.revision = u64::MAX - 2;
+        Ok(())
+    }
+
+    /// Leaves the final headroom at which wait, publication, input-ready
+    /// acknowledgement, and receive can all complete while preserving close
+    /// retirement space.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_last_wake_delivery_revision_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.revision = u64::MAX - 6;
+        Ok(())
+    }
+
+    /// Leaves one revision too few for publication to a blocked wait and its
+    /// later acknowledgement-plus-receive completion.
+    #[cfg(feature = "kernel_conformance_test_support")]
+    #[doc(hidden)]
+    pub fn prepare_rejected_wake_delivery_revision_for_kernel_conformance(
+        &mut self,
+    ) -> Result<(), session_error> {
+        if !self.is_pristine_kernel_conformance_fixture() {
+            return Err(session_error::invariant_violation);
+        }
+        self.revision = u64::MAX - 5;
+        Ok(())
+    }
+
     /// Stamps a semantic action with this trusted router's current origin label.
     ///
     /// The origin enum is attribution data, not authentication or authority.
@@ -584,12 +677,6 @@ impl shell_session {
                 submission,
             });
         };
-        let Ok(next_revision) = self.next_ordinary_revision() else {
-            return Err(publish_rejection {
-                error: session_error::revision_exhausted,
-                submission,
-            });
-        };
         let wake = match self.wait {
             wait_state::blocked(identity) => Some(identity),
             wait_state::none | wait_state::wake_pending(_) => None,
@@ -599,6 +686,20 @@ impl shell_session {
                     submission,
                 });
             }
+        };
+        // A live wait completes as two host-model transitions: acknowledge,
+        // then receive. Preserve headroom for both plus close retirement so an
+        // accepted publication cannot strand a wake between those operations.
+        let next_revision = match self.wait {
+            wait_state::none => self.next_ordinary_revision(),
+            wait_state::blocked(_) | wait_state::wake_pending(_) => {
+                self.next_revision_with_reserve(4)
+            }
+            wait_state::terminal(_, _) => Err(session_error::invariant_violation),
+        };
+        let next_revision = match next_revision {
+            Ok(next_revision) => next_revision,
+            Err(error) => return Err(publish_rejection { error, submission }),
         };
 
         self.queue[self.tail].install(sequence.value, submission.origin, submission.action);
@@ -855,6 +956,21 @@ impl shell_session {
 
     fn next_ordinary_revision(&self) -> Result<u64, session_error> {
         self.next_revision_with_reserve(2)
+    }
+
+    #[cfg(feature = "kernel_conformance_test_support")]
+    fn is_pristine_kernel_conformance_fixture(&self) -> bool {
+        self.open
+            && self.length == 0
+            && self.head == 0
+            && self.tail == 0
+            && self.wait == wait_state::none
+            && self.submissions.next == first_sequence
+            && !self.submissions.exhausted
+            && self.waits.next == first_sequence
+            && !self.waits.exhausted
+            && self.revision == first_revision
+            && self.queue.iter().all(|slot| !slot.occupied)
     }
 
     fn next_revision_with_reserve(&self, remaining: u64) -> Result<u64, session_error> {

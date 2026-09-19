@@ -6,6 +6,7 @@
 
 use anomalous_abi::{
     id_128, rite_call, rite_exit_payload, rite_operation, rite_payload_kind, rite_reply,
+    rite_session_input_delivery_v1, rite_session_input_request_v1, rite_status,
 };
 use core::mem;
 use core::ptr;
@@ -19,6 +20,11 @@ const page_size: usize = 4096;
 pub(super) const call_size: usize = mem::size_of::<rite_call>();
 pub(super) const reply_size: usize = mem::size_of::<rite_reply>();
 pub(super) const transport_payload_limit: u32 = page_size as u32 - call_size as u32;
+pub(super) const session_input_request_size: usize =
+    mem::size_of::<rite_session_input_request_v1>();
+pub(super) const session_input_delivery_size: usize =
+    mem::size_of::<rite_session_input_delivery_v1>();
+pub(super) const session_input_reply_span_size: usize = call_size + session_input_delivery_size;
 
 pub(super) type rite_scratch = [u8; page_size];
 
@@ -49,7 +55,57 @@ const _: () = {
 
     assert!(transport_payload_limit == 4056);
     assert!(call_size + transport_payload_limit as usize == page_size);
+    assert!(session_input_request_size == 16);
+    assert!(session_input_delivery_size == 280);
+    assert!(session_input_reply_span_size == 320);
 };
+
+/// Prepared bytes for one semantic-session reply.
+///
+/// The complete body is encoded before any mailbox mutation. This owner is
+/// deliberately move-only and clears its private scratch when it is dropped.
+#[must_use = "a prepared session-input reply must be staged or discarded"]
+pub(super) struct prepared_session_input_reply {
+    prefix: [u8; reply_size],
+    body: [u8; session_input_delivery_size],
+    body_present: bool,
+}
+
+/// A reply whose body and non-header prefix fields are complete while its
+/// two-byte validity marker remains zero.
+///
+/// Dropping this value deliberately leaves the mailbox invalid. Only the
+/// selected-consumer transaction may publish the saved header after its source
+/// and pending-channel commits have completed.
+#[must_use = "publish the header only after the selected-consumer commit"]
+pub(super) struct staged_session_input_reply {
+    mailbox_alias: u64,
+    header: [u8; 2],
+}
+
+impl staged_session_input_reply {
+    /// Publish the two-byte reply header last.
+    ///
+    /// # Safety
+    ///
+    /// The caller must retain the exact live mailbox mapping and exclusive
+    /// single-BSP gate interval used to stage this reply. It must also have
+    /// committed the correlated scheduler selection, endpoint consumption (or
+    /// terminal acknowledgement), and pending-channel settlement.
+    pub(super) unsafe fn publish(self) {
+        // SAFETY: The caller retains the mapping and exclusion contract above;
+        // staging already proved this exact two-byte span writable.
+        unsafe { write_mailbox_bytes_unchecked(self.mailbox_alias, 0, &self.header) };
+    }
+}
+
+impl Drop for prepared_session_input_reply {
+    fn drop(&mut self) {
+        let _ = clear_and_verify_bytes(&mut self.prefix);
+        let _ = clear_and_verify_bytes(&mut self.body);
+        self.body_present = false;
+    }
+}
 
 /// Copy and decode one fixed rite-call prefix from a physical mailbox alias.
 ///
@@ -80,6 +136,129 @@ fn decode_call_bytes(bytes: &[u8; call_size]) -> rite_call {
         payload_limit: u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
         trace_id: id_128::from_bytes(trace),
     }
+}
+
+/// Decode the exact version-1 semantic-session request from staged body bytes.
+///
+/// This function does not decide whether the outer call shape or the decoded
+/// body is authorized. The architecture gate must complete ordinary Rite
+/// admission first and then call `has_supported_body` on the returned value.
+pub(super) fn decode_session_input_request(
+    scratch: &rite_scratch,
+) -> rite_session_input_request_v1 {
+    rite_session_input_request_v1::from_raw_parts(
+        u16::from_le_bytes([scratch[0], scratch[1]]),
+        u16::from_le_bytes([scratch[2], scratch[3]]),
+        u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]),
+        u32::from_le_bytes([scratch[8], scratch[9], scratch[10], scratch[11]]),
+        u32::from_le_bytes([scratch[12], scratch[13], scratch[14], scratch[15]]),
+    )
+}
+
+/// Encode and validate one complete private semantic-session delivery before
+/// any user mailbox can be mutated.
+pub(super) fn prepare_session_input_delivery_reply(
+    reply: rite_reply,
+    delivery: &rite_session_input_delivery_v1,
+) -> Result<prepared_session_input_reply, &'static str> {
+    if !reply.has_supported_header()
+        || reply.status != rite_status::ok
+        || reply.payload_kind != rite_payload_kind::session_input_delivery
+        || reply.payload_size as usize != session_input_delivery_size
+        || !delivery.has_supported_body()
+    {
+        return Err("rite_session_input_delivery_reply_invalid");
+    }
+
+    Ok(prepared_session_input_reply {
+        prefix: encode_reply_bytes(reply),
+        body: encode_session_input_delivery(delivery),
+        body_present: true,
+    })
+}
+
+/// Prepare one payload-free semantic-session outcome while retaining the same
+/// fixed body-clear contract as a nonempty delivery.
+pub(super) fn prepare_session_input_empty_reply(
+    reply: rite_reply,
+) -> Result<prepared_session_input_reply, &'static str> {
+    if !reply.has_supported_header()
+        || !matches!(
+            reply.status,
+            rite_status::would_block | rite_status::interrupted
+        )
+        || reply.payload_kind != rite_payload_kind::none
+        || reply.payload_size != 0
+    {
+        return Err("rite_session_input_empty_reply_invalid");
+    }
+
+    Ok(prepared_session_input_reply {
+        prefix: encode_reply_bytes(reply),
+        body: [0; session_input_delivery_size],
+        body_present: false,
+    })
+}
+
+impl prepared_session_input_reply {
+    /// Invalidate the header, clear the complete fixed reply-body area, copy an
+    /// optional delivery body, and write every other prefix field.
+    ///
+    /// Every fallible span check occurs before the first mailbox write. Once
+    /// those checks pass, the volatile stores are bounded and infallible under
+    /// the proof's fixed mapping contract. A hardware mapping fault is fail-stop.
+    ///
+    /// # Safety
+    ///
+    /// `mailbox_alias` must name the live, page-aligned, allocator-owned
+    /// supervisor alias of the exact consumer's one RW+NX mailbox. The caller
+    /// must retain exclusive access until the returned staged reply is either
+    /// published or deliberately abandoned with an invalid header.
+    pub(super) unsafe fn stage(
+        mut self,
+        mailbox_alias: u64,
+    ) -> Result<staged_session_input_reply, &'static str> {
+        if !mailbox_span_fits(mailbox_alias, 0, session_input_reply_span_size) {
+            return Err("rite_session_input_reply_span_invalid");
+        }
+
+        let header = [self.prefix[0], self.prefix[1]];
+        // SAFETY: The complete fixed span was checked above and the caller
+        // supplies its lifetime, ownership, and exclusion guarantees.
+        unsafe {
+            write_mailbox_bytes_unchecked(mailbox_alias, 0, &[0, 0]);
+            clear_mailbox_bytes_unchecked(mailbox_alias, call_size, session_input_delivery_size);
+            if self.body_present {
+                write_mailbox_bytes_unchecked(mailbox_alias, call_size, &self.body);
+            }
+            write_mailbox_bytes_unchecked(mailbox_alias, 2, &self.prefix[2..]);
+        }
+        compiler_fence(Ordering::SeqCst);
+        let _ = clear_and_verify_bytes(&mut self.prefix);
+        let _ = clear_and_verify_bytes(&mut self.body);
+        self.body_present = false;
+
+        Ok(staged_session_input_reply {
+            mailbox_alias,
+            header,
+        })
+    }
+}
+
+fn encode_session_input_delivery(
+    delivery: &rite_session_input_delivery_v1,
+) -> [u8; session_input_delivery_size] {
+    let mut bytes = [0_u8; session_input_delivery_size];
+    bytes[0..2].copy_from_slice(&delivery.structure_size().to_le_bytes());
+    bytes[2..4].copy_from_slice(&delivery.version().to_le_bytes());
+    bytes[4..6].copy_from_slice(&delivery.expose_action().raw().to_le_bytes());
+    bytes[6..8].copy_from_slice(&delivery.expose_origin().raw().to_le_bytes());
+    bytes[8..10].copy_from_slice(&delivery.expose_text_byte_length().to_le_bytes());
+    bytes[10..12].copy_from_slice(&delivery.expose_erase_scalar_count().to_le_bytes());
+    bytes[12..16].copy_from_slice(&delivery.reserved().to_le_bytes());
+    bytes[16..24].copy_from_slice(&delivery.delivery_sequence().to_le_bytes());
+    bytes[24..].copy_from_slice(delivery.expose_text_area());
+    bytes
 }
 
 /// Encode and copy one fixed rite reply to a physical mailbox alias.
@@ -164,6 +343,22 @@ pub(super) fn payload_span_fits(user_mailbox_address: u64, payload_size: u32) ->
         && virtual_end <= mailbox_end
 }
 
+/// Validate the one-page temporal request/reply overlap used by the semantic
+/// session operation. The request must already be staged into kernel-owned
+/// state before callers use the same offset for a reply body.
+pub(super) fn session_input_reply_span_fits(user_mailbox_address: u64) -> bool {
+    let Some(virtual_end) = user_mailbox_address.checked_add(session_input_reply_span_size as u64)
+    else {
+        return false;
+    };
+    let Some(mailbox_end) = user_mailbox_address.checked_add(page_size as u64) else {
+        return false;
+    };
+    paging::is_canonical(user_mailbox_address)
+        && paging::is_canonical(virtual_end - 1)
+        && virtual_end <= mailbox_end
+}
+
 pub(super) fn decode_exit_payload(
     scratch: &rite_scratch,
 ) -> Result<rite_exit_payload, &'static str> {
@@ -230,6 +425,28 @@ unsafe fn write_mailbox_bytes(
     Ok(())
 }
 
+unsafe fn write_mailbox_bytes_unchecked(mailbox_alias: u64, offset: usize, source: &[u8]) {
+    debug_assert!(mailbox_span_fits(mailbox_alias, offset, source.len()));
+    let base = mailbox_alias as usize;
+    for (index, byte) in source.iter().copied().enumerate() {
+        // SAFETY: The caller already proved the complete destination span and
+        // retains exclusive ownership for this bounded commit interval.
+        unsafe { ptr::write_volatile((base as *mut u8).add(offset + index), byte) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+unsafe fn clear_mailbox_bytes_unchecked(mailbox_alias: u64, offset: usize, length: usize) {
+    debug_assert!(mailbox_span_fits(mailbox_alias, offset, length));
+    let base = mailbox_alias as usize;
+    for index in 0..length {
+        // SAFETY: The caller already proved the complete destination span and
+        // retains exclusive ownership for this bounded commit interval.
+        unsafe { ptr::write_volatile((base as *mut u8).add(offset + index), 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
 fn mailbox_span_fits(mailbox_alias: u64, offset: usize, length: usize) -> bool {
     let Some(end) = offset.checked_add(length) else {
         return false;
@@ -244,11 +461,86 @@ fn mailbox_span_fits(mailbox_alias: u64, offset: usize, length: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use anomalous_abi::{rite_payload_kind, rite_rights, rite_status};
+    use anomalous_abi::{
+        rite_call, rite_operation, rite_payload_kind, rite_rights, rite_session_input_action,
+        rite_session_input_delivery_v1, rite_session_input_origin, rite_session_input_request_v1,
+        rite_status,
+    };
+
+    use crate::circle::circle_table;
+    use crate::identity::{fixture_principal_id, task_identity};
+    use crate::rite::{
+        rite_channel, rite_channel_test_snapshot, rite_decision, rite_mailbox_mapping_identity,
+        rite_session_input_completion_outcome,
+    };
+    use crate::scheduler::{
+        compose_endpoint_wake_authorization, scheduler_selection_authorization,
+        scheduler_selection_test_snapshot, scheduler_table, scheduler_test_snapshot,
+    };
+    use crate::session_input::{
+        session_input_action, session_input_action_kind, session_input_binding,
+        session_input_consumer_identity, session_input_endpoint, session_input_endpoint_identity,
+        session_input_endpoint_test_snapshot, session_input_origin,
+        session_input_receive_preparation, session_input_route_epoch,
+        session_input_session_identity, session_input_wait_commit,
+    };
+    use crate::task::{
+        synthetic_origin_metadata, task_binding, task_bounds, task_table, task_table_test_snapshot,
+    };
 
     use super::*;
 
     const user_mailbox: u64 = 0x0000_7000_0000_3000;
+
+    #[derive(Eq, PartialEq)]
+    struct composite_copy_observation {
+        endpoint: session_input_endpoint_test_snapshot,
+        channel: rite_channel_test_snapshot,
+        tasks: task_table_test_snapshot,
+        scheduler: scheduler_test_snapshot,
+        selection: Option<scheduler_selection_test_snapshot>,
+    }
+
+    fn composite_task_bounds() -> task_bounds {
+        task_bounds::new(0x1000, 0x2000, 0x1000, 0x3000, 0x4000, 0x4000).expect("task bounds")
+    }
+
+    fn create_composite_task(
+        circles: &mut circle_table,
+        tasks: &mut task_table,
+        principal: u64,
+    ) -> task_identity {
+        let circle = circles.create().expect("circle");
+        tasks
+            .create(
+                circles,
+                task_binding::new(
+                    circle,
+                    fixture_principal_id::new(principal).expect("principal"),
+                    synthetic_origin_metadata::machine_role_fixture,
+                    composite_task_bounds(),
+                ),
+            )
+            .expect("task")
+    }
+
+    fn observe_composite_copy_state(
+        endpoint: &session_input_endpoint,
+        channel: &rite_channel,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        selection: &Option<scheduler_selection_authorization>,
+    ) -> composite_copy_observation {
+        composite_copy_observation {
+            endpoint: endpoint.test_snapshot(),
+            channel: channel.test_snapshot(),
+            tasks: tasks.test_snapshot(),
+            scheduler: scheduler.test_snapshot(),
+            selection: selection
+                .as_ref()
+                .map(scheduler_selection_authorization::test_snapshot),
+        }
+    }
 
     #[test]
     fn call_prefix_decodes_explicit_little_endian_wire_bytes() {
@@ -300,6 +592,410 @@ mod tests {
     }
 
     #[test]
+    fn session_input_request_decodes_exact_little_endian_fields() {
+        let mut scratch = [0_u8; page_size];
+        scratch[0..2].copy_from_slice(&16_u16.to_le_bytes());
+        scratch[2..4].copy_from_slice(&1_u16.to_le_bytes());
+        scratch[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        scratch[8..12].copy_from_slice(&280_u32.to_le_bytes());
+        scratch[12..16].copy_from_slice(&0_u32.to_le_bytes());
+
+        let request = decode_session_input_request(&scratch);
+
+        assert_eq!(request.structure_size(), 16);
+        assert_eq!(request.version(), 1);
+        assert_eq!(request.flags(), 1);
+        assert_eq!(request.reply_capacity(), 280);
+        assert_eq!(request.reserved(), 0);
+        assert!(request.wait_if_empty());
+        assert!(request.has_supported_body());
+    }
+
+    #[test]
+    fn session_input_delivery_encodes_the_complete_fixed_body() {
+        let delivery = rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::machine_text,
+            0x1020_3040_5060_7080,
+            "A\n☃".as_bytes(),
+        )
+        .expect("valid delivery");
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::session_input_delivery,
+            session_input_delivery_size as u32,
+            7,
+            id_128::from_bytes([0x6d; 16]),
+        );
+
+        let transaction =
+            prepare_session_input_delivery_reply(reply, &delivery).expect("valid transaction");
+
+        assert_eq!(&transaction.body[0..2], &280_u16.to_le_bytes());
+        assert_eq!(&transaction.body[2..4], &1_u16.to_le_bytes());
+        assert_eq!(
+            &transaction.body[4..6],
+            &rite_session_input_action::insert_text.raw().to_le_bytes()
+        );
+        assert_eq!(
+            &transaction.body[6..8],
+            &rite_session_input_origin::machine_text.raw().to_le_bytes()
+        );
+        assert_eq!(&transaction.body[8..10], &5_u16.to_le_bytes());
+        assert_eq!(&transaction.body[10..16], &[0; 6]);
+        assert_eq!(
+            &transaction.body[16..24],
+            &0x1020_3040_5060_7080_u64.to_le_bytes()
+        );
+        assert_eq!(&transaction.body[24..29], "A\n☃".as_bytes());
+        assert!(transaction.body[29..].iter().all(|byte| *byte == 0));
+        assert!(transaction.body_present);
+    }
+
+    #[test]
+    fn session_input_reply_preparation_rejects_crossed_shapes() {
+        let delivery =
+            rite_session_input_delivery_v1::try_submit(rite_session_input_origin::human_text, 1)
+                .expect("valid delivery");
+        let trace = id_128::from_bytes([0x81; 16]);
+        for reply in [
+            rite_reply::new(
+                rite_status::would_block,
+                rite_payload_kind::session_input_delivery,
+                280,
+                1,
+                trace,
+            ),
+            rite_reply::new(rite_status::ok, rite_payload_kind::none, 280, 1, trace),
+            rite_reply::new(
+                rite_status::ok,
+                rite_payload_kind::session_input_delivery,
+                279,
+                1,
+                trace,
+            ),
+        ] {
+            assert!(prepare_session_input_delivery_reply(reply, &delivery).is_err());
+        }
+
+        for reply in [
+            rite_reply::new(rite_status::ok, rite_payload_kind::none, 0, 1, trace),
+            rite_reply::new(
+                rite_status::interrupted,
+                rite_payload_kind::session_input_delivery,
+                0,
+                1,
+                trace,
+            ),
+            rite_reply::new(
+                rite_status::would_block,
+                rite_payload_kind::none,
+                1,
+                1,
+                trace,
+            ),
+        ] {
+            assert!(prepare_session_input_empty_reply(reply).is_err());
+        }
+
+        assert!(
+            prepare_session_input_empty_reply(rite_reply::new(
+                rite_status::would_block,
+                rite_payload_kind::none,
+                0,
+                1,
+                trace,
+            ))
+            .is_ok()
+        );
+        assert!(
+            prepare_session_input_empty_reply(rite_reply::new(
+                rite_status::interrupted,
+                rite_payload_kind::none,
+                0,
+                1,
+                trace,
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn host_copy_failures_never_publish_a_valid_header() {
+        let delivery = rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::human_text,
+            1,
+            &[b'A'; 256],
+        )
+        .expect("valid delivery");
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::session_input_delivery,
+            session_input_delivery_size as u32,
+            1,
+            id_128::from_bytes([0x31; 16]),
+        );
+        let transaction =
+            prepare_session_input_delivery_reply(reply, &delivery).expect("valid transaction");
+
+        for failure_at in 0..session_input_delivery_size {
+            let mut mailbox = [0x7b; session_input_reply_span_size];
+            assert_eq!(
+                model_stage(&transaction, &mut mailbox, Some(failure_at)),
+                Err("injected_session_input_body_copy_failure")
+            );
+            assert_eq!(&mailbox[0..2], &[0, 0]);
+            assert!(
+                mailbox[call_size + failure_at..]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+        }
+
+        let mut mailbox = [0x7b; session_input_reply_span_size];
+        model_stage(&transaction, &mut mailbox, None).expect("complete staging");
+        assert_eq!(&mailbox[0..2], &[0, 0]);
+        assert_eq!(
+            &mailbox[call_size..],
+            transaction.body.as_slice(),
+            "complete body precedes header publication"
+        );
+        model_publish(&transaction, &mut mailbox);
+        assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+    }
+
+    #[test]
+    fn every_body_copy_failure_preserves_the_full_selected_delivery_transaction() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let consumer = create_composite_task(&mut circles, &mut tasks, 1);
+        let peer = create_composite_task(&mut circles, &mut tasks, 2);
+        let mut scheduler = scheduler_table::new(2).expect("scheduler");
+        scheduler
+            .admit(&mut circles, &mut tasks, consumer)
+            .expect("admit consumer");
+        scheduler
+            .admit(&mut circles, &mut tasks, peer)
+            .expect("admit peer");
+        let initial = scheduler.start_next(&mut tasks).expect("start consumer");
+        assert!(initial.task() == consumer);
+
+        let binding = session_input_binding::new(
+            session_input_endpoint_identity::try_new(0, 1).expect("endpoint"),
+            session_input_session_identity::try_new(1, 1).expect("session"),
+            session_input_consumer_identity::try_new(1, 1).expect("consumer"),
+            session_input_route_epoch::try_new(1).expect("route"),
+            consumer,
+        );
+        let mapping = rite_mailbox_mapping_identity::try_new(consumer, 1).expect("mapping");
+        let request_body = rite_session_input_request_v1::new(true);
+        let request = rite_call::new(
+            rite_operation::session_input_read,
+            rite_payload_kind::session_input_request,
+            rite_rights::session_input_read,
+            session_input_request_size as u32,
+            session_input_request_size as u32,
+            id_128::from_bytes([0x31; 16]),
+        );
+        let mut endpoint = session_input_endpoint::new(binding);
+        let mut channel =
+            rite_channel::try_new(consumer, rite_rights::session_input_read).expect("channel");
+
+        let prepared_wait = match endpoint.prepare_receive(binding).expect("prepare wait") {
+            session_input_receive_preparation::wait(prepared) => prepared,
+            session_input_receive_preparation::ready => panic!("empty endpoint reported ready"),
+        };
+        let wait = prepared_wait.proposed_wait();
+        let readiness = prepared_wait.proposed_readiness();
+        let admission = match channel
+            .assess(&tasks, consumer, request)
+            .expect("Rite assessment")
+        {
+            rite_decision::admitted(admission) => admission,
+            rite_decision::rejected(_) => panic!("session input Rite was rejected"),
+        };
+        let pending_preparation = admission
+            .prepare_session_input_pending(&request_body, binding, &prepared_wait, mapping)
+            .expect("prepare pending Rite");
+        let mut scheduler_wake = None;
+        let prepared_block = scheduler
+            .prepare_block_current_and_reserve(
+                &mut tasks,
+                consumer,
+                peer,
+                wait,
+                readiness,
+                &mut scheduler_wake,
+            )
+            .expect("prepare reserved block");
+        let blocked = match endpoint.commit_wait(prepared_wait).expect("commit wait") {
+            session_input_wait_commit::blocked(blocked) => blocked,
+            session_input_wait_commit::ready => panic!("empty endpoint avoided block"),
+        };
+        pending_preparation.commit(blocked);
+        let blocked_transition = prepared_block.commit();
+        assert!(blocked_transition.task() == consumer);
+        assert!(blocked_transition.dispatch().task() == peer);
+        assert!(scheduler_wake.is_some());
+
+        let private_text = [b'A'; 256];
+        let publication = endpoint
+            .prepare_publication(
+                binding,
+                session_input_origin::machine_text,
+                session_input_action::try_insert_text(&private_text).expect("private input action"),
+            )
+            .unwrap_or_else(|rejection| {
+                panic!("publication preparation: {}", rejection.error().code())
+            });
+        let correlation = publication
+            .wake_correlation()
+            .expect("publication wake correlation");
+        let mut composed_wake = None;
+        let mut selection = None;
+        let wake_preflight = scheduler
+            .preflight_endpoint_wake(
+                &tasks,
+                &scheduler_wake,
+                correlation,
+                &composed_wake,
+                &selection,
+            )
+            .expect("wake preflight");
+        let publication = endpoint
+            .commit_publication(publication)
+            .unwrap_or_else(|rejection| panic!("publication commit: {}", rejection.error().code()));
+        let endpoint_wake = publication.into_wake().expect("endpoint wake");
+        if let Err(rejection) = compose_endpoint_wake_authorization(
+            &mut scheduler_wake,
+            endpoint_wake,
+            wake_preflight,
+            &mut composed_wake,
+        ) {
+            panic!("wake composition: {:?}", rejection.error());
+        }
+        let prepared_wake = scheduler
+            .prepare_endpoint_wake(&mut tasks, &mut composed_wake, &mut selection)
+            .expect("prepare scheduler wake");
+        assert!(prepared_wake.commit().task() == consumer);
+        assert!(scheduler_wake.is_none());
+        assert!(composed_wake.is_none());
+        assert!(selection.is_some());
+
+        let baseline =
+            observe_composite_copy_state(&endpoint, &channel, &tasks, &scheduler, &selection);
+        for failure_at in 0..session_input_delivery_size {
+            let pending = channel
+                .session_input_pending()
+                .expect("pending Rite before injected failure");
+            let prepared_delivery = endpoint
+                .prepare_delivery(binding, Some(correlation))
+                .expect("prepare source delivery");
+            let mut wire = {
+                let delivery = prepared_delivery
+                    .delivery(&endpoint)
+                    .expect("borrow source delivery");
+                assert!(delivery.binding() == binding);
+                assert!(delivery.expose_origin() == session_input_origin::machine_text);
+                assert!(delivery.expose_action_kind() == session_input_action_kind::insert_text);
+                assert!(delivery.expose_sequence().get() == 1);
+                assert!(usize::from(delivery.expose_byte_len()) == private_text.len());
+                assert!(delivery.expose_text().map(str::as_bytes) == Some(private_text.as_slice()));
+                rite_session_input_delivery_v1::try_insert_text(
+                    rite_session_input_origin::machine_text,
+                    delivery.expose_sequence().get(),
+                    delivery.expose_text().expect("delivery text").as_bytes(),
+                )
+                .expect("wire delivery")
+            };
+            let completion = channel
+                .prepare_session_input_completion(
+                    pending,
+                    rite_session_input_completion_outcome::delivery,
+                )
+                .expect("prepare pending completion");
+            let transaction = prepare_session_input_delivery_reply(completion.reply(), &wire)
+                .expect("prepare reply transaction");
+            wire.clear();
+            assert!(wire.is_clear());
+            let prepared_selection = scheduler
+                .prepare_reserved_preemption(&mut tasks, peer, &mut selection)
+                .expect("prepare selected consumer");
+            let predicted = prepared_selection.transition();
+            assert!(predicted.task() == peer);
+            assert!(predicted.dispatch().task() == consumer);
+
+            let mut mailbox = [0x7b; session_input_reply_span_size];
+            assert_eq!(
+                model_stage(&transaction, &mut mailbox, Some(failure_at)),
+                Err("injected_session_input_body_copy_failure")
+            );
+            assert_eq!(&mailbox[0..2], &[0, 0]);
+            assert_eq!(&mailbox[2..call_size], &[0x7b; call_size - 2]);
+            assert_eq!(
+                &mailbox[call_size..call_size + failure_at],
+                &transaction.body[..failure_at]
+            );
+            assert!(
+                mailbox[call_size + failure_at..]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+            mailbox.fill(0);
+
+            drop(prepared_selection);
+            drop(completion);
+            drop(prepared_delivery);
+            drop(transaction);
+            let after =
+                observe_composite_copy_state(&endpoint, &channel, &tasks, &scheduler, &selection);
+            assert!(
+                after == baseline,
+                "injected body-copy failure changed cross-layer state"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_outcome_clears_a_prior_long_delivery_body() {
+        let trace = id_128::from_bytes([0x42; 16]);
+        let delivery = rite_session_input_delivery_v1::try_insert_text(
+            rite_session_input_origin::remote_text,
+            1,
+            &[b'A'; 256],
+        )
+        .expect("valid delivery");
+        let full = prepare_session_input_delivery_reply(
+            rite_reply::new(
+                rite_status::ok,
+                rite_payload_kind::session_input_delivery,
+                280,
+                1,
+                trace,
+            ),
+            &delivery,
+        )
+        .expect("delivery transaction");
+        let empty = prepare_session_input_empty_reply(rite_reply::new(
+            rite_status::interrupted,
+            rite_payload_kind::none,
+            0,
+            2,
+            trace,
+        ))
+        .expect("interruption transaction");
+        let mut mailbox = [0x77; session_input_reply_span_size];
+
+        model_stage(&full, &mut mailbox, None).expect("full stage");
+        model_publish(&full, &mut mailbox);
+        assert!(mailbox[call_size..].iter().any(|byte| *byte != 0));
+        model_stage(&empty, &mut mailbox, None).expect("empty stage");
+        model_publish(&empty, &mut mailbox);
+
+        assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+        assert!(mailbox[call_size..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
     fn payload_span_accepts_only_the_fixed_canonical_page() {
         assert!(payload_span_fits(user_mailbox, 0));
         assert!(payload_span_fits(user_mailbox, transport_payload_limit));
@@ -334,5 +1030,31 @@ mod tests {
         assert!(!scratch_is_zero(&scratch));
         assert!(clear_and_verify_bytes(&mut scratch));
         assert!(scratch_is_zero(&scratch));
+    }
+
+    fn model_stage(
+        transaction: &prepared_session_input_reply,
+        mailbox: &mut [u8; session_input_reply_span_size],
+        failure_at: Option<usize>,
+    ) -> Result<(), &'static str> {
+        mailbox[0..2].fill(0);
+        mailbox[call_size..].fill(0);
+        if transaction.body_present {
+            for (index, byte) in transaction.body.iter().copied().enumerate() {
+                if failure_at == Some(index) {
+                    return Err("injected_session_input_body_copy_failure");
+                }
+                mailbox[call_size + index] = byte;
+            }
+        }
+        mailbox[2..call_size].copy_from_slice(&transaction.prefix[2..]);
+        Ok(())
+    }
+
+    fn model_publish(
+        transaction: &prepared_session_input_reply,
+        mailbox: &mut [u8; session_input_reply_span_size],
+    ) {
+        mailbox[0..2].copy_from_slice(&transaction.prefix[0..2]);
     }
 }

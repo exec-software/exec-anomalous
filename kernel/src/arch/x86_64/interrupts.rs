@@ -180,7 +180,8 @@ enum interrupt_origin {
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -434,7 +435,8 @@ pub fn enable_external_interrupts() -> bool {
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "shell_vessel_test"
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
 ))]
 pub(super) fn restrict_to_scheduler_timer() -> bool {
     let was_enabled = disable_interrupts_and_read_previous();
@@ -453,7 +455,8 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "shell_vessel_test"
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
 ))]
 pub(super) fn scheduler_interrupts_are_masked() -> bool {
     master_mask.load(Ordering::Acquire) == pic_all_masked
@@ -645,7 +648,8 @@ const fn critical_section_available(state: u8, was_enabled: bool) -> bool {
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
-    feature = "shell_vessel_test"
+    feature = "shell_vessel_test",
+    feature = "input_wait_test"
 ))]
 const fn scheduler_timer_master_mask() -> u8 {
     pic_all_masked & !pic_timer_mask
@@ -690,7 +694,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     )))]
@@ -699,7 +704,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -721,7 +727,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]
@@ -754,7 +761,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
                 any(
                     feature = "scheduler_test",
                     feature = "supervision_test",
-                    feature = "shell_vessel_test"
+                    feature = "shell_vessel_test",
+                    feature = "input_wait_test"
                 ),
                 not(test)
             ))]
@@ -806,7 +814,8 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     ),
     not(test)
 ))]
@@ -849,7 +858,8 @@ fn interrupt_frame_origin(frame: &interrupt_frame) -> Option<interrupt_origin> {
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         ),
         not(test)
     ))]

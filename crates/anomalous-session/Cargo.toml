@@ -10,3 +10,7 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+default = []
+kernel_conformance_test_support = []

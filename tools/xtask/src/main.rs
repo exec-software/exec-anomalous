@@ -514,6 +514,64 @@ const expected_shell_vessel_serial_events: &[&str] = &[
     "kernel.shell_vessel_test.released",
     "kernel.shell_vessel_test.passed",
 ];
+const input_wait_event_prefix: &str = "kernel.input_wait_test.";
+const input_wait_failed_event: &str = "kernel.input_wait_test.failed";
+const input_wait_private_text: &[u8] = &[0x41, 0x0a, 0xe2, 0x98, 0x83];
+const input_wait_trace_1: [u8; 16] = [
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+];
+const input_wait_trace_2: [u8; 16] = [
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+];
+const input_wait_trace_3: [u8; 16] = [
+    0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
+];
+const input_wait_forbidden_symbols: &[&str] = &[
+    "run_input_wait_test",
+    "x86_64_input_wait_rite_dispatch",
+    "x86_64_input_wait_rite_gate_entry",
+    "x86_64_input_wait_consumer_start",
+    "x86_64_input_wait_consumer_immediate_return",
+    "x86_64_input_wait_consumer_delivery_return",
+    "x86_64_input_wait_consumer_interrupted_return",
+    "x86_64_input_wait_consumer_completion_return",
+    "x86_64_input_wait_consumer_end",
+    "x86_64_input_wait_peer_start",
+    "x86_64_input_wait_peer_publish_return",
+    "x86_64_input_wait_peer_preempt_return",
+    "x86_64_input_wait_peer_close_return",
+    "x86_64_input_wait_peer_fault_instruction",
+    "x86_64_input_wait_peer_end",
+];
+const input_wait_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.input_wait_test.",
+    b"fixed_session_input",
+    input_wait_private_text,
+    &input_wait_trace_1,
+    &input_wait_trace_2,
+    &input_wait_trace_3,
+];
+const expected_input_wait_serial_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.input_wait_test.ready",
+    "kernel.input_wait_test.immediate.completed",
+    "kernel.input_wait_test.wait.blocked",
+    "kernel.input_wait_test.publication.woke",
+    "kernel.input_wait_test.delivery.selected",
+    "kernel.input_wait_test.wait.blocked_again",
+    "kernel.input_wait_test.route.closed",
+    "kernel.input_wait_test.fault.selected",
+    "kernel.input_wait_test.interruption.completed",
+    "kernel.input_wait_test.released",
+    "kernel.input_wait_test.passed",
+];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
 const memory_frame_size: u64 = 4096;
@@ -853,6 +911,12 @@ fn run() -> Result<(), String> {
                 resolve_shell_vessel_fault_address(&root, &root.join("build/kernel.elf"))?;
             run_qemu_shell_vessel_smoke(&image, fault_address)
         }
+        Some("input-wait-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&["input_wait_test"])?;
+            run_qemu_input_wait_smoke(&image)
+        }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
                 "verify-shell-vessel-transcript requires one log path".to_string()
@@ -867,6 +931,21 @@ fn run() -> Result<(), String> {
             verify_shell_vessel_transcript(&transcript, fault_address)?;
             println!(
                 "shell-vessel transcript proves fixed supervised rite composition: {}",
+                path.display()
+            );
+            Ok(())
+        }
+        Some("verify-input-wait-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "verify-input-wait-transcript requires one log path".to_string())?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(&path)
+                .map_err(|error| format!("read {}: {error}", path.display()))?;
+            verify_input_wait_transcript(&transcript)?;
+            println!(
+                "input-wait transcript proves exact semantic input wake and interruption: {}",
                 path.display()
             );
             Ok(())
@@ -1326,6 +1405,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_scheduler_symbols_absent(&symbol_listing)?;
     verify_supervision_symbols_absent(&symbol_listing)?;
     verify_shell_vessel_symbols_absent(&symbol_listing)?;
+    verify_input_wait_symbols_absent(&symbol_listing)?;
     verify_memory_symbols_absent(&symbol_listing)?;
     verify_interrupt_symbols_absent(&symbol_listing)?;
 
@@ -1336,6 +1416,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_scheduler_bytes_absent(&bytes)?;
     verify_supervision_bytes_absent(&bytes)?;
     verify_shell_vessel_bytes_absent(&bytes)?;
+    verify_input_wait_bytes_absent(&bytes)?;
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)
 }
@@ -1523,6 +1604,39 @@ fn verify_shell_vessel_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains shell-vessel-test payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_input_wait_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("input_wait_test")
+            || input_wait_forbidden_symbols
+                .iter()
+                .any(|probe| symbol.contains(probe))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines input-wait-test symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_input_wait_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in input_wait_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains input-wait-test payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -1811,6 +1925,18 @@ fn run_qemu_shell_vessel_smoke(
     run_qemu_with_transcript(command, smoke_timeout, move |status, transcript| {
         verify_shell_vessel_smoke_output(status, transcript, fault_address)
     })
+}
+
+fn run_qemu_input_wait_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-display")
+        .arg("none")
+        .arg("-monitor")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, verify_input_wait_smoke_output)
 }
 
 fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<(), String> {
@@ -3598,6 +3724,352 @@ fn validate_memory_owned_extents(
 
 fn ranges_overlap(first_start: u64, first_end: u64, second_start: u64, second_end: u64) -> bool {
     first_start < second_end && second_start < first_end
+}
+
+fn verify_input_wait_smoke_output(status: ExitStatus, transcript: &str) -> Result<(), String> {
+    if status.code() != Some(qemu_success_status) {
+        return Err(format!(
+            "QEMU did not report input-wait-test success (process status: {:?})",
+            status.code()
+        ));
+    }
+    verify_input_wait_transcript(transcript)
+}
+
+fn verify_input_wait_transcript(transcript: &str) -> Result<(), String> {
+    let lowercase = transcript.to_ascii_lowercase();
+    let normalized = lowercase.replace(['_', ' ', '-'], "");
+    for private in [
+        "☃",
+        r"\u2603",
+        "e29883",
+        "101112131415161718191a1b1c1d1e1f",
+        "202122232425262728292a2b2c2d2e2f",
+        "303132333435363738393a3b3c3d3e3f",
+    ] {
+        if lowercase.contains(private) || normalized.contains(private) {
+            return Err("input-wait transcript exposed private fixture content or identity".into());
+        }
+    }
+
+    let uses_crlf = transcript
+        .as_bytes()
+        .windows(2)
+        .any(|bytes| bytes == b"\r\n");
+    for (index, byte) in transcript.as_bytes().iter().copied().enumerate() {
+        if byte == b'\r' && transcript.as_bytes().get(index + 1).copied() != Some(b'\n') {
+            return Err("input-wait transcript contains a bare carriage return".into());
+        }
+        if byte == b'\n'
+            && uses_crlf
+            && index
+                .checked_sub(1)
+                .and_then(|prior| transcript.as_bytes().get(prior))
+                .copied()
+                != Some(b'\r')
+        {
+            return Err("input-wait transcript mixes LF and CRLF serial framing".into());
+        }
+    }
+
+    let mut records = Vec::new();
+    for (index, framed_line) in transcript.split_terminator('\n').enumerate() {
+        let line = if uses_crlf {
+            framed_line.strip_suffix('\r').unwrap_or(framed_line)
+        } else {
+            framed_line
+        };
+        if line.is_empty() {
+            return Err(format!(
+                "input-wait transcript contains an empty serial record on line {}",
+                index + 1
+            ));
+        }
+        if line.bytes().any(|byte| byte.is_ascii_whitespace()) {
+            return Err(format!(
+                "input-wait transcript contains noncanonical serial whitespace on line {}",
+                index + 1
+            ));
+        }
+        if !line.starts_with('{') {
+            return Err(format!(
+                "input-wait transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed structured record on serial line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = record_string(&record, "event")
+            .ok_or_else(|| format!("structured serial line {} has no event", index + 1))?;
+        let level = record_string(&record, "level")
+            .ok_or_else(|| format!("structured serial line {} has no level", index + 1))?;
+        if matches!(level, "error" | "fatal")
+            || event == input_wait_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "input-wait transcript contains forbidden {level} event `{event}`"
+            ));
+        }
+        if level != "info" {
+            return Err(format!(
+                "input-wait transcript contains non-info event `{event}`"
+            ));
+        }
+        if record_u64(&record, "schema") != Some(1) {
+            return Err(format!("event `{event}` does not declare schema 1"));
+        }
+        records.push(record);
+    }
+
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != expected_input_wait_serial_events {
+        return Err(format!(
+            "input-wait lifecycle is missing, duplicated, unknown, or out of order\nexpected: {expected_input_wait_serial_events:?}\nobserved: {events:?}"
+        ));
+    }
+
+    validate_scheduler_boot_records(&records[..8])?;
+    let input = &records[8..];
+    validate_input_wait_ready(&input[0])?;
+    validate_input_wait_immediate(&input[1])?;
+    validate_input_wait_blocked(&input[2], "kernel.input_wait_test.wait.blocked")?;
+    validate_input_wait_publication(&input[3])?;
+    validate_input_wait_delivery(&input[4])?;
+    validate_input_wait_blocked(&input[5], "kernel.input_wait_test.wait.blocked_again")?;
+    validate_input_wait_close(&input[6])?;
+    validate_input_wait_fault(&input[7])?;
+    validate_input_wait_interruption(&input[8])?;
+    validate_input_wait_released(&input[9])?;
+    validate_input_wait_passed(&input[10])
+}
+
+fn require_input_wait_header(
+    record: &structured_record,
+    event: &str,
+    event_fields: &[&str],
+) -> Result<(), String> {
+    if !event.starts_with(input_wait_event_prefix) {
+        return Err(format!(
+            "event `{event}` is outside the input-wait namespace"
+        ));
+    }
+    require_control_header(record, event, event_fields)
+}
+
+fn validate_input_wait_ready(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.ready";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "arch",
+            "policy",
+            "content_redacted",
+            "nmi_masked",
+            "bsp_only",
+        ],
+    )?;
+    require_string(record, event, "arch", "x86_64")?;
+    require_string(record, event, "policy", "fixed_session_input")?;
+    require_bool(record, event, "content_redacted", true)?;
+    require_bool(record, event, "nmi_masked", true)?;
+    require_bool(record, event, "bsp_only", true)
+}
+
+fn validate_input_wait_immediate(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.immediate.completed";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "body_copied",
+            "source_consumed",
+            "header_published_last",
+            "content_redacted",
+        ],
+    )?;
+    for field in [
+        "body_copied",
+        "source_consumed",
+        "header_published_last",
+        "content_redacted",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_blocked(record: &structured_record, event: &str) -> Result<(), String> {
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "pending_owned",
+            "user_pointer_retained",
+            "exact_reservation",
+            "content_redacted",
+        ],
+    )?;
+    require_bool(record, event, "pending_owned", true)?;
+    require_bool(record, event, "user_pointer_retained", false)?;
+    require_bool(record, event, "exact_reservation", true)?;
+    require_bool(record, event, "content_redacted", true)
+}
+
+fn validate_input_wait_publication(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.publication.woke";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "same_semantic_shape",
+            "publisher_remained_current",
+            "fifo_tail",
+            "source_consumed",
+            "exact_wake",
+            "content_redacted",
+        ],
+    )?;
+    for field in [
+        "same_semantic_shape",
+        "publisher_remained_current",
+        "fifo_tail",
+        "exact_wake",
+        "content_redacted",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    require_bool(record, event, "source_consumed", false)
+}
+
+fn validate_input_wait_delivery(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.delivery.selected";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "reserved_selection",
+            "body_copied",
+            "source_consumed",
+            "channel_settled",
+            "header_published_last",
+            "content_redacted",
+        ],
+    )?;
+    for field in [
+        "reserved_selection",
+        "body_copied",
+        "source_consumed",
+        "channel_settled",
+        "header_published_last",
+        "content_redacted",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_close(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.route.closed";
+    require_input_wait_header(
+        record,
+        event,
+        &["route_queue_cleared", "exact_wake", "content_redacted"],
+    )?;
+    for field in ["route_queue_cleared", "exact_wake", "content_redacted"] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_fault(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.fault.selected";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "kind",
+            "peer_terminal",
+            "reserved_selection",
+            "content_redacted",
+        ],
+    )?;
+    require_string(record, event, "kind", "invalid_opcode")?;
+    for field in ["peer_terminal", "reserved_selection", "content_redacted"] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_interruption(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.interruption.completed";
+    require_input_wait_header(
+        record,
+        event,
+        &[
+            "payload_free",
+            "channel_settled",
+            "header_published_last",
+            "content_redacted",
+        ],
+    )?;
+    for field in [
+        "payload_free",
+        "channel_settled",
+        "header_published_last",
+        "content_redacted",
+    ] {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_released(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.released";
+    let fields = [
+        "frame_accounting_restored",
+        "tasks_retired",
+        "contexts_withdrawn",
+        "roots_withdrawn",
+        "private_storage_cleared",
+        "channel_retired",
+        "endpoint_retired",
+        "scratch_wiped",
+        "kernel_cr3_restored",
+        "tss_rsp0_restored",
+        "ts_restored",
+        "content_redacted",
+    ];
+    require_input_wait_header(record, event, &fields)?;
+    for field in fields {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
+}
+
+fn validate_input_wait_passed(record: &structured_record) -> Result<(), String> {
+    let event = "kernel.input_wait_test.passed";
+    let fields = [
+        "lifecycle_complete",
+        "exact_wake",
+        "copy_before_consume",
+        "payload_free_interruption",
+        "kernel_continuation_restored",
+        "content_redacted",
+    ];
+    require_input_wait_header(record, event, &fields)?;
+    for field in fields {
+        require_bool(record, event, field, true)?;
+    }
+    Ok(())
 }
 
 fn verify_scheduler_smoke_output(
@@ -7074,6 +7546,8 @@ Usage:\n\
   cargo xtask verify-supervision-transcript LOG verify a captured supervision log\n\
   cargo xtask shell-vessel-smoke prove fixed supervised shell-vessel rite composition\n\
   cargo xtask verify-shell-vessel-transcript LOG verify a captured shell-vessel log\n\
+  cargo xtask input-wait-smoke prove exact semantic input wake and interruption\n\
+  cargo xtask verify-input-wait-transcript LOG verify a captured input-wait log\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -7114,6 +7588,31 @@ mod tests {
 
     fn verify_test_shell_vessel_transcript(transcript: &str) -> Result<(), String> {
         verify_shell_vessel_transcript(transcript, test_shell_vessel_fault_address)
+    }
+
+    fn valid_input_wait_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.ready","level":"info","arch":"x86_64","policy":"fixed_session_input","content_redacted":true,"nmi_masked":true,"bsp_only":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.immediate.completed","level":"info","body_copied":true,"source_consumed":true,"header_published_last":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.wait.blocked","level":"info","pending_owned":true,"user_pointer_retained":false,"exact_reservation":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.publication.woke","level":"info","same_semantic_shape":true,"publisher_remained_current":true,"fifo_tail":true,"source_consumed":false,"exact_wake":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.delivery.selected","level":"info","reserved_selection":true,"body_copied":true,"source_consumed":true,"channel_settled":true,"header_published_last":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.wait.blocked_again","level":"info","pending_owned":true,"user_pointer_retained":false,"exact_reservation":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.route.closed","level":"info","route_queue_cleared":true,"exact_wake":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.fault.selected","level":"info","kind":"invalid_opcode","peer_terminal":true,"reserved_selection":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.interruption.completed","level":"info","payload_free":true,"channel_settled":true,"header_published_last":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.released","level":"info","frame_accounting_restored":true,"tasks_retired":true,"contexts_withdrawn":true,"roots_withdrawn":true,"private_storage_cleared":true,"channel_retired":true,"endpoint_retired":true,"scratch_wiped":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.input_wait_test.passed","level":"info","lifecycle_complete":true,"exact_wake":true,"copy_before_consume":true,"payload_free_interruption":true,"kernel_continuation_restored":true,"content_redacted":true}"#,
+        ]
+        .join("\n")
     }
 
     fn valid_circle_transcript() -> String {
@@ -7957,6 +8456,220 @@ mod tests {
         let wrong_schema =
             valid_shell_vessel_transcript().replacen(r#""schema":1"#, r#""schema":2"#, 1);
         assert!(verify_test_shell_vessel_transcript(&wrong_schema).is_err());
+    }
+
+    #[test]
+    fn input_wait_transcript_accepts_only_the_exact_lifecycle() {
+        let transcript = valid_input_wait_transcript();
+        assert_eq!(expected_input_wait_serial_events.len(), 19);
+        assert_eq!(transcript.lines().count(), 19);
+        verify_input_wait_transcript(&transcript).expect("valid input-wait lifecycle");
+        verify_input_wait_transcript(&transcript.replace('\n', "\r\n"))
+            .expect("valid unterminated CRLF-framed input-wait lifecycle");
+        verify_input_wait_transcript(&format!("{}\r\n", transcript.replace('\n', "\r\n")))
+            .expect("valid terminated CRLF-framed input-wait lifecycle");
+
+        let blocked = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.input_wait_test.wait.blocked""#))
+            .expect("blocked event");
+        let duplicate = transcript.replacen(blocked, &format!("{blocked}\n{blocked}"), 1);
+        assert!(verify_input_wait_transcript(&duplicate).is_err());
+        assert!(verify_input_wait_transcript(&transcript.replacen(blocked, "", 1)).is_err());
+
+        let publication = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.input_wait_test.publication.woke""#))
+            .expect("publication event");
+        let delivery = transcript
+            .lines()
+            .find(|line| line.contains(r#""event":"kernel.input_wait_test.delivery.selected""#))
+            .expect("delivery event");
+        let reordered = transcript
+            .replacen(publication, "__publication__", 1)
+            .replacen(delivery, publication, 1)
+            .replacen("__publication__", delivery, 1);
+        assert!(verify_input_wait_transcript(&reordered).is_err());
+
+        for blank_record in [
+            format!("\n{transcript}"),
+            transcript.replacen('\n', "\n\n", 1),
+            format!("{transcript}\n\n"),
+            transcript.replacen('\n', "\n \t\n", 1),
+        ] {
+            assert!(verify_input_wait_transcript(&blank_record).is_err());
+        }
+        for whitespace_record in [
+            format!(" {transcript}"),
+            format!("{transcript} "),
+            transcript.replacen(r#""schema":1"#, r#""schema": 1"#, 1),
+            transcript.replacen(r#""schema":1"#, "\t\"schema\":1", 1),
+            transcript.replacen('\n', "\r\n", 1),
+            transcript.replacen(r#""schema":1"#, "\r\"schema\":1", 1),
+        ] {
+            assert!(verify_input_wait_transcript(&whitespace_record).is_err());
+        }
+    }
+
+    #[test]
+    fn input_wait_transcript_rejects_mutated_or_private_evidence() {
+        for (original, replacement) in [
+            (
+                r#""policy":"fixed_session_input""#,
+                r#""policy":"shared_input""#,
+            ),
+            (r#""body_copied":true"#, r#""body_copied":false"#),
+            (r#""pending_owned":true"#, r#""pending_owned":false"#),
+            (
+                r#""user_pointer_retained":false"#,
+                r#""user_pointer_retained":true"#,
+            ),
+            (
+                r#""exact_reservation":true"#,
+                r#""exact_reservation":false"#,
+            ),
+            (
+                r#""same_semantic_shape":true"#,
+                r#""same_semantic_shape":false"#,
+            ),
+            (
+                r#""publisher_remained_current":true"#,
+                r#""publisher_remained_current":false"#,
+            ),
+            (r#""fifo_tail":true"#, r#""fifo_tail":false"#),
+            (r#""source_consumed":false"#, r#""source_consumed":true"#),
+            (
+                r#""reserved_selection":true"#,
+                r#""reserved_selection":false"#,
+            ),
+            (
+                r#""route_queue_cleared":true"#,
+                r#""route_queue_cleared":false"#,
+            ),
+            (r#""kind":"invalid_opcode""#, r#""kind":"page_fault""#),
+            (r#""peer_terminal":true"#, r#""peer_terminal":false"#),
+            (r#""payload_free":true"#, r#""payload_free":false"#),
+            (
+                r#""private_storage_cleared":true"#,
+                r#""private_storage_cleared":false"#,
+            ),
+            (
+                r#""kernel_continuation_restored":true"#,
+                r#""kernel_continuation_restored":false"#,
+            ),
+            (r#""content_redacted":true"#, r#""content_redacted":false"#),
+        ] {
+            let transcript = valid_input_wait_transcript();
+            assert!(transcript.contains(original));
+            assert!(
+                verify_input_wait_transcript(&transcript.replacen(original, replacement, 1))
+                    .is_err(),
+                "accepted input-wait mutation {original} -> {replacement}"
+            );
+        }
+
+        let extra_field = valid_input_wait_transcript().replace(
+            r#""policy":"fixed_session_input""#,
+            r#""policy":"fixed_session_input","trace_id":"forbidden""#,
+        );
+        assert!(verify_input_wait_transcript(&extra_field).is_err());
+        for private_field in [
+            r#""action":1"#,
+            r#""origin":2"#,
+            r#""text_size":5"#,
+            r#""erase_count":1"#,
+            r#""endpoint_generation":1"#,
+            r#""session_generation":1"#,
+            r#""consumer_generation":1"#,
+            r#""route_epoch":1"#,
+            r#""wait_sequence":1"#,
+            r#""readiness_generation":1"#,
+            r#""delivery_sequence":1"#,
+            r#""rite_sequence":1"#,
+            r#""address":4096"#,
+            r#""pointer":4096"#,
+            r#""timestamp":1"#,
+        ] {
+            let injected = valid_input_wait_transcript().replace(
+                r#""policy":"fixed_session_input""#,
+                &format!(r#""policy":"fixed_session_input",{private_field}"#),
+            );
+            assert!(verify_input_wait_transcript(&injected).is_err());
+        }
+        let wrong_type = valid_input_wait_transcript().replacen(
+            r#""content_redacted":true"#,
+            r#""content_redacted":"true""#,
+            1,
+        );
+        assert!(verify_input_wait_transcript(&wrong_type).is_err());
+
+        for disclosure in [
+            "☃",
+            r"\u2603",
+            "e29883",
+            "e2 98 83",
+            "e2_98_83",
+            "e2-98-83",
+            "101112131415161718191a1b1c1d1e1f",
+            "10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f",
+            "10_11_12_13_14_15_16_17_18_19_1a_1b_1c_1d_1e_1f",
+            "10-11-12-13-14-15-16-17-18-19-1a-1b-1c-1d-1e-1f",
+            "202122232425262728292a2b2c2d2e2f",
+            "303132333435363738393a3b3c3d3e3f",
+        ] {
+            assert!(
+                verify_input_wait_transcript(&format!(
+                    "{}\n{disclosure}",
+                    valid_input_wait_transcript()
+                ))
+                .is_err()
+            );
+        }
+
+        let split_trace = format!(
+            "{}\n1011121314151617\n18191a1b1c1d1e1f",
+            valid_input_wait_transcript()
+        );
+        assert!(verify_input_wait_transcript(&split_trace).is_err());
+
+        let unknown = format!(
+            "{}\n{{\"schema\":1,\"event\":\"kernel.input_wait_test.unknown\",\"level\":\"info\"}}",
+            valid_input_wait_transcript()
+        );
+        assert!(verify_input_wait_transcript(&unknown).is_err());
+        let unstructured = format!("{}\nleak", valid_input_wait_transcript());
+        assert!(verify_input_wait_transcript(&unstructured).is_err());
+        let malformed = format!("{}\n{{\"schema\":1", valid_input_wait_transcript());
+        assert!(verify_input_wait_transcript(&malformed).is_err());
+        let failure = valid_input_wait_transcript().replace(
+            r#""event":"kernel.input_wait_test.passed","level":"info""#,
+            r#""event":"kernel.input_wait_test.failed","level":"fatal""#,
+        );
+        assert!(verify_input_wait_transcript(&failure).is_err());
+        let non_info =
+            valid_input_wait_transcript().replacen(r#""level":"info""#, r#""level":"debug""#, 1);
+        assert!(verify_input_wait_transcript(&non_info).is_err());
+        let wrong_schema =
+            valid_input_wait_transcript().replacen(r#""schema":1"#, r#""schema":2"#, 1);
+        assert!(verify_input_wait_transcript(&wrong_schema).is_err());
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_input_wait_symbols_and_private_bytes() {
+        verify_input_wait_symbols_absent("kernel_main T 1000").expect("normal symbols");
+        assert!(
+            verify_input_wait_symbols_absent(
+                "_ZN17anomalous_kernel4arch6x86_6415input_wait_test3run T 1000"
+            )
+            .is_err()
+        );
+        for symbol in input_wait_forbidden_symbols {
+            assert!(verify_input_wait_symbols_absent(&format!("{symbol} T 1000")).is_err());
+        }
+        verify_input_wait_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for bytes in input_wait_forbidden_binary_strings {
+            assert!(verify_input_wait_bytes_absent(bytes).is_err());
+        }
     }
 
     #[test]

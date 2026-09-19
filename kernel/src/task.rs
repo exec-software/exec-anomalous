@@ -243,10 +243,107 @@ pub(crate) struct task_table {
     records: [task_record; task_capacity],
 }
 
+/// Exact logical task-table state used only by failure-atomic unit tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct task_table_test_snapshot {
+    records: [task_record_test_snapshot; task_capacity],
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct task_record_test_snapshot {
+    generation: u64,
+    live: bool,
+    binding: Option<task_binding>,
+    state: task_state,
+    context_attached: bool,
+}
+
+#[must_use = "dropping a prepared task switch leaves every task unchanged"]
+pub(crate) struct prepared_task_switch<'a> {
+    tasks: &'a mut task_table,
+    current_slot: usize,
+    next_slot: usize,
+    current_state: task_state,
+}
+
+impl prepared_task_switch<'_> {
+    pub(crate) fn commit(self) {
+        self.tasks.records[self.current_slot].state = self.current_state;
+        self.tasks.records[self.next_slot].state = task_state::running;
+    }
+}
+
+/// Scheduler-sealed proof that one exact task entered `blocked`.
+///
+/// Only committing [`prepared_task_block`] creates this move-only value. The
+/// task table requires it again before preparing the corresponding nonterminal
+/// wake, so a copied task identity is never sufficient authority.
+#[must_use = "the exact scheduler wake must consume blocked-task authority"]
+pub(crate) struct task_wake_authorization {
+    identity: task_identity,
+}
+
+#[must_use = "dropping a prepared task block leaves every task unchanged"]
+pub(crate) struct prepared_task_block<'a> {
+    tasks: &'a mut task_table,
+    current_slot: usize,
+    next_slot: usize,
+    current: task_identity,
+}
+
+impl prepared_task_block<'_> {
+    pub(crate) fn commit(self) -> task_wake_authorization {
+        self.tasks.records[self.current_slot].state = task_state::blocked;
+        self.tasks.records[self.next_slot].state = task_state::running;
+        task_wake_authorization {
+            identity: self.current,
+        }
+    }
+}
+
+#[must_use = "dropping a prepared scheduled wake leaves the blocked task unchanged"]
+pub(crate) struct prepared_task_wake<'a> {
+    tasks: &'a mut task_table,
+    slot: usize,
+    identity: task_identity,
+}
+
+impl prepared_task_wake<'_> {
+    pub(crate) fn commit(self, authorization: task_wake_authorization) {
+        assert!(
+            authorization.identity == self.identity,
+            "prepared task wake authority changed after preflight"
+        );
+        self.tasks.records[self.slot].state = task_state::suspended;
+    }
+}
+
 impl task_table {
     pub(crate) const fn new() -> Self {
         Self {
             records: [task_record::empty(); task_capacity],
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_snapshot(&self) -> task_table_test_snapshot {
+        task_table_test_snapshot {
+            records: core::array::from_fn(|index| {
+                let record = &self.records[index];
+                task_record_test_snapshot {
+                    generation: record.generation,
+                    live: record.live,
+                    binding: if record.live {
+                        Some(record.binding())
+                    } else {
+                        None
+                    },
+                    state: record.state,
+                    context_attached: record.context_attached,
+                }
+            }),
         }
     }
 
@@ -387,9 +484,7 @@ impl task_table {
         current: task_identity,
         next: task_identity,
     ) -> Result<(), task_error> {
-        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
-        self.records[current_slot].state = task_state::suspended;
-        self.records[next_slot].state = task_state::running;
+        self.prepare_suspend_and_dispatch(current, next)?.commit();
         Ok(())
     }
 
@@ -399,9 +494,7 @@ impl task_table {
         current: task_identity,
         next: task_identity,
     ) -> Result<(), task_error> {
-        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
-        self.records[current_slot].state = task_state::blocked;
-        self.records[next_slot].state = task_state::running;
+        let _authorization = self.prepare_block_and_dispatch(current, next)?.commit();
         Ok(())
     }
 
@@ -424,10 +517,76 @@ impl task_table {
         current: task_identity,
         next: task_identity,
     ) -> Result<(), task_error> {
-        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
-        self.records[current_slot].state = task_state::faulted;
-        self.records[next_slot].state = task_state::running;
+        self.prepare_fault_and_dispatch(current, next)?.commit();
         Ok(())
+    }
+
+    pub(crate) fn prepare_suspend_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<prepared_task_switch<'_>, task_error> {
+        self.prepare_switch(current, next, task_state::suspended)
+    }
+
+    pub(crate) fn prepare_block_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<prepared_task_block<'_>, task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        Ok(prepared_task_block {
+            tasks: self,
+            current_slot,
+            next_slot,
+            current,
+        })
+    }
+
+    pub(crate) fn prepare_fault_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<prepared_task_switch<'_>, task_error> {
+        self.prepare_switch(current, next, task_state::faulted)
+    }
+
+    /// Prepare the scheduler half of one exact nonterminal wake.
+    ///
+    /// Committing this transition alone does not make the task runnable. The
+    /// scheduler must append the same task to its runnable FIFO in the same
+    /// exclusion interval.
+    pub(crate) fn prepare_scheduled_wake(
+        &mut self,
+        authorization: &task_wake_authorization,
+    ) -> Result<prepared_task_wake<'_>, task_error> {
+        let (identity, slot) = self.scheduled_wake_slot(authorization)?;
+        Ok(prepared_task_wake {
+            tasks: self,
+            slot,
+            identity,
+        })
+    }
+
+    /// Validate scheduler-sealed blocked-task authority without consuming it.
+    pub(crate) fn validate_scheduled_wake_authorization(
+        &self,
+        authorization: &task_wake_authorization,
+    ) -> Result<task_identity, task_error> {
+        self.scheduled_wake_slot(authorization)
+            .map(|(identity, _)| identity)
+    }
+
+    fn scheduled_wake_slot(
+        &self,
+        authorization: &task_wake_authorization,
+    ) -> Result<(task_identity, usize), task_error> {
+        let identity = authorization.identity;
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::blocked || !self.records[slot].context_attached {
+            return Err(task_error::invalid_state);
+        }
+        Ok((identity, slot))
     }
 
     /// Atomically contain a current-task fault and wake a blocked task.
@@ -565,6 +724,21 @@ impl task_table {
             return Err(task_error::another_task_running);
         }
         Ok((current_slot, next_slot))
+    }
+
+    fn prepare_switch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+        current_state: task_state,
+    ) -> Result<prepared_task_switch<'_>, task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        Ok(prepared_task_switch {
+            tasks: self,
+            current_slot,
+            next_slot,
+            current_state,
+        })
     }
 
     fn preflight_wake(
@@ -1333,6 +1507,64 @@ mod tests {
             Err(task_error::same_task)
         );
         assert_eq!(tasks.snapshot(first), Ok(first_blocked));
+        assert_eq!(tasks.snapshot(second), Ok(second_running));
+    }
+
+    #[test]
+    fn prepared_scheduled_wake_is_exact_and_failure_atomic() {
+        let mut circles = circle_table::new();
+        let first_circle = circles.create().expect("first circle");
+        let second_circle = circles.create().expect("second circle");
+        let mut tasks = task_table::new();
+        let first = tasks
+            .create(&mut circles, binding(first_circle))
+            .expect("first task");
+        let second = tasks
+            .create(&mut circles, binding(second_circle))
+            .expect("second task");
+        for identity in [first, second] {
+            tasks
+                .attach_context(&mut circles, identity)
+                .expect("attach context");
+        }
+        tasks.dispatch(first).expect("dispatch first");
+        let authorization = tasks
+            .prepare_block_and_dispatch(first, second)
+            .expect("prepare block first")
+            .commit();
+
+        let first_blocked = tasks.snapshot(first).expect("blocked first");
+        let second_running = tasks.snapshot(second).expect("running second");
+        drop(
+            tasks
+                .prepare_scheduled_wake(&authorization)
+                .expect("prepare exact wake"),
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_blocked));
+        assert_eq!(tasks.snapshot(second), Ok(second_running));
+
+        let prepared = tasks
+            .prepare_scheduled_wake(&authorization)
+            .expect("prepare exact wake");
+        prepared.commit(authorization);
+        assert_eq!(
+            tasks.snapshot(first).expect("woken first").state(),
+            task_state::suspended
+        );
+        assert_eq!(tasks.snapshot(second), Ok(second_running));
+
+        let first_suspended = tasks.snapshot(first).expect("suspended first");
+        let replayed = task_wake_authorization { identity: first };
+        let wrong = task_wake_authorization { identity: second };
+        assert_eq!(
+            tasks.prepare_scheduled_wake(&replayed).err(),
+            Some(task_error::invalid_state)
+        );
+        assert_eq!(
+            tasks.prepare_scheduled_wake(&wrong).err(),
+            Some(task_error::invalid_state)
+        );
+        assert_eq!(tasks.snapshot(first), Ok(first_suspended));
         assert_eq!(tasks.snapshot(second), Ok(second_running));
     }
 }

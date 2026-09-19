@@ -12,7 +12,8 @@ use crate::boot_omen::memory_region;
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         )
     )
 ))]
@@ -30,7 +31,8 @@ use core::{
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         )
     )
 ))]
@@ -57,7 +59,8 @@ pub(crate) enum memory_error {
             any(
                 feature = "scheduler_test",
                 feature = "supervision_test",
-                feature = "shell_vessel_test"
+                feature = "shell_vessel_test",
+                feature = "input_wait_test"
             )
         ),
         all(
@@ -69,7 +72,8 @@ pub(crate) enum memory_error {
                 any(
                     feature = "scheduler_test",
                     feature = "supervision_test",
-                    feature = "shell_vessel_test"
+                    feature = "shell_vessel_test",
+                    feature = "input_wait_test"
                 )
             )
         )
@@ -93,7 +97,8 @@ impl memory_error {
                     any(
                         feature = "scheduler_test",
                         feature = "supervision_test",
-                        feature = "shell_vessel_test"
+                        feature = "shell_vessel_test",
+                        feature = "input_wait_test"
                     )
                 ),
                 all(
@@ -105,7 +110,8 @@ impl memory_error {
                         any(
                             feature = "scheduler_test",
                             feature = "supervision_test",
-                            feature = "shell_vessel_test"
+                            feature = "shell_vessel_test",
+                            feature = "input_wait_test"
                         )
                     )
                 )
@@ -153,7 +159,8 @@ const allocator_ready: u8 = 2;
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     )
 ))]
 const allocator_borrowed: u8 = 3;
@@ -379,7 +386,8 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         )
     )
 ))]
@@ -409,7 +417,8 @@ pub(crate) fn with_frame_allocator<R>(
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     )
 ))]
 pub(crate) fn with_frame_allocator<R>(
@@ -434,7 +443,8 @@ pub(crate) fn with_frame_allocator<R>(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
-            feature = "shell_vessel_test"
+            feature = "shell_vessel_test",
+            feature = "input_wait_test"
         )
     )
 ))]
@@ -478,7 +488,8 @@ pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
     any(
         feature = "scheduler_test",
         feature = "supervision_test",
-        feature = "shell_vessel_test"
+        feature = "shell_vessel_test",
+        feature = "input_wait_test"
     )
 ))]
 pub(crate) unsafe fn clear_and_verify(_range: physical_range) -> bool {
