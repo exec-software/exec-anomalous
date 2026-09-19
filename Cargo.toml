@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/anomalous-abi",
+    "crates/anomalous-desktop-renderer",
     "crates/anomalous-desktop-scene",
     "crates/anomalous-session",
     "crates/anomalous-session-router",
