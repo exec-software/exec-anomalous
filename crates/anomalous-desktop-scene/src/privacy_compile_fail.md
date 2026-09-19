@@ -855,3 +855,13 @@ fn resolve(scene: &desktop_scene, reference: scene_action_reference) {
     let _ = scene.resolve_action(reference);
 }
 ```
+
+A returned focus reference is likewise correlation data, not a traversal
+handle.
+
+```compile_fail
+use anomalous_desktop_scene::{desktop_scene, focus_direction, scene_focus_reference};
+fn traverse(scene: &desktop_scene, reference: scene_focus_reference) {
+    let _ = scene.traverse_focus(reference, focus_direction::forward);
+}
+```
