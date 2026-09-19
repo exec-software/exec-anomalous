@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Decision Register"
-date: 2026-09-13
-tags: [decisions, adr, architecture, shell, vessels, rites, x86-64]
+date: 2026-09-19
+tags: [decisions, adr, architecture, shell, display, desktop, vessels, rites, x86-64]
 status: active
 domain: architecture
 ---
@@ -32,6 +32,7 @@ there and link it here.
 | [0021](../../docs/adr/0021-prove-bounded-private-shell-session-ingress.md) | Prove bounded private shell-session ingress and waiting | A later session host must preserve bounded semantic actions, private move-only storage, FIFO backpressure, exact generational replacement, and lost-wake-safe waits without treating origin labels as authentication or this host model as a kernel ABI. |
 | [0022](../../docs/adr/0022-prove-bounded-native-session-input-and-exact-wake.md) | Prove bounded native session input and exact wake | Native session work must preserve physical/semantic separation, exact pending and wake correlation, copy-before-consume, reply-header-last publication, route-close clearing, privacy-safe evidence, and feature exclusion without treating origin as authentication or this provisional rite as stable ABI. |
 | [0023](../../docs/adr/0023-prove-bounded-authenticated-source-session-routing.md) | Prove bounded authenticated-source session routing | A later session host must preserve controller-only admission/revocation, private router incarnation, exact source/focus/route binding, fixed human A-to-B and machine-B topology, returned private ownership, and coordinated shared-B retirement without treating the host assertion as credential authentication or local attribution as native transport. |
+| [0024](../../docs/adr/0024-prove-bounded-user-space-display-presentation.md) | Prove bounded user-space display presentation | A later compositor must preserve kernel-exclusive framebuffer ownership, copy-once exact patch validation, failure-atomic rejection, task-bound display authority, privacy-safe evidence, and feature exclusion without treating pixels as semantic desktop state or the provisional RGB8 body as a stable graphics ABI. |
 
 ## Proposed directions, not yet accepted
 
@@ -63,6 +64,8 @@ as implemented or irreversible commitments.
 | What is the minimum private session-input and wait contract? | A global key stream, ambient history, or check-then-sleep wait would leak input or lose/wrongly replay delivery across sessions. | Host-test bounded semantic actions, private move-only storage, explicit submit, FIFO backpressure, exact session/consumer/route-bound waits, close/restart invalidation, and content-free observations. | accepted and demonstrated in ADR 0021; the native bridge is accepted in ADR 0022 and authenticated-source routing is accepted in ADR 0023 |
 | What is the minimum native session-input and exact-wake proof? | Reusing physical input, consuming before user copy, retaining a rite guard across scheduling, or waking by task alone would collapse authority domains or lose/misroute private input. | Add a distinct versioned semantic-session rite, owned pending correlation, copy-before-consume reply, exact task-local readiness, FIFO-tail wake, route-closure interruption, strict privacy, and normal-image exclusion. | accepted and demonstrated in ADR 0022; authenticated-source routing remains separate and is accepted in ADR 0023 |
 | What is the minimum authenticated-source routing proof? | An origin label, principal number, copied source identity, or stale prepared action must not select authority or cross revocation and focus changes. | Host-test two exact routes and two source slots, one human A-to-B focus transfer, one machine-explicit B binding, move-only authority, exact per-source sequencing, and close-before-transfer queue clearing without claiming credential authentication. | accepted and demonstrated in ADR 0023 |
+| What is the minimum user-space display-presentation proof? | Mapping the raw framebuffer, trusting caller geometry, or treating pixels as machine state would collapse device ownership, memory safety, privacy, and semantic authority. | Give one ring-3 task only display-update and exit rights; copy and validate exact bounded RGB8 patches; prove full-aperture failure atomicity, exact pixels, terminal teardown, and normal-image exclusion. | accepted and demonstrated in ADR 0024; the canonical semantic desktop remains open |
+| What is the first canonical desktop scene contract? | Separate human pixels and machine APIs would drift in state, focus, actions, privacy, and accessibility. | Commit one bounded revision and deterministically derive both an accessible render plan and a machine-readable projection with identical action identities and explicit disclosure policy. | open; next display slice |
 | Are pipelines byte streams, typed values, or both? | This determines composition, compatibility, errors, and injection risk. | Exercise realistic administration, text, data, and foreign-command tasks. | open |
 | How are effects and required sigils declared? | Ambient authority would violate the intended security model. | Define previewable effect sets and test denial, attenuation, cancellation, and audit behavior. | open |
 | Which language constructs are pure? | Evaluation must be understandable before state-changing work begins. | Separate parsing, expansion, planning, authorization, and execution in a prototype. | open |

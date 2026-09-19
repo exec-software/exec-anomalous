@@ -6,11 +6,13 @@ This document separates mechanisms observed in the current x86-64 kernel from
 the intended circle and vessel architecture. The diagnostic fault spine and
 the bounded feature experiments accepted by ADRs 0011 through 0015 are
 implemented, as are ADR 0018's fixed supervision/restart proof, ADR 0019's
-fixed native rite-gate proof, and ADR 0020's fixed composition of rites,
-scheduling, failure containment, and one-restart supervision. General address
+fixed native rite-gate proof, ADR 0020's fixed composition of rites,
+scheduling, failure containment, and one-restart supervision, and ADR 0022's
+fixed native session-input and exact-wake bridge. ADR 0024's bounded ring-3
+display-presentation proof is also implemented. General address
 spaces, production scheduling, multitask circles, a stable external control
-ABI, authenticated principals, and production vessel supervision remain
-designs.
+ABI, authenticated principals, production vessel supervision, and a semantic
+desktop remain designs.
 
 ## Diagnostic fault spine
 
@@ -537,6 +539,58 @@ conventions must be validated before translation to fixed-width native rites.
 The composition adds no IA-32 kernel target and no second foreign control
 surface.
 
+## Accepted bounded user-space display presentation
+
+[ADR 0024](../adr/0024-prove-bounded-user-space-display-presentation.md)
+accepts a removable `display_vessel_test` image. It reuses the native x86-64
+Rite gate and fixed allocator-owned task space, but has its own closed task,
+channel, presenter, transcript, fixture, and normal-image exclusion boundary.
+The ring-3 task holds exactly `display_update | task_exit` and maps one RX code
+page, one RW+NX mailbox page, and one RW+NX stack page.
+
+The version-1 display body is an exact 40-byte little-endian header followed by
+tightly packed canonical RGB8 pixels. The one-page mailbox limits a patch to
+4,016 pixel bytes. Rite admission validates the exact operation, trusted task
+incarnation, grant, sequence, payload class, and body extent before architecture
+code copies the complete body once into fixed kernel scratch. Header, row,
+pixel, rectangle, output, and transport bounds are revalidated against the
+kernel-owned presenter before its first framebuffer write.
+
+The presenter is move-only and retains the unique validated framebuffer
+aperture. Ring 3 receives no address, pitch, channel mask, raw mapping, or
+direct write authority. An explicit walk of the feature task's root requires
+the complete identity-mapped aperture to remain supervisor-only. A malformed,
+denied, stale, out-of-bounds, or failed-copy call therefore changes no
+framebuffer byte; an accepted call converts RGB8 through the validated channel
+masks, writes exactly one rectangle, and publishes success only afterward.
+
+At implementation checkpoint `b6546cc`, the strict QEMU proof accepted exactly
+16 records: seven boot records and nine display records. Its fixed vessel made
+772 calls consisting of denied-authority, malformed-flags, and out-of-bounds
+rejections; 768 full-width row commits; and one terminal exit. Each rejection
+preserved every byte of the canary-backed aperture. Terminal exit did not
+return to the task, and teardown cleared copied scratch and withdrew the exact
+channel, mappings, root, user and page-table storage, and transition state
+before restoring allocator and object accounting.
+
+After teardown, the host captured the retained strict-P6 1024x768 frame. An
+independent public-fixture oracle matched all 786,432 RGB pixels. `make
+display-vessel-smoke` reproduces that automated evidence; `make display-demo`
+boots the same inspected image and leaves the completed frame visible for
+human review. The display feature, gate, fixture, marker, helper symbols, and
+payload remain absent from the normal image.
+
+This is a serialized BSP-only mechanism proof with IF clear and NMI masked. It
+does not define a compositor, window or surface protocol, authoritative
+semantic scene, focus, hit testing, input routing, display manager, general
+task launch, GPU path, page flipping, vsync, multi-monitor support, or stable
+graphics ABI. The task root still borrows the kernel's supervisor-only low
+identity branch. The U/S path denies CPL3 framebuffer access, but the proof
+does not claim KPTI or a Meltdown-class speculative-isolation boundary.
+Pixels remain a presentation projection; a later user-space decision must
+derive both accessible human rendering and machine-readable state from one
+canonical committed scene revision.
+
 ## Accepted host-only shell-session ingress model
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
@@ -588,8 +642,8 @@ The kernel foundation, including its bounded feature proofs, does not:
 - provide general exception recovery;
 - create general unprivileged execution, multitask circle, or vessel
   facilities; or
-- establish authenticated principals, a stable task/sigil/IPC ABI, or DMA
-  isolation.
+- establish authenticated principals, a stable task/sigil/IPC or graphics ABI,
+  a semantic desktop, or DMA isolation.
 
 The fixed experiments are not a general task model, production scheduler,
 syscall surface, IPC transport, loader, or production supervisor/vessel runtime.
@@ -600,4 +654,5 @@ decisions must still define general circles, task admission and policy,
 user-copy behavior, production task-local waiting and exact wake, production
 supervision, and stable control semantics. ADR 0021 adds host-only session
 state-machine evidence; ADR 0022 adds only one removable native
-copy/consume-and-wake proof.
+copy/consume-and-wake proof. ADR 0024 adds only one removable native
+display-presentation proof beneath a future semantic compositor.

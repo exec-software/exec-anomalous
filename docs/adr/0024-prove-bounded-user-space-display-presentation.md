@@ -1,12 +1,12 @@
 # ADR 0024: Prove bounded user-space display presentation
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-19
 
-This record proposes one removable x86-64 proof in which a fixed ring-3
+This record accepts one removable x86-64 proof in which a fixed ring-3
 display vessel submits versioned, bounded RGB8 patches through the existing
 `display_update` rite and a kernel-owned presenter converts them into the
-validated boot framebuffer. The proof will render one declared nonsecret,
+validated boot framebuffer. The proof renders one declared nonsecret,
 desktop-shaped fixture that can be captured automatically and opened
 interactively for human review. It does not define a compositor, window
 protocol, semantic desktop tree, production display manager, stable ABI, or
@@ -14,12 +14,12 @@ normal-image user-space runtime.
 
 ## Context
 
-Threshold already transfers one validated packed-pixel framebuffer to the
-kernel. The kernel owns that aperture exclusively and uses a private canvas for
-boot diagnostics and the bootstrap shell. Ring-3 tasks never receive its
-address or a user-accessible mapping. ADR 0019 reserves a `display_update`
-right, operation, and payload class, but the kernel currently admits any
-nonempty payload in that class and has no versioned body, handler, or
+Before this decision, Threshold already transferred one validated packed-pixel
+framebuffer to the kernel. The kernel owned that aperture exclusively and used
+a private canvas for boot diagnostics and the bootstrap shell. Ring-3 tasks did
+not receive its address or a user-accessible mapping. ADR 0019 reserved a
+`display_update` right, operation, and payload class, but the kernel admitted
+any nonempty payload in that class and had no versioned body, handler, or
 user-space display proof.
 
 The first visible user-space step must not turn a framebuffer address, a
@@ -230,10 +230,60 @@ the established host and QEMU regression matrix, an explicit all-feature link,
 and `normal-exclusion`. VirtualBox is not required for this removable QEMU
 mechanism proof.
 
+## Acceptance evidence
+
+At implementation checkpoint `b6546cc`, the accepted proof completed all of
+the required checks:
+
+- `make check` passed the complete configured formatter, host-test,
+  warning-denied host and x86-64 Clippy, freestanding-build, and script-syntax
+  matrix. Its directly relevant suites included 22 `anomalous-abi` unit tests
+  plus six compile-fail documentation tests, 51 `anomalous-session` unit tests
+  plus 56 compile-fail documentation tests, 24 `anomalous-session-router` unit
+  tests plus 46 compile-fail documentation tests, 307 focused
+  `display_vessel_test` kernel tests, and 46 `xtask` tests.
+- `make display-vessel-smoke` accepted exactly 16 structured records: seven
+  boot records and nine display-proof records. The ring-3 vessel made 772
+  calls: three ordered rejection probes, 768 full-width row commits, and one
+  terminal task exit.
+- Each denied, malformed, or out-of-bounds probe left every byte of the
+  canary-backed framebuffer aperture unchanged. The accepted task had exactly
+  one RX code page, one RW+NX mailbox page, one RW+NX stack page, and the
+  `display_update | task_exit` grant. An explicit walk of its page root proved
+  the complete framebuffer aperture remained supervisor-only.
+- The terminal exit did not return to the retired task. The proof withdrew the
+  task, channel, three user mappings, private root, copied-pixel scratch, user
+  storage, page tables, and transition state, then restored allocator and
+  object accounting exactly.
+- The host captured the retained 1024x768 strict-P6 frame and an independent
+  fixture oracle matched all 786,432 RGB pixels. The interactive `make
+  display-demo` command boots that same inspected feature image for human
+  review.
+- The complete non-VirtualBox QEMU regression matrix passed: `smoke`,
+  `fault-smoke`, `circle-smoke`, `control-smoke`, `rite-smoke`,
+  `scheduler-smoke`, `supervision-smoke`, `shell-vessel-smoke`,
+  `memory-smoke`, `interrupt-smoke`, `input-wait-smoke`, `shell-smoke`, and
+  `display-vessel-smoke`, followed by `normal-exclusion`.
+- An explicit `--all-features` x86-64 freestanding build and a strict final ELF
+  link with fatal warnings and orphan-section rejection passed. Normal-image
+  inspection excluded the display gate, fixture, marker, helper symbols, and
+  test-only payload.
+
+Independent security, ABI/presenter, and verifier reviews found no remaining
+P0 or P1 issue. Their actionable findings were closed before this checkpoint:
+full-aperture rejection evidence, exact rectangle-edge and error-precedence
+coverage, bounded verifier reads, verify-before-print privacy handling,
+workspace-wide proof serialization, a dedicated feature sentinel, and precise
+supervisor-only aperture language are all present in the accepted tree.
+
+VirtualBox was not run or required. This decision accepts the bounded QEMU
+mechanism proof and its human-review command, not a production graphics stack
+or a broader speculative-isolation claim.
+
 ## Consequences
 
-Anomalous gains its first visible output produced by an isolated user task
-without weakening framebuffer ownership. The screenshot and interactive image
+Anomalous gains its first visible output produced by a fixed ring-3 task with
+no user-accessible framebuffer mapping. The screenshot and interactive image
 give human collaborators an early review surface, while the narrow raw-pixel
 boundary stays independent of the future semantic desktop model.
 

@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-13
-tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
+date: 2026-09-19
+tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
 ---
@@ -186,12 +186,22 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   and complete feature-helper exclusion gaps before that QEMU and VirtualBox
   evidence was regenerated.
 
-ADR 0024 now proposes the next removable x86-64 slice: one narrowly granted
-ring-3 display vessel copies versioned RGB8 patches through the Rite mailbox to
-an exclusive kernel framebuffer presenter. Its public desktop-shaped fixture
-will provide strict screenshot evidence and an interactive review image while
-remaining explicitly subordinate to a future authoritative semantic desktop
-scene.
+- ADR 0023 accepts the separate bounded host authenticated-source and
+  focus-routing proof without claiming credential authentication or a deployed
+  native router.
+- ADR 0024 accepts the first visible output produced by a narrowly granted,
+  feature-only ring-3 display vessel. It copies exact versioned RGB8 patches
+  through the Rite mailbox to an exclusive kernel framebuffer presenter
+  without mapping the framebuffer into ring 3.
+- The strict display proof accepted exactly 16 records and 772 calls: three
+  rejection probes, 768 full-width commits, and terminal exit. Every rejected
+  call preserved the complete canary-backed aperture, teardown restored all
+  tracked ownership, and an independent oracle matched all 786,432 pixels in
+  the captured 1024x768 frame.
+- `make display-demo` leaves that same inspected public fixture visible in a
+  QEMU window for end-user review. The pixels remain presentation evidence,
+  not an authoritative desktop scene, accessibility tree, focus model, or
+  window protocol.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -211,7 +221,10 @@ is `7d3a872`. ADR 0020 was proposed at `e7af116`; its reviewed, accepted
 composition implementation checkpoint is `8da910a`. ADR 0021 was proposed at
 `9835dbb`; its reviewed, accepted host-proof implementation checkpoint is
 `a2c72b2`. ADR 0022 was proposed at `e85a7c0`; its reviewed, accepted native
-implementation checkpoint is `fcb3578`.
+implementation checkpoint is `fcb3578`. ADR 0023 was proposed at `6e6ac14`;
+its implementation checkpoint is `83caf3f` and its acceptance checkpoint is
+`e9e1f7c`. ADR 0024 was proposed at `b0f7032`; its reviewed implementation
+checkpoint is `b6546cc`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -283,16 +296,23 @@ semantic-session transport, general wait/wake facility, deployed authenticated
 semantic router, or real runtime owner enforcing orderly close before
 destruction. ADR 0023 accepts only the bounded host-side routing proof.
 
+The normal image also has no user-space compositor, window server, display
+manager, canonical semantic scene, accessibility service, or focus and input
+policy. ADR 0024 accepts only a removable presentation feature beneath those
+facilities.
+
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
 a secure user shell or a vessel.
 
 ## Immediate direction
 
-The product-facing destination is a usable shell with simple commands. The
-first interactive proof is now deliberately isolated as a temporary bootstrap
-interface; the foundational question is which minimum kernel mechanisms must
-exist before the real language and shell can move into an unprivileged vessel.
+The product-facing destination is a usable user-space desktop and shell with
+simple commands, with the same authoritative semantics available to people and
+machines. The current bootstrap interface and display fixture are deliberately
+bounded feature proofs; the foundational question is which minimum mechanisms
+and semantic contracts must exist before a real shell, compositor, and display
+manager can move into supervised unprivileged vessels.
 
 A working dependency sketch, not yet an accepted plan:
 
@@ -329,8 +349,15 @@ A working dependency sketch, not yet an accepted plan:
     machine route without claiming credential authentication
     (**implemented and accepted in ADR 0023; deployment, credential
     authentication, and focus policy remain open**);
-12. place a real shell projection and machine client over the same versioned
-    semantic path.
+12. prove a ring-3 task can present bounded pixels without receiving raw
+    framebuffer authority
+    (**implemented and accepted in ADR 0024; this is not a compositor or
+    semantic desktop**);
+13. define one canonical bounded desktop scene whose committed revision derives
+    both an accessible human render plan and a machine-readable semantic
+    projection; and
+14. compose real shell, window, focus, input, and machine clients over that
+    shared semantic path without adding ambient authority.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
 ASCII, exposes no implied security boundary, and does not implement or freeze
@@ -557,6 +584,38 @@ carries origin only. The accepted proof does not authenticate credentials,
 decide focus policy, provide secure attention or physical-input routing, define
 a wire or kernel ABI, or deploy a production session runtime.
 
+## Bounded user-space display presentation accepted
+
+ADR 0024 accepts a separate `display_vessel_test` image. Its fixed ring-3 task
+holds only `display_update | task_exit` and maps exactly one RX code page, one
+RW+NX Rite mailbox, and one RW+NX stack. The framebuffer address, pitch,
+channel masks, and user mapping remain unavailable to the task. Architecture
+code copies each complete body into fixed kernel scratch before decoding an
+exact 40-byte `rite_display_patch_v1` header and tightly packed RGB8 payload.
+
+At checkpoint `b6546cc`, the strict QEMU run accepted 772 calls: denied
+authority, malformed flags, an out-of-bounds rectangle, 768 full-width row
+commits, and terminal exit. Each rejected request preserved every byte of the
+canary-backed aperture. The task-root walk proved that the complete aperture
+remained supervisor-only, and teardown withdrew and cleared all feature-owned
+task, channel, mapping, root, scratch, and lease state before restoring exact
+accounting.
+
+The retained strict-P6 capture matched an independent oracle at all 786,432
+pixels. `make display-demo` exposes the same inspected image for subjective
+end-user review. The full host and non-VirtualBox QEMU matrix,
+`normal-exclusion`, warning-denied Clippy, explicit all-feature freestanding
+build, and strict ELF link passed. The focused suites passed 307 display-kernel
+tests and 46 `xtask` tests.
+
+This is a bounded presentation mechanism, not a compositor, window server,
+semantic scene, focus or input policy, production graphics ABI, GPU path, or
+normal-image user-space runtime. The task root retains the supervisor-only low
+identity branch; CPL3 cannot access the framebuffer, but this is not a KPTI or
+Meltdown-class speculative-isolation claim. The next slice must define one
+canonical semantic desktop revision and derive both its accessible render plan
+and machine projection from that same state.
+
 ## Interactive proof implemented
 
 The first vertical slice now:
@@ -603,4 +662,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-13 Native Session Input and Exact Wake Log.md`](../Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) — implementation, QEMU evidence, independent review, security boundary, and claim limits
 - [`docs/adr/0023-prove-bounded-authenticated-source-session-routing.md`](../../docs/adr/0023-prove-bounded-authenticated-source-session-routing.md) — accepted bounded authenticated-source and focus-routing host proof
 - [`notebook/Development/2026-09-19 Authenticated Source Session Routing Log.md`](../Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) — implementation, security review, host evidence, regression evidence, and claim limits
+- [`docs/adr/0024-prove-bounded-user-space-display-presentation.md`](../../docs/adr/0024-prove-bounded-user-space-display-presentation.md) — accepted bounded ring-3 display-presentation proof
+- [`notebook/Development/2026-09-19 User-Space Display Presentation Log.md`](../Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) — implementation, visual artifact, QEMU evidence, security review, and claim limits
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

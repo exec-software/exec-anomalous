@@ -423,6 +423,55 @@ inside a versioned user-space compatibility veil that validates foreign pointer
 widths, handles, PE/NT structures, object conventions, and calling conventions
 before translating them into fixed-width native rites.
 
+### Accepted bounded user-space display presentation experiment
+
+ADR 0024 accepts one feature-only x86-64 presentation proof while leaving the
+normal image unchanged. Its fixed ring-3 task holds only
+`display_update | task_exit` and maps one RX code page, one RW+NX mailbox, and
+one RW+NX stack. The kernel retains exclusive ownership of the framebuffer;
+the task receives no aperture mapping, physical address, pitch, or channel
+masks.
+
+Threats at this boundary include forged display rights, stale task identity,
+malformed or overflowing geometry, payload-length disagreement, live user
+mutation after validation, partial framebuffer writes before a late failure,
+writes beyond an accepted rectangle, exposure of existing screen content,
+private pixel or transport data in telemetry, returning to an exited display
+task, and test-only code entering the ordinary image.
+
+The one-page Rite transport admits an exact body and copies it once into fixed
+kernel scratch before decoding. The exact 40-byte version-1 header, tightly
+packed RGB8 extent, row length, rectangle endpoints, output geometry, and all
+integer operations are validated before mutation. The move-only presenter then
+converts and writes exactly the accepted rectangle; success is published only
+after the full commit. Rejected requests preserve every framebuffer byte, and
+copied scratch is logically cleared before reuse or teardown.
+
+The strict proof starts with a deterministic canary across the complete
+aperture. Denied-authority, malformed-flags, and out-of-bounds probes each
+leave that full aperture unchanged. An explicit walk of the task root requires
+the complete identity-mapped framebuffer range to remain supervisor-only. The
+vessel then commits 768 full-width rows and exits terminally. Teardown withdraws
+and clears its channel, mappings, root, user and page-table storage, scratch,
+and transition state while restoring exact accounting.
+
+The accepted transcript has exactly 16 bounded records and contains no pixels,
+mailbox bytes, trace identities, addresses, caller labels, or sampled content.
+The host captures the declared public 1024x768 frame only after teardown, and
+an independent oracle checks all 786,432 RGB pixels. Normal-image inspection
+excludes the display gate, fixture, marker, helpers, event namespace, and
+test-only payload.
+
+The proof is serialized on one BSP with IF clear and NMI masked. It does not
+address hostile concurrent writers, SMP ordering, DMA, IOMMU confinement,
+denial-of-service containment, scanout tearing, GPU command submission,
+capture authority, secure erasure, or production recovery. The task root
+borrows the kernel's supervisor-only low identity branch: architectural CPL3
+access is denied, but KPTI and Meltdown-class speculative isolation are not
+claimed. Pixels do not confer focus, action, consent, identity, accessibility,
+or machine control authority; those require one canonical semantic desktop
+model above this boundary.
+
 ### Accepted host-only private shell-session ingress experiment
 
 [ADR 0021](adr/0021-prove-bounded-private-shell-session-ingress.md) accepts a
@@ -561,10 +610,12 @@ stack have not yet passed deterministic injection and nested-fault tests.
 Threshold still has no exception path before the Rust entry point, and the
 kernel's fixed exception stacks lack guard pages. These are explicit bring-up
 limitations, not deferred documentation. ADRs 0014, 0015, 0018, 0019, and
-0020 provide only fixed kernel feature proofs; their tables, schedulers,
-supervision relationship, rite gates, and shell-vessel composition fixture are
+0020 provide only fixed kernel feature proofs; ADR 0024 adds only a fixed
+display-presentation feature proof. Their tables, schedulers, supervision
+relationship, rite gates, shell-vessel composition fixture, and presenter are
 not a general ABI, production scheduler, vessel runtime, authentication
-service, semantic shell, or DMA boundary. The kernel-private PS/2 decoder,
+service, semantic shell or desktop, compositor, or DMA boundary. The
+kernel-private PS/2 decoder,
 provisional layout adapter, and ring-0 bootstrap shell are development aids
 rather than a complete input stack or user-isolation boundary.
 
@@ -577,6 +628,13 @@ the repository still has no deployed trusted origin router, credential
 authenticator, focus or secure-attention service, crash-safe session host,
 secret-input path, history policy, parser, evaluator, Canticle runtime, or
 stable ABI.
+
+ADR 0024 keeps raw framebuffer authority out of ring 3, but the ordinary image
+still has no user-space compositor, semantic object tree, focus or input
+policy, accessibility service, display manager, capture policy, KPTI boundary,
+or stable graphics ABI. Its accessible-neumorphic public fixture is evidence
+for one presentation path, not proof that future desktop state is private,
+machine-readable, or operable without pixels.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

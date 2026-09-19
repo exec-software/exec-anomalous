@@ -195,6 +195,17 @@ wake, route-close interruption, and teardown. Its publisher is a kernel fixture
 rather than an authenticated route, and the accepted mechanism is neither a
 normal-image session transport nor a general scheduler facility.
 
+**Bounded user-space display presentation implemented and accepted:** ADR 0024
+adds one removable x86-64 display vessel with only `display_update | task_exit`,
+three fixed user pages, and no framebuffer mapping. The kernel copies and
+validates exact versioned RGB8 patches before its exclusive presenter writes
+the aperture. The strict QEMU proof rejects denied, malformed, and
+out-of-bounds calls without changing any canary-backed framebuffer byte,
+commits 768 full-width rows, exits and tears down, then matches all 786,432
+captured pixels against an independent oracle. This is a presentation
+mechanism beneath a future semantic desktop, not a compositor or normal-image
+graphics runtime.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
@@ -205,7 +216,9 @@ supervision policy, production authenticated session router, production
 semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
 policy. ADR 0023 accepts only a host model that consumes an external
 authentication assertion; it does not authenticate credentials or deploy that
-router as a runtime service.
+router as a runtime service. ADR 0024 does not provide a semantic scene,
+accessibility service, focus/input policy, window lifecycle, display familiar,
+production compositor, or stable graphics ABI.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -216,6 +229,9 @@ router as a runtime service.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
   and ADR 0023's accepted bounded host router into a production session path
   before moving a real shell session out of ring 0.
+- Define one canonical bounded desktop revision that derives both an accessible
+  human render plan and a machine-readable semantic projection before adding
+  window or focus policy above ADR 0024's presentation boundary.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

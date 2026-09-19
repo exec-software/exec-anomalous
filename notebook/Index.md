@@ -1,7 +1,7 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-13
-tags: [index, anomalous, operating-system, rust]
+date: 2026-09-19
+tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
 ---
@@ -34,7 +34,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Private Shell Session Ingress Log](Development/2026-09-13%20Private%20Shell%20Session%20Ingress%20Log.md) | Accepted host-only bounded private semantic input and lost-wake-safe session proof |
 | [Native Session Input and Exact Wake Log](Development/2026-09-13%20Native%20Session%20Input%20and%20Exact%20Wake%20Log.md) | Accepted versioned native reply, owned pending read, and exact scheduler-wake proof with QEMU evidence |
 | [Authenticated-Source Session Routing Log](Development/2026-09-19%20Authenticated%20Source%20Session%20Routing%20Log.md) | Accepted two-route human-focus and machine-explicit routing proof with private incarnation and per-source sequencing |
-| [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Proposed bounded ring-3 RGB presentation path and end-user QEMU visual evidence |
+| [User-Space Display Presentation Log](Development/2026-09-19%20User-Space%20Display%20Presentation%20Log.md) | Accepted bounded ring-3 RGB presentation path, exact QEMU frame evidence, and interactive review command |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -66,29 +66,29 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > supervision, native x86-64 rite-gate, supervised shell-vessel composition, and
 > host-only private shell-session ingress slices are accepted. The native
 > session-input and exact-wake bridge is accepted in ADR 0022, and the bounded
-> host authenticated-source router is accepted in ADR 0023; Canticle remains a
-> proposed user-space design.
+> host authenticated-source router is accepted in ADR 0023. ADR 0024 accepts
+> the first bounded ring-3 display-presentation path; Canticle and the semantic
+> desktop remain proposed user-space designs.
 >
-> **Observed:** At implementation checkpoint `83caf3f`, `make check` passed 17
-> `anomalous-abi` unit tests plus 5 compile-fail documentation tests; 51
+> **Observed:** At implementation checkpoint `b6546cc`, `make check` passed 22
+> `anomalous-abi` unit tests plus 6 compile-fail documentation tests; 51
 > `anomalous-session` unit tests plus 56 compile-fail documentation tests;
 > 24 `anomalous-session-router` unit tests plus 46 compile-fail documentation
-> tests;
-> kernel configurations with 286 default, 291 circle, 286 control, 297 rite,
-> 292 scheduler, 292 supervision, 303 shell-vessel, 286 memory, 286 interrupt,
-> and 303 input-wait tests; and 38 `xtask` tests. Formatting, script syntax,
-> warning-denied host/x86-64 Clippy, an explicit all-feature x86-64 ELF link,
-> every established QEMU smoke target, and normal-image exclusion passed. The
-> input-wait proof emitted exactly 19 content-free records, including 11
-> feature-lifecycle records. The complete QEMU matrix and normal-image
-> exclusion passed after the router checkpoint. VirtualBox was not run or
-> required because ADR 0023 changes no boot, kernel, ABI, or image path.
+> tests; 307 focused display-feature kernel tests; and 46 `xtask` tests.
+> Formatting, script syntax, warning-denied host/x86-64 Clippy, an explicit
+> all-feature x86-64 ELF link, every established QEMU smoke target, and
+> normal-image exclusion passed. The display proof accepted exactly 16 records
+> and 772 calls, preserved the entire framebuffer for three rejected requests,
+> restored all tracked ownership, and matched all 786,432 captured pixels.
+> VirtualBox was not run or required for the removable QEMU mechanism proof.
 >
-> **Open:** The accepted ADR 0023 proof is not a credential authenticator,
-> focus-policy service, production session host, or native principal-bearing
-> transport. Canticle and a real evaluator, credential authentication and focus
-> policy, production scheduling and supervision, general process/vessel launch,
-> and a real shell runtime over a normal-image rite transport remain open.
+> **Open:** The accepted ADR 0024 proof is not a compositor, window server,
+> semantic scene, accessibility service, focus or input policy, production
+> display manager, or stable graphics ABI. The next desktop slice is one
+> canonical bounded semantic revision that derives both an accessible human
+> render plan and a machine-readable projection. Canticle, credential
+> authentication, production scheduling and supervision, general vessel
+> launch, and a real normal-image shell runtime also remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

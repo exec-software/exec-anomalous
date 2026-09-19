@@ -18,9 +18,11 @@ AI is a normal participant in computing.
 > bootstrap command environment. It now has bounded proofs for memory,
 > interrupts, scheduling, supervision, a first native rite gate, one fixed
 > composed shell-vessel lifecycle, and a host-only private session-ingress and
-> waiting contract. It still has no general process runtime, production
-> scheduler, filesystem, package manager, compatibility layer, or production
-> security. Do not use it for production or sensitive workloads.
+> waiting contract. A removable ring-3 display vessel can now present one
+> exactly verified public frame without mapping the framebuffer. It still has
+> no compositor, general process runtime, production scheduler, filesystem,
+> package manager, compatibility layer, or production security. Do not use it
+> for production or sensitive workloads.
 
 ## What boots today
 
@@ -78,6 +80,14 @@ The repository produces a bootable 16 MiB disk image:
   destructive replacement; terminal exit wakes and selects the supervisor
   without replying or returning to the exited vessel. This is a removable
   mechanism proof, not Canticle or a production shell/runtime.
+- A separate `display_vessel_test` image gives one ring-3 task only
+  `display_update | task_exit`. The kernel copies exact versioned RGB8 patches
+  into private scratch and presents them through its exclusively owned
+  framebuffer; ring 3 receives no framebuffer mapping or device geometry. The
+  strict QEMU proof preserves the complete aperture across three rejected
+  calls, commits 768 rows, tears down the task, and independently matches all
+  786,432 captured pixels. This is a removable presentation proof, not a
+  compositor, window server, or semantic desktop.
 - The host-only, allocation-free `anomalous-session` crate proves bounded
   semantic actions, private move-only storage, exact FIFO backpressure,
   generational session replacement, and one lost-wake-safe consumer wait. It is
@@ -140,6 +150,8 @@ make circle-smoke # prove the fixed three-generation ring-3 boundary
 make control-smoke # prove task-local authority and attributable copied IPC
 make rite-smoke # prove the accepted fixed feature-only x86-64 rite gate
 make shell-vessel-smoke # compose rites, scheduling, restart, and terminal wake
+make display-vessel-smoke # prove bounded ring-3 framebuffer presentation
+make display-demo # leave the proved public frame visible in a QEMU window
 make scheduler-smoke # prove bounded preemption and contained user failure
 make supervision-smoke # prove one bounded supervised-vessel restart
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
@@ -163,6 +175,13 @@ sequence after restart, equal fixed human/machine console semantics, terminal
 supervisor selection, and exact reclamation. Private source, output, traces, and
 markers stay out of serial, and the complete feature stays out of the normal
 image.
+
+`make display-vessel-smoke` builds the presentation proof accepted by ADR
+0024. Its strict 16-record transcript covers three failure-atomic rejections,
+768 full-width RGB8 commits, terminal exit, and exact reclamation. The retained
+1024x768 strict-P6 capture must match an independent oracle at every pixel.
+`make display-demo` boots the same inspected feature image for end-user visual
+review; it does not add desktop semantics or framebuffer authority to ring 3.
 
 ADR 0021 accepts the host-only `anomalous-session` proof at implementation
 checkpoint `a2c72b2`. Its 51 unit tests and 56 compile-fail documentation tests
