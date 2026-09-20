@@ -1,9 +1,9 @@
 # ADR 0029: Prove bounded native semantic render-and-present composition
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-20
 
-Anomalous will add one removable x86-64 proof that carries the exact redacted
+Anomalous accepts one removable x86-64 proof that carries the exact redacted
 candidate retained by ADR 0027 through ADR 0028's copied native transport,
 renders it in a separately linked ring-3 consumer, presents one complete frame
 through the accepted kernel staging path, and only then lets the same trusted
@@ -352,12 +352,77 @@ target, and final normal-image exclusion.
 VirtualBox is not required because this proof does not change Threshold or the
 ordinary-image boot path.
 
+## Acceptance evidence
+
+Accepted from implementation checkpoint `2f453e7` (`Implement native semantic
+presentation composition`) plus acceptance-evidence hardening checkpoint
+`e605f54` (`Harden semantic presentation acceptance evidence`). The retained
+host transaction produced one exact 528-byte ordinal-61 snapshot with SHA-256
+`831773c709ce0a651a7e3b4d4e9549465f7864f284356d074d7bb2d30041cb54`.
+The separately inspected native artifacts were:
+
+- source ELF: 1,107,792 bytes,
+  `a2bcd57a22801fe821ddb089d0ecfefa2efd137facf28756878672aa1ef0c9a9`;
+- source flat image: 2,384 bytes (one page),
+  `8bab87d92fa74a43c47321c13743bb371c176169b83cf32bcb9f089a2723f645`;
+- source wrapper: 3,848 bytes,
+  `3ac25fc3177f11254ab037584a135be57a139fa6734842042eb6d35a09063bad`;
+- renderer ELF: 1,239,056 bytes,
+  `fcc9decbaddb8122063ac88a52c7dfd1da26b27b287fd4b926b1d4b491bb33ac`;
+- renderer flat image: 10,352 bytes (three pages),
+  `666c638bd52d76b4883ae0b4bb2a4892fb02fcba0e572440db49ab950e4edc74`; and
+- renderer wrapper: 11,744 bytes,
+  `74693a532c34d19141e6ebf0d0d240b04d98a5c5117495504ae534f6e25a5573`.
+
+The dedicated successful QEMU run emitted exactly seven feature records:
+`ready`, `source_released`, `render_acknowledged`, `prepared`, `presented`,
+`released`, and `passed`. Its final counters were 777 Rite calls, 775 body
+copies, 2,392,160 copied body bytes, 768 ordered rows, one submission, one
+delivery, one backpressure result, two authority denials, one malformed
+result, one freshness denial, two task exits, one successful-exit observation,
+and one framebuffer commit. Teardown restored all 65,095 initial free frames
+with zero owned data frames, table frames, or active leases.
+
+The retained strict-P6 capture was 2,359,312 bytes with SHA-256
+`4ada99e89a6beb3966a093b493b03e49c81b32de64c609ae457c00a56b76302c`;
+the 2,572-byte closed-world serial log had SHA-256
+`a19dcc7b1e5f43e99a07f70f863c9afa852f659393a43de5028dd52c6b5f0e6c`.
+The kernel compared the completed stage with every visible framebuffer channel
+byte and preserved declared baseline padding. The independent host oracle then
+matched all 786,432 RGB pixels before consuming the private verifier result.
+Only afterward did the retained ADR 0027 owners complete, attest, and publish
+exactly once, advancing the presented revision and publication sequence from
+1/1 to 2/2 together.
+
+The native QEMU evidence exercises the successful renderer path only. Early
+exit, partial-stage completion, stale or foreign identity, wrong outcome, and
+wrong supervision phase are rejected by structural completion predicates and
+architecture-neutral component tests; acceptance does not claim a separate
+negative x86-64 early-exit run. Likewise, the pre-presentation framebuffer is
+only the declared mutation baseline. It was proven unchanged before the final
+copy, but was not claimed or tested as the visual rendering of ADR 0027
+revision 1.
+
+Acceptance verification included formatting, warning-denied host and x86-64
+Clippy, target dependency and ELF inspection, wrapper and final-payload
+inspection, transcript and verifier mutation tests, all-feature precedence and
+strict final linking, the complete configured QEMU regression matrix, the
+dedicated display-vessel, supervised-renderer, semantic-surface-transport, and
+semantic-presentation smoke targets, and final normal-image exclusion. No
+VirtualBox run was needed because neither Threshold nor the ordinary-image
+boot path changed.
+
+This evidence does not close the framebuffer-versus-host-publication crash
+gap, prove scanout, provide native retry, establish a stable ABI, or introduce
+a general compositor, window service, or normal-image desktop runtime.
+
 ## Consequences
 
-If accepted, Anomalous will have one measured end-to-end proof that the same
+With acceptance, Anomalous has one measured end-to-end proof that the same
 host-retained semantic successor can cross the native byte boundary, drive an
 isolated renderer, reach the framebuffer through a complete private stage, and
-gate atomic publication of its paired human and machine semantics.
+gate atomic publication of its coherent human, accessibility, and machine
+semantics.
 
 The result deliberately remains a conformance bridge. It exposes the next
 architectural work rather than hiding it: a real desktop service must carry

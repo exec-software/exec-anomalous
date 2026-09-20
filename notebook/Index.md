@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-19
+date: 2026-09-20
 tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
@@ -39,6 +39,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Accepted deterministic scene capsule, supervised two-generation ring-3 renderer, and verified whole-frame publication |
 | [Transactional Semantic Surface Publication Log](Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) | Accepted host-only one-successor transaction service, strict owner-returning backpressure, fresh renderer retry, and presentation-gated paired semantic publication |
 | [Native Semantic Surface Transport Log](Development/2026-09-19%20Native%20Semantic%20Surface%20Transport%20Log.md) | Accepted explicit 528-byte wire body, copied one-slot native delivery, privacy/fault evidence, and exact QEMU teardown |
+| [Native Semantic Presentation Composition Log](Development/2026-09-20%20Native%20Semantic%20Presentation%20Composition%20Log.md) | Accepted live-transaction transport, isolated rendering, private staging, exact pixels, and presentation-gated semantic publication |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -80,7 +81,10 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > and machine semantics together only after an exact trusted-host presentation
 > receipt. ADR 0028 accepts the separate removable native transport that copies
 > one explicit redacted body from a narrowly granted source through a kernel-
-> owned slot to a separately granted consumer. Canticle remains a proposed
+> owned slot to a separately granted consumer. ADR 0029 accepts their bounded
+> composition for one successful attempt: a live retained successor drives the
+> isolated renderer and verified framebuffer before its paired semantics
+> publish exactly at revision/sequence 2/2. Canticle remains a proposed
 > user-space design.
 >
 > **Observed:** At display implementation checkpoint `b6546cc`, `make check`
@@ -147,13 +151,27 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > and non-VirtualBox QEMU matrix, dedicated smoke, artifact/link/precedence
 > checks, warning-denied Clippy, and normal-image exclusion passed.
 >
-> **Open:** Composition of ADR 0028 delivery with the supervised renderer and
-> real framebuffer presentation, followed by exact transaction acknowledgement
-> and semantic publication, remains open. A production native scene/surface
-> service, compositor, window server, focus/input/action policy, production
-> display manager, stable graphics ABI, Canticle, credential authentication,
-> production scheduling and supervision, general vessel launch, and a real
-> normal-image shell runtime remain open.
+> ADR 0029 implementation checkpoint `2f453e7` retains one live ADR 0027
+> successor while its exact ordinal-61 ADR 0028 body crosses the copied native
+> endpoint into a separately linked ring-3 renderer. The accepted QEMU run
+> completed 777 Rite calls, 775 body copies totaling 2,392,160 bytes, 768
+> ascending rows into one private 576-frame stage, one framebuffer commit, and
+> exact restoration of all 65,095 free frames. Kernel readback and an
+> independent host oracle verified the frame; the latter matched all 786,432
+> RGB pixels before the retained private controls published revision/sequence
+> 2/2. The 2,384-byte one-page source and 10,352-byte three-page renderer hashes
+> are recorded in the linked development log. This is one successful attempt;
+> early-exit refusal has structural/component evidence rather than a negative
+> QEMU run, the declared baseline is not a proven revision-1 visual, and the
+> framebuffer-to-host-publication crash gap remains. VirtualBox was not used.
+>
+> **Open:** A deployed native semantic/window/compositor service and
+> cross-process presentation protocol remain the next desktop boundary,
+> followed by focus, input, action, and window lifecycle. Scanout/page-flip/GPU
+> completion, a general desktop, stable graphics ABI, production display
+> manager, Canticle, credential authentication, production scheduling and
+> supervision, general vessel launch, and a real normal-image shell runtime
+> also remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

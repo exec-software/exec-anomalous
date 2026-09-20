@@ -290,10 +290,11 @@ progression, and host attestation does not inspect a framebuffer, authenticate
 the presenter, compare pixels, or prove scanout. A dishonest renderer may render
 the wrong content, and a dishonest or compromised holder of presentation control
 may attest work that never occurred. ADR 0027 proves host-side authority,
-freshness, backpressure, restart, and semantic commit ordering only; a future
-native composition must bind copied transport, task and surface authority,
-renderer supervision, actual presentation evidence, and privacy policy at the
-real operation boundary.
+freshness, backpressure, restart, and semantic commit ordering only. ADR 0029
+now binds one retained transaction to copied transport, task and surface
+correlation, renderer completion, framebuffer evidence, and private host
+publication in a removable conformance proof. It does not turn the trusted
+host assertion into a deployed native attestation service.
 
 Losing or dropping a lease, prepared presentation, or presentation receipt
 performs no cancellation, replacement, acknowledgement, or publication. In
@@ -352,10 +353,58 @@ visible nonclaims. The feature and its generated payloads, markers, and private
 probes remain absent from the ordinary image.
 
 Delivery proves no rendering, framebuffer write, presentation, scanout,
-semantic publication, compositor policy, or authenticated service. The next
-threat-bearing composition must bind the delivered body to supervised rendering
-and actual framebuffer presentation evidence, then to ADR 0027's publication
-authority; delivery alone must never advance that host transaction.
+semantic publication, compositor policy, or authenticated service. Delivery
+alone must never advance the host transaction; ADR 0029 accepts one separate
+bounded composition rather than broadening this transport's authority.
+
+### Accepted bounded native semantic render-and-present composition experiment
+
+[ADR 0029](adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
+accepts one removable successful x86-64 composition. The host retains the
+actual ADR 0027 service, surface and presentation controls, and render lease
+while its exact ordinal-61 candidate is packaged into ADR 0028's 528-byte
+body. Public surface, scene, revision, renderer, attempt, endpoint, task, hash,
+transcript, or pixel values remain correlation or evidence only; none can
+recreate the private host authority or authorize publication.
+
+The fixed source and renderer have disjoint least-authority grants. Neither
+maps the framebuffer or private full-frame stage, and the renderer receives no
+scene, action, focus, presentation, or publication policy. A successful render
+acknowledgement requires the exact copied delivery owner, task incarnation,
+Rite channel, supervisor relationship, stage generation, 768 ordered complete
+rows, and one exact successful-exit observation. Partial stages, early exit,
+fault outcome, stale or foreign identities, wrong phase, replay, and
+caller-selected numeric fields cannot satisfy that conjunction. The dedicated
+QEMU run exercises success; these negative acknowledgement properties are
+structural and component-tested rather than evidence from a separate negative
+x86-64 run.
+
+All fallible feature state is withdrawn before the exclusive presenter copies
+the completed stage. The initial framebuffer is a declared mutation oracle,
+not a claimed visual rendering of host revision 1. Kernel readback verifies the
+final visible channel bytes against that exact stage and preserves baseline
+padding; an independent host oracle then verifies all 786,432 RGB pixels.
+Only a private move-only verifier result permits the retained controls to
+complete, attest, and publish exactly once from revision and publication
+sequence 1/1 to 2/2.
+
+At checkpoint `2f453e7`, the strict run produced exactly seven feature records,
+777 Rite calls, 775 body copies, 2,392,160 copied body bytes, and 768 rows, then
+restored all 65,095 initial free frames. Transcript mutation, altered-frame,
+wrong-body, wrong-owner, and incomplete-evidence tests produced no host
+publication. Protected source variants produced identical allowed native
+artifacts, pixels, transcript shapes, and outcomes; evidence records expose
+only fixed lifecycle and bounded aggregate fields. This establishes bounded
+content non-disclosure and logical clearing, not secure erasure, activity or
+timing noninterference, or side-channel resistance.
+
+The final framebuffer mutation and the host semantic commit are not
+crash-atomic. Host failure in between may expose revision-2 pixels while human,
+accessibility, and machine readers still observe revision 1, and the proof has
+no rollback. It also provides no native retry, scanout or GPU completion,
+cross-process presentation authority, stable ABI, compositor, window service,
+or normal-image desktop. A deployed service must close or explicitly recover
+that crash gap without accepting public evidence as authority.
 
 ### Bootstrap command environment
 
@@ -831,15 +880,16 @@ stable ABI.
 ADR 0024 keeps raw framebuffer authority out of ring 3, ADR 0025 proves one
 host-only canonical semantic scene, ADR 0026 composes one fixed build-time
 capsule with a removable renderer fixture, ADR 0027 proves one host-only
-transactional publication state machine, and ADR 0028 proves only one copied
-native delivery between disjoint ring-3 tasks. The ordinary image still has no
-composition from delivery to supervised rendering and actual framebuffer
-presentation evidence, no ADR 0027 publication binding, user-space compositor,
-semantic object service, focus or input policy, accessibility service, display
-manager, capture policy, KPTI boundary, or stable graphics ABI. Host-side
-privacy and machine-readable projection evidence does not prove that a deployed
-native desktop preserves those properties or operates without pixel-derived
-inference.
+transactional publication state machine, ADR 0028 proves one copied native
+delivery between disjoint ring-3 tasks, and ADR 0029 composes one exact live
+successor through native rendering, framebuffer verification, and host
+publication. The ordinary image still has no deployed semantic object or
+window service, user-space compositor, focus or input policy, accessibility
+service, display manager, cross-process presentation authority, crash-atomic
+pixel/semantic commit, capture policy, KPTI boundary, or stable graphics ABI.
+Host-side privacy and machine-readable projection evidence does not prove that
+a deployed native desktop preserves those properties or operates without
+pixel-derived inference.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.

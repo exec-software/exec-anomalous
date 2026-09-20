@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-19
+date: 2026-09-20
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -270,6 +270,26 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   host/QEMU validation matrix, dedicated transport smoke, all-feature link and
   precedence checks, warning-denied Clippy, artifact inspection, and normal-
   image exclusion passed. VirtualBox was not run or required.
+- ADR 0029 accepts the bounded composition of one live ADR 0027 successor,
+  ADR 0028's exact ordinal-61 body, a separately linked ring-3 renderer, one
+  supervisor-only 576-frame stage, complete framebuffer verification, an
+  independent 786,432-pixel host oracle, and the exact host publication from
+  revision/sequence 1/1 to 2/2.
+- The strict native lifecycle completed 777 Rite calls, including 775 body
+  copies totaling 2,392,160 bytes and exactly 768 ascending full-width row
+  commits, before one complete-frame commit. Teardown cleared and released the
+  private stage and restored all 65,095 initial free frames before the host
+  transaction could publish.
+- The ADR 0029 source flat image is 2,384 bytes in one page with SHA-256
+  `8bab87d92fa74a43c47321c13743bb371c176169b83cf32bcb9f089a2723f645`;
+  the renderer flat image is 10,352 bytes in three pages with SHA-256
+  `666c638bd52d76b4883ae0b4bb2a4892fb02fcba0e572440db49ab950e4edc74`.
+  The independent host oracle matched every captured RGB pixel before the
+  retained private controls were consumed to publish revision 2.
+- This evidence covers one successful attempt. Early-exit and partial-stage
+  refusal are structural and component evidence rather than a negative QEMU
+  run. The declared initial framebuffer is a mutation-oracle baseline, not a
+  claimed visual rendering of revision 1. VirtualBox was not run or required.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -296,7 +316,8 @@ checkpoint is `b6546cc`. ADR 0025's reviewed, accepted host-scene checkpoint is
 `2857d8c`. ADR 0026's reviewed supervised-renderer implementation checkpoint is
 `562d5a4`. ADR 0027 was proposed at `9d14a7a`; its host-service implementation
 checkpoint is `2076eba`. ADR 0028's accepted native transport implementation
-checkpoint is `228a168`.
+checkpoint is `228a168`. ADR 0029's native composition implementation
+checkpoint is `2f453e7`, with acceptance-evidence hardening at `e605f54`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -387,25 +408,34 @@ authority into ring 0 or the pixel worker. Its build-time conformance step emits
 a stripped redacted capsule; two supervised renderer incarnations write only
 fresh kernel-owned full-frame stages; and only the successfully exited
 replacement publishes. This remains a removable feature proof, not a
-normal-image compositor, window server, display manager, or composition with a
-live transactional surface.
+normal-image compositor, window server, or display manager. ADR 0029 separately
+composes the live transactional surface with one successful native renderer;
+ADR 0026 remains the independent bounded restart proof.
 
 ADR 0027 accepts one host-only transactional surface service around the fixed
 scene. It preserves one committed public revision while one complete successor
 is queued, leased, ready, or presented; applies strict one-slot backpressure;
 permits one fresh renderer retry; and commits semantics only after a trusted
 presentation receipt. Its action/focus facade is revision-bound and
-effect-free. ADR 0028 now separately copies the fixed redacted projection into
-one exact native consumer, but does not complete the service's render lease or
-return an acknowledgement. Neither accepted proof verifies rendered pixels,
-binds a receipt to ADR 0024's presenter, manages windows, or routes input.
+effect-free. ADR 0029 now retains a live instance of that transaction while
+ADR 0028's fixed body drives one exact native renderer, then consumes the
+private host controls only after framebuffer and independent pixel evidence.
+This is still a host-run conformance bridge rather than a deployed service or
+cross-process acknowledgement protocol.
 
 ADR 0028 accepts only a removable one-source/one-consumer transport feature.
 Its fixed body, endpoint, tasks, Rite operations, and grants are absent from the
-normal image. It does not connect the delivered body to ADR 0026's supervised
-renderer, ADR 0024's framebuffer presenter, or ADR 0027's acknowledgement and
-publication boundary. Those compositions are the next desktop work rather
-than implied capabilities of successful delivery.
+normal image. ADR 0029 composes that transport with one supervised ring-3
+renderer, a private stage, the framebuffer presenter, and the retained ADR
+0027 transaction for one successful attempt. It does not turn the feature
+harness into a native scene, window, or compositor service, nor does it define
+the cross-process presentation protocol needed to deploy that composition.
+
+The normal image therefore still has no deployed native semantic/window/
+compositor service, cross-process presentation acknowledgement, scanout or
+page-flip completion, GPU path, general desktop, or stable graphics ABI. The
+next boundary is to deploy that service and protocol; focus, input, action, and
+window lifecycle follow as distinct policy and authority work.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -415,11 +445,11 @@ a secure user shell or a vessel.
 
 The product-facing destination is a usable user-space desktop and shell with
 simple commands, with the same authoritative semantics available to people and
-machines. The current bootstrap interface, display fixtures, host-only surface
-transaction, and native copied-snapshot transport are deliberately bounded
-proofs; the foundational question is which minimum native mechanisms and
-semantic contracts must exist before a real shell, compositor, and display
-manager can move into supervised unprivileged vessels.
+machines. The current bootstrap interface and removable desktop feature proofs
+now reach one complete native render, framebuffer verification, and paired host
+semantic publication. The next foundational question is how to deploy that
+composition as supervised unprivileged services without weakening its private
+authority, failure, and publication boundaries.
 
 A working dependency sketch, not yet an accepted plan:
 
@@ -463,22 +493,32 @@ A working dependency sketch, not yet an accepted plan:
 13. define one canonical bounded desktop scene whose committed revision derives
     both an accessible human render plan and a machine-readable semantic
     projection
-    (**implemented and accepted as a host-only proof in ADR 0025; live scene
-    rendering and deployment remain open**);
+    (**implemented and accepted as a host-only proof in ADR 0025; one bounded
+    native composition is accepted in ADR 0029, while deployment remains
+    open**);
 14. compose that exact scene with one supervised ring-3 renderer and
     failure-atomic full-frame publication
-    (**implemented and accepted in ADR 0026; live transport composition and a
-    compositor remain open**);
+    (**implemented and accepted in ADR 0026; one live-transaction transport
+    composition is accepted in ADR 0029, while a deployed compositor remains
+    open**);
 15. preserve one private successor across strict backpressure, one renderer
     replacement, and a trusted presentation-receipt boundary before publishing
     its paired human and machine semantics
-    (**implemented and accepted as the host-only ADR 0027 service; native
-    acknowledgement and real presentation evidence remain open**);
+    (**implemented and accepted as the host-only ADR 0027 service; ADR 0029
+    binds one retained transaction to native presentation evidence, while a
+    deployed acknowledgement protocol remains open**);
 16. copy one explicit redacted semantic-surface body from a separately granted
     source through one kernel-owned slot to one separately granted consumer
-    (**implemented and accepted in ADR 0028; rendering, presentation, scanout,
-    acknowledgement, and semantic publication remain open**); and
-17. compose real shell, window, focus, input, and machine clients over that
+    (**implemented and accepted in ADR 0028; the bounded render, presentation,
+    acknowledgement, and publication composition is accepted in ADR 0029**);
+17. retain one live surface transaction while its exact native body drives an
+    isolated renderer, a complete private stage and framebuffer verification,
+    then publish its paired semantics only after an independent pixel oracle
+    (**implemented and accepted in ADR 0029 for one successful attempt; this is
+    not a deployed service or cross-process presentation protocol**);
+18. deploy native semantic/window/compositor services and a cross-process
+    presentation protocol, then compose real shell, focus, input, action,
+    window-lifecycle, and machine clients over that
     shared semantic path without adding ambient authority.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -846,11 +886,11 @@ image, capsule, or normal-image dependency. ADR 0026's 416-byte fixed capsule
 and native proof are unchanged. ADR 0027 defines no serialized layout or
 stable ABI, and its presentation receipt does not inspect pixels or prove
 scanout. ADR 0028 separately accepts a copied/versioned native projection, but
-delivery neither completes this service's render lease nor proves presentation.
-The next gap is to compose that body with supervised rendering and real
-framebuffer presentation, then return exact acknowledgement and presentation
-evidence to this transaction before semantic publication. Window lifecycle and
-input/focus/action policy remain separate work.
+delivery alone neither completes this service's render lease nor proves
+presentation. ADR 0029 accepts one bounded composition in which the exact body
+drives supervised rendering and verified framebuffer presentation before the
+retained private controls publish. Deployment, the cross-process presentation
+protocol, and window/input/focus/action policy remain separate work.
 
 ## Native semantic-surface transport accepted
 
@@ -893,7 +933,62 @@ not used or required.
 
 This proof ends at one-time copied delivery. It does not render the body,
 complete an ADR 0027 lease, stage or present pixels, prove scanout, acknowledge
-the transaction, or publish semantic revision N+1.
+the transaction, or publish semantic revision N+1 by itself. ADR 0029 accepts
+one separately bounded composition of those later steps.
+
+## Native semantic render-and-present composition accepted
+
+ADR 0029 accepts one removable x86-64 conformance bridge from a live retained
+ADR 0027 transaction through ADR 0028 transport, native rendering, staged
+framebuffer presentation, independent host verification, and exact paired
+semantic publication. The retained service exposes revision 1 throughout the
+native run. Its exact ordinal-61 successor becomes the 528-byte source body;
+the kernel-owned endpoint outlives the retired source and delivers that body
+once to a separately linked ring-3 renderer with only
+`semantic_surface_read | display_update | task_exit` authority.
+
+The renderer copies the delivery into private owned storage, validates the
+complete typed profile, and submits exactly 768 ascending 1024-pixel RGB8 rows.
+The kernel holds them in one zeroed, supervisor-only 576-frame stage. The live
+framebuffer stays at the declared mutation-oracle baseline until the renderer
+has completed, the completion-only supervision observation has been consumed,
+and all fallible source, renderer, supervisor, scheduler, channel, endpoint,
+mapping, address-space, scratch, and private task state has been withdrawn.
+One complete-frame copy follows preflight; kernel readback compares the visible
+aperture with the exact stage and the padding with the baseline before the stage
+is cleared and released.
+
+At implementation checkpoint `2f453e7`, the strict lifecycle recorded 777 Rite
+calls, 775 body copies totaling 2,392,160 bytes, 768 row commits, and one final
+framebuffer commit. It restored all 65,095 initial free frames. The retained
+private host coordinator then verified the closed-world transcript and compared
+all 786,432 captured RGB pixels with an independent semantic oracle before it
+completed the render lease, attested presentation, published, and required
+revision 2 with publication sequence 2.
+
+The inspected source flat image is 2,384 bytes in one page with SHA-256
+`8bab87d92fa74a43c47321c13743bb371c176169b83cf32bcb9f089a2723f645`.
+Its ELF is 1,107,792 bytes with SHA-256
+`a2bcd57a22801fe821ddb089d0ecfefa2efd137facf28756878672aa1ef0c9a9`;
+its 3,848-byte wrapper hash is
+`3ac25fc3177f11254ab037584a135be57a139fa6734842042eb6d35a09063bad`.
+The renderer flat image is 10,352 bytes in three pages with SHA-256
+`666c638bd52d76b4883ae0b4bb2a4892fb02fcba0e572440db49ab950e4edc74`.
+Its ELF is 1,239,056 bytes with SHA-256
+`fcc9decbaddb8122063ac88a52c7dfd1da26b27b287fd4b926b1d4b491bb33ac`;
+its 11,744-byte wrapper hash is
+`74693a532c34d19141e6ebf0d0d240b04d98a5c5117495504ae534f6e25a5573`.
+
+The proof covers one successful attempt only. Early exit and partial completion
+are rejected by the implementation's structural and component evidence, not by
+a dedicated negative QEMU run. The initial framebuffer baseline is a complete
+mutation oracle, not a proven visual rendering of semantic revision 1. The
+framebuffer copy and host publication remain separated by a crash gap.
+Nothing here proves scanout completion, a page flip, vsync, GPU/DMA fences, a
+general desktop, a deployed native service, a stable ABI, or cross-process
+presentation authority. VirtualBox was not used. The next boundary is a
+deployed native semantic/window/compositor service and cross-process
+presentation protocol, followed by focus, input, action, and window lifecycle.
 
 ## Interactive proof implemented
 
@@ -951,4 +1046,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-19 Transactional Semantic Surface Publication Log.md`](../Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) — proposal, host implementation, ownership/privacy review, and acceptance evidence
 - [`docs/adr/0028-prove-bounded-native-semantic-surface-transport.md`](../../docs/adr/0028-prove-bounded-native-semantic-surface-transport.md) — accepted fixed copied native semantic-surface transport proof
 - [`notebook/Development/2026-09-19 Native Semantic Surface Transport Log.md`](../Development/2026-09-19%20Native%20Semantic%20Surface%20Transport%20Log.md) — explicit wire, copied endpoint, QEMU lifecycle, privacy, fault-injection, and acceptance evidence
+- [`docs/adr/0029-prove-bounded-native-semantic-render-and-present-composition.md`](../../docs/adr/0029-prove-bounded-native-semantic-render-and-present-composition.md) — accepted bounded native semantic render-and-present composition
+- [`notebook/Development/2026-09-20 Native Semantic Presentation Composition Log.md`](../Development/2026-09-20%20Native%20Semantic%20Presentation%20Composition%20Log.md) — retained transaction, native renderer, private stage, pixel oracle, publication, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

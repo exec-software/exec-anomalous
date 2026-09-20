@@ -66,9 +66,22 @@ complete fixed profile. A source may retire before delivery because the slot
 owns its copied body; every rejection and fallible copy leaves ownership
 unchanged, and terminal teardown restores and clears the exact feature state.
 The closed-world evidence is redacted and content-free. This proves neither
-rendering, presentation, scanout, nor semantic publication. The next logical
-slice must compose delivery with supervised rendering and actual framebuffer
-presentation evidence, then bind that evidence to ADR 0027 publication.
+rendering, presentation, scanout, nor semantic publication.
+[ADR 0029](../adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
+accepts the separate bounded composition proof. The exact candidate retained
+by a live ADR 0027 host transaction crosses ADR 0028's copied transport into a
+separately linked ring-3 renderer, fills one kernel-owned private stage, and is
+acknowledged only after complete delivery, 768 ordered rows, and exact
+successful exit. Native teardown precedes one preflighted framebuffer copy;
+kernel readback, an independent host pixel oracle, and strict transcript
+verification precede the retained host owners' exact publication to revision
+2 and sequence 2.
+
+That conformance bridge proves only one successful attempt. Its initial
+framebuffer is a declared mutation baseline rather than a claimed rendering of
+revision 1, and host failure after framebuffer mutation but before semantic
+publication remains an explicit crash gap. It provides no native retry,
+scanout proof, compositor, stable ABI, window service, or normal-image desktop.
 
 ```mermaid
 flowchart TB
@@ -231,11 +244,14 @@ trusted assertion does not verify the renderer, pixels, or scanout. A copied and
 versioned native transport now proves one separate source-to-consumer delivery
 with disjoint task grants, a kernel-owned copied slot, independent consumer
 validation, source retirement before delivery, exact cleanup, and redacted
-closed-world evidence. It does not render, present, scan out, or publish the
-semantic revision. Composing that delivery with supervised rendering and actual
-framebuffer presentation evidence, then ADR 0027 publication, remains open,
-along with a compositor, window protocol, focus/input/action policy, display
-manager, and normal-image desktop service.
+closed-world evidence. ADR 0029 composes the exact live ordinal-61 successor
+through that transport, an isolated renderer, complete staging and teardown,
+one framebuffer commit, independent pixel verification, and finally the
+retained host transaction's paired semantic publication. This remains a
+feature-only successful conformance run, not a native service: cross-process
+presentation authority, crash-gap closure, renderer retry, window lifecycle,
+focus/input/action policy, a compositor, display manager, and a normal-image
+desktop service remain open.
 
 ## Observability
 

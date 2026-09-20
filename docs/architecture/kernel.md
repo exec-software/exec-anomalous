@@ -10,7 +10,9 @@ fixed native rite-gate proof, ADR 0020's fixed composition of rites,
 scheduling, failure containment, and one-restart supervision, and ADR 0022's
 fixed native session-input and exact-wake bridge. ADR 0024's bounded ring-3
 display-presentation proof and ADR 0028's one-slot native semantic-surface
-transport proof are also implemented. General address
+transport proof are also implemented, as is ADR 0029's bounded composition of
+that transport with one isolated renderer, private full-frame staging,
+framebuffer presentation, and host-gated semantic publication. General address
 spaces, production scheduling, multitask circles, a stable external control
 ABI, authenticated principals, production vessel supervision, and a semantic
 desktop remain designs.
@@ -621,8 +623,56 @@ it is closed-world, redacted, and rejects private content or correlating fields.
 The ordinary image excludes the feature, payloads, generated body, and private
 fixture probes. This is not a renderer, compositor, display path, presentation
 or scanout proof, semantic publication mechanism, or stable IPC/graphics ABI.
-The next composition must connect delivery to supervised rendering and actual
-framebuffer presentation evidence before ADR 0027 may publish the successor.
+
+## Accepted bounded native semantic render-and-present composition
+
+[ADR 0029](../adr/0029-prove-bounded-native-semantic-render-and-present-composition.md)
+accepts a separate highest-precedence
+`semantic_surface_presentation_test` image. Its one-page source has only
+`semantic_surface_submit | task_exit`; its three-page renderer has only
+`semantic_surface_read | display_update | task_exit`. The source queues the
+exact 528-byte ordinal-61 body derived from a retained live ADR 0027
+transaction, exits, and is completely withdrawn before the renderer receives
+the independent endpoint copy. Ring 3 maps neither the framebuffer nor the
+576-frame private stage.
+
+The renderer copies the delivered body into owned target storage, validates
+the complete profile, and rasterizes directly from its typed transport view.
+The kernel accepts exactly 768 ascending 1024-pixel RGB8 rows. A move-only
+delivery owner binds the endpoint, source and renderer incarnations, channel,
+supervisor, scene and surface correlation, attempt, and stage generation. A
+distinct completion-only supervision lifecycle consumes the exact successful
+exit without manufacturing a fault or restart; acknowledgement requires a
+complete delivery and stage. Source, renderer, supervisor, endpoint, channels,
+scheduler entries, address spaces, mappings, scratch, mailboxes, stacks, and
+images are then withdrawn or cleared while only the unbound completed-stage
+owner survives.
+
+From a safe kernel stack, the proof preflights one exclusive presenter and
+complete source coverage before the first framebuffer mutation. Its initial
+framebuffer pattern is a declared mutation baseline, not a visual rendering of
+ADR 0027 revision 1. After the non-rejecting full-frame copy, the kernel reads
+back every visible channel byte against the completed stage and every padding
+byte against that baseline, then clears and releases the stage and restores
+exact accounting.
+
+At implementation checkpoint `2f453e7`, the successful QEMU proof emitted
+exactly seven feature records and completed 777 Rite calls, 775 body copies,
+2,392,160 copied body bytes, and 768 row commits. It restored all 65,095
+initial free frames with no active lease or owned data/table frame. The
+2,359,312-byte strict-P6 capture matched an independent host oracle at all
+786,432 pixels before the retained host transaction advanced from revision
+and publication sequence 1/1 to 2/2.
+
+The native run proves the success path only. Early exit, partial completion,
+stale or foreign identity, wrong outcome, and wrong supervision phase are
+excluded by the kernel's structural acknowledgement predicates and covered by
+architecture-neutral component tests, not by a separate negative x86-64 run.
+The feature provides no native retry, cross-process presentation authority,
+scanout completion, stable ABI, compositor, window service, or normal-image
+desktop. Host failure after framebuffer copy but before semantic publication
+can still leave pixels at revision 2 while semantic readers observe revision
+1; the feature has no rollback for that crash gap.
 
 ## Accepted host-only shell-session ingress model
 
@@ -689,6 +739,9 @@ supervision, and stable control semantics. ADR 0021 adds host-only session
 state-machine evidence; ADR 0022 adds only one removable native
 copy/consume-and-wake proof. ADR 0024 adds only one removable native
 display-presentation proof beneath a future semantic compositor. ADR 0028 adds
-only one copied and versioned source-to-consumer semantic-surface transport;
-it does not establish rendering, presentation, scanout, publication, or a
-general native IPC service.
+only one copied and versioned source-to-consumer semantic-surface transport.
+ADR 0029 composes one exact live successor through rendering, staging,
+framebuffer verification, and host publication, but only as a removable
+single-success conformance bridge. Neither record establishes a general native
+IPC or window service, production compositor, retry policy, scanout proof,
+crash-atomic pixel/semantic commit, or normal-image desktop.

@@ -267,9 +267,29 @@ body, and rejected or fallible paths leave ownership unchanged.
 The proof records only redacted, closed-world lifecycle evidence and restores
 all feature-owned channel, endpoint, scratch, task, mapping, scheduler, and
 allocator state before reuse. It does not render, write a framebuffer, present,
-scan out, or publish semantic state. The next logical slice composes delivery
-with supervised rendering and actual framebuffer presentation evidence, then
-binds that evidence to ADR 0027 publication.
+scan out, or publish semantic state.
+
+**Bounded native semantic render-and-present composition implemented and
+accepted:** ADR 0029 composes one exact live ordinal-61 ADR 0027 successor
+through ADR 0028's copied transport, a separately linked ring-3 renderer, one
+576-frame private stage, complete native teardown, one framebuffer commit, an
+independent host pixel oracle, and finally the retained host controls'
+publication to revision and sequence 2/2. The source is 2,384 bytes/one page;
+the renderer is 10,352 bytes/three pages. At implementation checkpoint
+`2f453e7`, the successful QEMU run emitted exactly seven feature records,
+completed 777 Rite calls, 775 body copies, 2,392,160 copied body bytes, and 768
+ordered rows, and restored all 65,095 initial free frames.
+
+The initial framebuffer is only a declared mutation baseline, not proven
+revision-1 pixels. The QEMU run covers success; early exit and partial
+completion rejection are enforced structurally and covered by component tests,
+not a separate negative native run. The proof retains the crash gap between
+framebuffer mutation and host publication and adds no native retry, scanout
+guarantee, stable ABI, compositor, window service, or normal-image desktop.
+The full configured checks and QEMU matrix, dedicated display, supervised
+renderer, transport and presentation proofs, and final normal-image exclusion
+passed. VirtualBox was not required because Threshold and the ordinary boot
+path did not change.
 
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
@@ -281,13 +301,13 @@ supervision policy, production authenticated session router, production
 semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
 policy. ADR 0023 accepts only a host model that consumes an external
 authentication assertion; it does not authenticate credentials or deploy that
-router as a runtime service. ADRs 0025 through 0028 now provide one fixed host
-scene, a removable renderer composition, a bounded host publication
-transaction, and one copied native delivery. They do not yet compose delivery
-with supervised rendering and actual framebuffer presentation evidence or bind
-it to publication, and they do not provide a deployed accessibility service,
-focus/input policy, window lifecycle, display familiar, production compositor,
-or stable graphics ABI.
+router as a runtime service. ADRs 0025 through 0029 now provide one fixed host
+scene, a removable supervised renderer, a bounded host publication
+transaction, one copied native delivery, and one measured end-to-end success
+composition. They do not provide a deployed native semantic/window service,
+cross-process presentation authority, crash recovery, native retry, a deployed
+accessibility service, focus/input policy, window lifecycle, display familiar,
+production compositor, or stable graphics ABI.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -298,10 +318,12 @@ or stable graphics ABI.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
   and ADR 0023's accepted bounded host router into a production session path
   before moving a real shell session out of ring 0.
-- Compose ADR 0028's copied, versioned delivery with supervised rendering and
-  actual framebuffer presentation evidence, then bind that evidence to ADR
-  0027 publication before defining window lifecycle, focus, action, input, and
-  privacy policy separately.
+- Define and prove the first bounded native desktop/window-service boundary:
+  move one semantic surface and its window lifecycle into supervised user
+  space, keep client and compositor authority separate, carry presentation
+  acknowledgement across processes without treating public bytes as
+  authority, and close or explicitly recover the pixel/semantic crash gap.
+  Focus, action, input, capture, and privacy policy remain separate decisions.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 
