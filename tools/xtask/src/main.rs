@@ -706,6 +706,7 @@ const expected_display_vessel_serial_events: &[&str] = &[
 ];
 
 const supervised_renderer_feature: &str = "supervised_renderer_test";
+const semantic_surface_transport_feature: &str = "semantic_surface_transport_test";
 const all_kernel_features: &[&str] = &[
     "smoke_test",
     "fault_test",
@@ -720,7 +721,159 @@ const all_kernel_features: &[&str] = &[
     "input_wait_test",
     "display_vessel_test",
     supervised_renderer_feature,
+    semantic_surface_transport_feature,
 ];
+const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
+const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
+const semantic_surface_image_base: u64 = 0x0000_6000_0000_1000;
+const semantic_surface_page_limit: u64 = 64;
+const semantic_surface_snapshot_size: usize = 528;
+const semantic_surface_source_variant_environment: &str =
+    "ANOMALOUS_SEMANTIC_SURFACE_SOURCE_VARIANT";
+const semantic_surface_private_source_variants: &[(u8, usize)] = &[(0x35, 29), (0xa7, 71)];
+const semantic_surface_event_prefix: &str = "kernel.semantic_surface_transport.";
+const semantic_surface_expected_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.semantic_surface_transport.ready",
+    "kernel.semantic_surface_transport.source.released",
+    "kernel.semantic_surface_transport.consumer.released",
+    "kernel.semantic_surface_transport.released",
+    "kernel.semantic_surface_transport.passed",
+];
+const semantic_surface_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.semantic_surface_transport.",
+    b"semantic_surface_transport_test",
+];
+// Semantic-surface transport deliberately reuses the scheduler frame and the
+// enter/resume assembly from `scheduler_test`.  Precedence must therefore
+// reject the former scheduler *fixture*, rather than the generic support
+// module or its shared entry points.
+const semantic_surface_preceded_fixture_symbols: &[&str] = &[
+    "run_supervised_renderer_test",
+    "run_display_vessel_test",
+    "run_input_wait_test",
+    "run_shell_vessel_test",
+    "run_supervision_test",
+    "run_scheduler_test",
+    "run_interrupt_test",
+    "run_memory_test",
+    "run_rite_test",
+    "run_control_test",
+    "run_circle_test",
+    "run_fault_test",
+];
+const semantic_surface_preceded_fixture_event_markers: &[&[u8]] = &[
+    b"kernel.supervised_renderer_test.passed",
+    b"kernel.display_vessel_test.passed",
+    b"kernel.input_wait_test.passed",
+    b"kernel.shell_vessel_test.passed",
+    b"kernel.supervision_test.passed",
+    b"kernel.scheduler_test.passed",
+    b"kernel.interrupt_test.passed",
+    b"kernel.memory_test.passed",
+    b"kernel.rite_test.passed",
+    b"kernel.control_test.passed",
+    b"kernel.circle_test.passed",
+    b"kernel.fault_test.passed",
+];
+const semantic_surface_source_symbols: &[&str] = &[
+    "anomalous_semantic_surface_source_image_start",
+    "anomalous_semantic_surface_source_image_payload_end",
+    "anomalous_semantic_surface_source_image_end",
+    "anomalous_semantic_surface_source_snapshot_start",
+    "anomalous_semantic_surface_source_snapshot_end",
+    "anomalous_semantic_surface_source_entry",
+    "anomalous_semantic_surface_source_read_denied_return",
+    "anomalous_semantic_surface_source_malformed_submit_return",
+    "anomalous_semantic_surface_source_freshness_denied_return",
+    "anomalous_semantic_surface_source_submit_return",
+    "anomalous_semantic_surface_source_backpressured_return",
+    "anomalous_semantic_surface_source_exit_return",
+];
+const semantic_surface_consumer_symbols: &[&str] = &[
+    "anomalous_semantic_surface_consumer_image_start",
+    "anomalous_semantic_surface_consumer_image_payload_end",
+    "anomalous_semantic_surface_consumer_image_end",
+    "anomalous_semantic_surface_consumer_entry",
+    "anomalous_semantic_surface_consumer_submit_denied_return",
+    "anomalous_semantic_surface_consumer_malformed_read_return",
+    "anomalous_semantic_surface_consumer_delivery_return",
+    "anomalous_semantic_surface_consumer_empty_return",
+    "anomalous_semantic_surface_consumer_exit_return",
+];
+const semantic_surface_source_dependencies: &[&str] =
+    &["anomalous-abi", "anomalous-semantic-surface-source"];
+const semantic_surface_consumer_dependencies: &[&str] = &[
+    "anomalous-abi",
+    "anomalous-desktop-transport",
+    "anomalous-semantic-surface-consumer",
+];
+
+#[derive(Clone, Copy, Debug)]
+struct semantic_surface_package {
+    package: &'static str,
+    role: &'static str,
+    required_symbols: &'static [&'static str],
+    wrapper_symbols: &'static [&'static str],
+    dependencies: &'static [&'static str],
+    snapshot: bool,
+}
+
+const semantic_surface_source_package: semantic_surface_package = semantic_surface_package {
+    package: "anomalous-semantic-surface-source",
+    role: "source",
+    required_symbols: semantic_surface_source_symbols,
+    wrapper_symbols: &[
+        "x86_64_semantic_surface_source_entry",
+        "x86_64_semantic_surface_source_read_denied_return",
+        "x86_64_semantic_surface_source_malformed_submit_return",
+        "x86_64_semantic_surface_source_freshness_denied_return",
+        "x86_64_semantic_surface_source_submit_return",
+        "x86_64_semantic_surface_source_backpressured_return",
+        "x86_64_semantic_surface_source_exit_return",
+    ],
+    dependencies: semantic_surface_source_dependencies,
+    snapshot: true,
+};
+const semantic_surface_consumer_package: semantic_surface_package = semantic_surface_package {
+    package: "anomalous-semantic-surface-consumer",
+    role: "consumer",
+    required_symbols: semantic_surface_consumer_symbols,
+    wrapper_symbols: &[
+        "x86_64_semantic_surface_consumer_entry",
+        "x86_64_semantic_surface_consumer_submit_denied_return",
+        "x86_64_semantic_surface_consumer_malformed_read_return",
+        "x86_64_semantic_surface_consumer_delivery_return",
+        "x86_64_semantic_surface_consumer_empty_return",
+        "x86_64_semantic_surface_consumer_exit_return",
+    ],
+    dependencies: semantic_surface_consumer_dependencies,
+    snapshot: false,
+};
+
+#[derive(Clone, Debug)]
+struct semantic_surface_artifact {
+    package: &'static semantic_surface_package,
+    binary: PathBuf,
+    object: PathBuf,
+    file_size: u64,
+    offsets: Vec<u64>,
+    snapshot: Option<Vec<u8>>,
+    private_probe_out_directories: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+struct semantic_surface_artifacts {
+    source: semantic_surface_artifact,
+    consumer: semantic_surface_artifact,
+}
 const supervised_renderer_package: &str = "anomalous-supervised-renderer";
 const supervised_renderer_target_name: &str = "x86_64-anomalous-renderer";
 const supervised_renderer_target_spec: &str = "targets/x86_64-anomalous-renderer.json";
@@ -1876,6 +2029,30 @@ fn run() -> Result<(), String> {
             let image = build_image(&[supervised_renderer_feature])?;
             run_qemu_supervised_renderer_demo(&image)
         }
+        Some("semantic-surface-transport-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let artifacts = build_and_package_semantic_surface_transport()?;
+            println!(
+                "semantic-surface transport inspected: source {} bytes; consumer {} bytes",
+                artifacts.source.file_size, artifacts.consumer.file_size
+            );
+            Ok(())
+        }
+        Some("semantic-surface-transport-all-features-link") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(all_kernel_features)?;
+            println!(
+                "all kernel features linked with semantic-surface transport precedence: {}",
+                image.display()
+            );
+            Ok(())
+        }
+        Some("semantic-surface-transport-smoke") => {
+            reject_extra_arguments(arguments)?;
+            build_and_inspect_normal_image()?;
+            let image = build_image(&[semantic_surface_transport_feature])?;
+            run_qemu_semantic_surface_transport_smoke(&image)
+        }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
                 "verify-shell-vessel-transcript requires one log path".to_string()
@@ -2055,8 +2232,17 @@ fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, S
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
 
-    let supervised_renderer = if kernel_features.contains(&supervised_renderer_feature) {
+    let supervised_renderer = if kernel_features.contains(&supervised_renderer_feature)
+        && !kernel_features.contains(&semantic_surface_transport_feature)
+    {
         Some(build_and_package_supervised_renderer_in(&root, &build)?)
+    } else {
+        None
+    };
+    let semantic_surface = if kernel_features.contains(&semantic_surface_transport_feature) {
+        Some(build_and_package_semantic_surface_transport_in(
+            &root, &build,
+        )?)
     } else {
         None
     };
@@ -2067,13 +2253,21 @@ fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, S
         supervised_renderer
             .as_ref()
             .map(|artifact| artifact.object.as_path()),
+        semantic_surface.as_ref(),
     )?;
     if let Some(renderer) = supervised_renderer.as_ref() {
         inspect_linked_supervised_renderer_payload(&root, &kernel_elf, renderer)?;
     }
+    if let Some(artifacts) = semantic_surface.as_ref() {
+        inspect_linked_semantic_surface_payload(&root, &kernel_elf, &artifacts.source)?;
+        inspect_linked_semantic_surface_payload(&root, &kernel_elf, &artifacts.consumer)?;
+    }
     let kernel = binary_from_elf(&root, &kernel_elf, &build.join("kernel.bin"))?;
     if supervised_renderer.is_some() {
         inspect_supervised_renderer_feature_image(&root, &kernel_elf, &kernel)?;
+    }
+    if semantic_surface.is_some() {
+        inspect_semantic_surface_feature_image(&root, &kernel_elf, &kernel)?;
     }
     let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
@@ -2135,10 +2329,22 @@ fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, S
 fn build_and_inspect_normal_image() -> Result<(), String> {
     let image = build_image(&[])?;
     let root = repository_root()?;
+    let build = root.join("build");
+    let source = build_and_package_semantic_surface_package(
+        &root,
+        &build,
+        &semantic_surface_source_package,
+    )?;
+    let snapshot = source
+        .snapshot
+        .as_deref()
+        .ok_or_else(|| "semantic-surface source snapshot missing".to_string())?;
     inspect_normal_feature_exclusion(
         &root,
         &root.join("build/kernel.elf"),
         &root.join("build/kernel.bin"),
+        snapshot,
+        &source.private_probe_out_directories,
     )?;
     println!(
         "normal image excludes feature-test probes: {}",
@@ -2174,6 +2380,7 @@ fn link_kernel(
     root: &Path,
     build: &Path,
     supervised_renderer_payload: Option<&Path>,
+    semantic_surface_payloads: Option<&semantic_surface_artifacts>,
 ) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
@@ -2194,6 +2401,10 @@ fn link_kernel(
     if let Some(payload) = supervised_renderer_payload {
         arguments.push(payload.to_path_buf().into_os_string());
     }
+    if let Some(payloads) = semantic_surface_payloads {
+        arguments.push(payloads.source.object.clone().into_os_string());
+        arguments.push(payloads.consumer.object.clone().into_os_string());
+    }
     run_checked(root, "ld", arguments)?;
     let kernel_debug = build.join("kernel.debug");
     run_checked(
@@ -2206,6 +2417,848 @@ fn link_kernel(
         ],
     )?;
     Ok(kernel_elf)
+}
+
+fn build_and_package_semantic_surface_transport() -> Result<semantic_surface_artifacts, String> {
+    let root = repository_root()?;
+    let build = root.join("build");
+    fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
+    build_and_package_semantic_surface_transport_in(&root, &build)
+}
+
+fn build_and_package_semantic_surface_transport_in(
+    root: &Path,
+    build: &Path,
+) -> Result<semantic_surface_artifacts, String> {
+    verify_semantic_surface_kernel_dependencies(root)?;
+    let source =
+        build_and_package_semantic_surface_package(root, build, &semantic_surface_source_package)?;
+    let consumer = build_and_package_semantic_surface_consumer(
+        root,
+        build,
+        &source.private_probe_out_directories,
+        source
+            .snapshot
+            .as_deref()
+            .ok_or_else(|| "semantic-surface source snapshot is missing".to_string())?,
+    )?;
+    Ok(semantic_surface_artifacts { source, consumer })
+}
+
+fn verify_semantic_surface_kernel_dependencies(root: &Path) -> Result<(), String> {
+    let output = run_output_checked(
+        root,
+        "cargo",
+        [
+            OsString::from("tree"),
+            OsString::from("--locked"),
+            OsString::from("--package"),
+            OsString::from("kernel"),
+            OsString::from("--target"),
+            OsString::from("x86_64-unknown-none"),
+            OsString::from("--edges"),
+            OsString::from("normal"),
+            OsString::from("--prefix"),
+            OsString::from("none"),
+            OsString::from("--format"),
+            OsString::from("{p}"),
+            OsString::from("--no-default-features"),
+            OsString::from("--features"),
+            OsString::from(semantic_surface_transport_feature),
+        ],
+    )?;
+    let mut actual = String::from_utf8(output)
+        .map_err(|_| "semantic-surface kernel dependency listing is not UTF-8".to_string())?
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    actual.sort();
+    actual.dedup();
+    let expected = ["anomalous-abi", "anomalous-desktop-transport", "kernel"];
+    if actual != expected {
+        return Err(format!(
+            "semantic-surface kernel normal dependency set is not exact: {}",
+            actual.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn build_and_package_semantic_surface_package(
+    root: &Path,
+    build: &Path,
+    package: &'static semantic_surface_package,
+) -> Result<semantic_surface_artifact, String> {
+    if !package.snapshot {
+        return build_and_package_semantic_surface_consumer(root, build, &[], &[]);
+    }
+    let target = root.join(semantic_surface_target_spec);
+    verify_semantic_surface_target_cfg(root, &target)?;
+    verify_semantic_surface_dependencies(root, &target, package)?;
+    let stem = package.role.replace('-', "_");
+    let elf = build.join(format!("semantic_surface_{stem}.elf"));
+    let binary = build.join(format!("semantic_surface_{stem}.bin"));
+    let object = build.join(format!("semantic_surface_{stem}_payload.o"));
+    for path in [&elf, &binary, &object] {
+        remove_optional_file(path)?;
+    }
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let arguments = vec![
+        OsString::from("-Zjson-target-spec"),
+        OsString::from("-Zbuild-std=core,compiler_builtins"),
+        OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
+        OsString::from("build"),
+        OsString::from("--release"),
+        OsString::from("--package"),
+        OsString::from(package.package),
+        OsString::from("--target"),
+        target.clone().into_os_string(),
+        OsString::from("--locked"),
+        OsString::from("--no-default-features"),
+    ];
+    let first_target = build.join("semantic_surface_source_first_target");
+    let second_target = build.join("semantic_surface_source_second_target");
+    for target_directory in [&first_target, &second_target] {
+        if target_directory.exists() {
+            fs::remove_dir_all(target_directory)
+                .map_err(|error| format!("remove {}: {error}", target_directory.display()))?;
+        }
+    }
+    run_checked_with_environments(
+        root,
+        &cargo,
+        arguments.clone(),
+        &[
+            (
+                semantic_surface_source_variant_environment,
+                OsString::from("first"),
+            ),
+            ("CARGO_TARGET_DIR", first_target.clone().into_os_string()),
+        ],
+    )?;
+    let cargo_elf = first_target
+        .join(semantic_surface_target_name)
+        .join("release")
+        .join(package.package);
+    let first =
+        fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
+    let first_out = semantic_surface_source_out_directory(&first_target)?;
+    run_checked_with_environments(
+        root,
+        &cargo,
+        arguments,
+        &[
+            (
+                semantic_surface_source_variant_environment,
+                OsString::from("second"),
+            ),
+            ("CARGO_TARGET_DIR", second_target.clone().into_os_string()),
+        ],
+    )?;
+    let second_elf = second_target
+        .join(semantic_surface_target_name)
+        .join("release")
+        .join(package.package);
+    let second =
+        fs::read(&second_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
+    let second_out = semantic_surface_source_out_directory(&second_target)?;
+    let probe_out_directories = vec![first_out, second_out];
+    scan_semantic_surface_directory(
+        &first_target,
+        &probe_out_directories,
+        "first Cargo target directory",
+    )?;
+    scan_semantic_surface_directory(
+        &second_target,
+        &probe_out_directories,
+        "second Cargo target directory",
+    )?;
+    reject_semantic_surface_private_sources(&first, "first target ELF", &probe_out_directories)?;
+    reject_semantic_surface_private_sources(&second, "second target ELF", &probe_out_directories)?;
+    if first != second {
+        return Err("semantic-surface source variants produced different target ELFs".into());
+    }
+    let snapshot = read_semantic_surface_snapshot(&probe_out_directories[0])?;
+    fs::write(&elf, &first).map_err(|error| format!("write {}: {error}", elf.display()))?;
+    let (load_bytes, offsets) =
+        inspect_semantic_surface_elf(root, &elf, package, &snapshot, &probe_out_directories)?;
+    run_checked(
+        root,
+        "objcopy",
+        [
+            OsString::from("-O"),
+            OsString::from("binary"),
+            elf.clone().into_os_string(),
+            binary.clone().into_os_string(),
+        ],
+    )?;
+    let flat = fs::read(&binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    if flat != load_bytes {
+        return Err(format!(
+            "semantic-surface {} flat binary differs from its sole load",
+            package.role
+        ));
+    }
+    if count_subslice(&flat, &snapshot) != 1 {
+        return Err(
+            "semantic-surface source does not contain exactly one generated 528-byte snapshot"
+                .into(),
+        );
+    }
+    reject_semantic_surface_private_sources(&flat, "flat binary", &probe_out_directories)?;
+    package_semantic_surface_binary(build, package, &binary, &object, &offsets)?;
+    inspect_semantic_surface_wrapper(
+        root,
+        package,
+        &object,
+        &flat,
+        &offsets,
+        &probe_out_directories,
+    )?;
+    Ok(semantic_surface_artifact {
+        package,
+        binary,
+        object,
+        file_size: flat.len() as u64,
+        offsets,
+        snapshot: Some(snapshot),
+        private_probe_out_directories: probe_out_directories,
+    })
+}
+fn semantic_surface_source_out_directory(target: &Path) -> Result<PathBuf, String> {
+    // Cargo's target build script emits the canonical body; only its generated
+    // artifact is inspected, never executed on the host.
+    let build = target
+        .join(semantic_surface_target_name)
+        .join("release/build");
+    let entries =
+        fs::read_dir(&build).map_err(|error| format!("read {}: {error}", build.display()))?;
+    for entry in entries.flatten() {
+        let out = entry.path().join("out");
+        if out.join("semantic_surface_snapshot.bin").is_file() {
+            return Ok(out);
+        }
+    }
+    Err("semantic-surface generated source OUT_DIR was not found".into())
+}
+fn semantic_surface_known_probe_directories() -> Result<Vec<PathBuf>, String> {
+    let root = repository_root()?;
+    let build = root.join("build");
+    Ok(vec![
+        semantic_surface_source_out_directory(&build.join("semantic_surface_source_first_target"))?,
+        semantic_surface_source_out_directory(
+            &build.join("semantic_surface_source_second_target"),
+        )?,
+    ])
+}
+fn read_semantic_surface_snapshot(out: &Path) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(out.join("semantic_surface_snapshot.bin"))
+        .map_err(|error| format!("read semantic-surface snapshot: {error}"))?;
+    if bytes.len() == semantic_surface_snapshot_size {
+        Ok(bytes)
+    } else {
+        Err("semantic-surface snapshot has wrong size".into())
+    }
+}
+
+fn build_and_package_semantic_surface_consumer(
+    root: &Path,
+    build: &Path,
+    probes: &[PathBuf],
+    snapshot: &[u8],
+) -> Result<semantic_surface_artifact, String> {
+    let package = &semantic_surface_consumer_package;
+    let target = root.join(semantic_surface_target_spec);
+    verify_semantic_surface_target_cfg(root, &target)?;
+    verify_semantic_surface_dependencies(root, &target, package)?;
+    let target_directory = build.join("semantic_surface_consumer_target");
+    if target_directory.exists() {
+        fs::remove_dir_all(&target_directory)
+            .map_err(|error| format!("remove {}: {error}", target_directory.display()))?;
+    }
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let arguments = vec![
+        OsString::from("-Zjson-target-spec"),
+        OsString::from("-Zbuild-std=core,compiler_builtins"),
+        OsString::from("-Zbuild-std-features=compiler-builtins-mem"),
+        OsString::from("build"),
+        OsString::from("--release"),
+        OsString::from("--package"),
+        OsString::from(package.package),
+        OsString::from("--target"),
+        target.into_os_string(),
+        OsString::from("--locked"),
+        OsString::from("--no-default-features"),
+    ];
+    run_checked_with_environments(
+        root,
+        &cargo,
+        arguments,
+        &[(
+            "CARGO_TARGET_DIR",
+            target_directory.clone().into_os_string(),
+        )],
+    )?;
+    scan_semantic_surface_directory(&target_directory, probes, "consumer Cargo target directory")?;
+    let cargo_elf = target_directory
+        .join(semantic_surface_target_name)
+        .join("release")
+        .join(package.package);
+    let bytes =
+        fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
+    reject_semantic_surface_private_sources(&bytes, "consumer target ELF", probes)?;
+    let elf = build.join("semantic_surface_consumer.elf");
+    let binary = build.join("semantic_surface_consumer.bin");
+    let object = build.join("semantic_surface_consumer_payload.o");
+    for path in [&elf, &binary, &object] {
+        remove_optional_file(path)?;
+    }
+    fs::write(&elf, &bytes).map_err(|error| format!("write {}: {error}", elf.display()))?;
+    let (load, offsets) = inspect_semantic_surface_elf(root, &elf, package, snapshot, probes)?;
+    run_checked(
+        root,
+        "objcopy",
+        [
+            OsString::from("-O"),
+            OsString::from("binary"),
+            elf.clone().into_os_string(),
+            binary.clone().into_os_string(),
+        ],
+    )?;
+    let flat = fs::read(&binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    if flat != load || count_subslice(&flat, snapshot) != 0 {
+        return Err("semantic-surface consumer flat image is not snapshot-free".into());
+    }
+    reject_semantic_surface_private_sources(&flat, "consumer flat binary", probes)?;
+    package_semantic_surface_binary(build, package, &binary, &object, &offsets)?;
+    inspect_semantic_surface_wrapper(root, package, &object, &flat, &offsets, probes)?;
+    Ok(semantic_surface_artifact {
+        package,
+        binary,
+        object,
+        file_size: flat.len() as u64,
+        offsets,
+        snapshot: None,
+        private_probe_out_directories: probes.to_vec(),
+    })
+}
+
+fn run_checked_with_environments<I, S>(
+    directory: &Path,
+    program: S,
+    arguments: I,
+    environments: &[(&str, OsString)],
+) -> Result<(), String>
+where
+    I: IntoIterator<Item = OsString>,
+    S: AsRef<OsStr>,
+{
+    let program = program.as_ref();
+    let mut command = Command::new(program);
+    command
+        .current_dir(directory)
+        .args(arguments)
+        .env("SOURCE_DATE_EPOCH", "0");
+    for (key, value) in environments {
+        command.env(key, value);
+    }
+    let status = command
+        .status()
+        .map_err(|error| format!("launch {}: {error}", program.to_string_lossy()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} exited with {status}",
+            program.to_string_lossy()
+        ))
+    }
+}
+
+fn semantic_surface_private_probes(
+    out_directories: &[PathBuf],
+) -> Result<semantic_surface_probe_buffers, String> {
+    let mut values = Vec::new();
+    for out in out_directories {
+        let seed = out.as_os_str().as_encoded_bytes();
+        if seed.is_empty() {
+            return Err("semantic-surface source OUT_DIR is empty".into());
+        }
+        for (domain, length) in semantic_surface_private_source_variants {
+            let mut value = Vec::with_capacity(*length);
+            for index in 0..*length {
+                value.push(
+                    b'a' + (seed[index % seed.len()]
+                        .wrapping_add(*domain)
+                        .wrapping_add(index as u8)
+                        % 26),
+                );
+            }
+            values.push(value);
+        }
+    }
+    Ok(semantic_surface_probe_buffers { values })
+}
+struct semantic_surface_probe_buffers {
+    values: Vec<Vec<u8>>,
+}
+impl Drop for semantic_surface_probe_buffers {
+    fn drop(&mut self) {
+        for value in &mut self.values {
+            value.fill(0);
+        }
+    }
+}
+fn scan_semantic_surface_directory(
+    directory: &Path,
+    out_directories: &[PathBuf],
+    label: &str,
+) -> Result<(), String> {
+    if out_directories.is_empty() {
+        return Ok(());
+    }
+    let probes = semantic_surface_private_probes(out_directories)?;
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        for entry in
+            fs::read_dir(&path).map_err(|error| format!("read {}: {error}", path.display()))?
+        {
+            let entry = entry.map_err(|error| format!("read directory entry: {error}"))?;
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes =
+                    fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+                if probes
+                    .values
+                    .iter()
+                    .any(|probe| bytes.windows(probe.len()).any(|window| window == probe))
+                {
+                    return Err(format!(
+                        "semantic-surface private source entered {label}: {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_surface_target_cfg(root: &Path, target: &Path) -> Result<(), String> {
+    let output = run_output_checked(
+        root,
+        env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc")),
+        [
+            OsString::from("-Zunstable-options"),
+            OsString::from("--target"),
+            target.to_path_buf().into_os_string(),
+            OsString::from("--print"),
+            OsString::from("cfg"),
+        ],
+    )?;
+    let listing = String::from_utf8(output)
+        .map_err(|_| "semantic-surface target cfg is not UTF-8".to_string())?;
+    for required in [
+        "panic=\"abort\"",
+        "relocation_model=\"static\"",
+        "target_arch=\"x86_64\"",
+        "target_endian=\"little\"",
+        "target_object_format=\"elf\"",
+        "target_os=\"none\"",
+        "target_pointer_width=\"64\"",
+    ] {
+        if !listing.lines().any(|line| line == required) {
+            return Err(format!(
+                "semantic-surface target cfg is missing `{required}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_surface_dependencies(
+    root: &Path,
+    target: &Path,
+    package: &semantic_surface_package,
+) -> Result<(), String> {
+    let output = run_output_checked(
+        root,
+        "cargo",
+        [
+            OsString::from("-Zjson-target-spec"),
+            OsString::from("tree"),
+            OsString::from("--locked"),
+            OsString::from("--package"),
+            OsString::from(package.package),
+            OsString::from("--target"),
+            target.to_path_buf().into_os_string(),
+            OsString::from("--edges"),
+            OsString::from("normal"),
+            OsString::from("--prefix"),
+            OsString::from("none"),
+            OsString::from("--format"),
+            OsString::from("{p}"),
+            OsString::from("--no-default-features"),
+        ],
+    )?;
+    let mut actual = String::from_utf8(output)
+        .map_err(|_| "semantic-surface dependency listing is not UTF-8".to_string())?
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    actual.sort();
+    actual.dedup();
+    let mut expected = package
+        .dependencies
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<Vec<_>>();
+    expected.sort();
+    if actual != expected {
+        return Err(format!(
+            "semantic-surface {} normal dependency set is not exact: {}",
+            package.role,
+            actual.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn inspect_semantic_surface_elf(
+    root: &Path,
+    elf: &Path,
+    package: &semantic_surface_package,
+    snapshot: &[u8],
+    probes: &[PathBuf],
+) -> Result<(Vec<u8>, Vec<u64>), String> {
+    let bytes = fs::read(elf).map_err(|error| format!("read {}: {error}", elf.display()))?;
+    reject_semantic_surface_private_sources(&bytes, "ELF", probes)?;
+    let parsed = parse_elf64(&bytes)?;
+    if parsed.kind != 2 || parsed.machine != 62 || parsed.program_headers.len() != 1 {
+        return Err(format!(
+            "semantic-surface {} is not an x86-64 single-segment ET_EXEC",
+            package.role
+        ));
+    }
+    let load = parsed.program_headers[0];
+    if load.kind != 1
+        || load.flags != 5
+        || load.virtual_address != semantic_surface_image_base
+        || load.physical_address != semantic_surface_image_base
+        || load.file_size == 0
+        || load.file_size != load.memory_size
+        || load.alignment != circle_page_size
+        || load.file_size > semantic_surface_page_limit * circle_page_size
+    {
+        return Err(format!(
+            "semantic-surface {} load segment violates RX/page bounds",
+            package.role
+        ));
+    }
+    let symbols = String::from_utf8(run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "semantic-surface symbols are not UTF-8".to_string())?;
+    for name in package.required_symbols {
+        let _ = symbol_u64_from_listing(&symbols, name)?;
+    }
+    let prefix = format!("anomalous_semantic_surface_{}_", package.role);
+    let start = symbol_u64_from_listing(&symbols, &format!("{prefix}image_start"))?;
+    let end = symbol_u64_from_listing(&symbols, &format!("{prefix}image_end"))?;
+    let payload_end = symbol_u64_from_listing(&symbols, &format!("{prefix}image_payload_end"))?;
+    let entry = symbol_u64_from_listing(&symbols, &format!("{prefix}entry"))?;
+    if start != semantic_surface_image_base
+        || entry != start
+        || parsed.entry != entry
+        || payload_end != load.virtual_address + load.file_size
+        || end != round_up_to_page(payload_end)?
+        || end - start > semantic_surface_page_limit * circle_page_size
+    {
+        return Err(format!(
+            "semantic-surface {} image symbols violate fixed bounds",
+            package.role
+        ));
+    }
+    let offsets = package
+        .wrapper_symbols
+        .iter()
+        .map(|wrapper| {
+            let name = wrapper.replacen("x86_64_", "anomalous_", 1);
+            symbol_u64_from_listing(&symbols, &name)?
+                .checked_sub(start)
+                .ok_or_else(|| format!("semantic-surface {name} precedes image"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if offsets.iter().any(|offset| *offset >= load.file_size) {
+        return Err(format!(
+            "semantic-surface {} return symbol is outside image",
+            package.role
+        ));
+    }
+    if package.snapshot {
+        let snapshot_start =
+            symbol_u64_from_listing(&symbols, "anomalous_semantic_surface_source_snapshot_start")?;
+        let snapshot_end =
+            symbol_u64_from_listing(&symbols, "anomalous_semantic_surface_source_snapshot_end")?;
+        if snapshot_end - snapshot_start != semantic_surface_snapshot_size as u64
+            || count_subslice(
+                elf_virtual_bytes(&bytes, load, start, load.file_size as usize)?,
+                snapshot,
+            ) != 1
+        {
+            return Err("semantic-surface source snapshot contract is not exact".into());
+        }
+    }
+    Ok((
+        elf_virtual_bytes(&bytes, load, start, load.file_size as usize)?.to_vec(),
+        offsets,
+    ))
+}
+
+fn package_semantic_surface_binary(
+    build: &Path,
+    package: &semantic_surface_package,
+    binary: &Path,
+    object: &Path,
+    offsets: &[u64],
+) -> Result<(), String> {
+    let section = format!(".rodata.semantic_surface.{}.payload", package.role);
+    let stack_note = build.join(format!("semantic_surface_{}_gnu_stack.note", package.role));
+    fs::write(&stack_note, [])
+        .map_err(|error| format!("write {}: {error}", stack_note.display()))?;
+    let input = binary
+        .file_name()
+        .ok_or_else(|| "semantic-surface binary name is missing".to_string())?
+        .to_string_lossy();
+    let output = object
+        .file_name()
+        .ok_or_else(|| "semantic-surface object name is missing".to_string())?
+        .to_string_lossy();
+    let prefix = format!("x86_64_semantic_surface_{}_payload", package.role);
+    let mut args = vec![
+        OsString::from("-I"),
+        OsString::from("binary"),
+        OsString::from("-O"),
+        OsString::from("elf64-x86-64"),
+        OsString::from("-B"),
+        OsString::from("i386:x86-64"),
+        OsString::from("--rename-section"),
+        OsString::from(format!(".data={section},alloc,load,readonly,data,contents")),
+        OsString::from("--add-section"),
+        OsString::from(format!(".note.GNU-stack={}", stack_note.display())),
+        OsString::from("--set-section-flags"),
+        OsString::from(".note.GNU-stack=readonly"),
+    ];
+    for (name, value) in [
+        (format!("{prefix}_start"), format!("{section}:0x0,global")),
+        (
+            format!("{prefix}_end"),
+            format!(
+                "{section}:0x{:x},global",
+                fs::metadata(binary)
+                    .map_err(|error| format!("read {}: {error}", binary.display()))?
+                    .len()
+            ),
+        ),
+        (
+            format!("{prefix}_size"),
+            format!(
+                "0x{:x},global",
+                fs::metadata(binary)
+                    .map_err(|error| format!("read {}: {error}", binary.display()))?
+                    .len()
+            ),
+        ),
+    ] {
+        args.push(OsString::from("--add-symbol"));
+        args.push(OsString::from(format!("{name}={value}")));
+    }
+    for (name, offset) in package.wrapper_symbols.iter().zip(offsets) {
+        args.push(OsString::from("--add-symbol"));
+        args.push(OsString::from(format!(
+            "{name}={section}:0x{offset:x},global"
+        )));
+    }
+    args.push(OsString::from(input.as_ref()));
+    args.push(OsString::from(output.as_ref()));
+    let result = run_checked(build, "objcopy", args);
+    let cleanup = remove_optional_file(&stack_note);
+    result.and(cleanup)
+}
+
+fn inspect_semantic_surface_wrapper(
+    root: &Path,
+    package: &semantic_surface_package,
+    object: &Path,
+    binary: &[u8],
+    offsets: &[u64],
+    probes: &[PathBuf],
+) -> Result<(), String> {
+    let bytes = fs::read(object).map_err(|error| format!("read {}: {error}", object.display()))?;
+    reject_semantic_surface_private_sources(&bytes, "wrapper", probes)?;
+    let parsed = parse_elf64(&bytes)?;
+    if parsed.kind != 1
+        || parsed.machine != 62
+        || !parsed.program_headers.is_empty()
+        || parsed
+            .section_headers
+            .iter()
+            .any(|section| matches!(section.kind, 4 | 9))
+    {
+        return Err(format!(
+            "semantic-surface {} wrapper is not relocation-free x86-64 ET_REL",
+            package.role
+        ));
+    }
+    let stack_notes = parsed
+        .section_headers
+        .iter()
+        .filter(|section| section.name == ".note.GNU-stack")
+        .collect::<Vec<_>>();
+    if stack_notes.len() != 1
+        || stack_notes[0].kind != 1
+        || stack_notes[0].flags != 0
+        || stack_notes[0].size != 0
+    {
+        return Err(format!(
+            "semantic-surface {} wrapper lacks its non-executable-stack declaration",
+            package.role
+        ));
+    }
+    let payload = parsed
+        .section_headers
+        .iter()
+        .filter(|section| section.flags & 2 != 0 && section.size != 0)
+        .collect::<Vec<_>>();
+    if payload.len() != 1
+        || payload[0].flags != 2
+        || payload[0].size != binary.len() as u64
+        || bytes.get(payload[0].offset as usize..payload[0].offset as usize + binary.len())
+            != Some(binary)
+    {
+        return Err(format!(
+            "semantic-surface {} wrapper does not preserve one readonly payload",
+            package.role
+        ));
+    }
+    let listing = String::from_utf8(run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            object.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "semantic-surface wrapper symbols are not UTF-8".to_string())?;
+    let prefix = format!("x86_64_semantic_surface_{}_payload", package.role);
+    for name in [
+        format!("{prefix}_start"),
+        format!("{prefix}_end"),
+        format!("{prefix}_size"),
+    ] {
+        if !listing
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(name.as_str()))
+        {
+            return Err(format!("semantic-surface wrapper is missing `{name}`"));
+        }
+    }
+    for name in package.wrapper_symbols {
+        if !listing
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(*name))
+        {
+            return Err(format!("semantic-surface wrapper is missing `{name}`"));
+        }
+    }
+    for (name, offset) in package.wrapper_symbols.iter().zip(offsets) {
+        if symbol_u64_from_listing(&listing, name)? != *offset {
+            return Err(format!("semantic-surface wrapper moved `{name}`"));
+        }
+    }
+    Ok(())
+}
+
+fn inspect_linked_semantic_surface_payload(
+    root: &Path,
+    kernel_elf: &Path,
+    artifact: &semantic_surface_artifact,
+) -> Result<(), String> {
+    let payload = fs::read(&artifact.binary)
+        .map_err(|error| format!("read {}: {error}", artifact.binary.display()))?;
+    let kernel =
+        fs::read(kernel_elf).map_err(|error| format!("read {}: {error}", kernel_elf.display()))?;
+    let parsed = parse_elf64(&kernel)?;
+    let listing = String::from_utf8(run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            kernel_elf.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "linked semantic-surface symbols are not UTF-8".to_string())?;
+    let prefix = format!("x86_64_semantic_surface_{}_payload", artifact.package.role);
+    let start = symbol_u64_from_listing(&listing, &format!("{prefix}_start"))?;
+    let end = symbol_u64_from_listing(&listing, &format!("{prefix}_end"))?;
+    if end - start != payload.len() as u64 || count_subslice(&kernel, &payload) != 1 {
+        return Err(format!(
+            "linked kernel changed or duplicated semantic-surface {} payload",
+            artifact.package.role
+        ));
+    }
+    let load = parsed
+        .program_headers
+        .iter()
+        .copied()
+        .find(|load| {
+            load.kind == 1
+                && start >= load.virtual_address
+                && end <= load.virtual_address + load.file_size
+        })
+        .ok_or_else(|| "linked semantic-surface payload is not load-backed".to_string())?;
+    if elf_virtual_bytes(&kernel, load, start, payload.len())? != payload {
+        return Err("linked semantic-surface payload bytes changed".into());
+    }
+    for (name, offset) in artifact
+        .package
+        .wrapper_symbols
+        .iter()
+        .zip(&artifact.offsets)
+    {
+        if symbol_u64_from_listing(&listing, name)? != start + offset {
+            return Err(format!("linked semantic-surface symbol `{name}` moved"));
+        }
+    }
+    Ok(())
+}
+
+fn reject_semantic_surface_private_sources(
+    bytes: &[u8],
+    artifact: &str,
+    out_directories: &[PathBuf],
+) -> Result<(), String> {
+    let probes = semantic_surface_private_probes(out_directories)?;
+    for probe in &probes.values {
+        if bytes.windows(probe.len()).any(|window| window == probe) {
+            return Err(format!(
+                "semantic-surface private source entered {artifact}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn build_and_package_supervised_renderer() -> Result<supervised_renderer_artifact, String> {
@@ -3695,7 +4748,13 @@ fn shell_vessel_fault_address_from_symbols(
     })
 }
 
-fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> Result<(), String> {
+fn inspect_normal_feature_exclusion(
+    root: &Path,
+    elf: &Path,
+    binary: &Path,
+    snapshot: &[u8],
+    probe_out_directories: &[PathBuf],
+) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
         "nm",
@@ -3718,6 +4777,7 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_interrupt_symbols_absent(&symbol_listing)?;
     verify_display_vessel_symbols_absent(&symbol_listing)?;
     verify_supervised_renderer_symbols_absent(&symbol_listing)?;
+    verify_semantic_surface_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_circle_bytes_absent(&bytes)?;
@@ -3730,7 +4790,22 @@ fn inspect_normal_feature_exclusion(root: &Path, elf: &Path, binary: &Path) -> R
     verify_memory_bytes_absent(&bytes)?;
     verify_interrupt_bytes_absent(&bytes)?;
     verify_display_vessel_bytes_absent(&bytes)?;
-    verify_supervised_renderer_bytes_absent(&bytes)
+    verify_supervised_renderer_bytes_absent(&bytes)?;
+    verify_normal_semantic_surface_bytes_absent(&bytes, snapshot, probe_out_directories)?;
+    Ok(())
+}
+
+fn verify_normal_semantic_surface_bytes_absent(
+    bytes: &[u8],
+    snapshot: &[u8],
+    probe_out_directories: &[PathBuf],
+) -> Result<(), String> {
+    verify_semantic_surface_bytes_absent(bytes)?;
+    reject_semantic_surface_private_sources(bytes, "normal kernel image", probe_out_directories)?;
+    if count_subslice(bytes, snapshot) != 0 {
+        return Err("normal kernel unexpectedly contains the semantic-surface snapshot".into());
+    }
+    Ok(())
 }
 
 fn inspect_display_vessel_feature_image() -> Result<(), String> {
@@ -3773,6 +4848,76 @@ fn inspect_supervised_renderer_feature_image(
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_supervised_renderer_bytes_present(&bytes)?;
     reject_supervised_renderer_protected_sources(&bytes, "feature kernel image")
+}
+
+fn inspect_semantic_surface_feature_image(
+    root: &Path,
+    elf: &Path,
+    binary: &Path,
+) -> Result<(), String> {
+    let listing = String::from_utf8(run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "semantic-surface kernel symbols are not UTF-8".to_string())?;
+    for name in semantic_surface_source_package
+        .wrapper_symbols
+        .iter()
+        .chain(semantic_surface_consumer_package.wrapper_symbols)
+    {
+        if !listing
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(*name))
+        {
+            return Err(format!("semantic-surface kernel lacks `{name}`"));
+        }
+    }
+    if !listing
+        .lines()
+        .any(|line| line.contains("semantic_surface_transport"))
+    {
+        return Err("semantic-surface kernel has no feature runtime symbols".into());
+    }
+    verify_semantic_surface_precedence_symbols(&listing)?;
+    let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    verify_semantic_surface_precedence_bytes(&bytes)?;
+    reject_semantic_surface_private_sources(
+        &bytes,
+        "feature kernel image",
+        &semantic_surface_known_probe_directories()?,
+    )
+}
+
+fn verify_semantic_surface_precedence_symbols(listing: &str) -> Result<(), String> {
+    for old in semantic_surface_preceded_fixture_symbols {
+        if listing.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|symbol| symbol.contains(old))
+        }) {
+            return Err(format!(
+                "semantic-surface precedence failed: linked kernel retains old fixture symbol `{old}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_surface_precedence_bytes(bytes: &[u8]) -> Result<(), String> {
+    for marker in semantic_surface_preceded_fixture_event_markers {
+        if bytes.windows(marker.len()).any(|window| window == *marker) {
+            return Err(format!(
+                "semantic-surface precedence failed: linked kernel retains old fixture event `{}`",
+                display_probe(marker)
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn verify_supervised_renderer_symbols_present(listing: &str) -> Result<(), String> {
@@ -4194,6 +5339,37 @@ fn verify_supervised_renderer_bytes_absent(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_semantic_surface_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        if line
+            .split_whitespace()
+            .next()
+            .is_some_and(|symbol| symbol.contains("semantic_surface"))
+        {
+            return Err(format!(
+                "normal kernel unexpectedly defines semantic-surface symbol `{}`",
+                line
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_surface_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in semantic_surface_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains semantic-surface bytes `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn display_probe(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) if text.chars().all(|character| !character.is_control()) => text.into(),
@@ -4350,6 +5526,365 @@ fn run_qemu_control_smoke(image: &Path) -> Result<(), String> {
         .arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
     run_qemu_with_transcript(command, smoke_timeout, verify_control_smoke_output)
+}
+
+fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String> {
+    let mut command = qemu_command(image)?;
+    command
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-device")
+        .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    run_qemu_with_transcript(command, smoke_timeout, |status, transcript| {
+        if status.code() != Some(qemu_success_status) {
+            return Err(format!(
+                "QEMU did not report semantic-surface transport success (process status: {:?})",
+                status.code()
+            ));
+        }
+        verify_semantic_surface_transport_transcript(transcript)
+    })
+}
+
+fn verify_semantic_surface_transport_transcript(transcript: &str) -> Result<(), String> {
+    verify_semantic_surface_transport_transcript_with_probe_directories(
+        transcript,
+        &semantic_surface_known_probe_directories()?,
+    )
+}
+
+fn verify_semantic_surface_transport_transcript_with_probe_directories(
+    transcript: &str,
+    probe_directories: &[PathBuf],
+) -> Result<(), String> {
+    reject_semantic_surface_private_sources(
+        transcript.as_bytes(),
+        "transcript",
+        probe_directories,
+    )?;
+    let mut records = Vec::new();
+    for (index, line) in transcript.lines().enumerate() {
+        if line.is_empty() || !line.starts_with('{') {
+            return Err(format!(
+                "semantic-surface transcript contains unstructured serial content on line {}",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "semantic-surface transcript has malformed record on line {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = required_string(&record, "semantic-surface record", "event")?;
+        let level = required_string(&record, event, "level")?;
+        if record_u64(&record, "schema") != Some(1)
+            || matches!(level, "error" | "fatal")
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "semantic-surface transcript contains forbidden event `{event}`"
+            ));
+        }
+        if event.starts_with(semantic_surface_event_prefix) {
+            for key in record.keys() {
+                if [
+                    "address",
+                    "attempt",
+                    "body",
+                    "buffer",
+                    "content",
+                    "endpoint",
+                    "generation",
+                    "label",
+                    "mailbox",
+                    "payload",
+                    "pointer",
+                    "private",
+                    "revision",
+                    "scene",
+                    "snapshot",
+                    "source",
+                    "surface",
+                    "task",
+                    "trace",
+                ]
+                .iter()
+                .any(|forbidden| key.contains(forbidden))
+                    && key != "source_image_pages"
+                    && key != "source_retired_before_delivery"
+                    && key != "content_redacted"
+                    && key != "mailbox_pages"
+                    && key != "private_storage_cleared"
+                    && key != "queued_body_retained"
+                    && key != "resources_restored"
+                    && key != "body_bytes"
+                    && key != "body_copies"
+                {
+                    return Err(format!(
+                        "semantic-surface event `{event}` exposes forbidden field `{key}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != semantic_surface_expected_events {
+        return Err(format!(
+            "semantic-surface lifecycle is missing, duplicated, unknown, or out of order: {events:?}"
+        ));
+    }
+    for (record, event) in records.iter().zip(semantic_surface_expected_events) {
+        require_string(record, event, "event", event)?;
+        require_string(record, event, "level", "info")?;
+    }
+    validate_control_boot_records(&records[..7])?;
+    validate_scheduler_interrupt_ready(&records[7])?;
+    let transport = &records[8..];
+    require_semantic_surface_fields(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        &[
+            "schema",
+            "event",
+            "level",
+            "arch",
+            "source_image_pages",
+            "consumer_image_pages",
+            "mailbox_pages",
+            "stack_pages",
+            "grants_split",
+            "content_redacted",
+        ],
+    )?;
+    require_string(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        "arch",
+        "x86_64",
+    )?;
+    for field in ["source_image_pages", "consumer_image_pages"] {
+        let pages = required_u64(
+            &transport[0],
+            "kernel.semantic_surface_transport.ready",
+            field,
+        )?;
+        if !(1..=semantic_surface_page_limit).contains(&pages) {
+            return Err(format!("semantic-surface {field} is outside 64-page cap"));
+        }
+    }
+    require_number(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        "mailbox_pages",
+        1,
+    )?;
+    require_number(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        "stack_pages",
+        4,
+    )?;
+    require_bool(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        "grants_split",
+        true,
+    )?;
+    require_bool(
+        &transport[0],
+        "kernel.semantic_surface_transport.ready",
+        "content_redacted",
+        true,
+    )?;
+    require_semantic_surface_fields(
+        &transport[1],
+        "kernel.semantic_surface_transport.source.released",
+        &[
+            "schema",
+            "event",
+            "level",
+            "queued_body_retained",
+            "source_retired_before_delivery",
+            "content_redacted",
+        ],
+    )?;
+    for field in [
+        "queued_body_retained",
+        "source_retired_before_delivery",
+        "content_redacted",
+    ] {
+        require_bool(
+            &transport[1],
+            "kernel.semantic_surface_transport.source.released",
+            field,
+            true,
+        )?;
+    }
+    require_semantic_surface_fields(
+        &transport[2],
+        "kernel.semantic_surface_transport.consumer.released",
+        &[
+            "schema",
+            "event",
+            "level",
+            "delivery_consumed_once",
+            "content_redacted",
+        ],
+    )?;
+    require_bool(
+        &transport[2],
+        "kernel.semantic_surface_transport.consumer.released",
+        "delivery_consumed_once",
+        true,
+    )?;
+    require_bool(
+        &transport[2],
+        "kernel.semantic_surface_transport.consumer.released",
+        "content_redacted",
+        true,
+    )?;
+    require_semantic_surface_fields(
+        &transport[3],
+        "kernel.semantic_surface_transport.released",
+        &[
+            "schema",
+            "event",
+            "level",
+            "free_frames",
+            "resources_restored",
+            "private_storage_cleared",
+            "content_redacted",
+        ],
+    )?;
+    if required_u64(
+        &transport[3],
+        "kernel.semantic_surface_transport.released",
+        "free_frames",
+    )? == 0
+    {
+        return Err("semantic-surface proof reported zero free frames".into());
+    }
+    for field in [
+        "resources_restored",
+        "private_storage_cleared",
+        "content_redacted",
+    ] {
+        require_bool(
+            &transport[3],
+            "kernel.semantic_surface_transport.released",
+            field,
+            true,
+        )?;
+    }
+    let passed = &transport[4];
+    require_semantic_surface_fields(
+        passed,
+        "kernel.semantic_surface_transport.passed",
+        &[
+            "schema",
+            "event",
+            "level",
+            "lifecycle_complete",
+            "rite_calls",
+            "body_copies",
+            "body_bytes",
+            "submissions",
+            "deliveries",
+            "backpressure",
+            "denials",
+            "malformed",
+            "exits",
+            "source_retired_before_delivery",
+            "header_published_last",
+            "stale_reply_cleared",
+            "kernel_continuations",
+            "source_image_pages",
+            "consumer_image_pages",
+            "free_frames",
+            "content_redacted",
+        ],
+    )?;
+    for field in ["source_image_pages", "consumer_image_pages"] {
+        if required_u64(passed, "kernel.semantic_surface_transport.passed", field)?
+            != required_u64(
+                &transport[0],
+                "kernel.semantic_surface_transport.ready",
+                field,
+            )?
+        {
+            return Err(format!(
+                "semantic-surface passed `{field}` does not match ready evidence"
+            ));
+        }
+    }
+    for (field, expected) in [
+        ("rite_calls", 11),
+        ("body_copies", 9),
+        ("body_bytes", 2176),
+        ("submissions", 1),
+        ("deliveries", 1),
+        ("backpressure", 1),
+        ("denials", 2),
+        ("malformed", 2),
+        ("exits", 2),
+        ("kernel_continuations", 2),
+    ] {
+        require_number(
+            passed,
+            "kernel.semantic_surface_transport.passed",
+            field,
+            expected,
+        )?;
+    }
+    for field in [
+        "lifecycle_complete",
+        "source_retired_before_delivery",
+        "header_published_last",
+        "stale_reply_cleared",
+        "content_redacted",
+    ] {
+        require_bool(
+            passed,
+            "kernel.semantic_surface_transport.passed",
+            field,
+            true,
+        )?;
+    }
+    if required_u64(
+        passed,
+        "kernel.semantic_surface_transport.passed",
+        "free_frames",
+    )? != required_u64(
+        &transport[3],
+        "kernel.semantic_surface_transport.released",
+        "free_frames",
+    )? {
+        return Err("semantic-surface final free-frame accounting changed after release".into());
+    }
+    Ok(())
+}
+
+fn require_semantic_surface_fields(
+    record: &structured_record,
+    event: &str,
+    expected: &[&str],
+) -> Result<(), String> {
+    let actual = record.keys().map(String::as_str).collect::<Vec<_>>();
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    if actual != expected {
+        return Err(format!(
+            "semantic-surface event `{event}` fields are not exact: {actual:?}"
+        ));
+    }
+    Ok(())
 }
 
 fn run_qemu_rite_smoke(image: &Path) -> Result<(), String> {
@@ -13980,5 +15515,144 @@ mod tests {
         assert_eq!(count_subslice(b"renderer", b"render"), 1);
         assert_eq!(count_subslice(b"renderer", b"capsule"), 0);
         assert_eq!(count_subslice(b"renderer", b""), 0);
+    }
+
+    #[test]
+    fn semantic_surface_derived_private_probes_reject_artifact_and_normal_bytes() {
+        let directory = std::env::temp_dir().join(format!(
+            "anomalous-semantic-surface-probes-{}",
+            next_temporary_file.fetch_add(1, atomic_ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).expect("create probe OUT_DIR");
+        let directories = vec![directory.clone()];
+        let probes = semantic_surface_private_probes(&directories).expect("derive probes");
+        let mut bytes = b"ordinary kernel prefix".to_vec();
+        bytes.extend_from_slice(&probes.values[0]);
+        assert!(
+            reject_semantic_surface_private_sources(&bytes, "test artifact", &directories).is_err()
+        );
+        assert!(
+            verify_normal_semantic_surface_bytes_absent(&bytes, b"snapshot", &directories).is_err()
+        );
+        drop(probes);
+        fs::remove_dir_all(directory).expect("remove probe OUT_DIR");
+    }
+
+    #[test]
+    fn semantic_surface_precedence_excludes_old_fixtures_not_shared_scheduler_support() {
+        let shared_scheduler_support = concat!(
+            "x86_64_scheduler_enter T 1000 10\n",
+            "x86_64_scheduler_resume_kernel T 1010 10\n",
+            "x86_64_scheduler_gate_entry T 1020 10\n",
+            "x86_64_scheduler_gate_dispatch T 1030 10\n",
+            "x86_64_scheduler_faulting_start R 1040 10\n",
+            "x86_64_scheduler_peer_start R 1050 10\n",
+            "_ZN16anomalous_kernel4arch6x86_6414scheduler_test15scheduler_frameE T 1040 10\n",
+        );
+        verify_semantic_surface_precedence_symbols(shared_scheduler_support)
+            .expect("semantic transport may use shared scheduler support");
+        verify_semantic_surface_precedence_bytes(b"kernel.scheduler_test.failed")
+            .expect("shared scheduler support may retain a generic failure label");
+
+        for symbol in semantic_surface_preceded_fixture_symbols {
+            assert!(
+                verify_semantic_surface_precedence_symbols(&format!("{symbol} T 1000 10\n"))
+                    .is_err(),
+                "accepted old fixture symbol `{symbol}`"
+            );
+        }
+        for marker in semantic_surface_preceded_fixture_event_markers {
+            assert!(
+                verify_semantic_surface_precedence_bytes(marker).is_err(),
+                "accepted old fixture event `{}`",
+                display_probe(marker)
+            );
+        }
+    }
+
+    fn valid_semantic_surface_transcript() -> String {
+        [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":409600}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":100,"unavailable_frames":1048476,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_transport.ready","level":"info","arch":"x86_64","source_image_pages":1,"consumer_image_pages":2,"mailbox_pages":1,"stack_pages":4,"grants_split":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_transport.source.released","level":"info","queued_body_retained":true,"source_retired_before_delivery":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_transport.consumer.released","level":"info","delivery_consumed_once":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_transport.released","level":"info","free_frames":100,"resources_restored":true,"private_storage_cleared":true,"content_redacted":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_transport.passed","level":"info","lifecycle_complete":true,"rite_calls":11,"body_copies":9,"body_bytes":2176,"submissions":1,"deliveries":1,"backpressure":1,"denials":2,"malformed":2,"exits":2,"source_retired_before_delivery":true,"header_published_last":true,"stale_reply_cleared":true,"kernel_continuations":2,"source_image_pages":1,"consumer_image_pages":2,"free_frames":100,"content_redacted":true}"#,
+        ].join("\n")
+    }
+
+    #[test]
+    fn semantic_surface_transcript_is_closed_world_and_redacts_derived_probes() {
+        let directory = std::env::temp_dir().join(format!(
+            "anomalous-semantic-transcript-{}",
+            next_temporary_file.fetch_add(1, atomic_ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).expect("create synthetic OUT_DIR");
+        let directories = vec![directory.clone()];
+        let valid = valid_semantic_surface_transcript();
+        verify_semantic_surface_transport_transcript_with_probe_directories(&valid, &directories)
+            .expect("valid semantic transcript");
+        let probes = semantic_surface_private_probes(&directories).expect("derive probes");
+        let leaked = format!("{valid}\n{}", String::from_utf8_lossy(&probes.values[0]));
+        assert!(
+            verify_semantic_surface_transport_transcript_with_probe_directories(
+                &leaked,
+                &directories
+            )
+            .is_err()
+        );
+        for mutated in [
+            valid.replacen("kernel.semantic_surface_transport.ready", "kernel.semantic_surface_transport.source.released", 1),
+            valid.replacen("kernel.semantic_surface_transport.consumer.released", "kernel.semantic_surface_transport.consumer.released\n{\"schema\":1,\"event\":\"kernel.semantic_surface_transport.consumer.released\",\"level\":\"info\",\"delivery_consumed_once\":true,\"content_redacted\":true}", 1),
+            valid.replacen("\"content_redacted\":true}", "\"content_redacted\":true,\"extra\":1}", 1),
+            valid.replacen("\"rite_calls\":11", "\"rite_calls\":10", 1),
+            valid.replacen("\"header_published_last\":true", "\"header_published_last\":false", 1),
+            valid.replacen("{\"schema\":1", "{\"schema\":", 1),
+            format!("serial noise\n{valid}"),
+            valid.replacen("kernel.semantic_surface_transport.passed\",\"level\":\"info", "kernel.semantic_surface_transport.failed\",\"level\":\"error", 1),
+        ] { assert!(verify_semantic_surface_transport_transcript_with_probe_directories(&mutated, &directories).is_err()); }
+        for field in [
+            "address",
+            "attempt",
+            "body",
+            "buffer",
+            "content",
+            "endpoint",
+            "generation",
+            "label",
+            "mailbox",
+            "payload",
+            "pointer",
+            "private",
+            "revision",
+            "scene",
+            "snapshot",
+            "surface",
+            "task",
+            "trace",
+        ] {
+            let mutated = valid.replacen(
+                "\"content_redacted\":true}",
+                &format!("\"content_redacted\":true,\"{field}\":0}}"),
+                1,
+            );
+            assert!(
+                verify_semantic_surface_transport_transcript_with_probe_directories(
+                    &mutated,
+                    &directories
+                )
+                .is_err(),
+                "accepted forbidden {field}"
+            );
+        }
+        drop(probes);
+        fs::remove_dir_all(directory).expect("remove synthetic OUT_DIR");
     }
 }

@@ -7,15 +7,16 @@
 use anomalous_abi::{
     id_128, rite_call, rite_display_patch_min_payload_size, rite_display_patch_pixel_capacity,
     rite_display_patch_v1, rite_display_pixel_format, rite_exit_payload, rite_operation,
-    rite_payload_kind, rite_reply, rite_session_input_delivery_v1, rite_session_input_request_v1,
-    rite_status,
+    rite_payload_kind, rite_reply, rite_semantic_surface_request_v1,
+    rite_semantic_surface_snapshot_v1_size, rite_session_input_delivery_v1,
+    rite_session_input_request_v1, rite_status,
 };
 use core::mem;
 use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use super::paging;
-use crate::memory;
+use crate::{memory, rite::copy_bounded_body_bytes};
 
 const page_size: usize = 4096;
 
@@ -27,6 +28,12 @@ pub(super) const session_input_request_size: usize =
 pub(super) const session_input_delivery_size: usize =
     mem::size_of::<rite_session_input_delivery_v1>();
 pub(super) const session_input_reply_span_size: usize = call_size + session_input_delivery_size;
+pub(super) const semantic_surface_request_size: usize =
+    mem::size_of::<rite_semantic_surface_request_v1>();
+pub(super) const semantic_surface_snapshot_size: usize =
+    rite_semantic_surface_snapshot_v1_size as usize;
+pub(super) const semantic_surface_reply_span_size: usize =
+    call_size + semantic_surface_snapshot_size;
 pub(super) const display_patch_header_size: usize = mem::size_of::<rite_display_patch_v1>();
 pub(super) const display_patch_pixel_capacity: usize =
     transport_payload_limit as usize - display_patch_header_size;
@@ -63,6 +70,9 @@ const _: () = {
     assert!(session_input_request_size == 16);
     assert!(session_input_delivery_size == 280);
     assert!(session_input_reply_span_size == 320);
+    assert!(semantic_surface_request_size == 16);
+    assert!(semantic_surface_snapshot_size == 528);
+    assert!(semantic_surface_reply_span_size == 568);
     assert!(display_patch_header_size == 40);
     assert!(display_patch_pixel_capacity == 4_016);
     assert!(display_patch_pixel_capacity == rite_display_patch_pixel_capacity as usize);
@@ -91,6 +101,36 @@ pub(super) struct staged_session_input_reply {
     header: [u8; 2],
 }
 
+/// Prepared bytes for one copied semantic-surface reply.
+#[must_use = "a prepared semantic-surface reply must be staged or discarded"]
+pub(super) struct prepared_semantic_surface_reply {
+    prefix: [u8; reply_size],
+    body: [u8; semantic_surface_snapshot_size],
+    body_present: bool,
+}
+
+/// A semantic-surface reply staged with its validity header still zero.
+#[must_use = "publish the header only after endpoint consumption commits"]
+pub(super) struct staged_semantic_surface_reply {
+    mailbox_alias: u64,
+    header: [u8; 2],
+}
+
+impl staged_semantic_surface_reply {
+    /// Publish the two-byte reply header last.
+    ///
+    /// # Safety
+    ///
+    /// The caller must retain the exact live mailbox mapping and serialized
+    /// gate interval used to stage this reply, and must already have committed
+    /// the correlated endpoint consumption and Rite-channel settlement.
+    pub(super) unsafe fn publish(self) {
+        // SAFETY: Staging proved this exact span writable and the caller
+        // retains the mapping and exclusion contract above.
+        unsafe { write_mailbox_bytes_unchecked(self.mailbox_alias, 0, &self.header) };
+    }
+}
+
 impl staged_session_input_reply {
     /// Publish the two-byte reply header last.
     ///
@@ -108,6 +148,14 @@ impl staged_session_input_reply {
 }
 
 impl Drop for prepared_session_input_reply {
+    fn drop(&mut self) {
+        let _ = clear_and_verify_bytes(&mut self.prefix);
+        let _ = clear_and_verify_bytes(&mut self.body);
+        self.body_present = false;
+    }
+}
+
+impl Drop for prepared_semantic_surface_reply {
     fn drop(&mut self) {
         let _ = clear_and_verify_bytes(&mut self.prefix);
         let _ = clear_and_verify_bytes(&mut self.body);
@@ -155,6 +203,19 @@ pub(super) fn decode_session_input_request(
     scratch: &rite_scratch,
 ) -> rite_session_input_request_v1 {
     rite_session_input_request_v1::from_raw_parts(
+        u16::from_le_bytes([scratch[0], scratch[1]]),
+        u16::from_le_bytes([scratch[2], scratch[3]]),
+        u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]),
+        u32::from_le_bytes([scratch[8], scratch[9], scratch[10], scratch[11]]),
+        u32::from_le_bytes([scratch[12], scratch[13], scratch[14], scratch[15]]),
+    )
+}
+
+/// Decode one fixed semantic-surface poll request from copied scratch bytes.
+pub(super) fn decode_semantic_surface_request(
+    scratch: &rite_scratch,
+) -> rite_semantic_surface_request_v1 {
+    rite_semantic_surface_request_v1::from_raw_parts(
         u16::from_le_bytes([scratch[0], scratch[1]]),
         u16::from_le_bytes([scratch[2], scratch[3]]),
         u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]),
@@ -289,6 +350,93 @@ impl prepared_session_input_reply {
     }
 }
 
+/// Encode and validate one fixed semantic-surface delivery before mailbox mutation.
+pub(super) fn prepare_semantic_surface_delivery_reply(
+    reply: rite_reply,
+    body: &[u8; semantic_surface_snapshot_size],
+) -> Result<prepared_semantic_surface_reply, &'static str> {
+    if !reply.has_supported_header()
+        || reply.status != rite_status::ok
+        || reply.payload_kind != rite_payload_kind::semantic_surface_snapshot
+        || reply.payload_size as usize != semantic_surface_snapshot_size
+    {
+        return Err("rite_semantic_surface_delivery_reply_invalid");
+    }
+
+    Ok(prepared_semantic_surface_reply {
+        prefix: encode_reply_bytes(reply),
+        body: *body,
+        body_present: true,
+    })
+}
+
+/// Prepare a payload-free semantic-surface outcome while clearing the fixed body area.
+///
+/// A successful submit returns the same fixed empty shape as a rejection or
+/// poll outcome: `ok`, no payload kind, and a zero payload size.  Delivery is
+/// the only semantic-surface success that carries a body.
+pub(super) fn prepare_semantic_surface_empty_reply(
+    reply: rite_reply,
+) -> Result<prepared_semantic_surface_reply, &'static str> {
+    if !reply.has_supported_header()
+        || !matches!(
+            reply.status,
+            rite_status::ok
+                | rite_status::would_block
+                | rite_status::denied
+                | rite_status::bad_payload
+        )
+        || reply.payload_kind != rite_payload_kind::none
+        || reply.payload_size != 0
+    {
+        return Err("rite_semantic_surface_empty_reply_invalid");
+    }
+
+    Ok(prepared_semantic_surface_reply {
+        prefix: encode_reply_bytes(reply),
+        body: [0; semantic_surface_snapshot_size],
+        body_present: false,
+    })
+}
+
+impl prepared_semantic_surface_reply {
+    /// Clear and stage the complete fixed reply span with the header invalid.
+    ///
+    /// # Safety
+    ///
+    /// `mailbox_alias` must be the live page-aligned supervisor alias of the
+    /// exact consumer mailbox and remain exclusively owned through publication.
+    pub(super) unsafe fn stage(
+        mut self,
+        mailbox_alias: u64,
+    ) -> Result<staged_semantic_surface_reply, &'static str> {
+        if !mailbox_span_fits(mailbox_alias, 0, semantic_surface_reply_span_size) {
+            return Err("rite_semantic_surface_reply_span_invalid");
+        }
+
+        let header = [self.prefix[0], self.prefix[1]];
+        // SAFETY: The complete span was checked above and the caller supplies
+        // the mapping lifetime, ownership, and serialized gate interval.
+        unsafe {
+            write_mailbox_bytes_unchecked(mailbox_alias, 0, &[0, 0]);
+            clear_mailbox_bytes_unchecked(mailbox_alias, call_size, semantic_surface_snapshot_size);
+            if self.body_present {
+                write_mailbox_bytes_unchecked(mailbox_alias, call_size, &self.body);
+            }
+            write_mailbox_bytes_unchecked(mailbox_alias, 2, &self.prefix[2..]);
+        }
+        compiler_fence(Ordering::SeqCst);
+        let _ = clear_and_verify_bytes(&mut self.prefix);
+        let _ = clear_and_verify_bytes(&mut self.body);
+        self.body_present = false;
+
+        Ok(staged_semantic_surface_reply {
+            mailbox_alias,
+            header,
+        })
+    }
+}
+
 fn encode_session_input_delivery(
     delivery: &rite_session_input_delivery_v1,
 ) -> [u8; session_input_delivery_size] {
@@ -356,15 +504,24 @@ pub(super) unsafe fn copy_admitted_body(
         return Err("rite_body_copy_preflight_failed");
     }
     let length = usize::try_from(payload_size).map_err(|_| "rite_body_size_invalid")?;
-    // SAFETY: The caller provides the complete alias lifetime, mapping, and
-    // exclusivity contract required by the raw copy.
-    unsafe { read_mailbox_bytes(mailbox_alias, call_size, &mut scratch[..length]) }?;
-    *copy_count = copy_count
+    let next_copy_count = copy_count
         .checked_add(1)
         .ok_or("rite_body_copy_count_overflow")?;
-    *bytes_copied = bytes_copied
+    let next_bytes_copied = bytes_copied
         .checked_add(length)
         .ok_or("rite_body_byte_count_overflow")?;
+    // SAFETY: The caller provides the complete alias lifetime, mapping, and
+    // exclusivity contract required by the raw copy.
+    if let Err(reason) =
+        unsafe { read_mailbox_bytes(mailbox_alias, call_size, &mut scratch[..length]) }
+    {
+        if !clear_and_verify_bytes(scratch) {
+            return Err("rite_body_copy_scratch_clear_failed");
+        }
+        return Err(reason);
+    }
+    *copy_count = next_copy_count;
+    *bytes_copied = next_bytes_copied;
     Ok(())
 }
 
@@ -392,6 +549,21 @@ pub(super) fn payload_span_fits(user_mailbox_address: u64, payload_size: u32) ->
 /// state before callers use the same offset for a reply body.
 pub(super) fn session_input_reply_span_fits(user_mailbox_address: u64) -> bool {
     let Some(virtual_end) = user_mailbox_address.checked_add(session_input_reply_span_size as u64)
+    else {
+        return false;
+    };
+    let Some(mailbox_end) = user_mailbox_address.checked_add(page_size as u64) else {
+        return false;
+    };
+    paging::is_canonical(user_mailbox_address)
+        && paging::is_canonical(virtual_end - 1)
+        && virtual_end <= mailbox_end
+}
+
+/// Validate the one-page request/reply overlap for a semantic-surface poll.
+pub(super) fn semantic_surface_reply_span_fits(user_mailbox_address: u64) -> bool {
+    let Some(virtual_end) =
+        user_mailbox_address.checked_add(semantic_surface_reply_span_size as u64)
     else {
         return false;
     };
@@ -440,12 +612,12 @@ unsafe fn read_mailbox_bytes(
         return Err("rite_mailbox_read_out_of_bounds");
     }
     let base = usize::try_from(mailbox_alias).map_err(|_| "rite_mailbox_alias_invalid")?;
-    for (index, byte) in destination.iter_mut().enumerate() {
+    copy_bounded_body_bytes(destination, |index| {
         // SAFETY: The kernel caller must retain exclusive ownership of this
         // checked one-page physical alias and keep it identity-mapped and
         // readable for the complete volatile copy.
-        *byte = unsafe { ptr::read_volatile((base as *const u8).add(offset + index)) };
-    }
+        Ok(unsafe { ptr::read_volatile((base as *const u8).add(offset + index)) })
+    })?;
     compiler_fence(Ordering::SeqCst);
     Ok(())
 }
@@ -656,6 +828,25 @@ mod tests {
     }
 
     #[test]
+    fn semantic_surface_request_decodes_exact_little_endian_fields() {
+        let mut scratch = [0_u8; page_size];
+        scratch[0..2].copy_from_slice(&16_u16.to_le_bytes());
+        scratch[2..4].copy_from_slice(&1_u16.to_le_bytes());
+        scratch[4..8].copy_from_slice(&0_u32.to_le_bytes());
+        scratch[8..12].copy_from_slice(&528_u32.to_le_bytes());
+        scratch[12..16].copy_from_slice(&0_u32.to_le_bytes());
+
+        let request = decode_semantic_surface_request(&scratch);
+
+        assert_eq!(request.structure_size(), 16);
+        assert_eq!(request.version(), 1);
+        assert_eq!(request.flags(), 0);
+        assert_eq!(request.reply_capacity(), 528);
+        assert_eq!(request.reserved(), 0);
+        assert!(request.has_supported_body());
+    }
+
+    #[test]
     fn display_patch_decodes_every_little_endian_field_without_trusting_it() {
         let mut scratch = [0_u8; page_size];
         scratch[0..2].copy_from_slice(&0x0102_u16.to_le_bytes());
@@ -859,6 +1050,108 @@ mod tests {
         );
         model_publish(&transaction, &mut mailbox);
         assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+    }
+
+    #[test]
+    fn semantic_surface_copy_failures_preserve_an_invalid_header_and_complete_body() {
+        let mut body = [0_u8; semantic_surface_snapshot_size];
+        for (index, byte) in body.iter_mut().enumerate() {
+            *byte = index.wrapping_mul(37) as u8;
+        }
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::semantic_surface_snapshot,
+            semantic_surface_snapshot_size as u32,
+            7,
+            id_128::from_bytes([0xa7; 16]),
+        );
+        let transaction =
+            prepare_semantic_surface_delivery_reply(reply, &body).expect("valid transaction");
+
+        for failure_at in 0..semantic_surface_snapshot_size {
+            let mut mailbox = [0x7b; semantic_surface_reply_span_size];
+            assert_eq!(
+                model_semantic_surface_stage(&transaction, &mut mailbox, Some(failure_at)),
+                Err("injected_semantic_surface_body_copy_failure")
+            );
+            assert_eq!(&mailbox[0..2], &[0, 0]);
+            assert!(
+                mailbox[call_size + failure_at..]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+        }
+
+        let mut mailbox = [0x7b; semantic_surface_reply_span_size];
+        model_semantic_surface_stage(&transaction, &mut mailbox, None).expect("complete staging");
+        assert_eq!(&mailbox[0..2], &[0, 0]);
+        assert_eq!(&mailbox[call_size..], body.as_slice());
+        model_semantic_surface_publish(&transaction, &mut mailbox);
+        assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+    }
+
+    #[test]
+    fn semantic_surface_empty_poll_clears_a_prior_fixed_body() {
+        let trace = id_128::from_bytes([0x82; 16]);
+        let body = [0x5a; semantic_surface_snapshot_size];
+        let full = prepare_semantic_surface_delivery_reply(
+            rite_reply::new(
+                rite_status::ok,
+                rite_payload_kind::semantic_surface_snapshot,
+                semantic_surface_snapshot_size as u32,
+                1,
+                trace,
+            ),
+            &body,
+        )
+        .expect("full transaction");
+        let empty = prepare_semantic_surface_empty_reply(rite_reply::new(
+            rite_status::would_block,
+            rite_payload_kind::none,
+            0,
+            2,
+            trace,
+        ))
+        .expect("empty transaction");
+        let mut mailbox = [0x77; semantic_surface_reply_span_size];
+
+        model_semantic_surface_stage(&full, &mut mailbox, None).expect("full stage");
+        model_semantic_surface_publish(&full, &mut mailbox);
+        assert!(mailbox[call_size..].iter().all(|byte| *byte == 0x5a));
+        model_semantic_surface_stage(&empty, &mut mailbox, None).expect("empty stage");
+        model_semantic_surface_publish(&empty, &mut mailbox);
+
+        assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+        assert!(mailbox[call_size..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn semantic_surface_submit_ok_prepares_the_exact_empty_success_reply() {
+        let trace = id_128::from_bytes([0x41; 16]);
+        let reply = rite_reply::new(rite_status::ok, rite_payload_kind::none, 0, 3, trace);
+        let transaction =
+            prepare_semantic_surface_empty_reply(reply).expect("submit success reply shape");
+        let mut mailbox = [0x77; semantic_surface_reply_span_size];
+
+        model_semantic_surface_stage(&transaction, &mut mailbox, None)
+            .expect("stage submit success reply");
+        assert_eq!(&mailbox[0..2], &[0, 0]);
+        assert!(mailbox[call_size..].iter().all(|byte| *byte == 0));
+        model_semantic_surface_publish(&transaction, &mut mailbox);
+
+        assert_eq!(&mailbox[0..2], &(reply_size as u16).to_le_bytes());
+        assert_eq!(
+            u16::from_le_bytes([mailbox[2], mailbox[3]]),
+            rite_status::ok.raw()
+        );
+        assert_eq!(
+            u16::from_le_bytes([mailbox[4], mailbox[5]]),
+            rite_payload_kind::none.raw()
+        );
+        assert_eq!(
+            u32::from_le_bytes([mailbox[8], mailbox[9], mailbox[10], mailbox[11]]),
+            0
+        );
     }
 
     #[test]
@@ -1103,6 +1396,9 @@ mod tests {
         ));
         assert!(!payload_span_fits(0x0000_8000_0000_0000, 0));
         assert!(!payload_span_fits(u64::MAX - 32, 0));
+        assert!(semantic_surface_reply_span_fits(user_mailbox));
+        assert!(!semantic_surface_reply_span_fits(0x0000_8000_0000_0000));
+        assert!(!semantic_surface_reply_span_fits(u64::MAX - 32));
     }
 
     #[test]
@@ -1152,6 +1448,32 @@ mod tests {
     fn model_publish(
         transaction: &prepared_session_input_reply,
         mailbox: &mut [u8; session_input_reply_span_size],
+    ) {
+        mailbox[0..2].copy_from_slice(&transaction.prefix[0..2]);
+    }
+
+    fn model_semantic_surface_stage(
+        transaction: &prepared_semantic_surface_reply,
+        mailbox: &mut [u8; semantic_surface_reply_span_size],
+        failure_at: Option<usize>,
+    ) -> Result<(), &'static str> {
+        mailbox[0..2].fill(0);
+        mailbox[call_size..].fill(0);
+        if transaction.body_present {
+            for (index, byte) in transaction.body.iter().copied().enumerate() {
+                if failure_at == Some(index) {
+                    return Err("injected_semantic_surface_body_copy_failure");
+                }
+                mailbox[call_size + index] = byte;
+            }
+        }
+        mailbox[2..call_size].copy_from_slice(&transaction.prefix[2..]);
+        Ok(())
+    }
+
+    fn model_semantic_surface_publish(
+        transaction: &prepared_semantic_surface_reply,
+        mailbox: &mut [u8; semantic_surface_reply_span_size],
     ) {
         mailbox[0..2].copy_from_slice(&transaction.prefix[0..2]);
     }

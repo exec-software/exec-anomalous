@@ -103,6 +103,10 @@ pub mod rite_rights {
     pub const display_update: u64 = 1 << 4;
     /// Consume bounded semantic actions from one authorized private session route.
     pub const session_input_read: u64 = 1 << 5;
+    /// Submit one fixed copied semantic-surface snapshot to an authorized endpoint.
+    pub const semantic_surface_submit: u64 = 1 << 6;
+    /// Poll one fixed copied semantic-surface snapshot from an authorized endpoint.
+    pub const semantic_surface_read: u64 = 1 << 7;
 
     /// The initial text-shell vessel grant: prompt/output, keyboard input, and
     /// explicit exit. Display update is deliberately separate.
@@ -112,8 +116,14 @@ pub mod rite_rights {
     /// Console text remains a separate diagnostic/debugging authority.
     pub const display_manager_minimum: u64 = display_update | input_read | task_exit;
 
-    pub const known: u64 =
-        console_write | input_read | task_exit | task_yield | display_update | session_input_read;
+    pub const known: u64 = console_write
+        | input_read
+        | task_exit
+        | task_yield
+        | display_update
+        | session_input_read
+        | semantic_surface_submit
+        | semantic_surface_read;
 }
 
 /// First-wave kernel operations available to supervised shell/display vessels.
@@ -137,6 +147,10 @@ impl rite_operation {
     pub const display_update: Self = Self(5);
     /// Read one bounded semantic action from an authorized private session route.
     pub const session_input_read: Self = Self(6);
+    /// Submit one fixed copied semantic-surface snapshot.
+    pub const semantic_surface_submit: Self = Self(7);
+    /// Poll one fixed copied semantic-surface snapshot.
+    pub const semantic_surface_read: Self = Self(8);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -157,6 +171,8 @@ impl rite_operation {
             4 => Some(rite_rights::task_yield),
             5 => Some(rite_rights::display_update),
             6 => Some(rite_rights::session_input_read),
+            7 => Some(rite_rights::semantic_surface_submit),
+            8 => Some(rite_rights::semantic_surface_read),
             _ => None,
         }
     }
@@ -183,6 +199,8 @@ impl rite_payload_kind {
     pub const display_patch: Self = Self(5);
     pub const session_input_request: Self = Self(6);
     pub const session_input_delivery: Self = Self(7);
+    pub const semantic_surface_snapshot: Self = Self(8);
+    pub const semantic_surface_request: Self = Self(9);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -196,7 +214,107 @@ impl rite_payload_kind {
 
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 0..=7)
+        matches!(self.0, 0..=9)
+    }
+}
+
+/// Version shared by the first fixed semantic-surface request and snapshot.
+pub const rite_semantic_surface_version_1: u16 = 1;
+
+/// Exact byte length of the first fixed semantic-surface snapshot body.
+pub const rite_semantic_surface_snapshot_v1_size: u32 = 528;
+
+/// Fixed poll request for one copied semantic-surface snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct rite_semantic_surface_request_v1 {
+    structure_size: u16,
+    version: u16,
+    flags: u32,
+    reply_capacity: u32,
+    reserved: u32,
+}
+
+impl rite_semantic_surface_request_v1 {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            structure_size: size_of::<Self>() as u16,
+            version: rite_semantic_surface_version_1,
+            flags: 0,
+            reply_capacity: rite_semantic_surface_snapshot_v1_size,
+            reserved: 0,
+        }
+    }
+
+    /// Construct an untrusted decoded body without making it valid.
+    #[must_use]
+    pub const fn from_raw_parts(
+        structure_size: u16,
+        version: u16,
+        flags: u32,
+        reply_capacity: u32,
+        reserved: u32,
+    ) -> Self {
+        Self {
+            structure_size,
+            version,
+            flags,
+            reply_capacity,
+            reserved,
+        }
+    }
+
+    #[must_use]
+    pub const fn structure_size(&self) -> u16 {
+        self.structure_size
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u16 {
+        self.version
+    }
+
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    #[must_use]
+    pub const fn reply_capacity(&self) -> u32 {
+        self.reply_capacity
+    }
+
+    #[must_use]
+    pub const fn reserved(&self) -> u32 {
+        self.reserved
+    }
+
+    #[must_use]
+    pub const fn has_supported_body(&self) -> bool {
+        self.structure_size as usize == size_of::<Self>()
+            && self.version == rite_semantic_surface_version_1
+            && self.flags == 0
+            && self.reply_capacity == rite_semantic_surface_snapshot_v1_size
+            && self.reserved == 0
+    }
+
+    /// Encode the exact version-1 request without exposing Rust object layout.
+    #[must_use]
+    pub fn encode_le(&self) -> [u8; 16] {
+        let mut bytes = [0; 16];
+        bytes[0..2].copy_from_slice(&self.structure_size.to_le_bytes());
+        bytes[2..4].copy_from_slice(&self.version.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.flags.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.reply_capacity.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.reserved.to_le_bytes());
+        bytes
+    }
+}
+
+impl Default for rite_semantic_surface_request_v1 {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -945,6 +1063,15 @@ impl rite_exit_payload {
     pub const fn has_supported_body(&self) -> bool {
         self.reserved == 0
     }
+
+    /// Encode the fixed exit body without exposing Rust object layout.
+    #[must_use]
+    pub fn encode_le(&self) -> [u8; 8] {
+        let mut bytes = [0; 8];
+        bytes[0..4].copy_from_slice(&self.code.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.reserved.to_le_bytes());
+        bytes
+    }
 }
 
 /// Status returned by a kernel rite boundary.
@@ -1049,6 +1176,21 @@ impl rite_call {
         }
         rite_status::ok
     }
+
+    /// Encode the fixed call prefix without exposing Rust object layout.
+    #[must_use]
+    pub fn encode_le(&self) -> [u8; 40] {
+        let mut bytes = [0; 40];
+        bytes[0..2].copy_from_slice(&self.header_size.to_le_bytes());
+        bytes[2..4].copy_from_slice(&self.operation.raw().to_le_bytes());
+        bytes[4..6].copy_from_slice(&self.payload_kind.raw().to_le_bytes());
+        bytes[6..8].copy_from_slice(&self.reserved.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.rights_present.to_le_bytes());
+        bytes[16..20].copy_from_slice(&self.payload_size.to_le_bytes());
+        bytes[20..24].copy_from_slice(&self.payload_limit.to_le_bytes());
+        bytes[24..40].copy_from_slice(&self.trace_id.bytes);
+        bytes
+    }
 }
 
 /// Fixed reply prefix for a kernel rite call.
@@ -1097,9 +1239,39 @@ impl rite_reply {
             && self.reserved == 0
             && self.reserved_2 == 0
     }
+
+    /// Decode one fixed little-endian reply prefix as ordinary integer data.
+    ///
+    /// This does not validate the returned prefix. Unknown status and payload
+    /// values remain representable and reject through `has_supported_header`.
+    #[must_use]
+    pub fn decode_le(bytes: &[u8; 40]) -> Self {
+        let mut trace = [0; 16];
+        trace.copy_from_slice(&bytes[24..40]);
+        Self {
+            header_size: u16::from_le_bytes([bytes[0], bytes[1]]),
+            status: rite_status::from_raw(u16::from_le_bytes([bytes[2], bytes[3]])),
+            payload_kind: rite_payload_kind::from_raw(u16::from_le_bytes([bytes[4], bytes[5]])),
+            reserved: u16::from_le_bytes([bytes[6], bytes[7]]),
+            payload_size: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+            reserved_2: u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+            sequence: u64::from_le_bytes([
+                bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22],
+                bytes[23],
+            ]),
+            trace_id: id_128::from_bytes(trace),
+        }
+    }
 }
 
 const _: () = {
+    assert!(size_of::<rite_semantic_surface_request_v1>() == 16);
+    assert!(core::mem::offset_of!(rite_semantic_surface_request_v1, structure_size) == 0);
+    assert!(core::mem::offset_of!(rite_semantic_surface_request_v1, version) == 2);
+    assert!(core::mem::offset_of!(rite_semantic_surface_request_v1, flags) == 4);
+    assert!(core::mem::offset_of!(rite_semantic_surface_request_v1, reply_capacity) == 8);
+    assert!(core::mem::offset_of!(rite_semantic_surface_request_v1, reserved) == 12);
+
     assert!(size_of::<rite_session_input_action>() == 2);
     assert!(size_of::<rite_session_input_origin>() == 2);
 
@@ -1263,6 +1435,7 @@ mod tests {
         assert_eq!(size_of::<rite_operation>(), 2);
         assert_eq!(size_of::<rite_payload_kind>(), 2);
         assert_eq!(size_of::<rite_status>(), 2);
+        assert_eq!(size_of::<rite_semantic_surface_request_v1>(), 16);
         assert_eq!(size_of::<rite_session_input_action>(), 2);
         assert_eq!(size_of::<rite_session_input_origin>(), 2);
         assert_eq!(size_of::<rite_session_input_request_v1>(), 16);
@@ -1422,7 +1595,7 @@ mod tests {
     #[test]
     fn session_input_numeric_values_and_outer_call_are_exact() {
         assert_eq!(rite_rights::session_input_read, 1 << 5);
-        assert_eq!(rite_rights::known, 0b11_1111);
+        assert_eq!(rite_rights::known, 0b1111_1111);
         assert_eq!(rite_rights::shell_minimum, 0b000111);
         assert_eq!(rite_rights::display_manager_minimum, 0b010110);
         assert_eq!(rite_operation::session_input_read.raw(), 6);
@@ -1487,6 +1660,148 @@ mod tests {
             call.trace_id,
         );
         assert!(reply.has_supported_header());
+    }
+
+    #[test]
+    fn semantic_surface_numeric_values_and_outer_calls_are_exact() {
+        assert_eq!(rite_rights::semantic_surface_submit, 1 << 6);
+        assert_eq!(rite_rights::semantic_surface_read, 1 << 7);
+        assert_eq!(rite_rights::shell_minimum, 0b0000_0111);
+        assert_eq!(rite_rights::display_manager_minimum, 0b0001_0110);
+        assert_eq!(rite_operation::semantic_surface_submit.raw(), 7);
+        assert_eq!(rite_operation::semantic_surface_read.raw(), 8);
+        assert_eq!(
+            rite_operation::semantic_surface_submit.required_right(),
+            Some(rite_rights::semantic_surface_submit)
+        );
+        assert_eq!(
+            rite_operation::semantic_surface_read.required_right(),
+            Some(rite_rights::semantic_surface_read)
+        );
+        assert_eq!(rite_payload_kind::semantic_surface_snapshot.raw(), 8);
+        assert_eq!(rite_payload_kind::semantic_surface_request.raw(), 9);
+        assert!(rite_payload_kind::semantic_surface_snapshot.is_known());
+        assert!(rite_payload_kind::semantic_surface_request.is_known());
+
+        let submit = rite_call::new(
+            rite_operation::semantic_surface_submit,
+            rite_payload_kind::semantic_surface_snapshot,
+            rite_rights::semantic_surface_submit,
+            rite_semantic_surface_snapshot_v1_size,
+            rite_semantic_surface_snapshot_v1_size,
+            id_128::from_bytes([0x71; 16]),
+        );
+        assert_eq!(submit.validate_prefix(), rite_status::ok);
+
+        let read = rite_call::new(
+            rite_operation::semantic_surface_read,
+            rite_payload_kind::semantic_surface_request,
+            rite_rights::semantic_surface_read,
+            size_of::<rite_semantic_surface_request_v1>() as u32,
+            size_of::<rite_semantic_surface_request_v1>() as u32,
+            id_128::from_bytes([0x82; 16]),
+        );
+        assert_eq!(read.validate_prefix(), rite_status::ok);
+
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::semantic_surface_snapshot,
+            rite_semantic_surface_snapshot_v1_size,
+            3,
+            read.trace_id,
+        );
+        assert!(reply.has_supported_header());
+    }
+
+    #[test]
+    fn semantic_surface_request_accepts_only_the_exact_version_1_shape() {
+        let request = rite_semantic_surface_request_v1::new();
+        assert!(request.has_supported_body());
+        assert_eq!(request.structure_size(), 16);
+        assert_eq!(request.version(), rite_semantic_surface_version_1);
+        assert_eq!(request.flags(), 0);
+        assert_eq!(request.reply_capacity(), 528);
+        assert_eq!(request.reserved(), 0);
+
+        for malformed in [
+            rite_semantic_surface_request_v1::from_raw_parts(15, 1, 0, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(17, 1, 0, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 0, 0, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 2, 0, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 1, 1, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 1, u32::MAX, 528, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 1, 0, 527, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 1, 0, 529, 0),
+            rite_semantic_surface_request_v1::from_raw_parts(16, 1, 0, 528, 1),
+        ] {
+            assert!(!malformed.has_supported_body());
+        }
+    }
+
+    #[test]
+    fn semantic_surface_native_wire_helpers_are_exact_little_endian() {
+        let request = rite_semantic_surface_request_v1::from_raw_parts(
+            0x0102,
+            0x0304,
+            0x0506_0708,
+            0x1112_1314,
+            0x2122_2324,
+        );
+        assert_eq!(
+            request.encode_le(),
+            [
+                0x02, 0x01, 0x04, 0x03, 0x08, 0x07, 0x06, 0x05, 0x14, 0x13, 0x12, 0x11, 0x24, 0x23,
+                0x22, 0x21,
+            ]
+        );
+
+        let trace = id_128::from_bytes([
+            0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e,
+            0x3f, 0x40,
+        ]);
+        let call = rite_call {
+            header_size: 0x0102,
+            operation: rite_operation::from_raw(0x0304),
+            payload_kind: rite_payload_kind::from_raw(0x0506),
+            reserved: 0x0708,
+            rights_present: 0x1112_1314_1516_1718,
+            payload_size: 0x2122_2324,
+            payload_limit: 0x2526_2728,
+            trace_id: trace,
+        };
+        let call_bytes = call.encode_le();
+        assert_eq!(&call_bytes[0..8], &[2, 1, 4, 3, 6, 5, 8, 7]);
+        assert_eq!(&call_bytes[8..16], &0x1112_1314_1516_1718_u64.to_le_bytes());
+        assert_eq!(&call_bytes[16..20], &0x2122_2324_u32.to_le_bytes());
+        assert_eq!(&call_bytes[20..24], &0x2526_2728_u32.to_le_bytes());
+        assert_eq!(&call_bytes[24..40], &trace.bytes);
+
+        let exit = rite_exit_payload {
+            code: -0x0102_0304,
+            reserved: 0x1112_1314,
+        };
+        let exit_bytes = exit.encode_le();
+        assert_eq!(&exit_bytes[0..4], &(-0x0102_0304_i32).to_le_bytes());
+        assert_eq!(&exit_bytes[4..8], &0x1112_1314_u32.to_le_bytes());
+
+        let mut reply_bytes = [0; 40];
+        reply_bytes[0..2].copy_from_slice(&0x0102_u16.to_le_bytes());
+        reply_bytes[2..4].copy_from_slice(&0x0304_u16.to_le_bytes());
+        reply_bytes[4..6].copy_from_slice(&0x0506_u16.to_le_bytes());
+        reply_bytes[6..8].copy_from_slice(&0x0708_u16.to_le_bytes());
+        reply_bytes[8..12].copy_from_slice(&0x1112_1314_u32.to_le_bytes());
+        reply_bytes[12..16].copy_from_slice(&0x2122_2324_u32.to_le_bytes());
+        reply_bytes[16..24].copy_from_slice(&0x3132_3334_3536_3738_u64.to_le_bytes());
+        reply_bytes[24..40].copy_from_slice(&trace.bytes);
+        let reply = rite_reply::decode_le(&reply_bytes);
+        assert_eq!(reply.header_size, 0x0102);
+        assert_eq!(reply.status.raw(), 0x0304);
+        assert_eq!(reply.payload_kind.raw(), 0x0506);
+        assert_eq!(reply.reserved, 0x0708);
+        assert_eq!(reply.payload_size, 0x1112_1314);
+        assert_eq!(reply.reserved_2, 0x2122_2324);
+        assert_eq!(reply.sequence, 0x3132_3334_3536_3738);
+        assert_eq!(reply.trace_id, trace);
     }
 
     #[test]

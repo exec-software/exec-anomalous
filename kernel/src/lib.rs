@@ -1,12 +1,14 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
-// This terminal proof has deliberate highest precedence in combined-feature
-// lint builds, leaving otherwise reachable normal and older proof paths unused.
+// The semantic-surface transport terminal proof has deliberate highest
+// precedence in combined-feature lint builds, leaving otherwise reachable
+// normal and older proof paths unused.
 #![cfg_attr(
     all(
         any(
             feature = "input_wait_test",
             feature = "display_vessel_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         ),
         not(test)
     ),
@@ -14,7 +16,11 @@
 )]
 #![cfg_attr(
     all(
-        any(feature = "display_vessel_test", feature = "supervised_renderer_test"),
+        any(
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ),
         not(test)
     ),
     allow(unused_imports)
@@ -27,19 +33,32 @@ mod circle;
 mod console;
 #[cfg(any(
     test,
-    feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    all(
+        feature = "display_vessel_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    ),
+    all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test")
+    )
 ))]
 mod display;
 mod event;
 mod identity;
 mod input;
-#[cfg(all(feature = "interrupt_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "interrupt_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 mod interrupt_test;
 mod ipc;
 mod memory;
 mod rite;
 mod scheduler;
+#[cfg(any(test, feature = "semantic_surface_transport_test"))]
+mod semantic_surface;
 #[cfg(any(test, feature = "input_wait_test"))]
 mod session_input;
 mod shell;
@@ -191,6 +210,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     #[cfg(all(
         feature = "display_vessel_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     match framebuffer {
@@ -206,7 +226,11 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
     }
 
     #[cfg(any(
-        feature = "supervised_renderer_test",
+        all(
+            feature = "supervised_renderer_test",
+            not(feature = "semantic_surface_transport_test")
+        ),
+        feature = "semantic_surface_transport_test",
         not(feature = "display_vessel_test"),
         test
     ))]
@@ -214,19 +238,22 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         #[cfg(all(
             feature = "fault_test",
             not(feature = "input_wait_test"),
-            not(feature = "supervised_renderer_test")
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
         ))]
         arch::run_fault_test();
         #[cfg(all(
             feature = "circle_test",
             not(feature = "input_wait_test"),
-            not(feature = "supervised_renderer_test")
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
         ))]
         arch::run_circle_test();
         #[cfg(all(
             feature = "control_test",
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         arch::run_control_test();
@@ -235,6 +262,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         {
@@ -251,6 +279,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             feature = "memory_test",
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         arch::run_memory_test();
@@ -287,7 +316,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             );
         }
 
-        #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+        #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+        arch::run_semantic_surface_transport_test();
+
+        #[cfg(all(
+            feature = "supervised_renderer_test",
+            not(feature = "semantic_surface_transport_test"),
+            not(test)
+        ))]
         match framebuffer {
             Some(framebuffer) => arch::run_supervised_renderer_test(framebuffer),
             None => {
@@ -307,6 +343,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         arch::run_scheduler_test();
@@ -315,6 +352,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         arch::run_supervision_test();
@@ -322,6 +360,7 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             feature = "shell_vessel_test",
             not(feature = "input_wait_test"),
             not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test"),
             not(test)
         ))]
         {
@@ -338,7 +377,8 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         #[cfg(all(
             feature = "interrupt_test",
             not(feature = "input_wait_test"),
-            not(feature = "supervised_renderer_test")
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
         ))]
         interrupt_test::run(&mut serial);
 
@@ -346,12 +386,14 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         // and the same built kernel enters the interactive environment.
         #[cfg(all(
             not(feature = "input_wait_test"),
-            not(feature = "supervised_renderer_test")
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
         ))]
         arch::qemu_exit_success();
         #[cfg(all(
             not(feature = "input_wait_test"),
-            not(feature = "supervised_renderer_test")
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
         ))]
         let screen = if let Some(framebuffer) = framebuffer {
             // SAFETY: Boot drawing released its temporary canvas, leaving the
@@ -360,7 +402,10 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         } else {
             console::screen_console::with_vga_text()
         };
-        #[cfg(not(feature = "supervised_renderer_test"))]
+        #[cfg(all(
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
+        ))]
         match () {
             #[cfg(not(feature = "input_wait_test"))]
             () => shell::run(screen, &mut serial, input_available),
@@ -369,7 +414,13 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             #[cfg(all(feature = "input_wait_test", test))]
             () => arch::halt_forever(),
         }
-        #[cfg(all(feature = "supervised_renderer_test", test))]
+        #[cfg(all(
+            any(
+                feature = "supervised_renderer_test",
+                feature = "semantic_surface_transport_test"
+            ),
+            test
+        ))]
         arch::halt_forever()
     }
 }

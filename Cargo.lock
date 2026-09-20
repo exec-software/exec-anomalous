@@ -25,6 +25,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-desktop-transport"
+version = "0.1.0"
+dependencies = [
+ "anomalous-desktop-scene",
+ "anomalous-desktop-service",
+]
+
+[[package]]
+name = "anomalous-semantic-surface-consumer"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-desktop-transport",
+]
+
+[[package]]
+name = "anomalous-semantic-surface-source"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-desktop-transport",
+]
+
+[[package]]
 name = "anomalous-session"
 version = "0.1.0"
 
@@ -48,6 +72,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "anomalous-abi",
+ "anomalous-desktop-transport",
  "anomalous-session",
 ]
 

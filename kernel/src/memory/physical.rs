@@ -539,7 +539,11 @@ impl<'ledger> frame_allocator<'ledger> {
 impl prepared_frame_release<'_, '_> {
     /// Return the exact already-validated physical extent to clear.
     #[must_use]
-    #[cfg(any(test, feature = "supervised_renderer_test"))]
+    #[cfg(any(
+        test,
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))]
     pub const fn range(&self) -> physical_range {
         self.range
     }

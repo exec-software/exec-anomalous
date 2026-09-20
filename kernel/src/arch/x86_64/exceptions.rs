@@ -2,7 +2,11 @@ use core::arch::asm;
 use core::fmt::Write;
 use core::mem;
 use core::ptr;
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,13 +18,15 @@ const architectural_exception_count: usize = 32;
 #[cfg(all(
     feature = "circle_test",
     not(feature = "input_wait_test"),
-    not(feature = "supervised_renderer_test")
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
 ))]
 pub(super) const circle_report_vector: usize = 0xf0;
 #[cfg(all(
     feature = "control_test",
     not(feature = "input_wait_test"),
     not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test"),
     not(test)
 ))]
 pub(super) const control_gate_vector: usize = 0xf1;
@@ -30,7 +36,8 @@ pub(super) const control_gate_vector: usize = 0xf1;
         feature = "shell_vessel_test",
         feature = "input_wait_test",
         feature = "display_vessel_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ),
     not(test)
 ))]
@@ -41,14 +48,19 @@ pub(super) const rite_gate_vector: usize = 0xf3;
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ),
     not(test)
 ))]
 pub(super) const scheduler_gate_vector: usize = 0xf2;
 #[cfg(any(
     test,
-    all(feature = "fault_test", not(feature = "supervised_renderer_test"))
+    all(
+        feature = "fault_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
 ))]
 const invalid_opcode_vector: u64 = 6;
 const double_fault_vector: usize = 8;
@@ -56,7 +68,11 @@ const page_fault_vector: u64 = 14;
 const nmi_vector: usize = 2;
 #[cfg(any(
     test,
-    all(feature = "fault_test", not(feature = "supervised_renderer_test"))
+    all(
+        feature = "fault_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
 ))]
 const no_expected_fault: u64 = u64::MAX;
 
@@ -131,7 +147,11 @@ pub(super) struct exception_snapshot {
 
 #[cfg(any(
     test,
-    all(feature = "fault_test", not(feature = "supervised_renderer_test"))
+    all(
+        feature = "fault_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
 ))]
 #[derive(Clone, Copy)]
 struct expected_fault {
@@ -141,11 +161,23 @@ struct expected_fault {
 }
 
 static exception_active: AtomicBool = AtomicBool::new(false);
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 static expected_fault_vector: AtomicU64 = AtomicU64::new(no_expected_fault);
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 static expected_fault_instruction_pointer: AtomicU64 = AtomicU64::new(0);
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 static expected_fault_code_segment: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" {
@@ -181,18 +213,24 @@ unsafe extern "C" {
     fn x86_64_exception_stub_29();
     fn x86_64_exception_stub_30();
     fn x86_64_exception_stub_31();
-    #[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+    #[cfg(all(
+        feature = "fault_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    ))]
     fn x86_64_fault_test_invalid_opcode();
     #[cfg(all(
         feature = "circle_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     fn x86_64_circle_report_entry();
     #[cfg(all(
         feature = "control_test",
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     fn x86_64_control_gate_entry();
@@ -201,6 +239,7 @@ unsafe extern "C" {
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     fn x86_64_rite_gate_entry();
@@ -208,30 +247,40 @@ unsafe extern "C" {
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     fn x86_64_shell_vessel_rite_gate_entry();
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     fn x86_64_input_wait_rite_gate_entry();
     #[cfg(all(
         feature = "display_vessel_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     fn x86_64_display_vessel_gate_entry();
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     fn x86_64_supervised_renderer_rite_gate_entry();
+    #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+    fn x86_64_semantic_surface_transport_rite_gate_entry();
     #[cfg(all(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         ),
         not(test)
     ))]
@@ -297,7 +346,8 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
     #[cfg(all(
         feature = "circle_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     {
         // SAFETY: The feature-local vector lies within the fixed IDT, its
@@ -318,6 +368,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         feature = "control_test",
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     {
@@ -340,6 +391,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     {
@@ -361,6 +413,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     {
@@ -382,6 +435,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     {
@@ -402,6 +456,7 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
     #[cfg(all(
         feature = "display_vessel_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     {
@@ -419,7 +474,11 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     {
         // SAFETY: The supervised renderer is the sole terminal proof owner of
         // the Rite vector. Its resident entry returns only a runtime-validated
@@ -436,13 +495,30 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
+    #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+    {
+        // SAFETY: This highest-precedence proof exclusively owns the fixed
+        // Rite gate and its resident entry validates every returned task frame.
+        let installed = unsafe {
+            idt::install_gate(
+                rite_gate_vector,
+                x86_64_semantic_surface_transport_rite_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
     #[cfg(all(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         ),
         not(test)
     ))]
@@ -467,7 +543,11 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
     unsafe { idt::load() };
 }
 
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 pub fn run_invalid_opcode_test(code_selector: u16) {
     let instruction_pointer = x86_64_fault_test_invalid_opcode as *const () as usize as u64;
     expected_fault_instruction_pointer.store(instruction_pointer, Ordering::Relaxed);
@@ -523,7 +603,8 @@ unsafe extern "C" fn x86_64_exception_dispatch(
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         ),
         not(test)
     ))]
@@ -546,13 +627,15 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     #[cfg(all(
         feature = "circle_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     let expected_circle_fault = super::circle_test::matches_expected_fault(snapshot);
     #[cfg(not(all(
         feature = "circle_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     )))]
     let expected_circle_fault = false;
     let expected_fault_test = consume_expected_fault(snapshot);
@@ -570,7 +653,8 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     #[cfg(all(
         feature = "circle_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if expected_circle_fault {
         super::circle_test::contain_expected_fault(snapshot, &mut serial);
@@ -596,7 +680,8 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ),
     not(test)
 ))]
@@ -610,7 +695,8 @@ fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
     feature = "supervision_test",
     feature = "shell_vessel_test",
     feature = "input_wait_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
     frame.error_code == 0
@@ -665,12 +751,20 @@ pub(super) unsafe fn snapshot_from_frame(
     }
 }
 
-#[cfg(all(feature = "circle_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "circle_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 pub(super) fn reset_after_contained_fault() {
     exception_active.store(false, Ordering::Release);
 }
 
-#[cfg(all(feature = "fault_test", not(feature = "supervised_renderer_test")))]
+#[cfg(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+))]
 fn consume_expected_fault(snapshot: exception_snapshot) -> bool {
     let expected = expected_fault {
         vector: expected_fault_vector.swap(no_expected_fault, Ordering::AcqRel),
@@ -680,14 +774,22 @@ fn consume_expected_fault(snapshot: exception_snapshot) -> bool {
     expected_fault_matches(snapshot, expected)
 }
 
-#[cfg(not(all(feature = "fault_test", not(feature = "supervised_renderer_test"))))]
+#[cfg(not(all(
+    feature = "fault_test",
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test")
+)))]
 fn consume_expected_fault(_snapshot: exception_snapshot) -> bool {
     false
 }
 
 #[cfg(any(
     test,
-    all(feature = "fault_test", not(feature = "supervised_renderer_test"))
+    all(
+        feature = "fault_test",
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
 ))]
 fn expected_fault_matches(snapshot: exception_snapshot, expected: expected_fault) -> bool {
     expected.vector != no_expected_fault

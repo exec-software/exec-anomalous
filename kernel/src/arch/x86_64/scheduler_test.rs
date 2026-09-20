@@ -153,16 +153,52 @@ pub(super) fn frame_address_matches_stack(
 }
 
 pub(super) fn user_return_fields_are_valid(frame: scheduler_frame, bounds: task_bounds) -> bool {
+    user_return_fields_are_valid_with_stack_top(frame, bounds, user_stack_top)
+}
+
+pub(super) fn user_return_fields_are_valid_with_stack_top(
+    frame: scheduler_frame,
+    bounds: task_bounds,
+    expected_stack_top: u64,
+) -> bool {
+    user_return_fields_are_valid_within_stack(frame, bounds)
+        && frame.stack_pointer == expected_stack_top
+}
+
+pub(super) fn user_return_fields_are_valid_within_stack(
+    frame: scheduler_frame,
+    bounds: task_bounds,
+) -> bool {
     frame.error_code == 0
         && frame.code_segment == u64::from(descriptors::user_code_selector)
         && frame.stack_segment == u64::from(descriptors::user_data_selector)
-        && frame.stack_pointer == user_stack_top
         && frame.flags & (1 << 1) != 0
         && frame.flags & (3 << 12) == 0
         && frame.flags & (1 << 10) == 0
         && frame.flags & (1 << 14) == 0
         && bounds.contains_code(frame.instruction_pointer)
         && bounds.contains_stack_pointer(frame.stack_pointer)
+}
+
+pub(super) fn gate_registers_are_canonical(
+    frame: scheduler_frame,
+    expected_register_15: u64,
+) -> bool {
+    frame.accumulator == 0
+        && frame.base == 0
+        && frame.counter == 0
+        && frame.data == 0
+        && frame.frame_pointer == 0
+        && frame.source_index == 0
+        && frame.destination_index == 0
+        && frame.register_8 == 0
+        && frame.register_9 == 0
+        && frame.register_10 == 0
+        && frame.register_11 == 0
+        && frame.register_12 == 0
+        && frame.register_13 == 0
+        && frame.register_14 == 0
+        && frame.register_15 == expected_register_15
 }
 
 fn expected_invalid_opcode_matches(
@@ -689,13 +725,18 @@ impl scheduler_runtime {
 }
 
 pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_frame) -> bool {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         return super::supervised_renderer_test::user_interrupt_frame_is_valid(frame);
     }
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -704,7 +745,8 @@ pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::user_interrupt_frame_is_valid(frame);
@@ -713,7 +755,8 @@ pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::user_interrupt_frame_is_valid(frame);
@@ -735,13 +778,18 @@ pub(super) fn dispatch_timer_interrupt(
     frame: *mut interrupts::interrupt_frame,
     observed_at: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         return super::supervised_renderer_test::dispatch_timer_interrupt(frame, observed_at);
     }
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -750,7 +798,8 @@ pub(super) fn dispatch_timer_interrupt(
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::dispatch_timer_interrupt(frame, observed_at);
@@ -759,7 +808,8 @@ pub(super) fn dispatch_timer_interrupt(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::dispatch_timer_interrupt(frame, observed_at);
@@ -871,13 +921,18 @@ pub(super) fn contain_expected_user_exception(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         return super::supervised_renderer_test::contain_expected_user_exception(frame, snapshot);
     }
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -886,7 +941,8 @@ pub(super) fn contain_expected_user_exception(
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return super::shell_vessel_test::contain_expected_user_exception(frame, snapshot);
@@ -895,7 +951,8 @@ pub(super) fn contain_expected_user_exception(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return super::supervision_test::contain_expected_user_exception(frame, snapshot);
@@ -912,13 +969,18 @@ pub(super) fn contain_expected_user_exception(
 }
 
 pub(super) fn scheduler_is_active() -> bool {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         return true;
     }
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -927,7 +989,8 @@ pub(super) fn scheduler_is_active() -> bool {
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         return true;
@@ -936,7 +999,8 @@ pub(super) fn scheduler_is_active() -> bool {
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         return true;
@@ -945,13 +1009,18 @@ pub(super) fn scheduler_is_active() -> bool {
 }
 
 pub(super) fn reject_unexpected_exception() -> ! {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         super::supervised_renderer_test::reject_unexpected_exception()
     }
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -960,7 +1029,8 @@ pub(super) fn reject_unexpected_exception() -> ! {
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         super::shell_vessel_test::reject_unexpected_exception()
@@ -969,7 +1039,8 @@ pub(super) fn reject_unexpected_exception() -> ! {
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         super::supervision_test::reject_unexpected_exception()
@@ -1030,7 +1101,11 @@ fn contain_user_exception(
 unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
-    #[cfg(all(feature = "supervised_renderer_test", not(test)))]
+    #[cfg(all(
+        feature = "supervised_renderer_test",
+        not(feature = "semantic_surface_transport_test"),
+        not(test)
+    ))]
     if super::supervised_renderer_test::supervised_renderer_is_active() {
         // SAFETY: The shared entry supplied the live 22-qword frame. The
         // renderer runtime validates it and owns the selected return.
@@ -1039,6 +1114,7 @@ unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     #[cfg(all(
         feature = "input_wait_test",
         not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test"),
         not(test)
     ))]
     if super::input_wait_test::input_wait_is_active() {
@@ -1049,7 +1125,8 @@ unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     #[cfg(all(
         feature = "shell_vessel_test",
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::shell_vessel_test::shell_vessel_is_active() {
         // SAFETY: The shared entry supplied the live 22-qword frame. The
@@ -1060,7 +1137,8 @@ unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
         feature = "supervision_test",
         not(feature = "shell_vessel_test"),
         not(feature = "input_wait_test"),
-        not(feature = "supervised_renderer_test")
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
     ))]
     if super::supervision_test::supervision_is_active() {
         // SAFETY: The shared assembly entry supplied the complete live frame;
@@ -2014,6 +2092,60 @@ mod tests {
         ] {
             assert!(!user_return_fields_are_valid(mutation, bounds));
         }
+    }
+
+    #[test]
+    fn user_return_field_gate_accepts_the_task_specific_stack_top() {
+        let bounds = fixture_bounds();
+        let expected_stack_top = user_stack_top - 8;
+        let frame = scheduler_frame {
+            stack_pointer: expected_stack_top,
+            ..scheduler_frame::initial(user_code_address)
+        };
+
+        assert!(!user_return_fields_are_valid(frame, bounds));
+        assert!(user_return_fields_are_valid_with_stack_top(
+            frame,
+            bounds,
+            expected_stack_top
+        ));
+    }
+
+    #[test]
+    fn user_return_field_gate_accepts_a_live_stack_frame_within_bounds() {
+        let bounds = fixture_bounds();
+        let frame = scheduler_frame {
+            stack_pointer: user_stack_top - 56,
+            ..scheduler_frame::initial(user_code_address)
+        };
+
+        assert!(!user_return_fields_are_valid(frame, bounds));
+        assert!(user_return_fields_are_valid_within_stack(frame, bounds));
+    }
+
+    #[test]
+    fn gate_register_contract_requires_the_exact_mailbox_register() {
+        let mailbox = 0x0000_6000_0008_0000;
+        let frame = scheduler_frame {
+            register_15: mailbox,
+            ..scheduler_frame::initial(user_code_address)
+        };
+
+        assert!(gate_registers_are_canonical(frame, mailbox));
+        assert!(!gate_registers_are_canonical(
+            scheduler_frame {
+                register_15: mailbox + 8,
+                ..frame
+            },
+            mailbox
+        ));
+        assert!(!gate_registers_are_canonical(
+            scheduler_frame {
+                register_14: 1,
+                ..frame
+            },
+            mailbox
+        ));
     }
 
     #[test]

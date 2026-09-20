@@ -15,7 +15,8 @@ use crate::boot_omen::memory_region;
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         )
     )
 ))]
@@ -35,7 +36,8 @@ use core::{
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         )
     )
 ))]
@@ -64,7 +66,8 @@ pub(crate) enum memory_error {
                 feature = "supervision_test",
                 feature = "shell_vessel_test",
                 feature = "input_wait_test",
-                feature = "supervised_renderer_test"
+                feature = "supervised_renderer_test",
+                feature = "semantic_surface_transport_test"
             )
         ),
         all(
@@ -79,7 +82,8 @@ pub(crate) enum memory_error {
                     feature = "supervision_test",
                     feature = "shell_vessel_test",
                     feature = "input_wait_test",
-                    feature = "supervised_renderer_test"
+                    feature = "supervised_renderer_test",
+                    feature = "semantic_surface_transport_test"
                 )
             )
         )
@@ -105,7 +109,8 @@ impl memory_error {
                         feature = "supervision_test",
                         feature = "shell_vessel_test",
                         feature = "input_wait_test",
-                        feature = "supervised_renderer_test"
+                        feature = "supervised_renderer_test",
+                        feature = "semantic_surface_transport_test"
                     )
                 ),
                 all(
@@ -120,7 +125,8 @@ impl memory_error {
                             feature = "supervision_test",
                             feature = "shell_vessel_test",
                             feature = "input_wait_test",
-                            feature = "supervised_renderer_test"
+                            feature = "supervised_renderer_test",
+                            feature = "semantic_surface_transport_test"
                         )
                     )
                 )
@@ -171,7 +177,8 @@ const allocator_ready: u8 = 2;
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     )
 ))]
 const allocator_borrowed: u8 = 3;
@@ -400,7 +407,8 @@ const fn ranges_overlap(left: physical_range, right: physical_range) -> bool {
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         )
     )
 ))]
@@ -432,7 +440,8 @@ pub(crate) fn with_frame_allocator<R>(
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     )
 ))]
 pub(crate) fn with_frame_allocator<R>(
@@ -460,7 +469,8 @@ pub(crate) fn with_frame_allocator<R>(
             feature = "supervision_test",
             feature = "shell_vessel_test",
             feature = "input_wait_test",
-            feature = "supervised_renderer_test"
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
         )
     )
 ))]
@@ -506,7 +516,8 @@ pub(crate) unsafe fn clear_and_verify(range: physical_range) -> bool {
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     )
 ))]
 pub(crate) unsafe fn clear_and_verify(_range: physical_range) -> bool {

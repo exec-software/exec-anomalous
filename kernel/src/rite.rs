@@ -11,8 +11,9 @@
 use anomalous_abi::{
     id_128, rite_call, rite_display_patch_header_size, rite_display_patch_max_payload_size,
     rite_display_patch_min_payload_size, rite_exit_payload, rite_operation, rite_payload_kind,
-    rite_reply, rite_rights, rite_session_input_delivery_v1, rite_session_input_request_v1,
-    rite_status,
+    rite_reply, rite_rights, rite_semantic_surface_request_v1,
+    rite_semantic_surface_snapshot_v1_size, rite_session_input_delivery_v1,
+    rite_session_input_request_v1, rite_status,
 };
 use core::mem::size_of;
 #[cfg(any(test, feature = "input_wait_test"))]
@@ -30,6 +31,8 @@ const first_rite_sequence: u64 = 1;
 const task_exit_payload_size: u32 = size_of::<rite_exit_payload>() as u32;
 const session_input_request_size: u32 = size_of::<rite_session_input_request_v1>() as u32;
 const session_input_delivery_size: u32 = size_of::<rite_session_input_delivery_v1>() as u32;
+const semantic_surface_request_size: u32 = size_of::<rite_semantic_surface_request_v1>() as u32;
+const semantic_surface_snapshot_size: u32 = rite_semantic_surface_snapshot_v1_size;
 
 /// Independent kernel cap for every variable-length first-wave rite payload.
 pub(crate) const max_rite_payload_size: u32 = 4 * 1024;
@@ -46,6 +49,19 @@ pub(crate) enum rite_error {
     invalid_mapping_identity,
     session_input_not_pending,
     wrong_pending_correlation,
+}
+
+/// Run the one bounded byte-copy loop shared by the native mailbox reader and
+/// the host source-copy fault model.  The caller supplies the byte source so
+/// raw reads remain confined to architecture code.
+pub(crate) fn copy_bounded_body_bytes(
+    destination: &mut [u8],
+    mut source: impl FnMut(usize) -> Result<u8, &'static str>,
+) -> Result<(), &'static str> {
+    for (index, byte) in destination.iter_mut().enumerate() {
+        *byte = source(index)?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -415,9 +431,12 @@ impl rite_channel {
         })
     }
 
-    #[cfg(any(test, feature = "input_wait_test"))]
     pub(crate) fn close_idle(&mut self) -> Result<(), rite_error> {
-        if self.state != rite_channel_state::idle || self.session_input_pending.is_some() {
+        if self.state != rite_channel_state::idle {
+            return Err(rite_error::invalid_completion);
+        }
+        #[cfg(any(test, feature = "input_wait_test"))]
+        if self.session_input_pending.is_some() {
             return Err(rite_error::invalid_completion);
         }
         self.state = rite_channel_state::closed;
@@ -484,6 +503,15 @@ pub(crate) struct rite_admission<'a> {
     sequence: u64,
     trace_id: id_128,
     settled: bool,
+}
+
+/// A submit completion whose exact running-task revalidation has already
+/// succeeded.  The semantic-surface endpoint may commit only while this token
+/// is live, so the architecture path cannot publish endpoint ownership before
+/// a fallible Rite revalidation.
+#[must_use = "commit or drop the prepared semantic-surface submit completion"]
+pub(crate) struct prepared_semantic_surface_submit_completion<'a> {
+    admission: rite_admission<'a>,
 }
 
 impl<'a> rite_admission<'a> {
@@ -567,6 +595,7 @@ impl<'a> rite_admission<'a> {
     {
         if self.operation == rite_operation::input_read
             || self.operation == rite_operation::session_input_read
+            || self.operation == rite_operation::semantic_surface_read
         {
             return self.close_with(rite_error::invalid_completion);
         }
@@ -609,6 +638,51 @@ impl<'a> rite_admission<'a> {
         Ok(self.settle_empty(rite_status::would_block))
     }
 
+    /// Complete an empty semantic-surface poll without consuming endpoint state.
+    pub(crate) fn finish_semantic_surface_would_block(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::semantic_surface_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+
+        Ok(self.settle_empty(rite_status::would_block))
+    }
+
+    /// Report exact one-slot backpressure for a semantic-surface submission.
+    pub(crate) fn finish_semantic_surface_submit_would_block(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::semantic_surface_submit {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+
+        Ok(self.settle_empty(rite_status::would_block))
+    }
+
+    /// Revalidate the exact source task before its prepared endpoint body is
+    /// committed.  No endpoint mutation occurs before this method succeeds.
+    pub(crate) fn prepare_semantic_surface_submit_ok(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<prepared_semantic_surface_submit_completion<'a>, rite_error> {
+        if self.operation != rite_operation::semantic_surface_submit {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        Ok(prepared_semantic_surface_submit_completion { admission: self })
+    }
+
     /// Complete an authorized semantic-session read after exact route closure.
     pub(crate) fn finish_session_input_interrupted(
         mut self,
@@ -635,6 +709,44 @@ impl<'a> rite_admission<'a> {
             rite_status::ok,
             rite_payload_kind::session_input_delivery,
             session_input_delivery_size,
+            self.sequence,
+            self.trace_id,
+        ))
+    }
+
+    /// Construct the exact nonempty semantic-surface reply before copy-out.
+    pub(crate) fn semantic_surface_delivery_reply(&self) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::semantic_surface_read {
+            return Err(rite_error::invalid_completion);
+        }
+        Ok(rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::semantic_surface_snapshot,
+            semantic_surface_snapshot_size,
+            self.sequence,
+            self.trace_id,
+        ))
+    }
+
+    /// Construct an exact payload-free semantic-surface outcome before its
+    /// fixed reply area is staged with an invalid header.
+    pub(crate) fn semantic_surface_empty_reply(
+        &self,
+        status: rite_status,
+    ) -> Result<rite_reply, rite_error> {
+        if !matches!(
+            self.operation,
+            rite_operation::semantic_surface_submit | rite_operation::semantic_surface_read
+        ) || !matches!(
+            status,
+            rite_status::would_block | rite_status::denied | rite_status::bad_payload
+        ) {
+            return Err(rite_error::invalid_completion);
+        }
+        Ok(rite_reply::new(
+            status,
+            rite_payload_kind::none,
+            0,
             self.sequence,
             self.trace_id,
         ))
@@ -692,6 +804,34 @@ impl<'a> rite_admission<'a> {
         Ok(reply)
     }
 
+    /// Settle one synchronous semantic-surface delivery after complete copy-out.
+    pub(crate) fn finish_semantic_surface_delivery<F>(
+        mut self,
+        tasks: &task_table,
+        commit: F,
+    ) -> Result<rite_reply, rite_error>
+    where
+        F: FnOnce(),
+    {
+        if self.operation != rite_operation::semantic_surface_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        commit();
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::semantic_surface_snapshot,
+            semantic_surface_snapshot_size,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
+    }
+
     /// Return a canonical payload-free error after body copy or preflight fails.
     ///
     /// This path revalidates the exact running incarnation and cannot be used to
@@ -728,6 +868,35 @@ impl<'a> rite_admission<'a> {
         self.channel.state = rite_channel_state::closed;
         self.settled = true;
         Err(error)
+    }
+}
+
+impl prepared_semantic_surface_submit_completion<'_> {
+    /// Construct the exact payload-free success reply before the source
+    /// mailbox is staged.  This does not settle the Rite channel.
+    pub(crate) const fn reply(&self) -> rite_reply {
+        rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::none,
+            0,
+            self.admission.sequence,
+            self.admission.trace_id,
+        )
+    }
+
+    /// Linearize one already-prevalidated endpoint submit and settle its Rite
+    /// channel.  The callback is deliberately infallible: all admission,
+    /// body, binding, endpoint-preparation, and task-incarnation checks must
+    /// have completed before it is called.
+    pub(crate) fn commit<F>(mut self, commit: F) -> rite_reply
+    where
+        F: FnOnce(),
+    {
+        let reply = self.reply();
+        commit();
+        let settled = self.admission.settle_empty(rite_status::ok);
+        debug_assert_eq!(settled, reply);
+        settled
     }
 }
 
@@ -859,7 +1028,16 @@ fn validate_call(
     {
         return rite_status::bad_payload;
     }
-    if call.operation == rite_operation::display_update && call.payload_limit != call.payload_size {
+    if matches!(
+        call.operation,
+        rite_operation::display_update | rite_operation::semantic_surface_submit
+    ) && call.payload_limit != call.payload_size
+    {
+        return rite_status::bad_payload;
+    }
+    if call.operation == rite_operation::semantic_surface_read
+        && call.payload_limit != semantic_surface_request_size
+    {
         return rite_status::bad_payload;
     }
 
@@ -900,6 +1078,14 @@ fn payload_metadata_shape_is_valid(
             payload_kind == rite_payload_kind::session_input_request
                 && payload_size == session_input_request_size
         }
+        value if value == rite_operation::semantic_surface_submit.raw() => {
+            payload_kind == rite_payload_kind::semantic_surface_snapshot
+                && payload_size == semantic_surface_snapshot_size
+        }
+        value if value == rite_operation::semantic_surface_read.raw() => {
+            payload_kind == rite_payload_kind::semantic_surface_request
+                && payload_size == semantic_surface_request_size
+        }
         _ => false,
     }
 }
@@ -913,6 +1099,12 @@ const fn operation_payload_cap(operation: rite_operation) -> u32 {
             rite_display_patch_max_payload_size
         }
         value if value == rite_operation::session_input_read.raw() => session_input_request_size,
+        value if value == rite_operation::semantic_surface_submit.raw() => {
+            semantic_surface_snapshot_size
+        }
+        value if value == rite_operation::semantic_surface_read.raw() => {
+            semantic_surface_request_size
+        }
         _ => max_rite_payload_size,
     }
 }
@@ -1774,6 +1966,156 @@ mod tests {
         assert!(!committed);
         assert!(matches!(
             channel.assess(&other_tasks, other_vessel, input_request),
+            Err(rite_error::channel_closed)
+        ));
+    }
+
+    #[test]
+    fn semantic_surface_outer_shapes_and_completions_are_exact() {
+        let (_circles, tasks, vessel) = running_fixture();
+        let submit = call_with_limit(
+            rite_operation::semantic_surface_submit,
+            rite_payload_kind::semantic_surface_snapshot,
+            rite_rights::semantic_surface_submit,
+            semantic_surface_snapshot_size,
+            semantic_surface_snapshot_size,
+        );
+        let mut submit_channel =
+            rite_channel::try_new(vessel, rite_rights::semantic_surface_submit).expect("grant");
+        let mut submitted = false;
+        let completion = admitted(
+            submit_channel
+                .assess(&tasks, vessel, submit)
+                .expect("submit admission"),
+        )
+        .prepare_semantic_surface_submit_ok(&tasks)
+        .expect("submit revalidation");
+        let submitted_reply = completion.commit(|| submitted = true);
+        assert!(submitted);
+        assert_eq!(submitted_reply.status, rite_status::ok);
+        let full = admitted(
+            submit_channel
+                .assess(&tasks, vessel, submit)
+                .expect("full submit admission"),
+        )
+        .finish_semantic_surface_submit_would_block(&tasks)
+        .expect("full submit completion");
+        assert_eq!(full.status, rite_status::would_block);
+        assert_eq!(full.payload_kind, rite_payload_kind::none);
+        assert_eq!(full.payload_size, 0);
+
+        let read = call_with_limit(
+            rite_operation::semantic_surface_read,
+            rite_payload_kind::semantic_surface_request,
+            rite_rights::semantic_surface_read,
+            semantic_surface_request_size,
+            semantic_surface_request_size,
+        );
+        let mut read_channel =
+            rite_channel::try_new(vessel, rite_rights::semantic_surface_read).expect("grant");
+        let admission = admitted(
+            read_channel
+                .assess(&tasks, vessel, read)
+                .expect("read admission"),
+        );
+        let prepared_reply = admission
+            .semantic_surface_delivery_reply()
+            .expect("delivery reply");
+        assert_eq!(prepared_reply.status, rite_status::ok);
+        assert_eq!(
+            prepared_reply.payload_kind,
+            rite_payload_kind::semantic_surface_snapshot
+        );
+        assert_eq!(prepared_reply.payload_size, semantic_surface_snapshot_size);
+        let mut consumed = false;
+        let committed_reply = admission
+            .finish_semantic_surface_delivery(&tasks, || consumed = true)
+            .expect("delivery completion");
+        assert!(consumed);
+        assert_eq!(committed_reply, prepared_reply);
+
+        let empty = admitted(
+            read_channel
+                .assess(&tasks, vessel, read)
+                .expect("empty read admission"),
+        )
+        .finish_semantic_surface_would_block(&tasks)
+        .expect("empty poll completion");
+        assert_eq!(empty.status, rite_status::would_block);
+        assert_eq!(empty.payload_kind, rite_payload_kind::none);
+        assert_eq!(empty.payload_size, 0);
+
+        for malformed in [
+            call_with_limit(
+                rite_operation::semantic_surface_submit,
+                rite_payload_kind::semantic_surface_request,
+                rite_rights::semantic_surface_submit,
+                semantic_surface_snapshot_size,
+                semantic_surface_snapshot_size,
+            ),
+            call_with_limit(
+                rite_operation::semantic_surface_submit,
+                rite_payload_kind::semantic_surface_snapshot,
+                rite_rights::semantic_surface_submit,
+                semantic_surface_snapshot_size - 1,
+                semantic_surface_snapshot_size,
+            ),
+            call_with_limit(
+                rite_operation::semantic_surface_submit,
+                rite_payload_kind::semantic_surface_snapshot,
+                rite_rights::semantic_surface_submit,
+                semantic_surface_snapshot_size,
+                semantic_surface_snapshot_size + 1,
+            ),
+            call_with_limit(
+                rite_operation::semantic_surface_read,
+                rite_payload_kind::semantic_surface_snapshot,
+                rite_rights::semantic_surface_read,
+                semantic_surface_request_size,
+                semantic_surface_request_size,
+            ),
+            call_with_limit(
+                rite_operation::semantic_surface_read,
+                rite_payload_kind::semantic_surface_request,
+                rite_rights::semantic_surface_read,
+                semantic_surface_request_size + 1,
+                semantic_surface_request_size + 1,
+            ),
+        ] {
+            let grant = malformed.rights_present;
+            let mut channel = rite_channel::try_new(vessel, grant).expect("exact grant");
+            assert_eq!(
+                rejected(channel.assess(&tasks, vessel, malformed).expect("sequence")).status,
+                rite_status::bad_payload
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_surface_submit_revalidates_before_endpoint_commit() {
+        let (_circles, mut tasks, vessel) = running_fixture();
+        let request = call_with_limit(
+            rite_operation::semantic_surface_submit,
+            rite_payload_kind::semantic_surface_snapshot,
+            rite_rights::semantic_surface_submit,
+            semantic_surface_snapshot_size,
+            semantic_surface_snapshot_size,
+        );
+        let mut channel =
+            rite_channel::try_new(vessel, rite_rights::semantic_surface_submit).expect("grant");
+        let admission = admitted(
+            channel
+                .assess(&tasks, vessel, request)
+                .expect("submit admission"),
+        );
+        tasks.exit(vessel).expect("source exits before commit");
+
+        assert!(matches!(
+            admission.prepare_semantic_surface_submit_ok(&tasks),
+            Err(rite_error::stale_admission)
+        ));
+        assert!(matches!(
+            channel.assess(&tasks, vessel, request),
             Err(rite_error::channel_closed)
         ));
     }

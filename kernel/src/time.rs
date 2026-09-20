@@ -31,7 +31,8 @@ impl timebase_id {
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ))]
     pub(crate) const fn generation(self) -> u32 {
         self.generation
@@ -75,7 +76,8 @@ impl monotonic_instant {
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ))]
     pub(crate) const fn timebase(self) -> timebase_id {
         self.timebase
@@ -89,7 +91,8 @@ impl monotonic_instant {
         feature = "supervision_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     ))]
     pub(crate) const fn tick(self) -> u64 {
         self.tick

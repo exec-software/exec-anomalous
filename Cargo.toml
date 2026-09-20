@@ -5,10 +5,13 @@ members = [
     "crates/anomalous-desktop-renderer",
     "crates/anomalous-desktop-scene",
     "crates/anomalous-desktop-service",
+    "crates/anomalous-desktop-transport",
     "crates/anomalous-session",
     "crates/anomalous-session-router",
     "kernel",
     "tools/xtask",
+    "vessels/anomalous-semantic-surface-consumer",
+    "vessels/anomalous-semantic-surface-source",
     "vessels/anomalous-supervised-renderer",
 ]
 
@@ -21,6 +24,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 anomalous-abi = { path = "crates/anomalous-abi" }
 anomalous-desktop-scene = { path = "crates/anomalous-desktop-scene" }
+anomalous-desktop-transport = { path = "crates/anomalous-desktop-transport", default-features = false }
 anomalous-session = { path = "crates/anomalous-session" }
 
 [profile.dev]

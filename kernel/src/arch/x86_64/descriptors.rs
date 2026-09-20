@@ -8,7 +8,8 @@ use core::ptr;
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -22,7 +23,8 @@ pub const kernel_code_selector: u16 = 0x08;
         feature = "shell_vessel_test",
         feature = "input_wait_test",
         feature = "display_vessel_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     )),
     allow(dead_code)
 )]
@@ -36,7 +38,8 @@ pub const user_data_selector: u16 = 0x2b;
         feature = "shell_vessel_test",
         feature = "input_wait_test",
         feature = "display_vessel_test",
-        feature = "supervised_renderer_test"
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
     )),
     allow(dead_code)
 )]
@@ -57,7 +60,8 @@ const exception_stack_size: usize = 16 * 1024;
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 pub(super) const privilege_stack_size: usize = exception_stack_size;
 
@@ -197,7 +201,8 @@ pub fn initialize() -> descriptor_state {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
     // SAFETY: The caller holds the complete privilege-transition exclusion
@@ -223,7 +228,8 @@ pub(super) unsafe fn selected_privilege_stack_top() -> u64 {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 pub(super) unsafe fn select_privilege_stack_top(stack_top: u64) -> bool {
     if !privilege_stack_top_is_valid(stack_top) {
@@ -250,7 +256,8 @@ pub(super) unsafe fn select_privilege_stack_top(stack_top: u64) -> bool {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
     // SAFETY: The fixed stack remains resident and writable for the whole boot;
@@ -263,7 +270,8 @@ pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
     feature = "control_test",
     feature = "rite_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 pub fn wipe_privilege_stack() -> bool {
     let stack = ptr::addr_of_mut!(privilege_stack).cast::<u8>();
@@ -292,7 +300,8 @@ fn stack_top(stack: *const aligned_stack) -> u64 {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
     let Some(stack_base) = stack_top.checked_sub(exception_stack_size as u64) else {
@@ -311,7 +320,8 @@ fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
     let mut bytes = [0_u8; mem::size_of::<u64>()];
@@ -335,7 +345,8 @@ unsafe fn read_privilege_stack_top(tss: *const task_state_segment) -> u64 {
     feature = "shell_vessel_test",
     feature = "input_wait_test",
     feature = "display_vessel_test",
-    feature = "supervised_renderer_test"
+    feature = "supervised_renderer_test",
+    feature = "semantic_surface_transport_test"
 ))]
 unsafe fn write_privilege_stack_top(tss: *mut task_state_segment, stack_top: u64) {
     let rsp0 = tss
