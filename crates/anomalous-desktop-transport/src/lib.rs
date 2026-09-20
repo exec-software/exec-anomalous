@@ -921,9 +921,9 @@ mod service_adapter {
     use anomalous_desktop_scene::{
         action_identity, declared_public_text, declared_scene_state, node_identity,
         paint_color_token, paint_command_kind, paint_shape_token, protected_text,
-        scene_action_definition, scene_action_kind, scene_candidate, scene_depth, scene_disclosure,
-        scene_focus, scene_identity, scene_label, scene_motion, scene_node_count,
-        scene_node_definition, scene_rect, scene_role, scene_slot,
+        scene_action_definition, scene_action_kind, scene_action_reference, scene_candidate,
+        scene_depth, scene_disclosure, scene_focus, scene_identity, scene_label, scene_motion,
+        scene_node_count, scene_node_definition, scene_rect, scene_role, scene_slot,
     };
     use anomalous_desktop_service::{
         desktop_surface, presentation_control, publication_phase, render_label_selector,
@@ -931,6 +931,60 @@ mod service_adapter {
     };
 
     use super::*;
+
+    const fixture_slots: [scene_slot; scene_node_count] = [
+        scene_slot::root,
+        scene_slot::masthead,
+        scene_slot::navigation,
+        scene_slot::primary_action,
+        scene_slot::secondary_action,
+        scene_slot::content,
+        scene_slot::heading,
+        scene_slot::status,
+    ];
+    const fixture_roles: [scene_role; scene_node_count] = [
+        scene_role::desktop,
+        scene_role::region,
+        scene_role::region,
+        scene_role::control,
+        scene_role::control,
+        scene_role::region,
+        scene_role::heading,
+        scene_role::status,
+    ];
+    const fixture_parent_indices: [Option<usize>; scene_node_count] = [
+        None,
+        Some(0),
+        Some(0),
+        Some(2),
+        Some(2),
+        Some(0),
+        Some(5),
+        Some(5),
+    ];
+    const fixture_bounds: [(u32, u32, u32, u32); scene_node_count] = [
+        (0, 0, 1_024, 768),
+        (32, 24, 960, 88),
+        (32, 136, 256, 600),
+        (56, 184, 208, 64),
+        (56, 272, 208, 64),
+        (312, 136, 680, 600),
+        (352, 176, 600, 48),
+        (352, 248, 600, 96),
+    ];
+    const fixture_public_labels: [&str; scene_node_count] = [
+        "Anomalous desktop",
+        "Anomalous",
+        "Navigation",
+        "Open shell",
+        "Inspect system",
+        "Workspace",
+        "System workspace",
+        "System ready",
+    ];
+    const fixture_action_slots: [scene_slot; 2] =
+        [scene_slot::primary_action, scene_slot::secondary_action];
+    const fixture_protected_label: &str = "Protected status";
 
     #[derive(Clone, Copy, Eq, PartialEq)]
     pub enum service_fixture_error {
@@ -1041,18 +1095,16 @@ mod service_adapter {
             let ready = surface
                 .complete_render(lease)
                 .map_err(|_| service_fixture_error::service_rejected)?;
-            if surface.presented_revision().get() != 1
-                || surface.publication_sequence().get() != 1
-                || surface.phase() != publication_phase::ready
+            if surface.phase() != publication_phase::ready
+                || !revision_one_projection_is_exact(&surface)
             {
                 return Err(service_fixture_error::service_rejected);
             }
             let receipt = surface
                 .attest_presented(&presentation, ready)
                 .map_err(|_| service_fixture_error::service_rejected)?;
-            if surface.presented_revision().get() != 1
-                || surface.publication_sequence().get() != 1
-                || surface.phase() != publication_phase::presented
+            if surface.phase() != publication_phase::presented
+                || !revision_one_projection_is_exact(&surface)
             {
                 return Err(service_fixture_error::service_rejected);
             }
@@ -1069,7 +1121,9 @@ mod service_adapter {
                 && surface.presented_revision().get() == 2
                 && surface.publication_sequence().get() == 2
                 && surface.pending_revision().is_none()
-                && surface.phase() == publication_phase::steady;
+                && surface.phase() == publication_phase::steady
+                && fixture_state_from_ordinal(61)
+                    .is_ok_and(|state| fixture_projection_is_exact(&surface, 2, state));
             let retirement = surface
                 .retire(control)
                 .map_err(|_| service_fixture_error::service_rejected)?;
@@ -1114,19 +1168,193 @@ mod service_adapter {
     }
 
     fn revision_one_remains_public(surface: &desktop_surface) -> bool {
-        let presented = surface.presented();
+        surface.phase() == publication_phase::leased && revision_one_projection_is_exact(surface)
+    }
+
+    fn revision_one_projection_is_exact(surface: &desktop_surface) -> bool {
         surface.presented_revision().get() == 1
             && surface.publication_sequence().get() == 1
             && surface
                 .pending_revision()
                 .is_some_and(|revision| revision.get() == 2)
-            && surface.phase() == publication_phase::leased
-            && presented.revision().get() == 1
-            && presented.state() == initial_fixture_state()
-            && presented.accessibility_node_count() == scene_node_count
-            && presented.machine_node_count() == scene_node_count
-            && presented.render_command_count() > 0
-            && presented.machine_action_count() == 2
+            && fixture_projection_is_exact(surface, 1, initial_fixture_state())
+    }
+
+    fn fixture_projection_is_exact(
+        surface: &desktop_surface,
+        revision: u64,
+        state: declared_scene_state,
+    ) -> bool {
+        let Ok(scene) = fixture_scene_identity() else {
+            return false;
+        };
+        let Some(viewport) = fixture_rect(0) else {
+            return false;
+        };
+        let presented = surface.presented();
+        if presented.identity() != scene
+            || presented.revision().get() != revision
+            || presented.state() != state
+            || presented.viewport() != viewport
+            || presented.render_command_count() != 25
+            || presented.accessibility_node_count() != scene_node_count
+            || presented.machine_node_count() != scene_node_count
+            || presented.machine_action_count() != fixture_action_slots.len()
+        {
+            return false;
+        }
+
+        for (index, slot) in fixture_slots.into_iter().enumerate() {
+            let Some(accessible) = presented.accessibility_node(index) else {
+                return false;
+            };
+            let Some(machine) = presented.machine_node(index) else {
+                return false;
+            };
+            let Some(accessibility_label) = presented.accessibility_label(index) else {
+                return false;
+            };
+            let Some(machine_label) = presented.machine_label(index) else {
+                return false;
+            };
+            let Ok(node) = fixture_node_identity(scene, slot) else {
+                return false;
+            };
+            let parent = match fixture_parent_indices[index] {
+                Some(parent_index) => {
+                    let Ok(parent) = fixture_node_identity(scene, fixture_slots[parent_index])
+                    else {
+                        return false;
+                    };
+                    Some(parent)
+                }
+                None => None,
+            };
+            let Some(bounds) = fixture_rect(index) else {
+                return false;
+            };
+            let disclosure = if slot == scene_slot::status {
+                state.status_disclosure()
+            } else {
+                scene_disclosure::declared_public
+            };
+            let enabled = match slot {
+                scene_slot::primary_action => state.primary_enabled(),
+                scene_slot::secondary_action => state.secondary_enabled(),
+                _ => true,
+            };
+            let focused = match slot {
+                scene_slot::primary_action => state.focus() == scene_focus::primary,
+                scene_slot::secondary_action => state.focus() == scene_focus::secondary,
+                _ => false,
+            };
+            let focus_order = match slot {
+                scene_slot::primary_action => Some(0),
+                scene_slot::secondary_action => Some(1),
+                _ => None,
+            };
+            let label = if disclosure == scene_disclosure::protected {
+                fixture_protected_label
+            } else {
+                fixture_public_labels[index]
+            };
+
+            if accessible.slot() != slot
+                || accessible.node() != node
+                || accessible.parent() != parent
+                || accessible.role() != fixture_roles[index]
+                || accessible.bounds() != bounds
+                || accessible.disclosure() != disclosure
+                || accessible.enabled() != enabled
+                || accessible.focused() != focused
+                || accessible.focus_order() != focus_order
+                || !fixture_action_reference_is_exact(accessible.action(), scene, revision, slot)
+                || machine.slot() != slot
+                || machine.node() != node
+                || machine.parent() != parent
+                || machine.role() != fixture_roles[index]
+                || machine.bounds() != bounds
+                || machine.disclosure() != disclosure
+                || machine.enabled() != enabled
+                || machine.focused() != focused
+                || machine.focus_order() != focus_order
+                || !fixture_action_reference_is_exact(machine.action(), scene, revision, slot)
+                || accessibility_label.disclosure() != disclosure
+                || accessibility_label.expose_str() != label
+                || machine_label.disclosure() != disclosure
+                || machine_label.expose_str() != label
+            {
+                return false;
+            }
+        }
+
+        if presented.accessibility_node(scene_node_count).is_some()
+            || presented.accessibility_label(scene_node_count).is_some()
+            || presented.machine_node(scene_node_count).is_some()
+            || presented.machine_label(scene_node_count).is_some()
+        {
+            return false;
+        }
+
+        for (index, slot) in fixture_action_slots.into_iter().enumerate() {
+            let Some(action) = presented.machine_action(index) else {
+                return false;
+            };
+            let enabled = if slot == scene_slot::primary_action {
+                state.primary_enabled()
+            } else {
+                state.secondary_enabled()
+            };
+            let focused = state.focus()
+                == if slot == scene_slot::primary_action {
+                    scene_focus::primary
+                } else {
+                    scene_focus::secondary
+                };
+            if !fixture_action_reference_is_exact(Some(action.reference()), scene, revision, slot)
+                || action.enabled() != enabled
+                || action.focused() != focused
+            {
+                return false;
+            }
+        }
+
+        presented
+            .machine_action(fixture_action_slots.len())
+            .is_none()
+    }
+
+    fn fixture_action_reference_is_exact(
+        reference: Option<scene_action_reference>,
+        scene: scene_identity,
+        revision: u64,
+        slot: scene_slot,
+    ) -> bool {
+        if !matches!(
+            slot,
+            scene_slot::primary_action | scene_slot::secondary_action
+        ) {
+            return reference.is_none();
+        }
+        let Some(reference) = reference else {
+            return false;
+        };
+        let Ok(node) = fixture_node_identity(scene, slot) else {
+            return false;
+        };
+        let Ok(action) = fixture_action_identity(scene, slot) else {
+            return false;
+        };
+        reference.scene() == scene
+            && reference.revision().get() == revision
+            && reference.node() == node
+            && reference.action() == action
+            && reference.kind() == scene_action_kind::activate
+    }
+
+    fn fixture_rect(index: usize) -> Option<scene_rect> {
+        let (x, y, width, height) = *fixture_bounds.get(index)?;
+        scene_rect::try_new(x, y, width, height).ok()
     }
 
     /// Explicitly map one already-authorized ADR 0027 view and matching lease.
@@ -1364,62 +1592,11 @@ mod service_adapter {
         state: declared_scene_state,
         protected_status: &str,
     ) -> Result<scene_candidate, service_fixture_error> {
-        const slots: [scene_slot; scene_node_count] = [
-            scene_slot::root,
-            scene_slot::masthead,
-            scene_slot::navigation,
-            scene_slot::primary_action,
-            scene_slot::secondary_action,
-            scene_slot::content,
-            scene_slot::heading,
-            scene_slot::status,
-        ];
-        const roles: [scene_role; scene_node_count] = [
-            scene_role::desktop,
-            scene_role::region,
-            scene_role::region,
-            scene_role::control,
-            scene_role::control,
-            scene_role::region,
-            scene_role::heading,
-            scene_role::status,
-        ];
-        const parents: [Option<usize>; scene_node_count] = [
-            None,
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(2),
-            Some(0),
-            Some(5),
-            Some(5),
-        ];
-        const bounds: [(u32, u32, u32, u32); scene_node_count] = [
-            (0, 0, 1_024, 768),
-            (32, 24, 960, 88),
-            (32, 136, 256, 600),
-            (56, 184, 208, 64),
-            (56, 272, 208, 64),
-            (312, 136, 680, 600),
-            (352, 176, 600, 48),
-            (352, 248, 600, 96),
-        ];
-        const text: [&str; scene_node_count] = [
-            "Anomalous desktop",
-            "Anomalous",
-            "Navigation",
-            "Open shell",
-            "Inspect system",
-            "Workspace",
-            "System workspace",
-            "System ready",
-        ];
-
         let mut failed = false;
         let nodes = core::array::from_fn(|index| {
-            let slot = slots[index];
-            let parent = parents[index].and_then(|parent| {
-                fixture_node_identity(scene, slots[parent])
+            let slot = fixture_slots[index];
+            let parent = fixture_parent_indices[index].and_then(|parent| {
+                fixture_node_identity(scene, fixture_slots[parent])
                     .map_err(|_| failed = true)
                     .ok()
             });
@@ -1448,12 +1625,12 @@ mod service_adapter {
                     })
             } else {
                 scene_label::declared_public(
-                    declared_public_text::try_from_str(text[index])
+                    declared_public_text::try_from_str(fixture_public_labels[index])
                         .map_err(|_| failed = true)
                         .unwrap_or_else(|_| unreachable!()),
                 )
             };
-            let (x, y, width, height) = bounds[index];
+            let (x, y, width, height) = fixture_bounds[index];
             let node_bounds = scene_rect::try_new(x, y, width, height)
                 .map_err(|_| failed = true)
                 .unwrap_or_else(|_| unreachable!());
@@ -1463,7 +1640,7 @@ mod service_adapter {
             scene_node_definition::new(
                 slot,
                 identity,
-                roles[index],
+                fixture_roles[index],
                 parent,
                 node_bounds,
                 label,
@@ -1898,6 +2075,58 @@ mod service_adapter {
                 .unwrap_or_else(|error| panic!("{}", error.code()));
             assert_eq!(success.revision(), 2);
             assert_eq!(success.publication_sequence(), 2);
+        }
+
+        #[test]
+        fn retained_transaction_checks_exact_projections_across_publication() {
+            for protected_status in [
+                "brief private status",
+                "different private status with deliberately distinct bytes",
+            ] {
+                let fixture = retained_host_transaction_fixture::try_new(protected_status)
+                    .unwrap_or_else(|error| panic!("{}", error.code()));
+                let retained_host_transaction_fixture {
+                    mut surface,
+                    control,
+                    presentation,
+                    lease,
+                } = fixture;
+                let successor = fixture_state_from_ordinal(61).expect("ordinal 61 state");
+
+                assert!(revision_one_projection_is_exact(&surface));
+                assert!(!fixture_projection_is_exact(&surface, 1, successor));
+
+                let ready = surface
+                    .complete_render(lease)
+                    .unwrap_or_else(|_| panic!("complete render"));
+                assert!(surface.phase() == publication_phase::ready);
+                assert!(revision_one_projection_is_exact(&surface));
+
+                let receipt = surface
+                    .attest_presented(&presentation, ready)
+                    .unwrap_or_else(|_| panic!("attest presentation"));
+                assert!(surface.phase() == publication_phase::presented);
+                assert!(revision_one_projection_is_exact(&surface));
+
+                let publication = surface
+                    .publish(&control, receipt)
+                    .unwrap_or_else(|_| panic!("publish successor"));
+                assert_eq!(publication.revision().get(), 2);
+                assert_eq!(publication.sequence().get(), 2);
+                assert!(fixture_projection_is_exact(&surface, 2, successor));
+                assert!(!fixture_projection_is_exact(
+                    &surface,
+                    2,
+                    initial_fixture_state(),
+                ));
+
+                let retirement = surface
+                    .retire(control)
+                    .unwrap_or_else(|_| panic!("retire published surface"));
+                assert_eq!(retirement.final_revision().get(), 2);
+                assert_eq!(retirement.final_sequence().get(), 2);
+                assert!(!retirement.discarded_pending_revision());
+            }
         }
 
         #[test]

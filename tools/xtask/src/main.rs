@@ -1466,6 +1466,42 @@ struct semantic_presentation_host_run {
     protected_probes: Vec<Vec<u8>>,
 }
 
+struct semantic_presentation_build_inputs {
+    first_snapshot: PathBuf,
+    second_snapshot: PathBuf,
+}
+
+impl semantic_presentation_build_inputs {
+    fn prepare(
+        build: &Path,
+        snapshot: &[u8; surface_snapshot_v1_byte_count],
+    ) -> Result<Self, String> {
+        let inputs = Self {
+            first_snapshot: build.join("semantic_presentation_snapshot_first.bin"),
+            second_snapshot: build.join("semantic_presentation_snapshot_second.bin"),
+        };
+        write_private_bytes(&inputs.first_snapshot, snapshot)?;
+        write_private_bytes(&inputs.second_snapshot, snapshot)?;
+        Ok(inputs)
+    }
+
+    fn paths(&self) -> (&Path, &Path) {
+        (&self.first_snapshot, &self.second_snapshot)
+    }
+
+    fn remove_all(&self) -> Result<(), String> {
+        remove_optional_file(&self.first_snapshot)?;
+        remove_optional_file(&self.second_snapshot)
+    }
+}
+
+impl Drop for semantic_presentation_build_inputs {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.first_snapshot);
+        let _ = fs::remove_file(&self.second_snapshot);
+    }
+}
+
 struct verified_semantic_presentation {
     _private: (),
 }
@@ -2749,12 +2785,15 @@ fn build_and_inspect_normal_image() -> Result<(), String> {
         .snapshot
         .as_deref()
         .ok_or_else(|| "semantic-surface source snapshot missing".to_string())?;
+    let presentation_host = semantic_presentation_host_run::prepare(&build)?;
     inspect_normal_feature_exclusion(
         &root,
         &root.join("build/kernel.elf"),
         &root.join("build/kernel.bin"),
         snapshot,
         &source.private_probe_out_directories,
+        &presentation_host.snapshot,
+        &presentation_host.protected_probes,
     )?;
     println!(
         "normal image excludes feature-test probes: {}",
@@ -2868,15 +2907,13 @@ fn build_and_package_semantic_surface_presentation_in(
     if !host.transaction_is_pending() {
         return Err("semantic-presentation host transaction advanced before native build".into());
     }
-    let first_snapshot = build.join("semantic_presentation_snapshot_first.bin");
-    let second_snapshot = build.join("semantic_presentation_snapshot_second.bin");
-    write_private_bytes(&first_snapshot, &host.snapshot)?;
-    write_private_bytes(&second_snapshot, &host.snapshot)?;
+    let build_inputs = semantic_presentation_build_inputs::prepare(build, &host.snapshot)?;
+    let (first_snapshot, second_snapshot) = build_inputs.paths();
     let source = build_and_package_semantic_surface_package(
         root,
         build,
         &semantic_surface_source_package,
-        Some((&first_snapshot, &second_snapshot)),
+        Some((first_snapshot, second_snapshot)),
     )?;
     if source.snapshot.as_deref() != Some(host.snapshot.as_slice()) {
         return Err("packaged semantic-presentation source changed the retained body".into());
@@ -2897,8 +2934,7 @@ fn build_and_package_semantic_surface_presentation_in(
         let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
         reject_semantic_presentation_probes(&bytes, label, &host.protected_probes)?;
     }
-    remove_optional_file(&first_snapshot)?;
-    remove_optional_file(&second_snapshot)?;
+    build_inputs.remove_all()?;
     Ok(semantic_surface_artifacts {
         source,
         consumer: renderer,
@@ -5502,6 +5538,8 @@ fn inspect_normal_feature_exclusion(
     binary: &Path,
     snapshot: &[u8],
     probe_out_directories: &[PathBuf],
+    semantic_presentation_body: &[u8; surface_snapshot_v1_byte_count],
+    semantic_presentation_probes: &[Vec<u8>],
 ) -> Result<(), String> {
     let symbol_output = run_output_checked(
         root,
@@ -5540,7 +5578,12 @@ fn inspect_normal_feature_exclusion(
     verify_interrupt_bytes_absent(&bytes)?;
     verify_display_vessel_bytes_absent(&bytes)?;
     verify_supervised_renderer_bytes_absent(&bytes)?;
-    verify_semantic_presentation_bytes_absent(&bytes)?;
+    verify_semantic_presentation_bytes_absent(&bytes, semantic_presentation_body)?;
+    reject_semantic_presentation_probes(
+        &bytes,
+        "normal kernel image",
+        semantic_presentation_probes,
+    )?;
     verify_normal_semantic_surface_bytes_absent(&bytes, snapshot, probe_out_directories)?;
     Ok(())
 }
@@ -6198,7 +6241,10 @@ fn verify_semantic_presentation_symbols_absent(listing: &str) -> Result<(), Stri
     Ok(())
 }
 
-fn verify_semantic_presentation_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+fn verify_semantic_presentation_bytes_absent(
+    bytes: &[u8],
+    exact_body: &[u8; surface_snapshot_v1_byte_count],
+) -> Result<(), String> {
     for forbidden in semantic_presentation_forbidden_binary_strings {
         if bytes
             .windows(forbidden.len())
@@ -6209,6 +6255,11 @@ fn verify_semantic_presentation_bytes_absent(bytes: &[u8]) -> Result<(), String>
                 display_probe(forbidden)
             ));
         }
+    }
+    if count_subslice(bytes, exact_body) != 0 {
+        return Err(
+            "normal kernel unexpectedly contains the semantic-presentation ordinal-61 body".into(),
+        );
     }
     Ok(())
 }
@@ -17127,9 +17178,11 @@ mod tests {
         for required in semantic_presentation_required_binary_strings {
             assert!(verify_semantic_presentation_bytes_present(required).is_err());
         }
-        verify_semantic_presentation_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        let exact_body = [0xa5; surface_snapshot_v1_byte_count];
+        verify_semantic_presentation_bytes_absent(b"ordinary normal kernel", &exact_body)
+            .expect("normal bytes");
         for forbidden in semantic_presentation_forbidden_binary_strings {
-            assert!(verify_semantic_presentation_bytes_absent(forbidden).is_err());
+            assert!(verify_semantic_presentation_bytes_absent(forbidden, &exact_body).is_err());
         }
 
         let shared_support = concat!(
@@ -17167,6 +17220,86 @@ mod tests {
                 display_probe(marker)
             );
         }
+    }
+
+    #[test]
+    fn normal_exclusion_rejects_exact_ordinal_61_body_without_private_disclosure() {
+        let host = semantic_presentation_host_run::prepare(Path::new(
+            "/tmp/anomalous-semantic-presentation-normal-exclusion",
+        ))
+        .expect("retained ordinal-61 host transaction");
+        assert!(host.protected_probes.iter().all(|probe| {
+            !host
+                .snapshot
+                .windows(probe.len())
+                .any(|window| window == probe)
+        }));
+
+        let mut body_image = b"normal kernel prefix".to_vec();
+        body_image.extend_from_slice(&host.snapshot);
+        body_image.extend_from_slice(b"normal kernel suffix");
+        let body_error = verify_semantic_presentation_bytes_absent(&body_image, &host.snapshot)
+            .expect_err("accepted exact ordinal-61 body in normal image");
+        assert_eq!(
+            body_error,
+            "normal kernel unexpectedly contains the semantic-presentation ordinal-61 body"
+        );
+
+        let mut protected_image = b"normal kernel prefix".to_vec();
+        protected_image.extend_from_slice(&host.protected_probes[0]);
+        let probe_error = reject_semantic_presentation_probes(
+            &protected_image,
+            "normal kernel image",
+            &host.protected_probes,
+        )
+        .expect_err("accepted protected source in normal image");
+        for probe in &host.protected_probes {
+            let probe = std::str::from_utf8(probe).expect("ASCII protected probe");
+            assert!(!body_error.contains(probe));
+            assert!(!probe_error.contains(probe));
+        }
+    }
+
+    #[test]
+    fn semantic_presentation_build_inputs_clean_up_success_and_every_error_exit() {
+        let build = temporary_file("semantic-presentation-build-inputs");
+        fs::create_dir_all(&build).expect("create build-input test directory");
+        let host = semantic_presentation_host_run::prepare(&build)
+            .expect("retained ordinal-61 host transaction");
+        let first = build.join("semantic_presentation_snapshot_first.bin");
+        let second = build.join("semantic_presentation_snapshot_second.bin");
+        let intended_artifact = build.join("semantic_surface_source.bin");
+        fs::write(&intended_artifact, b"intended packaged artifact")
+            .expect("write intended artifact");
+
+        {
+            let inputs = semantic_presentation_build_inputs::prepare(&build, &host.snapshot)
+                .expect("prepare successful build inputs");
+            assert_eq!(fs::read(&first).expect("first snapshot"), host.snapshot);
+            assert_eq!(fs::read(&second).expect("second snapshot"), host.snapshot);
+            inputs.remove_all().expect("successful-path cleanup");
+        }
+        assert!(!first.exists());
+        assert!(!second.exists());
+        assert!(intended_artifact.exists());
+
+        let downstream_error: Result<(), String> = (|| {
+            let _inputs = semantic_presentation_build_inputs::prepare(&build, &host.snapshot)?;
+            Err("forced downstream packaging failure".into())
+        })();
+        assert!(downstream_error.is_err());
+        assert!(!first.exists());
+        assert!(!second.exists());
+        assert!(intended_artifact.exists());
+
+        fs::create_dir(&second).expect("create second-path obstruction");
+        assert!(semantic_presentation_build_inputs::prepare(&build, &host.snapshot).is_err());
+        assert!(!first.exists());
+        assert!(second.is_dir());
+        assert!(intended_artifact.exists());
+
+        fs::remove_dir(&second).expect("remove second-path obstruction");
+        fs::remove_dir_all(&build).expect("remove build-input test directory");
     }
 
     #[test]
