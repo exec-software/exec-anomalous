@@ -725,6 +725,10 @@ impl scheduler_runtime {
 }
 
 pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_frame) -> bool {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        return super::semantic_surface_presentation_test::user_interrupt_frame_is_valid(frame);
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),
@@ -778,6 +782,13 @@ pub(super) fn dispatch_timer_interrupt(
     frame: *mut interrupts::interrupt_frame,
     observed_at: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        return super::semantic_surface_presentation_test::dispatch_timer_interrupt(
+            frame,
+            observed_at,
+        );
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),
@@ -921,6 +932,12 @@ pub(super) fn contain_expected_user_exception(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        return super::semantic_surface_presentation_test::contain_expected_user_exception(
+            frame, snapshot,
+        );
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),
@@ -969,6 +986,10 @@ pub(super) fn contain_expected_user_exception(
 }
 
 pub(super) fn scheduler_is_active() -> bool {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        return true;
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),
@@ -1009,6 +1030,10 @@ pub(super) fn scheduler_is_active() -> bool {
 }
 
 pub(super) fn reject_unexpected_exception() -> ! {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        super::semantic_surface_presentation_test::reject_unexpected_exception()
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),
@@ -1101,6 +1126,12 @@ fn contain_user_exception(
 unsafe extern "C" fn x86_64_scheduler_gate_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
+        // SAFETY: The shared entry supplied the live 22-qword frame. The
+        // presentation runtime validates it and owns the selected return.
+        return unsafe { super::semantic_surface_presentation_test::gate_dispatch(frame) };
+    }
     #[cfg(all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test"),

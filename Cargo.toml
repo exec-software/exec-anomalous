@@ -11,6 +11,7 @@ members = [
     "kernel",
     "tools/xtask",
     "vessels/anomalous-semantic-surface-consumer",
+    "vessels/anomalous-semantic-surface-renderer",
     "vessels/anomalous-semantic-surface-source",
     "vessels/anomalous-supervised-renderer",
 ]

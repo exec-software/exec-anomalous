@@ -10,6 +10,10 @@ use std::process::{Child, ChildStdin, Command, ExitCode, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anomalous_desktop_transport::{
+    retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
+};
+
 mod supervised_renderer_oracle;
 
 const sector_size: u64 = 512;
@@ -707,7 +711,23 @@ const expected_display_vessel_serial_events: &[&str] = &[
 
 const supervised_renderer_feature: &str = "supervised_renderer_test";
 const semantic_surface_transport_feature: &str = "semantic_surface_transport_test";
-const all_kernel_features: &[&str] = &[
+const semantic_surface_presentation_feature: &str = "semantic_surface_presentation_test";
+const supervised_renderer_all_kernel_features: &[&str] = &[
+    "smoke_test",
+    "fault_test",
+    "circle_test",
+    "control_test",
+    "rite_test",
+    "memory_test",
+    "interrupt_test",
+    "scheduler_test",
+    "supervision_test",
+    "shell_vessel_test",
+    "input_wait_test",
+    "display_vessel_test",
+    supervised_renderer_feature,
+];
+const semantic_surface_transport_all_kernel_features: &[&str] = &[
     "smoke_test",
     "fault_test",
     "circle_test",
@@ -723,10 +743,28 @@ const all_kernel_features: &[&str] = &[
     supervised_renderer_feature,
     semantic_surface_transport_feature,
 ];
+const all_kernel_features: &[&str] = &[
+    "smoke_test",
+    "fault_test",
+    "circle_test",
+    "control_test",
+    "rite_test",
+    "memory_test",
+    "interrupt_test",
+    "scheduler_test",
+    "supervision_test",
+    "shell_vessel_test",
+    "input_wait_test",
+    "display_vessel_test",
+    supervised_renderer_feature,
+    semantic_surface_transport_feature,
+    semantic_surface_presentation_feature,
+];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
 const semantic_surface_image_base: u64 = 0x0000_6000_0000_1000;
 const semantic_surface_page_limit: u64 = 64;
+const semantic_surface_renderer_mailbox: u64 = 0x0000_6000_0008_0000;
 const semantic_surface_snapshot_size: usize = 528;
 const semantic_surface_source_variant_environment: &str =
     "ANOMALOUS_SEMANTIC_SURFACE_SOURCE_VARIANT";
@@ -746,6 +784,64 @@ const semantic_surface_expected_events: &[&str] = &[
     "kernel.semantic_surface_transport.consumer.released",
     "kernel.semantic_surface_transport.released",
     "kernel.semantic_surface_transport.passed",
+];
+const semantic_presentation_event_prefix: &str = "kernel.semantic_surface_presentation_test.";
+const semantic_presentation_failed_event: &str = "kernel.semantic_surface_presentation_test.failed";
+const semantic_presentation_passed_event: &str =
+    r#""event":"kernel.semantic_surface_presentation_test.passed""#;
+const semantic_presentation_transcript_limit: usize = 64 * 1024;
+const semantic_presentation_stderr_limit: usize = 64 * 1024;
+const semantic_presentation_expected_events: &[&str] = &[
+    "boot.kernel.enter",
+    "kernel.fault_path.ready",
+    "boot.omen.accepted",
+    "boot.memory.map",
+    "kernel.memory.ready",
+    "boot.display.ready",
+    "boot.ready",
+    "kernel.interrupts.ready",
+    "kernel.semantic_surface_presentation_test.ready",
+    "kernel.semantic_surface_presentation_test.source_released",
+    "kernel.semantic_surface_presentation_test.render_acknowledged",
+    "kernel.semantic_surface_presentation_test.prepared",
+    "kernel.semantic_surface_presentation_test.presented",
+    "kernel.semantic_surface_presentation_test.released",
+    "kernel.semantic_surface_presentation_test.passed",
+];
+const semantic_presentation_private_fields: &[&str] = &[
+    "address",
+    "attempt",
+    "body",
+    "buffer",
+    "content",
+    "endpoint",
+    "generation",
+    "label",
+    "payload",
+    "pixel",
+    "pointer",
+    "private",
+    "revision",
+    "scene",
+    "snapshot",
+    "surface",
+    "task",
+    "trace",
+];
+const semantic_presentation_forbidden_binary_strings: &[&[u8]] = &[
+    b"kernel.semantic_surface_presentation_test.",
+    b"semantic_surface_presentation_test",
+];
+const semantic_presentation_required_binary_strings: &[&[u8]] = &[
+    b"kernel.semantic_surface_presentation_test.ready",
+    b"kernel.semantic_surface_presentation_test.passed",
+];
+const semantic_presentation_required_symbols: &[&str] = &[
+    "x86_64_semantic_surface_presentation_rite_gate_entry",
+    "x86_64_semantic_surface_presentation_supervisor_start",
+    "x86_64_semantic_surface_presentation_supervisor_completion_return",
+    "x86_64_semantic_surface_presentation_supervisor_complete_return",
+    "x86_64_semantic_surface_presentation_supervisor_end",
 ];
 const semantic_surface_forbidden_binary_strings: &[&[u8]] = &[
     b"kernel.semantic_surface_transport.",
@@ -815,6 +911,23 @@ const semantic_surface_consumer_dependencies: &[&str] = &[
     "anomalous-desktop-transport",
     "anomalous-semantic-surface-consumer",
 ];
+const semantic_surface_renderer_symbols: &[&str] = &[
+    "anomalous_semantic_surface_renderer_image_start",
+    "anomalous_semantic_surface_renderer_image_payload_end",
+    "anomalous_semantic_surface_renderer_image_end",
+    "anomalous_semantic_surface_renderer_entry",
+    "anomalous_semantic_surface_renderer_submit_denied_return",
+    "anomalous_semantic_surface_renderer_delivery_return",
+    "anomalous_semantic_surface_renderer_display_return",
+    "anomalous_semantic_surface_renderer_exit_return",
+    "anomalous_semantic_surface_renderer_failed",
+];
+const semantic_surface_renderer_dependencies: &[&str] = &[
+    "anomalous-abi",
+    "anomalous-desktop-renderer",
+    "anomalous-desktop-transport",
+    "anomalous-semantic-surface-renderer",
+];
 
 #[derive(Clone, Copy, Debug)]
 struct semantic_surface_package {
@@ -855,6 +968,21 @@ const semantic_surface_consumer_package: semantic_surface_package = semantic_sur
         "x86_64_semantic_surface_consumer_exit_return",
     ],
     dependencies: semantic_surface_consumer_dependencies,
+    snapshot: false,
+};
+const semantic_surface_renderer_package: semantic_surface_package = semantic_surface_package {
+    package: "anomalous-semantic-surface-renderer",
+    role: "renderer",
+    required_symbols: semantic_surface_renderer_symbols,
+    wrapper_symbols: &[
+        "x86_64_semantic_surface_renderer_entry",
+        "x86_64_semantic_surface_renderer_submit_denied_return",
+        "x86_64_semantic_surface_renderer_delivery_return",
+        "x86_64_semantic_surface_renderer_display_return",
+        "x86_64_semantic_surface_renderer_exit_return",
+        "x86_64_semantic_surface_renderer_failed",
+    ],
+    dependencies: semantic_surface_renderer_dependencies,
     snapshot: false,
 };
 
@@ -1329,6 +1457,200 @@ struct supervised_renderer_inspection {
 struct built_image {
     path: PathBuf,
     supervised_renderer: Option<supervised_renderer_artifact>,
+    semantic_surface: Option<semantic_surface_artifacts>,
+}
+
+struct semantic_presentation_host_run {
+    transaction: Option<retained_host_transaction_fixture>,
+    snapshot: [u8; surface_snapshot_v1_byte_count],
+    protected_probes: Vec<Vec<u8>>,
+}
+
+struct verified_semantic_presentation {
+    _private: (),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum semantic_presentation_evidence_error {
+    transcript,
+    frame,
+    host_binding,
+}
+
+struct semantic_presentation_capture_artifacts {
+    serial_log: PathBuf,
+    frame: PathBuf,
+    serial_part: PathBuf,
+    frame_part: PathBuf,
+    published: bool,
+}
+
+impl semantic_presentation_capture_artifacts {
+    fn prepare(build: &Path) -> Result<Self, String> {
+        let artifacts = Self {
+            serial_log: build.join("qemu_semantic_presentation.log"),
+            frame: build.join("semantic_presentation.ppm"),
+            serial_part: build.join("qemu_semantic_presentation.log.part"),
+            frame_part: build.join("semantic_presentation.ppm.part"),
+            published: false,
+        };
+        artifacts.remove_all()?;
+        create_private_capture_file(&artifacts.serial_part)?;
+        create_private_capture_file(&artifacts.frame_part)?;
+        Ok(artifacts)
+    }
+
+    fn publish_exact(&mut self, transcript: &[u8], frame: &[u8]) -> Result<(), String> {
+        write_private_bytes(&self.serial_part, transcript)?;
+        write_private_bytes(&self.frame_part, frame)?;
+        fs::rename(&self.serial_part, &self.serial_log)
+            .and_then(|()| fs::rename(&self.frame_part, &self.frame))
+            .map_err(|error| {
+                format!("publish verified semantic-presentation artifacts: {error}")
+            })?;
+        self.published = true;
+        Ok(())
+    }
+
+    fn remove_all(&self) -> Result<(), String> {
+        for path in [
+            &self.serial_part,
+            &self.frame_part,
+            &self.serial_log,
+            &self.frame,
+        ] {
+            remove_optional_file(path)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for semantic_presentation_capture_artifacts {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.serial_part);
+        let _ = fs::remove_file(&self.frame_part);
+        if !self.published {
+            let _ = fs::remove_file(&self.serial_log);
+            let _ = fs::remove_file(&self.frame);
+        }
+    }
+}
+
+struct semantic_presentation_child {
+    child: Child,
+}
+
+impl semantic_presentation_child {
+    const fn new(child: Child) -> Self {
+        Self { child }
+    }
+
+    fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    fn terminate_and_reap(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for semantic_presentation_child {
+    fn drop(&mut self) {
+        self.terminate_and_reap();
+    }
+}
+
+impl semantic_presentation_host_run {
+    fn prepare(build: &Path) -> Result<Self, String> {
+        let seed = build.as_os_str().as_encoded_bytes();
+        if seed.is_empty() {
+            return Err("semantic-presentation protected-source seed is empty".into());
+        }
+        let first = derive_semantic_presentation_probe(seed, 0x4d, 37);
+        let second = derive_semantic_presentation_probe(seed, 0xb3, 79);
+        if first == second {
+            return Err("semantic-presentation protected-source probes collided".into());
+        }
+        let first_text = std::str::from_utf8(&first)
+            .map_err(|_| "semantic-presentation first protected probe is not UTF-8")?;
+        let second_text = std::str::from_utf8(&second)
+            .map_err(|_| "semantic-presentation second protected probe is not UTF-8")?;
+        let retained = retained_host_transaction_fixture::try_new(first_text)
+            .map_err(|error| format!("prepare retained host transaction: {}", error.code()))?;
+        let comparison = retained_host_transaction_fixture::try_new(second_text)
+            .map_err(|error| format!("prepare comparison host transaction: {}", error.code()))?;
+        let retained_body = retained
+            .try_encode_exact_body()
+            .map_err(|error| format!("encode retained host transaction: {}", error.code()))?;
+        let comparison_body = comparison
+            .try_encode_exact_body()
+            .map_err(|error| format!("encode comparison host transaction: {}", error.code()))?;
+        if retained_body.as_bytes() != comparison_body.as_bytes()
+            || !retained.revision_one_remains_public()
+            || !comparison.revision_one_remains_public()
+        {
+            return Err(
+                "semantic-presentation host transactions are not private and equivalent".into(),
+            );
+        }
+        comparison
+            .retire_without_publication()
+            .map_err(|error| format!("retire comparison transaction: {}", error.code()))?;
+        Ok(Self {
+            transaction: Some(retained),
+            snapshot: *retained_body.as_bytes(),
+            protected_probes: vec![first, second],
+        })
+    }
+
+    fn transaction_is_pending(&self) -> bool {
+        self.transaction
+            .as_ref()
+            .is_some_and(retained_host_transaction_fixture::revision_one_remains_public)
+    }
+
+    fn complete(mut self, _evidence: verified_semantic_presentation) -> Result<(), String> {
+        let transaction = self
+            .transaction
+            .take()
+            .ok_or_else(|| "semantic-presentation host transaction is missing".to_string())?;
+        let publication = transaction
+            .complete_after_verified_presentation()
+            .map_err(|error| format!("publish verified host transaction: {}", error.code()))?;
+        if publication.revision() != 2 || publication.publication_sequence() != 2 {
+            return Err("semantic-presentation host publication did not reach revision 2/2".into());
+        }
+        clear_semantic_presentation_probes(&mut self.protected_probes);
+        Ok(())
+    }
+}
+
+impl Drop for semantic_presentation_host_run {
+    fn drop(&mut self) {
+        if let Some(transaction) = self.transaction.take() {
+            let _ = transaction.retire_without_publication();
+        }
+        clear_semantic_presentation_probes(&mut self.protected_probes);
+        self.snapshot.fill(0);
+    }
+}
+
+fn derive_semantic_presentation_probe(seed: &[u8], domain: u8, length: usize) -> Vec<u8> {
+    (0..length)
+        .map(|index| {
+            b'a' + (seed[index % seed.len()]
+                .wrapping_add(domain)
+                .wrapping_add(index as u8)
+                % 26)
+        })
+        .collect()
+}
+
+fn clear_semantic_presentation_probes(probes: &mut [Vec<u8>]) {
+    for probe in probes {
+        probe.fill(0);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2005,7 +2327,7 @@ fn run() -> Result<(), String> {
         }
         Some("supervised-renderer-all-features-link") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(all_kernel_features)?;
+            let image = build_image(supervised_renderer_all_kernel_features)?;
             println!(
                 "all kernel features linked with supervised-renderer precedence: {}",
                 image.display()
@@ -2040,7 +2362,7 @@ fn run() -> Result<(), String> {
         }
         Some("semantic-surface-transport-all-features-link") => {
             reject_extra_arguments(arguments)?;
-            let image = build_image(all_kernel_features)?;
+            let image = build_image(semantic_surface_transport_all_kernel_features)?;
             println!(
                 "all kernel features linked with semantic-surface transport precedence: {}",
                 image.display()
@@ -2052,6 +2374,51 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&[semantic_surface_transport_feature])?;
             run_qemu_semantic_surface_transport_smoke(&image)
+        }
+        Some("semantic-presentation-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            let build = root.join("build");
+            fs::create_dir_all(&build)
+                .map_err(|error| format!("create {}: {error}", build.display()))?;
+            let host = semantic_presentation_host_run::prepare(&build)?;
+            let artifacts =
+                build_and_package_semantic_surface_presentation_in(&root, &build, &host)?;
+            println!(
+                "semantic presentation payloads inspected: source {} bytes; renderer {} bytes",
+                artifacts.source.file_size, artifacts.consumer.file_size
+            );
+            Ok(())
+        }
+        Some("semantic-presentation-all-features-link") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            let build = root.join("build");
+            fs::create_dir_all(&build)
+                .map_err(|error| format!("create {}: {error}", build.display()))?;
+            let host = semantic_presentation_host_run::prepare(&build)?;
+            let image = build_image_with_context(all_kernel_features, Some(&host))?;
+            println!(
+                "all kernel features linked with semantic-presentation precedence: {}",
+                image.path.display()
+            );
+            Ok(())
+        }
+        Some("semantic-presentation-smoke") => {
+            reject_extra_arguments(arguments)?;
+            remove_semantic_presentation_capture_artifacts()?;
+            build_and_inspect_normal_image()?;
+            let root = repository_root()?;
+            let build = root.join("build");
+            let host = semantic_presentation_host_run::prepare(&build)?;
+            let image = build_semantic_presentation_image(&host)?;
+            let payloads = image
+                .semantic_surface
+                .as_ref()
+                .ok_or_else(|| "semantic-presentation payload metadata is missing".to_string())?;
+            let source_pages = payloads.source.file_size.div_ceil(circle_page_size);
+            let renderer_pages = payloads.consumer.file_size.div_ceil(circle_page_size);
+            run_qemu_semantic_presentation_smoke(&image.path, source_pages, renderer_pages, host)
         }
         Some("verify-shell-vessel-transcript") => {
             let path = arguments.next().map(PathBuf::from).ok_or_else(|| {
@@ -2228,18 +2595,41 @@ fn build_image(kernel_features: &[&str]) -> Result<PathBuf, String> {
 }
 
 fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, String> {
+    build_image_with_context(kernel_features, None)
+}
+
+fn build_semantic_presentation_image(
+    host: &semantic_presentation_host_run,
+) -> Result<built_image, String> {
+    build_image_with_context(&[semantic_surface_presentation_feature], Some(host))
+}
+
+fn build_image_with_context(
+    kernel_features: &[&str],
+    semantic_presentation_host: Option<&semantic_presentation_host_run>,
+) -> Result<built_image, String> {
     let root = repository_root()?;
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
 
+    let has_semantic_presentation =
+        kernel_features.contains(&semantic_surface_presentation_feature);
     let supervised_renderer = if kernel_features.contains(&supervised_renderer_feature)
         && !kernel_features.contains(&semantic_surface_transport_feature)
+        && !has_semantic_presentation
     {
         Some(build_and_package_supervised_renderer_in(&root, &build)?)
     } else {
         None
     };
-    let semantic_surface = if kernel_features.contains(&semantic_surface_transport_feature) {
+    let semantic_surface = if has_semantic_presentation {
+        let host = semantic_presentation_host.ok_or_else(|| {
+            "semantic-presentation image build requires its retained host transaction".to_string()
+        })?;
+        Some(build_and_package_semantic_surface_presentation_in(
+            &root, &build, host,
+        )?)
+    } else if kernel_features.contains(&semantic_surface_transport_feature) {
         Some(build_and_package_semantic_surface_transport_in(
             &root, &build,
         )?)
@@ -2266,8 +2656,26 @@ fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, S
     if supervised_renderer.is_some() {
         inspect_supervised_renderer_feature_image(&root, &kernel_elf, &kernel)?;
     }
-    if semantic_surface.is_some() {
+    if has_semantic_presentation {
+        inspect_semantic_presentation_feature_image(&root, &kernel_elf, &kernel)?;
+    } else if semantic_surface.is_some() {
         inspect_semantic_surface_feature_image(&root, &kernel_elf, &kernel)?;
+    }
+    if let Some(host) = semantic_presentation_host {
+        let elf_bytes = fs::read(&kernel_elf)
+            .map_err(|error| format!("read {}: {error}", kernel_elf.display()))?;
+        let flat_bytes =
+            fs::read(&kernel).map_err(|error| format!("read {}: {error}", kernel.display()))?;
+        reject_semantic_presentation_probes(
+            &elf_bytes,
+            "linked kernel ELF",
+            &host.protected_probes,
+        )?;
+        reject_semantic_presentation_probes(
+            &flat_bytes,
+            "linked kernel image",
+            &host.protected_probes,
+        )?;
     }
     let kernel_extent = inspect_extent(&kernel, kernel_staging_capacity, "kernel")?;
     let kernel_entry = symbol_u32(&root, &kernel_elf, "kernel_main")?;
@@ -2323,6 +2731,7 @@ fn build_image_with_artifacts(kernel_features: &[&str]) -> Result<built_image, S
     Ok(built_image {
         path: image,
         supervised_renderer,
+        semantic_surface,
     })
 }
 
@@ -2334,6 +2743,7 @@ fn build_and_inspect_normal_image() -> Result<(), String> {
         &root,
         &build,
         &semantic_surface_source_package,
+        None,
     )?;
     let snapshot = source
         .snapshot
@@ -2431,8 +2841,12 @@ fn build_and_package_semantic_surface_transport_in(
     build: &Path,
 ) -> Result<semantic_surface_artifacts, String> {
     verify_semantic_surface_kernel_dependencies(root)?;
-    let source =
-        build_and_package_semantic_surface_package(root, build, &semantic_surface_source_package)?;
+    let source = build_and_package_semantic_surface_package(
+        root,
+        build,
+        &semantic_surface_source_package,
+        None,
+    )?;
     let consumer = build_and_package_semantic_surface_consumer(
         root,
         build,
@@ -2445,7 +2859,60 @@ fn build_and_package_semantic_surface_transport_in(
     Ok(semantic_surface_artifacts { source, consumer })
 }
 
+fn build_and_package_semantic_surface_presentation_in(
+    root: &Path,
+    build: &Path,
+    host: &semantic_presentation_host_run,
+) -> Result<semantic_surface_artifacts, String> {
+    verify_semantic_surface_kernel_dependencies_for(root, semantic_surface_presentation_feature)?;
+    if !host.transaction_is_pending() {
+        return Err("semantic-presentation host transaction advanced before native build".into());
+    }
+    let first_snapshot = build.join("semantic_presentation_snapshot_first.bin");
+    let second_snapshot = build.join("semantic_presentation_snapshot_second.bin");
+    write_private_bytes(&first_snapshot, &host.snapshot)?;
+    write_private_bytes(&second_snapshot, &host.snapshot)?;
+    let source = build_and_package_semantic_surface_package(
+        root,
+        build,
+        &semantic_surface_source_package,
+        Some((&first_snapshot, &second_snapshot)),
+    )?;
+    if source.snapshot.as_deref() != Some(host.snapshot.as_slice()) {
+        return Err("packaged semantic-presentation source changed the retained body".into());
+    }
+    let renderer = build_and_package_semantic_surface_receiver(
+        root,
+        build,
+        &semantic_surface_renderer_package,
+        &source.private_probe_out_directories,
+        &host.snapshot,
+    )?;
+    for (label, path) in [
+        ("source flat image", &source.binary),
+        ("source wrapper", &source.object),
+        ("renderer flat image", &renderer.binary),
+        ("renderer wrapper", &renderer.object),
+    ] {
+        let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        reject_semantic_presentation_probes(&bytes, label, &host.protected_probes)?;
+    }
+    remove_optional_file(&first_snapshot)?;
+    remove_optional_file(&second_snapshot)?;
+    Ok(semantic_surface_artifacts {
+        source,
+        consumer: renderer,
+    })
+}
+
 fn verify_semantic_surface_kernel_dependencies(root: &Path) -> Result<(), String> {
+    verify_semantic_surface_kernel_dependencies_for(root, semantic_surface_transport_feature)
+}
+
+fn verify_semantic_surface_kernel_dependencies_for(
+    root: &Path,
+    feature: &str,
+) -> Result<(), String> {
     let output = run_output_checked(
         root,
         "cargo",
@@ -2464,7 +2931,7 @@ fn verify_semantic_surface_kernel_dependencies(root: &Path) -> Result<(), String
             OsString::from("{p}"),
             OsString::from("--no-default-features"),
             OsString::from("--features"),
-            OsString::from(semantic_surface_transport_feature),
+            OsString::from(feature),
         ],
     )?;
     let mut actual = String::from_utf8(output)
@@ -2485,10 +2952,45 @@ fn verify_semantic_surface_kernel_dependencies(root: &Path) -> Result<(), String
     Ok(())
 }
 
+fn write_private_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    remove_optional_file(path)?;
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("create private artifact {}: {error}", path.display()))?;
+    file.write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|error| format!("write private artifact {}: {error}", path.display()))
+}
+
+fn reject_semantic_presentation_probes(
+    bytes: &[u8],
+    label: &str,
+    probes: &[Vec<u8>],
+) -> Result<(), String> {
+    if probes
+        .iter()
+        .any(|probe| !probe.is_empty() && bytes.windows(probe.len()).any(|window| window == probe))
+    {
+        Err(format!(
+            "semantic-presentation protected source entered {label}"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn build_and_package_semantic_surface_package(
     root: &Path,
     build: &Path,
     package: &'static semantic_surface_package,
+    snapshot_paths: Option<(&Path, &Path)>,
 ) -> Result<semantic_surface_artifact, String> {
     if !package.snapshot {
         return build_and_package_semantic_surface_consumer(root, build, &[], &[]);
@@ -2525,18 +3027,20 @@ fn build_and_package_semantic_surface_package(
                 .map_err(|error| format!("remove {}: {error}", target_directory.display()))?;
         }
     }
-    run_checked_with_environments(
-        root,
-        &cargo,
-        arguments.clone(),
-        &[
-            (
-                semantic_surface_source_variant_environment,
-                OsString::from("first"),
-            ),
-            ("CARGO_TARGET_DIR", first_target.clone().into_os_string()),
-        ],
-    )?;
+    let mut first_environment = vec![
+        (
+            semantic_surface_source_variant_environment,
+            OsString::from("first"),
+        ),
+        ("CARGO_TARGET_DIR", first_target.clone().into_os_string()),
+    ];
+    if let Some((first, _)) = snapshot_paths {
+        first_environment.push((
+            "ANOMALOUS_SEMANTIC_SURFACE_SNAPSHOT_PATH",
+            first.as_os_str().to_os_string(),
+        ));
+    }
+    run_checked_with_environments(root, &cargo, arguments.clone(), &first_environment)?;
     let cargo_elf = first_target
         .join(semantic_surface_target_name)
         .join("release")
@@ -2544,18 +3048,20 @@ fn build_and_package_semantic_surface_package(
     let first =
         fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
     let first_out = semantic_surface_source_out_directory(&first_target)?;
-    run_checked_with_environments(
-        root,
-        &cargo,
-        arguments,
-        &[
-            (
-                semantic_surface_source_variant_environment,
-                OsString::from("second"),
-            ),
-            ("CARGO_TARGET_DIR", second_target.clone().into_os_string()),
-        ],
-    )?;
+    let mut second_environment = vec![
+        (
+            semantic_surface_source_variant_environment,
+            OsString::from("second"),
+        ),
+        ("CARGO_TARGET_DIR", second_target.clone().into_os_string()),
+    ];
+    if let Some((_, second)) = snapshot_paths {
+        second_environment.push((
+            "ANOMALOUS_SEMANTIC_SURFACE_SNAPSHOT_PATH",
+            second.as_os_str().to_os_string(),
+        ));
+    }
+    run_checked_with_environments(root, &cargo, arguments, &second_environment)?;
     let second_elf = second_target
         .join(semantic_surface_target_name)
         .join("release")
@@ -2669,10 +3175,20 @@ fn build_and_package_semantic_surface_consumer(
     snapshot: &[u8],
 ) -> Result<semantic_surface_artifact, String> {
     let package = &semantic_surface_consumer_package;
+    build_and_package_semantic_surface_receiver(root, build, package, probes, snapshot)
+}
+
+fn build_and_package_semantic_surface_receiver(
+    root: &Path,
+    build: &Path,
+    package: &'static semantic_surface_package,
+    probes: &[PathBuf],
+    snapshot: &[u8],
+) -> Result<semantic_surface_artifact, String> {
     let target = root.join(semantic_surface_target_spec);
     verify_semantic_surface_target_cfg(root, &target)?;
     verify_semantic_surface_dependencies(root, &target, package)?;
-    let target_directory = build.join("semantic_surface_consumer_target");
+    let target_directory = build.join(format!("semantic_surface_{}_target", package.role));
     if target_directory.exists() {
         fs::remove_dir_all(&target_directory)
             .map_err(|error| format!("remove {}: {error}", target_directory.display()))?;
@@ -2700,17 +3216,28 @@ fn build_and_package_semantic_surface_consumer(
             target_directory.clone().into_os_string(),
         )],
     )?;
-    scan_semantic_surface_directory(&target_directory, probes, "consumer Cargo target directory")?;
+    scan_semantic_surface_directory(
+        &target_directory,
+        probes,
+        &format!("{} Cargo target directory", package.role),
+    )?;
     let cargo_elf = target_directory
         .join(semantic_surface_target_name)
         .join("release")
         .join(package.package);
     let bytes =
         fs::read(&cargo_elf).map_err(|error| format!("read {}: {error}", cargo_elf.display()))?;
-    reject_semantic_surface_private_sources(&bytes, "consumer target ELF", probes)?;
-    let elf = build.join("semantic_surface_consumer.elf");
-    let binary = build.join("semantic_surface_consumer.bin");
-    let object = build.join("semantic_surface_consumer_payload.o");
+    reject_semantic_surface_private_sources(
+        &bytes,
+        &format!("{} target ELF", package.role),
+        probes,
+    )?;
+    if package.role == "renderer" {
+        reject_adr_0026_capsule(&bytes, "semantic renderer target ELF")?;
+    }
+    let elf = build.join(format!("semantic_surface_{}.elf", package.role));
+    let binary = build.join(format!("semantic_surface_{}.bin", package.role));
+    let object = build.join(format!("semantic_surface_{}_payload.o", package.role));
     for path in [&elf, &binary, &object] {
         remove_optional_file(path)?;
     }
@@ -2728,9 +3255,19 @@ fn build_and_package_semantic_surface_consumer(
     )?;
     let flat = fs::read(&binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     if flat != load || count_subslice(&flat, snapshot) != 0 {
-        return Err("semantic-surface consumer flat image is not snapshot-free".into());
+        return Err(format!(
+            "semantic-surface {} flat image is not snapshot-free",
+            package.role
+        ));
     }
-    reject_semantic_surface_private_sources(&flat, "consumer flat binary", probes)?;
+    reject_semantic_surface_private_sources(
+        &flat,
+        &format!("{} flat binary", package.role),
+        probes,
+    )?;
+    if package.role == "renderer" {
+        reject_adr_0026_capsule(&flat, "semantic renderer flat binary")?;
+    }
     package_semantic_surface_binary(build, package, &binary, &object, &offsets)?;
     inspect_semantic_surface_wrapper(root, package, &object, &flat, &offsets, probes)?;
     Ok(semantic_surface_artifact {
@@ -2937,6 +3474,9 @@ fn inspect_semantic_surface_elf(
 ) -> Result<(Vec<u8>, Vec<u64>), String> {
     let bytes = fs::read(elf).map_err(|error| format!("read {}: {error}", elf.display()))?;
     reject_semantic_surface_private_sources(&bytes, "ELF", probes)?;
+    if package.role == "renderer" {
+        reject_adr_0026_capsule(&bytes, "semantic renderer target ELF")?;
+    }
     let parsed = parse_elf64(&bytes)?;
     if parsed.kind != 2 || parsed.machine != 62 || parsed.program_headers.len() != 1 {
         return Err(format!(
@@ -2989,6 +3529,9 @@ fn inspect_semantic_surface_elf(
             package.role
         ));
     }
+    if package.role == "renderer" {
+        inspect_semantic_renderer_control_flow(root, elf, &bytes, load, &symbols)?;
+    }
     let offsets = package
         .wrapper_symbols
         .iter()
@@ -3023,6 +3566,204 @@ fn inspect_semantic_surface_elf(
         elf_virtual_bytes(&bytes, load, start, load.file_size as usize)?.to_vec(),
         offsets,
     ))
+}
+
+fn inspect_semantic_renderer_control_flow(
+    root: &Path,
+    elf: &Path,
+    bytes: &[u8],
+    load: elf64_program_header,
+    symbols: &str,
+) -> Result<(), String> {
+    let entry = symbol_u64_from_listing(symbols, "anomalous_semantic_surface_renderer_entry")?;
+    let failed = symbol_u64_from_listing(symbols, "anomalous_semantic_surface_renderer_failed")?;
+    let returns = [
+        symbol_u64_from_listing(
+            symbols,
+            "anomalous_semantic_surface_renderer_submit_denied_return",
+        )?,
+        symbol_u64_from_listing(
+            symbols,
+            "anomalous_semantic_surface_renderer_delivery_return",
+        )?,
+        symbol_u64_from_listing(
+            symbols,
+            "anomalous_semantic_surface_renderer_display_return",
+        )?,
+        symbol_u64_from_listing(symbols, "anomalous_semantic_surface_renderer_exit_return")?,
+    ];
+    let load_end = load
+        .virtual_address
+        .checked_add(load.file_size)
+        .ok_or_else(|| "semantic renderer load extent overflowed".to_string())?;
+    if entry != semantic_surface_image_base
+        || !(entry < failed
+            && failed < returns[0]
+            && returns[0] < returns[1]
+            && returns[1] < returns[2]
+            && returns[2] < returns[3]
+            && returns[3] < load_end)
+    {
+        return Err("semantic renderer entry, failure, or Rite returns are out of order".into());
+    }
+    if elf_virtual_bytes(bytes, load, failed, 2)? != [0x0f, 0x0b] {
+        return Err("semantic renderer failure target is not UD2".into());
+    }
+    let mut rite_gate_tail = vec![0x49, 0xbf];
+    rite_gate_tail.extend_from_slice(&semantic_surface_renderer_mailbox.to_le_bytes());
+    rite_gate_tail.extend_from_slice(&[0x6a, 0x02, 0x9d, 0xcd, 0xf3]);
+    for (return_address, role) in returns.into_iter().zip([
+        "denied-submit Rite",
+        "delivery Rite",
+        "display Rite",
+        "task-exit Rite",
+    ]) {
+        verify_semantic_renderer_gate_tail(bytes, load, return_address, &rite_gate_tail, role)?;
+    }
+    let disassembly = String::from_utf8(run_output_checked(
+        root,
+        "objdump",
+        [
+            OsString::from("--disassemble"),
+            OsString::from("--no-show-raw-insn"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "semantic renderer disassembly is not valid UTF-8".to_string())?;
+    verify_semantic_renderer_disassembly(&disassembly)
+}
+
+fn verify_semantic_renderer_gate_tail(
+    bytes: &[u8],
+    load: elf64_program_header,
+    return_address: u64,
+    expected: &[u8],
+    role: &str,
+) -> Result<(), String> {
+    let start = return_address
+        .checked_sub(expected.len() as u64)
+        .ok_or_else(|| format!("semantic renderer {role} gate address underflowed"))?;
+    if elf_virtual_bytes(bytes, load, start, expected.len())? != expected {
+        return Err(format!(
+            "semantic renderer {role} does not use the exact mailbox, flags, and Rite vector"
+        ));
+    }
+    Ok(())
+}
+
+fn verify_semantic_renderer_disassembly(disassembly: &str) -> Result<(), String> {
+    let lowered = disassembly.to_ascii_lowercase();
+    for register in [
+        "%xmm", "%ymm", "%zmm", "%mm", "%st", "%bnd", "%tmm", "%k", "%cr", "%dr",
+    ] {
+        if lowered.contains(register) {
+            return Err("semantic renderer contains forbidden register use".into());
+        }
+    }
+
+    let forbidden_exact = [
+        "cli", "sti", "hlt", "syscall", "sysenter", "sysexit", "sysret", "lgdt", "lidt", "lldt",
+        "ltr", "invlpg", "swapgs", "rdmsr", "wrmsr", "ldmxcsr", "stmxcsr", "emms", "fwait", "wait",
+        "cpuid", "rdtsc", "rdtscp", "rdpmc", "rdrand", "rdseed", "rdpid", "xgetbv", "xsetbv",
+        "rdpkru", "wrpkru", "rdfsbase", "rdgsbase", "wrfsbase", "wrgsbase", "monitor", "mwait",
+        "monitorx", "mwaitx", "umwait", "tpause", "wbinvd", "invd", "clts", "in", "ins", "insb",
+        "insw", "insl", "out", "outs", "outsb", "outsw", "outsl", "iret", "iretl", "iretq",
+        "lcall", "ljmp", "retf", "vmcall", "vmlaunch", "vmresume", "vmxoff", "encls", "enclu",
+        "getsec", "sgdt", "sidt", "sldt", "str", "smsw",
+    ];
+    let mut rite_gates = 0;
+    for line in lowered.lines() {
+        let Some((address, instruction)) = line.split_once(':') else {
+            continue;
+        };
+        let address = address.trim();
+        if address.is_empty() || !address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let mut fields = instruction.split_whitespace();
+        let Some(mut mnemonic) = fields.next() else {
+            continue;
+        };
+        while matches!(
+            mnemonic,
+            "rep" | "repe" | "repz" | "repne" | "repnz" | "lock" | "data16" | "addr32"
+        ) {
+            let Some(next) = fields.next() else {
+                return Err("semantic renderer has an incomplete instruction prefix".into());
+            };
+            mnemonic = next;
+        }
+        if forbidden_exact.contains(&mnemonic)
+            || mnemonic.starts_with('f')
+            || mnemonic.starts_with("xsave")
+            || mnemonic.starts_with("xrstor")
+            || mnemonic.starts_with("fxsave")
+            || mnemonic.starts_with("fxrstor")
+            || mnemonic.starts_with("vzero")
+            || mnemonic.starts_with("tile")
+            || matches!(mnemonic, "ldtilecfg" | "sttilecfg" | "(bad)")
+        {
+            return Err(format!(
+                "semantic renderer contains forbidden instruction `{mnemonic}`"
+            ));
+        }
+        if mnemonic == "int" {
+            match fields.next() {
+                Some("$0xf3") => rite_gates += 1,
+                _ => return Err("semantic renderer contains an unexpected software gate".into()),
+            }
+        } else if matches!(mnemonic, "int3" | "into") {
+            return Err("semantic renderer contains an unexpected software interrupt".into());
+        }
+    }
+    if rite_gates != 4 {
+        return Err("semantic renderer does not contain exactly four Rite gates".into());
+    }
+    Ok(())
+}
+
+fn reject_adr_0026_capsule(bytes: &[u8], artifact: &str) -> Result<(), String> {
+    let has_magic = bytes
+        .windows(supervised_renderer_capsule_magic.len())
+        .any(|window| window == supervised_renderer_capsule_magic);
+    let has_header = bytes
+        .windows(supervised_renderer_capsule_header.len())
+        .any(|window| window == supervised_renderer_capsule_header);
+    let has_structure = bytes
+        .windows(supervised_renderer_capsule_size)
+        .any(looks_like_adr_0026_capsule);
+    if has_magic || has_header || has_structure {
+        return Err(format!("ADR 0026 capsule material entered {artifact}"));
+    }
+    Ok(())
+}
+
+fn looks_like_adr_0026_capsule(candidate: &[u8]) -> bool {
+    if candidate.len() != supervised_renderer_capsule_size
+        || candidate[4..16] != supervised_renderer_capsule_header[4..]
+    {
+        return false;
+    }
+    candidate[16..].chunks_exact(16).all(|command| {
+        let secondary_color_is_valid = command[3] == 0xff || command[3] <= 14;
+        let label_is_valid = command[5] == 0xff || command[5] <= 5;
+        let x = u16::from_le_bytes([command[8], command[9]]);
+        let y = u16::from_le_bytes([command[10], command[11]]);
+        let width = u16::from_le_bytes([command[12], command[13]]);
+        let height = u16::from_le_bytes([command[14], command[15]]);
+        command[0] <= 6
+            && command[1] <= 5
+            && command[2] <= 14
+            && secondary_color_is_valid
+            && command[4] <= 7
+            && label_is_valid
+            && command[6] <= 1
+            && command[7] == 0
+            && width != 0
+            && height != 0
+            && x.checked_add(width).is_some_and(|right| right <= 1024)
+            && y.checked_add(height).is_some_and(|bottom| bottom <= 768)
+    })
 }
 
 fn package_semantic_surface_binary(
@@ -3106,6 +3847,9 @@ fn inspect_semantic_surface_wrapper(
 ) -> Result<(), String> {
     let bytes = fs::read(object).map_err(|error| format!("read {}: {error}", object.display()))?;
     reject_semantic_surface_private_sources(&bytes, "wrapper", probes)?;
+    if package.role == "renderer" {
+        reject_adr_0026_capsule(&bytes, "semantic renderer wrapper")?;
+    }
     let parsed = parse_elf64(&bytes)?;
     if parsed.kind != 1
         || parsed.machine != 62
@@ -3199,6 +3943,10 @@ fn inspect_linked_semantic_surface_payload(
         .map_err(|error| format!("read {}: {error}", artifact.binary.display()))?;
     let kernel =
         fs::read(kernel_elf).map_err(|error| format!("read {}: {error}", kernel_elf.display()))?;
+    if artifact.package.role == "renderer" {
+        reject_adr_0026_capsule(&payload, "semantic renderer linked payload")?;
+        reject_adr_0026_capsule(&kernel, "linked semantic-presentation kernel")?;
+    }
     let parsed = parse_elf64(&kernel)?;
     let listing = String::from_utf8(run_output_checked(
         root,
@@ -4777,6 +5525,7 @@ fn inspect_normal_feature_exclusion(
     verify_interrupt_symbols_absent(&symbol_listing)?;
     verify_display_vessel_symbols_absent(&symbol_listing)?;
     verify_supervised_renderer_symbols_absent(&symbol_listing)?;
+    verify_semantic_presentation_symbols_absent(&symbol_listing)?;
     verify_semantic_surface_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
@@ -4791,6 +5540,7 @@ fn inspect_normal_feature_exclusion(
     verify_interrupt_bytes_absent(&bytes)?;
     verify_display_vessel_bytes_absent(&bytes)?;
     verify_supervised_renderer_bytes_absent(&bytes)?;
+    verify_semantic_presentation_bytes_absent(&bytes)?;
     verify_normal_semantic_surface_bytes_absent(&bytes, snapshot, probe_out_directories)?;
     Ok(())
 }
@@ -4848,6 +5598,101 @@ fn inspect_supervised_renderer_feature_image(
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
     verify_supervised_renderer_bytes_present(&bytes)?;
     reject_supervised_renderer_protected_sources(&bytes, "feature kernel image")
+}
+
+fn inspect_semantic_presentation_feature_image(
+    root: &Path,
+    elf: &Path,
+    binary: &Path,
+) -> Result<(), String> {
+    let listing = String::from_utf8(run_output_checked(
+        root,
+        "nm",
+        [
+            OsString::from("--defined-only"),
+            OsString::from("--format=posix"),
+            elf.to_path_buf().into_os_string(),
+        ],
+    )?)
+    .map_err(|_| "semantic-presentation kernel symbols are not UTF-8".to_string())?;
+    verify_semantic_presentation_symbols_present(&listing)?;
+    verify_semantic_presentation_precedence_symbols(&listing)?;
+    let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    verify_semantic_presentation_bytes_present(&bytes)?;
+    verify_semantic_presentation_precedence_bytes(&bytes)
+}
+
+fn verify_semantic_presentation_symbols_present(listing: &str) -> Result<(), String> {
+    for required in semantic_presentation_required_symbols {
+        if !listing
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(*required))
+        {
+            return Err(format!(
+                "semantic-presentation kernel does not define required symbol `{required}`"
+            ));
+        }
+    }
+    if !listing.lines().any(|line| {
+        line.split_whitespace()
+            .next()
+            .is_some_and(|symbol| symbol.contains("semantic_surface_presentation_test"))
+    }) {
+        return Err("semantic-presentation kernel has no feature runtime symbol".into());
+    }
+    Ok(())
+}
+
+fn verify_semantic_presentation_bytes_present(bytes: &[u8]) -> Result<(), String> {
+    for required in semantic_presentation_required_binary_strings {
+        if !bytes
+            .windows(required.len())
+            .any(|window| window == *required)
+        {
+            return Err(format!(
+                "semantic-presentation kernel does not contain required event `{}`",
+                display_probe(required)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_presentation_precedence_symbols(listing: &str) -> Result<(), String> {
+    for old in semantic_surface_preceded_fixture_symbols
+        .iter()
+        .copied()
+        .chain(std::iter::once("run_semantic_surface_transport_test"))
+    {
+        if listing.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|symbol| symbol.contains(old))
+        }) {
+            return Err(format!(
+                "semantic-presentation precedence failed: linked kernel retains old fixture symbol `{old}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_presentation_precedence_bytes(bytes: &[u8]) -> Result<(), String> {
+    for marker in semantic_surface_preceded_fixture_event_markers
+        .iter()
+        .copied()
+        .chain(std::iter::once(
+            b"kernel.semantic_surface_transport.passed".as_slice(),
+        ))
+    {
+        if bytes.windows(marker.len()).any(|window| window == marker) {
+            return Err(format!(
+                "semantic-presentation precedence failed: linked kernel retains old fixture event `{}`",
+                display_probe(marker)
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn inspect_semantic_surface_feature_image(
@@ -5332,6 +6177,35 @@ fn verify_supervised_renderer_bytes_absent(bytes: &[u8]) -> Result<(), String> {
         {
             return Err(format!(
                 "normal kernel unexpectedly contains supervised-renderer payload `{}`",
+                display_probe(forbidden)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_presentation_symbols_absent(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let Some(symbol) = line.split_whitespace().next() else {
+            continue;
+        };
+        if symbol.contains("semantic_surface_presentation") {
+            return Err(format!(
+                "normal kernel unexpectedly defines semantic-presentation symbol `{symbol}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_semantic_presentation_bytes_absent(bytes: &[u8]) -> Result<(), String> {
+    for forbidden in semantic_presentation_forbidden_binary_strings {
+        if bytes
+            .windows(forbidden.len())
+            .any(|window| window == *forbidden)
+        {
+            return Err(format!(
+                "normal kernel unexpectedly contains semantic-presentation payload `{}`",
                 display_probe(forbidden)
             ));
         }
@@ -6302,6 +7176,227 @@ fn run_qemu_supervised_renderer_smoke(
         serial_log.display()
     );
     Ok(())
+}
+
+fn run_qemu_semantic_presentation_smoke(
+    image: &Path,
+    inspected_source_pages: u64,
+    inspected_renderer_pages: u64,
+    host: semantic_presentation_host_run,
+) -> Result<(), String> {
+    if !host.transaction_is_pending() {
+        return Err("semantic-presentation transaction is not pending before QEMU".into());
+    }
+    let root = repository_root()?;
+    let mut artifacts = semantic_presentation_capture_artifacts::prepare(&root.join("build"))?;
+    let child = Command::new("qemu-system-x86_64")
+        .current_dir(&root)
+        .arg("-machine")
+        .arg("q35")
+        .arg("-m")
+        .arg("256M")
+        .arg("-drive")
+        .arg(format!("format=raw,file={}", image.display()))
+        .arg("-no-reboot")
+        .arg("-no-shutdown")
+        .arg("-display")
+        .arg("none")
+        .arg("-serial")
+        .arg(format!("file:{}", artifacts.serial_part.display()))
+        .arg("-monitor")
+        .arg("stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("launch QEMU semantic-presentation smoke test: {error}"))?;
+    let mut child = semantic_presentation_child::new(child);
+    let stderr = child
+        .child_mut()
+        .stderr
+        .take()
+        .ok_or_else(|| "capture QEMU semantic-presentation stderr".to_string())?;
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut bounded = stderr.take((semantic_presentation_stderr_limit + 1) as u64);
+        bounded.read_to_end(&mut bytes).map(|_| bytes)
+    });
+
+    let capture_result = capture_semantic_presentation_frame(
+        child.child_mut(),
+        &artifacts.serial_part,
+        &artifacts.frame_part,
+        Instant::now() + smoke_timeout,
+    );
+    if capture_result.is_err() {
+        let _ = child.child_mut().kill();
+    }
+    let status_result =
+        wait_for_supervised_renderer_exit(child.child_mut(), Instant::now() + smoke_timeout);
+    if status_result.is_err() {
+        child.terminate_and_reap();
+    }
+    let stderr = match stderr_reader.join() {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) => return Err(format!("read QEMU semantic-presentation stderr: {error}")),
+        Err(_) => return Err("QEMU semantic-presentation stderr reader panicked".into()),
+    };
+    let status = status_result?;
+    capture_result?;
+    if stderr.len() > semantic_presentation_stderr_limit || !status.success() {
+        return Err(
+            "semantic-presentation QEMU run failed; bounded diagnostics were redacted".into(),
+        );
+    }
+    drop(child);
+    let transcript = read_bounded_optional_utf8_file(
+        &artifacts.serial_part,
+        semantic_presentation_transcript_limit,
+    )?;
+    let frame = fs::read(&artifacts.frame_part)
+        .map_err(|error| format!("read {}: {error}", artifacts.frame_part.display()))?;
+    let evidence = match verify_semantic_presentation_evidence(
+        &transcript,
+        &frame,
+        inspected_source_pages,
+        inspected_renderer_pages,
+        &host,
+    ) {
+        Ok(evidence) => evidence,
+        Err(semantic_presentation_evidence_error::transcript) => {
+            return Err(
+                "semantic-presentation transcript was rejected; unverified content was not echoed and artifacts were removed"
+                    .into(),
+            );
+        }
+        Err(semantic_presentation_evidence_error::frame) => {
+            return Err(
+                "semantic-presentation frame was rejected; unverified pixels were not echoed and artifacts were removed"
+                    .into(),
+            );
+        }
+        Err(semantic_presentation_evidence_error::host_binding) => {
+            return Err("semantic-presentation evidence did not preserve its host binding".into());
+        }
+    };
+    complete_semantic_presentation_and_publish(
+        host,
+        evidence,
+        &mut artifacts,
+        &transcript,
+        &frame,
+    )?;
+    print!("{transcript}");
+    println!(
+        "semantic presentation matched the independent {}x{} oracle; retained {} and {}",
+        supervised_renderer_oracle::frame_width,
+        supervised_renderer_oracle::frame_height,
+        artifacts.frame.display(),
+        artifacts.serial_log.display()
+    );
+    Ok(())
+}
+
+fn complete_semantic_presentation_and_publish(
+    host: semantic_presentation_host_run,
+    evidence: verified_semantic_presentation,
+    artifacts: &mut semantic_presentation_capture_artifacts,
+    transcript: &str,
+    frame: &[u8],
+) -> Result<(), String> {
+    host.complete(evidence)?;
+    artifacts.publish_exact(transcript.as_bytes(), frame)
+}
+
+fn verify_semantic_presentation_evidence(
+    transcript: &str,
+    frame: &[u8],
+    inspected_source_pages: u64,
+    inspected_renderer_pages: u64,
+    host: &semantic_presentation_host_run,
+) -> Result<verified_semantic_presentation, semantic_presentation_evidence_error> {
+    if !host.transaction_is_pending() {
+        return Err(semantic_presentation_evidence_error::host_binding);
+    }
+    verify_semantic_presentation_transcript(
+        transcript,
+        inspected_source_pages,
+        inspected_renderer_pages,
+        &host.protected_probes,
+    )
+    .map_err(|_| semantic_presentation_evidence_error::transcript)?;
+    supervised_renderer_oracle::verify_ppm(frame)
+        .map_err(|_| semantic_presentation_evidence_error::frame)?;
+    if reject_semantic_presentation_probes(frame, "verified P6 capture", &host.protected_probes)
+        .is_err()
+        || count_subslice(frame, &host.snapshot) != 0
+        || !host.transaction_is_pending()
+    {
+        return Err(semantic_presentation_evidence_error::host_binding);
+    }
+    Ok(verified_semantic_presentation { _private: () })
+}
+
+fn remove_semantic_presentation_capture_artifacts() -> Result<(), String> {
+    let root = repository_root()?;
+    for path in [
+        root.join("build/qemu_semantic_presentation.log"),
+        root.join("build/semantic_presentation.ppm"),
+        root.join("build/qemu_semantic_presentation.log.part"),
+        root.join("build/semantic_presentation.ppm.part"),
+    ] {
+        remove_optional_file(&path)?;
+    }
+    Ok(())
+}
+
+fn capture_semantic_presentation_frame(
+    child: &mut Child,
+    serial_log: &Path,
+    frame_path: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    wait_for_semantic_presentation_event(child, serial_log, deadline)?;
+    let mut monitor = child
+        .stdin
+        .take()
+        .ok_or_else(|| "capture QEMU semantic-presentation monitor input".to_string())?;
+    writeln!(monitor, "screendump {}", frame_path.display())
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU semantic-presentation screendump: {error}"))?;
+    writeln!(monitor, "quit")
+        .and_then(|()| monitor.flush())
+        .map_err(|error| format!("request QEMU semantic-presentation quit: {error}"))
+}
+
+fn wait_for_semantic_presentation_event(
+    child: &mut Child,
+    serial_log: &Path,
+    deadline: Instant,
+) -> Result<(), String> {
+    loop {
+        let transcript =
+            read_bounded_optional_utf8_file(serial_log, semantic_presentation_transcript_limit)?;
+        if transcript.contains(semantic_presentation_passed_event) {
+            return Ok(());
+        }
+        if let Some(_status) = child
+            .try_wait()
+            .map_err(|error| format!("poll QEMU semantic-presentation smoke test: {error}"))?
+        {
+            return Err(
+                "QEMU semantic-presentation run exited before verified-presentation evidence"
+                    .into(),
+            );
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "QEMU semantic-presentation run exceeded its {}-second deadline",
+                smoke_timeout.as_secs_f64()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn remove_supervised_renderer_capture_artifacts() -> Result<(), String> {
@@ -11166,6 +12261,289 @@ fn verify_supervised_renderer_transcript(
     validate_supervised_renderer_passed(&renderer[12])
 }
 
+fn verify_semantic_presentation_transcript(
+    transcript: &str,
+    inspected_source_pages: u64,
+    inspected_renderer_pages: u64,
+    protected_probes: &[Vec<u8>],
+) -> Result<(), String> {
+    reject_semantic_presentation_probes(transcript.as_bytes(), "transcript", protected_probes)?;
+    let body = transcript.strip_suffix("\r\n").ok_or_else(|| {
+        "semantic-presentation transcript lacks canonical CRLF termination".to_string()
+    })?;
+    const feature_fields: &[&[&str]] = &[
+        &[
+            "schema",
+            "event",
+            "level",
+            "source_image_pages",
+            "renderer_image_pages",
+            "supervisor_image_pages",
+            "stage_frames",
+            "source_mappings",
+            "renderer_mappings",
+            "supervisor_mappings",
+        ],
+        &["schema", "event", "level", "queued", "task_released"],
+        &[
+            "schema",
+            "event",
+            "level",
+            "deliveries",
+            "rows",
+            "frame_bytes",
+            "observations",
+        ],
+        &[
+            "schema",
+            "event",
+            "level",
+            "tasks",
+            "circles",
+            "channels",
+            "endpoints",
+            "supervisions",
+            "retained_stage_frames",
+            "framebuffer_unchanged",
+        ],
+        &[
+            "schema",
+            "event",
+            "level",
+            "frame_commits",
+            "framebuffer_verified",
+            "stage_clears",
+        ],
+        &[
+            "schema",
+            "event",
+            "level",
+            "free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+        ],
+        &[
+            "schema",
+            "event",
+            "level",
+            "rite_calls",
+            "body_copies",
+            "body_bytes",
+            "submissions",
+            "deliveries",
+            "backpressure",
+            "denials",
+            "malformed",
+            "freshness_denials",
+            "rows",
+            "exits",
+            "observations",
+            "frame_commits",
+        ],
+    ];
+    let mut records = Vec::new();
+    for (index, line) in body.split("\r\n").enumerate() {
+        if line.is_empty() {
+            return Err(format!(
+                "semantic-presentation transcript contains empty record {}",
+                index + 1
+            ));
+        }
+        let fields = supervised_renderer_canonical_fields(line).map_err(|error| {
+            format!(
+                "noncanonical semantic-presentation record {}: {error}",
+                index + 1
+            )
+        })?;
+        let expected = if index < 8 {
+            expected_supervised_renderer_serial_fields
+                .get(index)
+                .copied()
+        } else {
+            feature_fields.get(index - 8).copied()
+        }
+        .ok_or_else(|| "semantic-presentation transcript contains extra records".to_string())?;
+        if fields.as_slice() != expected {
+            return Err(format!(
+                "semantic-presentation record {} has noncanonical fields or order",
+                index + 1
+            ));
+        }
+        let record = json_parser::new(line).parse_record().map_err(|error| {
+            format!(
+                "malformed semantic-presentation record {}: {error}",
+                index + 1
+            )
+        })?;
+        let event = required_string(&record, "semantic-presentation record", "event")?;
+        let level = required_string(&record, event, "level")?;
+        if record_u64(&record, "schema") != Some(1)
+            || level != "info"
+            || event == semantic_presentation_failed_event
+            || event.ends_with(".failed")
+        {
+            return Err(format!(
+                "semantic-presentation transcript contains forbidden event `{event}`"
+            ));
+        }
+        if event.starts_with(semantic_presentation_event_prefix) {
+            for field in record.keys() {
+                let permitted_evidence = matches!(
+                    field.as_str(),
+                    "framebuffer_unchanged"
+                        | "framebuffer_verified"
+                        | "body_copies"
+                        | "body_bytes"
+                        | "task_released"
+                        | "tasks"
+                        | "endpoints"
+                );
+                if !permitted_evidence
+                    && semantic_presentation_private_fields
+                        .iter()
+                        .any(|probe| field.contains(probe))
+                {
+                    return Err(format!(
+                        "semantic-presentation event `{event}` exposes forbidden field `{field}`"
+                    ));
+                }
+            }
+        }
+        records.push(record);
+    }
+    let events = records
+        .iter()
+        .map(|record| record_string(record, "event").unwrap_or("<missing>"))
+        .collect::<Vec<_>>();
+    if events != semantic_presentation_expected_events {
+        return Err(format!(
+            "semantic-presentation lifecycle is incomplete or reordered: {events:?}"
+        ));
+    }
+
+    validate_control_boot_records(&records[..7])?;
+    validate_scheduler_interrupt_ready(&records[7])?;
+    let feature = &records[8..];
+    let ready = &feature[0];
+    for (field, expected) in [
+        ("source_image_pages", inspected_source_pages),
+        ("renderer_image_pages", inspected_renderer_pages),
+        ("supervisor_image_pages", 1),
+        ("stage_frames", 576),
+        ("source_mappings", 3),
+        ("renderer_mappings", 3),
+        ("supervisor_mappings", 3),
+    ] {
+        require_number(
+            ready,
+            semantic_presentation_expected_events[8],
+            field,
+            expected,
+        )?;
+    }
+    for field in ["queued", "task_released"] {
+        require_bool(
+            &feature[1],
+            semantic_presentation_expected_events[9],
+            field,
+            true,
+        )?;
+    }
+    for (field, expected) in [
+        ("deliveries", 1),
+        ("rows", 768),
+        ("frame_bytes", 2_359_296),
+        ("observations", 1),
+    ] {
+        require_number(
+            &feature[2],
+            semantic_presentation_expected_events[10],
+            field,
+            expected,
+        )?;
+    }
+    for field in ["tasks", "circles", "channels", "endpoints", "supervisions"] {
+        require_number(
+            &feature[3],
+            semantic_presentation_expected_events[11],
+            field,
+            0,
+        )?;
+    }
+    require_number(
+        &feature[3],
+        semantic_presentation_expected_events[11],
+        "retained_stage_frames",
+        576,
+    )?;
+    require_bool(
+        &feature[3],
+        semantic_presentation_expected_events[11],
+        "framebuffer_unchanged",
+        true,
+    )?;
+    for (field, expected) in [
+        ("frame_commits", 1),
+        ("framebuffer_verified", 1),
+        ("stage_clears", 1),
+    ] {
+        if field == "framebuffer_verified" {
+            require_bool(
+                &feature[4],
+                semantic_presentation_expected_events[12],
+                field,
+                true,
+            )?;
+        } else {
+            require_number(
+                &feature[4],
+                semantic_presentation_expected_events[12],
+                field,
+                expected,
+            )?;
+        }
+    }
+    let initial_free = required_u64(&records[4], "kernel.memory.ready", "free_frames")?;
+    require_number(
+        &feature[5],
+        semantic_presentation_expected_events[13],
+        "free_frames",
+        initial_free,
+    )?;
+    for field in ["data_owned_frames", "table_owned_frames", "active_leases"] {
+        require_number(
+            &feature[5],
+            semantic_presentation_expected_events[13],
+            field,
+            0,
+        )?;
+    }
+    for (field, expected) in [
+        ("rite_calls", 777),
+        ("body_copies", 775),
+        ("body_bytes", 2_392_160),
+        ("submissions", 1),
+        ("deliveries", 1),
+        ("backpressure", 1),
+        ("denials", 2),
+        ("malformed", 1),
+        ("freshness_denials", 1),
+        ("rows", 768),
+        ("exits", 2),
+        ("observations", 1),
+        ("frame_commits", 1),
+    ] {
+        require_number(
+            &feature[6],
+            semantic_presentation_expected_events[14],
+            field,
+            expected,
+        )?;
+    }
+    Ok(())
+}
+
 fn supervised_renderer_canonical_fields(line: &str) -> Result<Vec<&str>, String> {
     let bytes = line.as_bytes();
     if bytes.iter().any(u8::is_ascii_whitespace) {
@@ -13030,6 +14408,9 @@ Usage:\n\
   cargo xtask supervised-renderer-all-features-link link every kernel feature with renderer precedence\n\
   cargo xtask supervised-renderer-smoke prove supervised rendering and verify the captured frame\n\
   cargo xtask supervised-renderer-demo boot the supervised renderer in a visible QEMU window\n\
+  cargo xtask semantic-presentation-inspect inspect the exact semantic source and renderer payloads\n\
+  cargo xtask semantic-presentation-all-features-link link every kernel feature with presentation precedence\n\
+  cargo xtask semantic-presentation-smoke prove exact native render, present, and host publication\n\
   cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
   cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
@@ -13060,6 +14441,8 @@ mod tests {
         shell_vessel_fault_address {
             instruction_pointer: 0x0000_7000_0000_1080,
         };
+    const test_semantic_presentation_source_pages: u64 = 3;
+    const test_semantic_presentation_renderer_pages: u64 = 5;
 
     fn verify_test_circle_transcript(transcript: &str) -> Result<(), String> {
         verify_circle_transcript(transcript, test_circle_fault_addresses)
@@ -13130,6 +14513,29 @@ mod tests {
             r#"{"schema":1,"event":"kernel.supervised_renderer_test.frame.committed","level":"info","frames":1,"rows":768,"surface_withdrawn":true,"preflight_complete":true}"#,
             r#"{"schema":1,"event":"kernel.supervised_renderer_test.released","level":"info","stages":2,"tasks":2,"circles":2,"channels":2,"free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_circles":0,"active_tasks":0,"active_mappings":0,"active_endpoints":0,"active_sigils":0,"active_bindings":0,"active_lineages":0,"active_supervisions":0,"supervision_children":0,"scheduler_depth":0,"attached_contexts":0,"active_rite_channels":0,"stage_cleared":true,"resources_restored":true,"interrupts_masked":true,"supervisor_retired":true,"channels_retired":true,"mailboxes_wiped":true,"stacks_wiped":true,"images_wiped":true,"scratch_wiped":true,"kernel_cr3_restored":true,"tss_rsp0_restored":true,"ts_restored":true}"#,
             r#"{"schema":1,"event":"kernel.supervised_renderer_test.passed","level":"info","generations":2,"timer_interrupts":1,"rows_generation_1":384,"rows_generation_2":768,"faults":1,"restarts":1,"terminal_exits":1,"frame_commits":1,"resources_restored":true}"#,
+        ]
+        .join("\r\n");
+        transcript.push_str("\r\n");
+        transcript
+    }
+
+    fn valid_semantic_presentation_transcript() -> String {
+        let mut transcript = [
+            r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
+            r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
+            r#"{"schema":1,"event":"boot.omen.accepted","level":"info","version":2,"boot_drive":128}"#,
+            r#"{"schema":1,"event":"boot.memory.map","level":"info","regions":9,"usable_bytes":81920000}"#,
+            r#"{"schema":1,"event":"kernel.memory.ready","level":"info","frame_size":4096,"address_limit":4294967296,"total_frames":1048576,"free_frames":20000,"unavailable_frames":1028576,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"boot.display.ready","level":"info","width":1024,"height":768,"pitch":3072,"bpp":24}"#,
+            r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#,
+            r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.ready","level":"info","source_image_pages":3,"renderer_image_pages":5,"supervisor_image_pages":1,"stage_frames":576,"source_mappings":3,"renderer_mappings":3,"supervisor_mappings":3}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.source_released","level":"info","queued":true,"task_released":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.render_acknowledged","level":"info","deliveries":1,"rows":768,"frame_bytes":2359296,"observations":1}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.prepared","level":"info","tasks":0,"circles":0,"channels":0,"endpoints":0,"supervisions":0,"retained_stage_frames":576,"framebuffer_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.presented","level":"info","frame_commits":1,"framebuffer_verified":true,"stage_clears":1}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.released","level":"info","free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0}"#,
+            r#"{"schema":1,"event":"kernel.semantic_surface_presentation_test.passed","level":"info","rite_calls":777,"body_copies":775,"body_bytes":2392160,"submissions":1,"deliveries":1,"backpressure":1,"denials":2,"malformed":1,"freshness_denials":1,"rows":768,"exits":2,"observations":1,"frame_commits":1}"#,
         ]
         .join("\r\n");
         transcript.push_str("\r\n");
@@ -15475,6 +16881,135 @@ mod tests {
     }
 
     #[test]
+    fn semantic_renderer_disassembly_allows_only_four_fixed_rite_gates() {
+        let valid = concat!(
+            "0000600000001000: int $0xf3\n",
+            "0000600000001010: int $0xf3\n",
+            "0000600000001020: int $0xf3\n",
+            "0000600000001030: int $0xf3\n",
+            "0000600000001040: ud2\n",
+        );
+        verify_semantic_renderer_disassembly(valid).expect("fixed Rite gates");
+        assert!(
+            verify_semantic_renderer_disassembly(&valid.replacen("int $0xf3\n", "", 1)).is_err()
+        );
+        assert!(
+            verify_semantic_renderer_disassembly(&format!("{valid}0000600000001050: int $0xf3\n"))
+                .is_err()
+        );
+        assert!(verify_semantic_renderer_disassembly(&valid.replace("$0xf3", "$0xf2")).is_err());
+        assert!(
+            verify_semantic_renderer_disassembly(&format!("{valid}0000600000001050: int3\n"))
+                .is_err()
+        );
+        for instruction in [
+            "fldl (%rax)",
+            "fnstcw (%rax)",
+            "xsave64 (%rax)",
+            "fxrstor64 (%rax)",
+            "vzeroupper",
+            "rdrand %rax",
+            "rdtscp",
+            "wrpkru",
+            "mov %cr3,%rax",
+            "rep insl (%dx),%es:(%rdi)",
+            "ljmp $0x8,$0x1000",
+            "sgdt (%rax)",
+            "tilezero %tmm0",
+            "(bad)",
+        ] {
+            assert!(
+                verify_semantic_renderer_disassembly(&format!(
+                    "{valid}0000600000001050: {instruction}\n"
+                ))
+                .is_err(),
+                "accepted forbidden semantic renderer instruction `{instruction}`"
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_renderer_gate_tail_binds_every_contract_byte() {
+        let load = elf64_program_header {
+            kind: 1,
+            flags: 5,
+            offset: 0,
+            virtual_address: 0x1000,
+            physical_address: 0x1000,
+            file_size: 64,
+            memory_size: 64,
+            alignment: circle_page_size,
+        };
+        let mut expected = vec![0x49, 0xbf];
+        expected.extend_from_slice(&semantic_surface_renderer_mailbox.to_le_bytes());
+        expected.extend_from_slice(&[0x6a, 0x02, 0x9d, 0xcd, 0xf3]);
+        let return_address = 0x1030;
+        let start = return_address as usize - load.virtual_address as usize - expected.len();
+        let mut bytes = vec![0_u8; load.file_size as usize];
+        bytes[start..start + expected.len()].copy_from_slice(&expected);
+        verify_semantic_renderer_gate_tail(&bytes, load, return_address, &expected, "fixture")
+            .expect("exact gate tail");
+
+        for index in 0..expected.len() {
+            let mut mutated = bytes.clone();
+            mutated[start + index] ^= 1;
+            assert!(
+                verify_semantic_renderer_gate_tail(
+                    &mutated,
+                    load,
+                    return_address,
+                    &expected,
+                    "fixture",
+                )
+                .is_err(),
+                "accepted mutation at semantic gate byte {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_renderer_artifacts_reject_adr_0026_magic_header_and_structure() {
+        reject_adr_0026_capsule(b"public semantic renderer bytes", "test artifact")
+            .expect("public artifact");
+        assert!(
+            reject_adr_0026_capsule(supervised_renderer_capsule_magic, "magic-only artifact")
+                .is_err()
+        );
+        assert!(
+            reject_adr_0026_capsule(&supervised_renderer_capsule_header, "header-only artifact")
+                .is_err()
+        );
+
+        let capsule = anomalous_desktop_renderer::scene_conformance::build_fixture_capsule(
+            "semantic renderer capsule scan secret",
+        )
+        .expect("canonical ADR 0026 capsule");
+        let exact = *capsule.as_bytes();
+        assert!(looks_like_adr_0026_capsule(&exact));
+        assert!(reject_adr_0026_capsule(&exact, "exact capsule artifact").is_err());
+
+        let mut magic_mutated = exact;
+        magic_mutated[0] ^= 1;
+        assert!(
+            !magic_mutated
+                .windows(supervised_renderer_capsule_magic.len())
+                .any(|window| window == supervised_renderer_capsule_magic)
+        );
+        assert!(
+            !magic_mutated
+                .windows(supervised_renderer_capsule_header.len())
+                .any(|window| window == supervised_renderer_capsule_header)
+        );
+        assert!(looks_like_adr_0026_capsule(&magic_mutated));
+        assert!(reject_adr_0026_capsule(&magic_mutated, "structured capsule artifact").is_err());
+
+        let mut malformed = magic_mutated;
+        malformed[4] ^= 1;
+        assert!(!looks_like_adr_0026_capsule(&malformed));
+        reject_adr_0026_capsule(&malformed, "non-capsule artifact").expect("non-capsule structure");
+    }
+
+    #[test]
     fn elf64_parser_bounds_tables_and_section_names() {
         let mut bytes = vec![0_u8; 203];
         bytes[0..4].copy_from_slice(b"\x7fELF");
@@ -15515,6 +17050,359 @@ mod tests {
         assert_eq!(count_subslice(b"renderer", b"render"), 1);
         assert_eq!(count_subslice(b"renderer", b"capsule"), 0);
         assert_eq!(count_subslice(b"renderer", b""), 0);
+    }
+
+    #[test]
+    fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
+        const older_features: &[&str] = &[
+            "smoke_test",
+            "fault_test",
+            "circle_test",
+            "control_test",
+            "rite_test",
+            "memory_test",
+            "interrupt_test",
+            "scheduler_test",
+            "supervision_test",
+            "shell_vessel_test",
+            "input_wait_test",
+            "display_vessel_test",
+        ];
+        assert_eq!(
+            supervised_renderer_all_kernel_features
+                .split_last()
+                .expect("supervised renderer feature tier"),
+            (&supervised_renderer_feature, older_features)
+        );
+        assert_eq!(
+            semantic_surface_transport_all_kernel_features
+                .split_last()
+                .expect("semantic transport feature tier"),
+            (
+                &semantic_surface_transport_feature,
+                supervised_renderer_all_kernel_features,
+            )
+        );
+        assert_eq!(
+            all_kernel_features
+                .split_last()
+                .expect("semantic presentation feature tier"),
+            (
+                &semantic_surface_presentation_feature,
+                semantic_surface_transport_all_kernel_features,
+            )
+        );
+    }
+
+    #[test]
+    fn semantic_presentation_feature_contract_is_present_excluded_and_precedent() {
+        let runtime_symbol =
+            "_ZN16anomalous_kernel4arch6x86_6434semantic_surface_presentation_test3runE";
+        let listing = semantic_presentation_required_symbols
+            .iter()
+            .copied()
+            .chain(std::iter::once(runtime_symbol))
+            .map(|symbol| format!("{symbol} T 1000 10"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        verify_semantic_presentation_symbols_present(&listing)
+            .expect("complete presentation feature symbols");
+        for required in semantic_presentation_required_symbols {
+            let incomplete = listing
+                .lines()
+                .filter(|line| line.split_whitespace().next() != Some(*required))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                verify_semantic_presentation_symbols_present(&incomplete).is_err(),
+                "accepted feature symbols without `{required}`"
+            );
+        }
+        assert!(verify_semantic_presentation_symbols_absent("kernel_main T 1000 10").is_ok());
+        assert!(verify_semantic_presentation_symbols_absent(&listing).is_err());
+
+        let required_bytes = semantic_presentation_required_binary_strings.concat();
+        verify_semantic_presentation_bytes_present(&required_bytes)
+            .expect("complete presentation feature events");
+        for required in semantic_presentation_required_binary_strings {
+            assert!(verify_semantic_presentation_bytes_present(required).is_err());
+        }
+        verify_semantic_presentation_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
+        for forbidden in semantic_presentation_forbidden_binary_strings {
+            assert!(verify_semantic_presentation_bytes_absent(forbidden).is_err());
+        }
+
+        let shared_support = concat!(
+            "x86_64_scheduler_enter T 1000 10\n",
+            "x86_64_scheduler_resume_kernel T 1010 10\n",
+            "x86_64_semantic_surface_renderer_entry T 1020 10\n",
+        );
+        verify_semantic_presentation_precedence_symbols(shared_support)
+            .expect("presentation may retain shared scheduler and renderer support");
+        verify_semantic_presentation_precedence_bytes(
+            b"kernel.semantic_surface_transport.failed kernel.supervised_renderer_test.failed",
+        )
+        .expect("presentation may retain generic failure labels from shared support");
+        for old in semantic_surface_preceded_fixture_symbols
+            .iter()
+            .copied()
+            .chain(std::iter::once("run_semantic_surface_transport_test"))
+        {
+            assert!(
+                verify_semantic_presentation_precedence_symbols(&format!("{old} T 1000 10"))
+                    .is_err(),
+                "accepted old terminal fixture symbol `{old}`"
+            );
+        }
+        for marker in semantic_surface_preceded_fixture_event_markers
+            .iter()
+            .copied()
+            .chain(std::iter::once(
+                b"kernel.semantic_surface_transport.passed".as_slice(),
+            ))
+        {
+            assert!(
+                verify_semantic_presentation_precedence_bytes(marker).is_err(),
+                "accepted old terminal fixture event `{}`",
+                display_probe(marker)
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_presentation_transcript_is_closed_world_and_private() {
+        let probes = vec![
+            b"unequal-protected-source-alpha".to_vec(),
+            b"a-much-longer-protected-source-beta-that-must-remain-private".to_vec(),
+        ];
+        assert_ne!(probes[0].len(), probes[1].len());
+        let valid = valid_semantic_presentation_transcript();
+        verify_semantic_presentation_transcript(
+            &valid,
+            test_semantic_presentation_source_pages,
+            test_semantic_presentation_renderer_pages,
+            &probes,
+        )
+        .expect("valid semantic-presentation transcript");
+
+        let records = valid
+            .strip_suffix("\r\n")
+            .expect("canonical framing")
+            .split("\r\n")
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        let verify_rejected = |candidate: &str| {
+            assert!(
+                verify_semantic_presentation_transcript(
+                    candidate,
+                    test_semantic_presentation_source_pages,
+                    test_semantic_presentation_renderer_pages,
+                    &probes,
+                )
+                .is_err()
+            );
+        };
+        for index in 0..records.len() {
+            let mut omitted = records.clone();
+            omitted.remove(index);
+            verify_rejected(&format!("{}\r\n", omitted.join("\r\n")));
+
+            let mut duplicated = records.clone();
+            duplicated.insert(index, records[index].clone());
+            verify_rejected(&format!("{}\r\n", duplicated.join("\r\n")));
+
+            let mut extended = records.clone();
+            extended[index] = format!(
+                "{},\"unexpected\":0}}",
+                records[index].strip_suffix('}').expect("record terminator")
+            );
+            verify_rejected(&format!("{}\r\n", extended.join("\r\n")));
+        }
+        for index in 0..records.len() - 1 {
+            let mut reordered = records.clone();
+            reordered.swap(index, index + 1);
+            verify_rejected(&format!("{}\r\n", reordered.join("\r\n")));
+        }
+        for mutated in [
+            valid.trim_end_matches("\r\n").to_string(),
+            valid.replace("\r\n", "\n"),
+            format!("serial noise\r\n{valid}"),
+            valid.replacen("\"schema\":1", "\"schema\":2", 1),
+            valid.replacen("\"level\":\"info\"", "\"level\":\"error\"", 1),
+            valid.replacen("\"source_image_pages\":3", "\"source_image_pages\":4", 1),
+            valid.replacen(
+                "\"renderer_image_pages\":5",
+                "\"renderer_image_pages\":4",
+                1,
+            ),
+            valid.replacen(
+                "\"framebuffer_unchanged\":true",
+                "\"framebuffer_unchanged\":false",
+                1,
+            ),
+            valid.replacen(
+                "\"framebuffer_verified\":true",
+                "\"framebuffer_verified\":false",
+                1,
+            ),
+            valid.replacen("\"body_bytes\":2392160", "\"body_bytes\":2392159", 1),
+            valid.replacen(
+                "kernel.semantic_surface_presentation_test.passed\",\"level\":\"info",
+                "kernel.semantic_surface_presentation_test.failed\",\"level\":\"error",
+                1,
+            ),
+        ] {
+            verify_rejected(&mutated);
+        }
+
+        for field in semantic_presentation_private_fields {
+            let mutated = valid.replacen(
+                "\"queued\":true,\"task_released\":true}",
+                &format!("\"queued\":true,\"task_released\":true,\"{field}\":0}}"),
+                1,
+            );
+            verify_rejected(&mutated);
+        }
+        for probe in &probes {
+            let probe = std::str::from_utf8(probe).expect("ASCII protected probe");
+            let leaked = format!("{valid}{probe}");
+            let error = verify_semantic_presentation_transcript(
+                &leaked,
+                test_semantic_presentation_source_pages,
+                test_semantic_presentation_renderer_pages,
+                &probes,
+            )
+            .expect_err("accepted protected probe in transcript");
+            assert_eq!(
+                error,
+                "semantic-presentation protected source entered transcript"
+            );
+            assert!(!error.contains(probe));
+        }
+    }
+
+    #[test]
+    fn semantic_presentation_private_evidence_gate_controls_publication_without_qemu() {
+        let valid = valid_semantic_presentation_transcript();
+        let mut frame = supervised_renderer_oracle::ppm_header.to_vec();
+        frame.extend(
+            supervised_renderer_oracle::render_frame().expect("independent semantic frame"),
+        );
+        let host = semantic_presentation_host_run::prepare(Path::new(
+            "/tmp/anomalous-semantic-presentation-verifier-gate",
+        ))
+        .expect("retained host transaction");
+
+        let malformed = valid.replacen("\"frame_commits\":1", "\"frame_commits\":2", 1);
+        assert_eq!(
+            verify_semantic_presentation_evidence(
+                &malformed,
+                &frame,
+                test_semantic_presentation_source_pages,
+                test_semantic_presentation_renderer_pages,
+                &host,
+            )
+            .err()
+            .expect("accepted malformed transcript evidence"),
+            semantic_presentation_evidence_error::transcript
+        );
+        assert!(host.transaction_is_pending());
+
+        let mut altered_frame = frame.clone();
+        let last = altered_frame.last_mut().expect("frame byte");
+        *last ^= 1;
+        assert_eq!(
+            verify_semantic_presentation_evidence(
+                &valid,
+                &altered_frame,
+                test_semantic_presentation_source_pages,
+                test_semantic_presentation_renderer_pages,
+                &host,
+            )
+            .err()
+            .expect("accepted altered frame evidence"),
+            semantic_presentation_evidence_error::frame
+        );
+        assert!(host.transaction_is_pending());
+
+        let evidence = verify_semantic_presentation_evidence(
+            &valid,
+            &frame,
+            test_semantic_presentation_source_pages,
+            test_semantic_presentation_renderer_pages,
+            &host,
+        )
+        .expect("exact evidence");
+        assert!(host.transaction_is_pending());
+        let accepted_directory = temporary_file("semantic-presentation-accepted-artifacts");
+        fs::create_dir_all(&accepted_directory).expect("create accepted artifact directory");
+        let mut accepted = semantic_presentation_capture_artifacts::prepare(&accepted_directory)
+            .expect("prepare private accepted artifacts");
+        let accepted_log = accepted.serial_log.clone();
+        let accepted_frame = accepted.frame.clone();
+        let accepted_log_part = accepted.serial_part.clone();
+        let accepted_frame_part = accepted.frame_part.clone();
+        assert!(!accepted_log.exists());
+        assert!(!accepted_frame.exists());
+        complete_semantic_presentation_and_publish(host, evidence, &mut accepted, &valid, &frame)
+            .expect("verified evidence commits before artifact publication");
+        drop(accepted);
+        assert_eq!(
+            fs::read(&accepted_log).expect("published transcript"),
+            valid.as_bytes()
+        );
+        assert_eq!(fs::read(&accepted_frame).expect("published frame"), frame);
+        assert!(!accepted_log_part.exists());
+        assert!(!accepted_frame_part.exists());
+        fs::remove_dir_all(&accepted_directory).expect("remove accepted artifact directory");
+
+        let mut retired = semantic_presentation_host_run::prepare(Path::new(
+            "/tmp/anomalous-semantic-presentation-retired-gate",
+        ))
+        .expect("second retained host transaction");
+        retired
+            .transaction
+            .take()
+            .expect("retained transaction")
+            .retire_without_publication()
+            .expect("retire without publication");
+        assert_eq!(
+            verify_semantic_presentation_evidence(
+                &valid,
+                &frame,
+                test_semantic_presentation_source_pages,
+                test_semantic_presentation_renderer_pages,
+                &retired,
+            )
+            .err()
+            .expect("accepted evidence without retained authority"),
+            semantic_presentation_evidence_error::host_binding
+        );
+        let rejected_directory = temporary_file("semantic-presentation-rejected-artifacts");
+        fs::create_dir_all(&rejected_directory).expect("create rejected artifact directory");
+        let mut rejected = semantic_presentation_capture_artifacts::prepare(&rejected_directory)
+            .expect("prepare private rejected artifacts");
+        let rejected_paths = [
+            rejected.serial_log.clone(),
+            rejected.frame.clone(),
+            rejected.serial_part.clone(),
+            rejected.frame_part.clone(),
+        ];
+        assert!(
+            complete_semantic_presentation_and_publish(
+                retired,
+                verified_semantic_presentation { _private: () },
+                &mut rejected,
+                &valid,
+                &frame,
+            )
+            .is_err()
+        );
+        assert!(!rejected.serial_log.exists());
+        assert!(!rejected.frame.exists());
+        drop(rejected);
+        assert!(rejected_paths.iter().all(|path| !path.exists()));
+        fs::remove_dir_all(&rejected_directory).expect("remove rejected artifact directory");
     }
 
     #[test]

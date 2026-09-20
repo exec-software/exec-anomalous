@@ -1,14 +1,14 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
-// The semantic-surface transport terminal proof has deliberate highest
-// precedence in combined-feature lint builds, leaving otherwise reachable
-// normal and older proof paths unused.
+// The semantic-surface presentation terminal proof has deliberate highest
+// precedence in combined-feature lint builds, followed by the transport proof.
 #![cfg_attr(
     all(
         any(
             feature = "input_wait_test",
             feature = "display_vessel_test",
             feature = "supervised_renderer_test",
-            feature = "semantic_surface_transport_test"
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test"
         ),
         not(test)
     ),
@@ -19,7 +19,8 @@
         any(
             feature = "display_vessel_test",
             feature = "supervised_renderer_test",
-            feature = "semantic_surface_transport_test"
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test"
         ),
         not(test)
     ),
@@ -41,7 +42,8 @@ mod console;
     all(
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test")
-    )
+    ),
+    feature = "semantic_surface_presentation_test"
 ))]
 mod display;
 mod event;
@@ -316,8 +318,26 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
             );
         }
 
-        #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+        #[cfg(all(
+            feature = "semantic_surface_transport_test",
+            not(feature = "semantic_surface_presentation_test"),
+            not(test)
+        ))]
         arch::run_semantic_surface_transport_test();
+
+        #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+        match framebuffer {
+            Some(framebuffer) => arch::run_semantic_surface_presentation_test(framebuffer),
+            None => {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"kernel.semantic_surface_presentation_test.failed","level":"fatal","reason":"framebuffer_unavailable"}}"#
+                );
+                arch::disable_external_interrupts();
+                arch::qemu_exit_failure();
+                arch::halt_forever();
+            }
+        }
 
         #[cfg(all(
             feature = "supervised_renderer_test",

@@ -76,6 +76,7 @@ pub(crate) enum supervision_phase {
     supervisor_completed = 10,
     incarnation_withdrawn = 11,
     supervisor_withdrawn = 12,
+    waiting_for_initial_completion = 13,
 }
 
 impl supervision_phase {
@@ -93,6 +94,7 @@ impl supervision_phase {
             Self::supervisor_completed => "supervisor_completed",
             Self::incarnation_withdrawn => "incarnation_withdrawn",
             Self::supervisor_withdrawn => "supervisor_withdrawn",
+            Self::waiting_for_initial_completion => "waiting_for_initial_completion",
         }
     }
 
@@ -110,6 +112,7 @@ impl supervision_phase {
             10 => Some(Self::supervisor_completed),
             11 => Some(Self::incarnation_withdrawn),
             12 => Some(Self::supervisor_withdrawn),
+            13 => Some(Self::waiting_for_initial_completion),
             _ => None,
         }
     }
@@ -497,6 +500,7 @@ impl supervision_record {
         match phase {
             supervision_phase::active_incarnation
             | supervision_phase::waiting_for_fault
+            | supervision_phase::waiting_for_initial_completion
             | supervision_phase::restart_authorized
             | supervision_phase::waiting_for_completion => {
                 incarnation.is_some()
@@ -524,15 +528,21 @@ impl supervision_record {
                     && self.observation.is_clear()
                     && self.restarts_used == 1
             }
-            supervision_phase::replacement_active
-            | supervision_phase::completion_observed
-            | supervision_phase::supervisor_completed => {
+            supervision_phase::replacement_active => {
                 incarnation.is_some()
                     && retired.is_none()
                     && self.retired_incarnation.is_clear()
                     && observation.is_none()
                     && self.observation.is_clear()
                     && self.restarts_used == 1
+            }
+            supervision_phase::completion_observed | supervision_phase::supervisor_completed => {
+                incarnation.is_some()
+                    && retired.is_none()
+                    && self.retired_incarnation.is_clear()
+                    && observation.is_none()
+                    && self.observation.is_clear()
+                    && self.restarts_used <= 1
             }
             supervision_phase::completion_observation_pending => observation.is_some_and(|value| {
                 retired.is_none()
@@ -543,7 +553,7 @@ impl supervision_record {
                         self.next_event_sequence,
                         self.event_sequence_exhausted,
                     )
-                    && self.restarts_used == 1
+                    && self.restarts_used <= 1
             }),
             supervision_phase::incarnation_withdrawn | supervision_phase::supervisor_withdrawn => {
                 incarnation.is_none()
@@ -552,7 +562,7 @@ impl supervision_record {
                     && self.retired_incarnation.is_clear()
                     && observation.is_none()
                     && self.observation.is_clear()
-                    && self.restarts_used == 1
+                    && self.restarts_used <= 1
             }
         }
     }
@@ -779,6 +789,40 @@ impl supervision_table {
         })
     }
 
+    /// Prepare one bounded wait for the successful exit of the initially
+    /// admitted incarnation.
+    ///
+    /// This is the completion-only sibling of [`Self::prepare_wait`]. It does
+    /// not authorize a restart, accept a fault outcome, or configure a general
+    /// policy. The exact supervisor must be running and the exact incarnation
+    /// must be ready for its first dispatch by an independent scheduler
+    /// admission. A
+    /// dropped guard leaves the relationship unchanged.
+    pub(crate) fn prepare_completion_wait<'a>(
+        &'a mut self,
+        tasks: &task_table,
+        identity: supervision_id,
+        supervisor: task_identity,
+        incarnation: task_identity,
+    ) -> Result<prepared_supervision_wait<'a>, supervision_error> {
+        let slot = self.record_index(identity)?;
+        let record = self.records[slot];
+        let stored_supervisor = require_supervisor(record, supervisor)?;
+        let stored_incarnation = require_incarnation(record, incarnation)?;
+        require_task(tasks, stored_supervisor, task_state::running, Some(true))?;
+        require_task(tasks, stored_incarnation, task_state::ready, Some(true))?;
+        if record.phase() != Some(supervision_phase::active_incarnation) {
+            return Err(supervision_error::invalid_phase);
+        }
+        Ok(prepared_supervision_wait {
+            record: &mut self.records[slot],
+            supervisor: stored_supervisor,
+            incarnation: stored_incarnation,
+            expected_outcome: supervision_outcome::successful_exit,
+            next_phase: supervision_phase::waiting_for_initial_completion,
+        })
+    }
+
     pub(crate) fn prepare_publication<'a>(
         &'a mut self,
         tasks: &task_table,
@@ -799,6 +843,10 @@ impl supervision_table {
                 supervision_phase::fault_observation_pending,
             ),
             supervision_phase::replacement_active => (
+                supervision_outcome::successful_exit,
+                supervision_phase::completion_observation_pending,
+            ),
+            supervision_phase::waiting_for_initial_completion => (
                 supervision_outcome::successful_exit,
                 supervision_phase::completion_observation_pending,
             ),
@@ -1267,4 +1315,345 @@ fn clear_record_and_preserve_generation(record: &mut supervision_record) -> bool
     }
     compiler_fence(Ordering::SeqCst);
     record.generation == generation && record.is_clear_tombstone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::fixture_principal_id;
+    use crate::task::{synthetic_origin_metadata, task_binding, task_bounds, task_table};
+
+    struct direct_completion_fixture {
+        circles: circle_table,
+        tasks: task_table,
+        supervisions: supervision_table,
+        supervisor_circle: circle_id,
+        incarnation_circle: circle_id,
+        supervisor: task_identity,
+        incarnation: task_identity,
+        relationship: supervision_id,
+    }
+
+    fn bounds() -> task_bounds {
+        task_bounds::new(0x1000, 0x2000, 0x1000, 0x3000, 0x4000, 0x4000).expect("valid task bounds")
+    }
+
+    fn create_task(
+        circles: &mut circle_table,
+        tasks: &mut task_table,
+        circle: circle_id,
+        principal: u64,
+    ) -> task_identity {
+        tasks
+            .create(
+                circles,
+                task_binding::new(
+                    circle,
+                    fixture_principal_id::new(principal).expect("fixture principal"),
+                    synthetic_origin_metadata::machine_role_fixture,
+                    bounds(),
+                ),
+            )
+            .expect("task")
+    }
+
+    fn fixture() -> direct_completion_fixture {
+        let mut circles = circle_table::new();
+        let supervisor_circle = circles.create().expect("supervisor circle");
+        let incarnation_circle = circles.create().expect("incarnation circle");
+        let mut tasks = task_table::new();
+        let supervisor = create_task(&mut circles, &mut tasks, supervisor_circle, 1);
+        let incarnation = create_task(&mut circles, &mut tasks, incarnation_circle, 2);
+        tasks
+            .attach_context(&mut circles, supervisor)
+            .expect("supervisor context");
+        tasks
+            .attach_context(&mut circles, incarnation)
+            .expect("incarnation context");
+        let mut supervisions = supervision_table::new();
+        let relationship = supervisions
+            .create(&mut circles, &tasks, supervisor, incarnation)
+            .expect("relationship");
+        direct_completion_fixture {
+            circles,
+            tasks,
+            supervisions,
+            supervisor_circle,
+            incarnation_circle,
+            supervisor,
+            incarnation,
+            relationship,
+        }
+    }
+
+    fn begin_wait(fixture: &mut direct_completion_fixture) {
+        fixture
+            .tasks
+            .dispatch(fixture.supervisor)
+            .expect("dispatch supervisor");
+        let wait = fixture
+            .supervisions
+            .prepare_completion_wait(
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.supervisor,
+                fixture.incarnation,
+            )
+            .expect("completion wait");
+        let switch = fixture
+            .tasks
+            .prepare_block_and_dispatch(fixture.supervisor, fixture.incarnation)
+            .expect("block supervisor and dispatch incarnation");
+        let _wake = switch.commit();
+        wait.commit();
+    }
+
+    #[test]
+    fn direct_completion_observes_one_success_and_fully_tears_down() {
+        let mut fixture = fixture();
+        begin_wait(&mut fixture);
+        let publication = fixture
+            .supervisions
+            .prepare_publication(
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.incarnation,
+                supervision_outcome::successful_exit,
+            )
+            .expect("success publication");
+        let expected = publication.observation();
+        assert_eq!(expected.event_sequence(), 1);
+        assert_eq!(expected.incarnation(), fixture.incarnation);
+        assert_eq!(expected.outcome(), supervision_outcome::successful_exit);
+        fixture
+            .tasks
+            .complete_and_wake(fixture.incarnation, fixture.supervisor)
+            .expect("complete and wake supervisor");
+        publication.commit();
+        let observed = fixture
+            .supervisions
+            .take_observation(&fixture.tasks, fixture.relationship, fixture.supervisor)
+            .expect("take observation");
+        assert_eq!(observed, expected);
+        let completion = fixture
+            .supervisions
+            .prepare_supervisor_completion(
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.supervisor,
+                fixture.incarnation,
+            )
+            .expect("supervisor completion");
+        fixture
+            .tasks
+            .complete_scheduled(fixture.supervisor)
+            .expect("complete supervisor");
+        completion.commit();
+
+        fixture
+            .tasks
+            .withdraw_context(&mut fixture.circles, fixture.incarnation)
+            .expect("withdraw incarnation context");
+        fixture
+            .tasks
+            .withdraw_context(&mut fixture.circles, fixture.supervisor)
+            .expect("withdraw supervisor context");
+        fixture
+            .supervisions
+            .withdraw_incarnation(
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.supervisor,
+                fixture.incarnation,
+            )
+            .expect("withdraw incarnation");
+        fixture
+            .tasks
+            .destroy(&mut fixture.circles, fixture.incarnation)
+            .expect("destroy incarnation");
+        fixture
+            .circles
+            .destroy(fixture.incarnation_circle)
+            .expect("destroy incarnation circle");
+        fixture
+            .supervisions
+            .withdraw_supervisor(
+                &mut fixture.circles,
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.supervisor,
+            )
+            .expect("withdraw supervisor");
+        fixture
+            .tasks
+            .destroy(&mut fixture.circles, fixture.supervisor)
+            .expect("destroy supervisor");
+        fixture
+            .circles
+            .destroy(fixture.supervisor_circle)
+            .expect("destroy supervisor circle");
+        fixture
+            .supervisions
+            .release(&fixture.circles, &fixture.tasks, fixture.relationship)
+            .expect("release relationship");
+        assert_eq!(fixture.supervisions.active_count(), 0);
+        assert_eq!(fixture.tasks.active_count(), 0);
+        assert_eq!(fixture.circles.accounting().circles, 0);
+    }
+
+    #[test]
+    fn direct_completion_rejects_wrong_state_identity_phase_and_outcome() {
+        let mut fixture = fixture();
+        assert!(
+            fixture
+                .supervisions
+                .prepare_completion_wait(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.supervisor,
+                    fixture.incarnation,
+                )
+                .is_err()
+        );
+        fixture
+            .tasks
+            .dispatch(fixture.supervisor)
+            .expect("dispatch supervisor");
+        assert_eq!(
+            fixture
+                .supervisions
+                .prepare_completion_wait(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.incarnation,
+                    fixture.supervisor,
+                )
+                .err(),
+            Some(supervision_error::wrong_supervisor)
+        );
+        let stale_incarnation = task_identity::new(
+            task_id::try_from_parts(
+                fixture.incarnation.task().slot(),
+                fixture.incarnation.task().generation_value() + 1,
+            )
+            .expect("stale task identity"),
+            fixture.incarnation.circle(),
+        );
+        assert_eq!(
+            fixture
+                .supervisions
+                .prepare_completion_wait(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.supervisor,
+                    stale_incarnation,
+                )
+                .err(),
+            Some(supervision_error::wrong_incarnation)
+        );
+        assert_eq!(
+            fixture
+                .supervisions
+                .prepare_admit_replacement(
+                    &fixture.circles,
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.supervisor,
+                    fixture.incarnation,
+                )
+                .err(),
+            Some(supervision_error::invalid_phase)
+        );
+
+        let before = fixture
+            .supervisions
+            .snapshot(fixture.relationship)
+            .expect("snapshot before dropped guard");
+        drop(
+            fixture
+                .supervisions
+                .prepare_completion_wait(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.supervisor,
+                    fixture.incarnation,
+                )
+                .expect("prepared wait"),
+        );
+        assert_eq!(
+            fixture
+                .supervisions
+                .snapshot(fixture.relationship)
+                .expect("snapshot after dropped guard"),
+            before
+        );
+
+        let mut phase_fixture = self::fixture();
+        phase_fixture
+            .tasks
+            .dispatch(phase_fixture.supervisor)
+            .expect("dispatch phase supervisor");
+        phase_fixture
+            .supervisions
+            .prepare_completion_wait(
+                &phase_fixture.tasks,
+                phase_fixture.relationship,
+                phase_fixture.supervisor,
+                phase_fixture.incarnation,
+            )
+            .expect("phase wait")
+            .commit();
+        assert_eq!(
+            phase_fixture
+                .supervisions
+                .prepare_completion_wait(
+                    &phase_fixture.tasks,
+                    phase_fixture.relationship,
+                    phase_fixture.supervisor,
+                    phase_fixture.incarnation,
+                )
+                .err(),
+            Some(supervision_error::invalid_phase)
+        );
+
+        let wait = fixture
+            .supervisions
+            .prepare_completion_wait(
+                &fixture.tasks,
+                fixture.relationship,
+                fixture.supervisor,
+                fixture.incarnation,
+            )
+            .expect("completion wait");
+        let switch = fixture
+            .tasks
+            .prepare_block_and_dispatch(fixture.supervisor, fixture.incarnation)
+            .expect("block and dispatch");
+        let _wake = switch.commit();
+        wait.commit();
+        assert_eq!(
+            fixture
+                .supervisions
+                .prepare_publication(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.incarnation,
+                    supervision_outcome::invalid_instruction_fault,
+                )
+                .err(),
+            Some(supervision_error::wrong_outcome)
+        );
+        assert_eq!(
+            fixture
+                .supervisions
+                .prepare_publication(
+                    &fixture.tasks,
+                    fixture.relationship,
+                    fixture.supervisor,
+                    supervision_outcome::successful_exit,
+                )
+                .err(),
+            Some(supervision_error::wrong_incarnation)
+        );
+    }
 }

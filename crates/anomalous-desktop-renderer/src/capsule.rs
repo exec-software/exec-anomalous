@@ -669,6 +669,18 @@ fn validate_projection_command(
     Ok(())
 }
 
+#[cfg(feature = "transport")]
+pub(crate) fn validate_fixture_projection_command(
+    index: usize,
+    command: &projection_command<'_>,
+) -> Result<(), renderer_error> {
+    let expected = fixture_specs
+        .get(index)
+        .copied()
+        .ok_or(renderer_error::wrong_command_count)?;
+    validate_projection_command(command, expected)
+}
+
 fn validate_encoded_capsule(bytes: &[u8; capsule_byte_count]) -> Result<(), renderer_error> {
     if bytes[..4] != capsule_magic {
         return Err(renderer_error::wrong_capsule_magic);

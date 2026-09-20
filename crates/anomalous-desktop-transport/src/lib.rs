@@ -926,8 +926,8 @@ mod service_adapter {
         scene_node_definition, scene_rect, scene_role, scene_slot,
     };
     use anomalous_desktop_service::{
-        desktop_surface, render_label_selector, render_lease, render_snapshot_view,
-        renderer_identity, surface_identity,
+        desktop_surface, presentation_control, publication_phase, render_label_selector,
+        render_lease, render_snapshot_view, renderer_identity, surface_control, surface_identity,
     };
 
     use super::*;
@@ -960,6 +960,173 @@ mod service_adapter {
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str(self.code())
         }
+    }
+
+    /// Host-only owner of one exact ADR 0027 successor transaction.
+    ///
+    /// The fixture retains the real move-only surface, mutation control,
+    /// presentation control, and render lease while native presentation is
+    /// exercised elsewhere. It is deliberately fixed to state ordinal 61 so
+    /// its reduced-motion semantic state matches the bounded ADR 0026 renderer
+    /// fixture. Encoding borrows these owners and cannot publish the successor.
+    ///
+    /// This is conformance support, not a native service, presentation receipt,
+    /// or authority that may cross the byte transport.
+    pub struct retained_host_transaction_fixture {
+        surface: desktop_surface,
+        control: surface_control,
+        presentation: presentation_control,
+        lease: render_lease,
+    }
+
+    /// Content-free result of consuming the fixed transaction successfully.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    pub struct retained_host_transaction_success {
+        revision: u64,
+        publication_sequence: u64,
+    }
+
+    impl retained_host_transaction_success {
+        #[must_use]
+        pub const fn revision(self) -> u64 {
+            self.revision
+        }
+
+        #[must_use]
+        pub const fn publication_sequence(self) -> u64 {
+            self.publication_sequence
+        }
+    }
+
+    impl retained_host_transaction_fixture {
+        /// Construct the exact ordinal-61 protected successor and retain every
+        /// ADR 0027 owner needed to publish it later.
+        pub fn try_new(protected_status: &str) -> Result<Self, service_fixture_error> {
+            try_new_retained_fixture(61, protected_status)
+        }
+
+        /// Encode the exact immutable body borrowed from this fixture's real
+        /// service lease. No service phase or public projection is changed.
+        pub fn try_encode_exact_body(&self) -> Result<surface_snapshot_v1, service_fixture_error> {
+            let snapshot = self
+                .surface
+                .render_candidate(&self.lease)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            try_encode_service_snapshot(&snapshot, &self.lease)
+                .map_err(service_fixture_error::transport)
+        }
+
+        /// Check that the successor remains private while revision one is the
+        /// sole public human, accessibility, and machine observation.
+        #[must_use]
+        pub fn revision_one_remains_public(&self) -> bool {
+            revision_one_remains_public(&self.surface)
+        }
+
+        /// Consume the retained owners after the caller has independently
+        /// verified the matching native presentation. This is the trusted-host
+        /// boundary: the method itself does not inspect pixels or a transcript.
+        pub fn complete_after_verified_presentation(
+            self,
+        ) -> Result<retained_host_transaction_success, service_fixture_error> {
+            let Self {
+                mut surface,
+                control,
+                presentation,
+                lease,
+            } = self;
+            if !revision_one_remains_public(&surface) {
+                return Err(service_fixture_error::service_rejected);
+            }
+            let ready = surface
+                .complete_render(lease)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            if surface.presented_revision().get() != 1
+                || surface.publication_sequence().get() != 1
+                || surface.phase() != publication_phase::ready
+            {
+                return Err(service_fixture_error::service_rejected);
+            }
+            let receipt = surface
+                .attest_presented(&presentation, ready)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            if surface.presented_revision().get() != 1
+                || surface.publication_sequence().get() != 1
+                || surface.phase() != publication_phase::presented
+            {
+                return Err(service_fixture_error::service_rejected);
+            }
+            let publication = surface
+                .publish(&control, receipt)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            let revision = publication.revision().get();
+            let publication_sequence = publication.sequence().get();
+            let publication_is_exact = revision == 2
+                && publication_sequence == 2
+                && publication.renderer().slot() == 61
+                && publication.renderer().generation() == 1
+                && publication.attempt().get() == 1
+                && surface.presented_revision().get() == 2
+                && surface.publication_sequence().get() == 2
+                && surface.pending_revision().is_none()
+                && surface.phase() == publication_phase::steady;
+            let retirement = surface
+                .retire(control)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            if !publication_is_exact
+                || retirement.final_revision().get() != 2
+                || retirement.final_sequence().get() != 2
+                || retirement.final_renderer().slot() != 61
+                || retirement.final_renderer().generation() != 1
+                || retirement.discarded_pending_revision()
+            {
+                return Err(service_fixture_error::service_rejected);
+            }
+            Ok(retained_host_transaction_success {
+                revision,
+                publication_sequence,
+            })
+        }
+
+        /// Consume a failed or unverified run without attesting presentation.
+        /// The pending successor must be discarded while revision and sequence
+        /// one remain the final public observation.
+        pub fn retire_without_publication(self) -> Result<(), service_fixture_error> {
+            let Self {
+                surface, control, ..
+            } = self;
+            if !revision_one_remains_public(&surface) {
+                return Err(service_fixture_error::service_rejected);
+            }
+            let retirement = surface
+                .retire(control)
+                .map_err(|_| service_fixture_error::service_rejected)?;
+            if retirement.final_revision().get() != 1
+                || retirement.final_sequence().get() != 1
+                || retirement.final_renderer().slot() != 61
+                || retirement.final_renderer().generation() != 1
+                || !retirement.discarded_pending_revision()
+            {
+                return Err(service_fixture_error::service_rejected);
+            }
+            Ok(())
+        }
+    }
+
+    fn revision_one_remains_public(surface: &desktop_surface) -> bool {
+        let presented = surface.presented();
+        surface.presented_revision().get() == 1
+            && surface.publication_sequence().get() == 1
+            && surface
+                .pending_revision()
+                .is_some_and(|revision| revision.get() == 2)
+            && surface.phase() == publication_phase::leased
+            && presented.revision().get() == 1
+            && presented.state() == initial_fixture_state()
+            && presented.accessibility_node_count() == scene_node_count
+            && presented.machine_node_count() == scene_node_count
+            && presented.render_command_count() > 0
+            && presented.machine_action_count() == 2
     }
 
     /// Explicitly map one already-authorized ADR 0027 view and matching lease.
@@ -1065,24 +1232,26 @@ mod service_adapter {
         ordinal: u8,
         protected_status: &str,
     ) -> Result<surface_snapshot_v1, service_fixture_error> {
-        let initial_state = declared_scene_state::new(
-            false,
-            false,
-            scene_focus::none,
-            scene_disclosure::declared_public,
-            scene_depth::standard,
-            scene_motion::standard,
-        );
+        let fixture = try_new_retained_fixture(ordinal, protected_status)?;
+        let encoded = fixture.try_encode_exact_body()?;
+        fixture.retire_without_publication()?;
+        Ok(encoded)
+    }
+
+    fn try_new_retained_fixture(
+        ordinal: u8,
+        protected_status: &str,
+    ) -> Result<retained_host_transaction_fixture, service_fixture_error> {
         let successor_state = fixture_state_from_ordinal(ordinal)?;
         let scene = fixture_scene_identity()?;
         let surface_identity =
             surface_identity::try_new(51, 3).map_err(|_| service_fixture_error::invalid_fixture)?;
         let renderer = renderer_identity::try_new(61, 1)
             .map_err(|_| service_fixture_error::invalid_fixture)?;
-        let (mut surface, control, _presentation, endpoint) = desktop_surface::new_presented(
+        let (mut surface, control, presentation, endpoint) = desktop_surface::new_presented(
             surface_identity,
             renderer,
-            fixture_candidate(scene, initial_state, protected_status)?,
+            fixture_candidate(scene, initial_fixture_state(), protected_status)?,
         )
         .map_err(|_| service_fixture_error::service_rejected)?;
         let base = surface.presented_revision();
@@ -1096,19 +1265,27 @@ mod service_adapter {
         let lease = surface
             .acquire_render(&endpoint)
             .map_err(|_| service_fixture_error::service_rejected)?;
-        let encoded = {
-            let snapshot = surface
-                .render_candidate(&lease)
-                .map_err(|_| service_fixture_error::service_rejected)?;
-            try_encode_service_snapshot(&snapshot, &lease).map_err(service_fixture_error::transport)
+        let fixture = retained_host_transaction_fixture {
+            surface,
+            control,
+            presentation,
+            lease,
         };
-        let retirement = surface
-            .retire(control)
-            .map_err(|_| service_fixture_error::service_rejected)?;
-        if !retirement.discarded_pending_revision() {
+        if !fixture.revision_one_remains_public() {
             return Err(service_fixture_error::service_rejected);
         }
-        encoded
+        Ok(fixture)
+    }
+
+    const fn initial_fixture_state() -> declared_scene_state {
+        declared_scene_state::new(
+            false,
+            false,
+            scene_focus::none,
+            scene_disclosure::declared_public,
+            scene_depth::standard,
+            scene_motion::standard,
+        )
     }
 
     fn fixture_state_from_ordinal(
@@ -1655,6 +1832,98 @@ mod service_adapter {
         }
 
         #[test]
+        fn retained_ordinal_61_transactions_are_private_and_source_independent() {
+            let first_source = "short protected value";
+            let second_source =
+                "a distinct protected source whose length is intentionally much greater";
+            assert_ne!(first_source.len(), second_source.len());
+
+            let first = retained_host_transaction_fixture::try_new(first_source)
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            let second = retained_host_transaction_fixture::try_new(second_source)
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert!(first.revision_one_remains_public());
+            assert!(second.revision_one_remains_public());
+
+            let first_body = first
+                .try_encode_exact_body()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            let repeated_first_body = first
+                .try_encode_exact_body()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            let second_body = second
+                .try_encode_exact_body()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert_eq!(first_body.as_bytes(), repeated_first_body.as_bytes());
+            assert_eq!(first_body.as_bytes(), second_body.as_bytes());
+            assert!(first_body.binding().surface() == transport_identity::try_new(51, 3).unwrap());
+            assert!(first_body.binding().scene() == transport_identity::try_new(41, 7).unwrap());
+            assert_eq!(first_body.binding().base_revision(), 1);
+            assert_eq!(first_body.binding().revision(), 2);
+            assert!(first_body.binding().renderer() == transport_identity::try_new(61, 1).unwrap());
+            assert_eq!(first_body.binding().attempt(), 1);
+            assert!(first_body.state().primary_enabled());
+            assert!(!first_body.state().secondary_enabled());
+            assert!(first_body.state().focus() == transport_focus::primary);
+            assert!(first_body.state().disclosure() == transport_disclosure::protected);
+            assert!(first_body.state().depth() == transport_depth::standard);
+            assert!(first_body.state().motion() == transport_motion::reduced);
+            assert_eq!(first_body.command_count(), 25);
+            assert!(first_body.label(7) == Some(transport_label_selector::protected_status));
+            assert!(first.revision_one_remains_public());
+            assert!(second.revision_one_remains_public());
+
+            first
+                .retire_without_publication()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            second
+                .retire_without_publication()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+        }
+
+        #[test]
+        fn retained_transaction_publishes_only_on_consuming_success() {
+            let fixture = retained_host_transaction_fixture::try_new(
+                "protected value held through native presentation",
+            )
+            .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert!(fixture.revision_one_remains_public());
+            let _ = fixture
+                .try_encode_exact_body()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert!(fixture.revision_one_remains_public());
+
+            let success = fixture
+                .complete_after_verified_presentation()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert_eq!(success.revision(), 2);
+            assert_eq!(success.publication_sequence(), 2);
+        }
+
+        #[test]
+        fn retained_transaction_failure_never_attests_or_publishes() {
+            let fixture = retained_host_transaction_fixture::try_new(
+                "protected value for rejected native evidence",
+            )
+            .unwrap_or_else(|error| panic!("{}", error.code()));
+            let _ = fixture
+                .try_encode_exact_body()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+            assert!(fixture.revision_one_remains_public());
+            fixture
+                .retire_without_publication()
+                .unwrap_or_else(|error| panic!("{}", error.code()));
+
+            match retained_host_transaction_fixture::try_new("") {
+                Err(error) => assert!(error == service_fixture_error::invalid_fixture),
+                Ok(unexpected) => {
+                    let _ = unexpected.retire_without_publication();
+                    panic!("empty protected source was accepted")
+                }
+            }
+        }
+
+        #[test]
         fn adapter_rejects_wrong_surface_and_revision_lease_pairings() {
             let scene = fixture_scene_identity().expect("scene identity");
             let successor = fixture_state_from_ordinal(60).expect("successor state");
@@ -1781,7 +2050,8 @@ mod service_adapter {
 
 #[cfg(feature = "service_adapter")]
 pub use service_adapter::{
-    service_fixture_error, try_encode_fixed_protected_fixture, try_encode_service_snapshot,
+    retained_host_transaction_fixture, retained_host_transaction_success, service_fixture_error,
+    try_encode_fixed_protected_fixture, try_encode_service_snapshot,
 };
 
 #[cfg(test)]

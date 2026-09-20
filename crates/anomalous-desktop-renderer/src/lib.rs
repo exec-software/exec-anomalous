@@ -20,6 +20,9 @@ mod capsule;
 mod font;
 mod raster;
 
+#[cfg(feature = "transport")]
+mod transport;
+
 #[cfg(feature = "scene_conformance")]
 pub mod scene_conformance;
 
@@ -29,6 +32,8 @@ pub use capsule::{
 };
 pub use font::glyph_table_fingerprint;
 pub use raster::{frame_height, frame_width, render_row, row_byte_count};
+#[cfg(feature = "transport")]
+pub use transport::transport_render_snapshot;
 
 use core::fmt;
 

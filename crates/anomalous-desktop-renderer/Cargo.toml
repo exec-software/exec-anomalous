@@ -14,9 +14,11 @@ path = "src/lib.rs"
 [features]
 default = []
 scene_conformance = ["dep:anomalous-desktop-scene"]
+transport = ["dep:anomalous-desktop-transport"]
 
 [dependencies]
 anomalous-desktop-scene = { path = "../anomalous-desktop-scene", optional = true }
+anomalous-desktop-transport = { path = "../anomalous-desktop-transport", optional = true }
 
 [dev-dependencies]
 anomalous-desktop-scene = { path = "../anomalous-desktop-scene" }

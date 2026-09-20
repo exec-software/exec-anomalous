@@ -271,7 +271,13 @@ unsafe extern "C" {
         not(test)
     ))]
     fn x86_64_supervised_renderer_rite_gate_entry();
-    #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    fn x86_64_semantic_surface_presentation_rite_gate_entry();
+    #[cfg(all(
+        feature = "semantic_surface_transport_test",
+        not(feature = "semantic_surface_presentation_test"),
+        not(test)
+    ))]
     fn x86_64_semantic_surface_transport_rite_gate_entry();
     #[cfg(all(
         any(
@@ -495,7 +501,27 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
-    #[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+    #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+    {
+        // SAFETY: The highest-precedence presentation proof exclusively owns
+        // the Rite vector and validates each selected task frame.
+        let installed = unsafe {
+            idt::install_gate(
+                rite_gate_vector,
+                x86_64_semantic_surface_presentation_rite_gate_entry as *const () as usize as u64,
+                code_selector,
+                0,
+                idt::user_interrupt_gate_attributes,
+            )
+        };
+        debug_assert!(installed);
+    }
+
+    #[cfg(all(
+        feature = "semantic_surface_transport_test",
+        not(feature = "semantic_surface_presentation_test"),
+        not(test)
+    ))]
     {
         // SAFETY: This highest-precedence proof exclusively owns the fixed
         // Rite gate and its resident entry validates every returned task frame.

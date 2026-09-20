@@ -65,7 +65,13 @@ pub use x86_64::run_rite_test;
     not(test)
 ))]
 pub use x86_64::run_scheduler_test;
-#[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+#[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+pub use x86_64::run_semantic_surface_presentation_test;
+#[cfg(all(
+    feature = "semantic_surface_transport_test",
+    not(feature = "semantic_surface_presentation_test"),
+    not(test)
+))]
 pub use x86_64::run_semantic_surface_transport_test;
 #[cfg(all(
     feature = "shell_vessel_test",

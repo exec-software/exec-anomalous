@@ -30,6 +30,10 @@ input_wait_test = ["smoke_test"]
 display_vessel_test = ["smoke_test"]
 supervised_renderer_test = ["smoke_test"]
 semantic_surface_transport_test = ["smoke_test", "dep:anomalous-desktop-transport"]
+semantic_surface_presentation_test = [
+    "semantic_surface_transport_test",
+    "supervised_renderer_test",
+]
 
 [dependencies]
 anomalous-abi.workspace = true

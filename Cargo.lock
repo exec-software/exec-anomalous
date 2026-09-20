@@ -11,6 +11,7 @@ name = "anomalous-desktop-renderer"
 version = "0.1.0"
 dependencies = [
  "anomalous-desktop-scene",
+ "anomalous-desktop-transport",
 ]
 
 [[package]]
@@ -37,6 +38,15 @@ name = "anomalous-semantic-surface-consumer"
 version = "0.1.0"
 dependencies = [
  "anomalous-abi",
+ "anomalous-desktop-transport",
+]
+
+[[package]]
+name = "anomalous-semantic-surface-renderer"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-desktop-renderer",
  "anomalous-desktop-transport",
 ]
 
@@ -81,4 +91,5 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anomalous-desktop-renderer",
+ "anomalous-desktop-transport",
 ]

@@ -79,7 +79,13 @@ mod rite_transport;
     allow(dead_code)
 )]
 mod scheduler_test;
-#[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+#[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+mod semantic_surface_presentation_test;
+#[cfg(all(
+    feature = "semantic_surface_transport_test",
+    not(feature = "semantic_surface_presentation_test"),
+    not(test)
+))]
 mod semantic_surface_transport_test;
 #[cfg(all(
     feature = "shell_vessel_test",
@@ -237,7 +243,16 @@ global_asm!(
     include_str!("x86_64/supervised_renderer_test_entry.S"),
     options(att_syntax)
 );
-#[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+#[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+global_asm!(
+    include_str!("x86_64/semantic_surface_presentation_test_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "semantic_surface_transport_test",
+    not(feature = "semantic_surface_presentation_test"),
+    not(test)
+))]
 global_asm!(
     include_str!("x86_64/semantic_surface_transport_test_entry.S"),
     options(att_syntax)
@@ -477,9 +492,20 @@ pub fn run_supervised_renderer_test(framebuffer: crate::boot_omen::framebuffer_i
     supervised_renderer_test::run(framebuffer)
 }
 
-#[cfg(all(feature = "semantic_surface_transport_test", not(test)))]
+#[cfg(all(
+    feature = "semantic_surface_transport_test",
+    not(feature = "semantic_surface_presentation_test"),
+    not(test)
+))]
 pub fn run_semantic_surface_transport_test() -> ! {
     semantic_surface_transport_test::run()
+}
+
+#[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
+pub fn run_semantic_surface_presentation_test(
+    framebuffer: crate::boot_omen::framebuffer_info,
+) -> ! {
+    semantic_surface_presentation_test::run(framebuffer)
 }
 
 #[cfg(feature = "smoke_test")]

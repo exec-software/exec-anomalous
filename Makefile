@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
+.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -66,6 +66,15 @@ semantic-surface-transport-all-features-link:
 semantic-surface-transport-smoke:
 	cargo xtask semantic-surface-transport-smoke
 
+semantic-presentation-inspect:
+	cargo xtask semantic-presentation-inspect
+
+semantic-presentation-all-features-link:
+	cargo xtask semantic-presentation-all-features-link
+
+semantic-presentation-smoke:
+	cargo xtask semantic-presentation-smoke
+
 normal-exclusion:
 	cargo xtask normal-exclusion
 
@@ -80,6 +89,7 @@ check:
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
+	cargo test --package anomalous-desktop-renderer --features transport
 	cargo test --package anomalous-desktop-scene
 	cargo test --package anomalous-desktop-service
 	cargo test --package anomalous-desktop-transport
@@ -99,15 +109,20 @@ check:
 	cargo test --package kernel --lib --features display_vessel_test
 	cargo test --package kernel --lib --features supervised_renderer_test
 	cargo test --package kernel --lib --features semantic_surface_transport_test
+	cargo test --package kernel --lib --features semantic_surface_presentation_test
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
 	cargo xtask supervised-renderer-all-features-link
 	cargo xtask semantic-surface-transport-inspect
 	cargo xtask semantic-surface-transport-all-features-link
+	cargo xtask semantic-presentation-inspect
+	cargo xtask semantic-presentation-all-features-link
 	cargo xtask normal-exclusion
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-renderer --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-service --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-transport --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings
 	cargo clippy --package anomalous-session-router --all-targets -- -D warnings
 	cargo clippy \
@@ -133,6 +148,16 @@ check:
 		-Z build-std-features=compiler-builtins-mem \
 		--release \
 		--package anomalous-semantic-surface-consumer \
+		--target targets/x86_64-anomalous-semantic-surface.json \
+		--locked \
+		--no-default-features \
+		-- -D warnings
+	cargo clippy \
+		-Zjson-target-spec \
+		-Z build-std=core,compiler_builtins \
+		-Z build-std-features=compiler-builtins-mem \
+		--release \
+		--package anomalous-semantic-surface-renderer \
 		--target targets/x86_64-anomalous-semantic-surface.json \
 		--locked \
 		--no-default-features \

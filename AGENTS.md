@@ -37,6 +37,7 @@ make interrupt-smoke
 make input-wait-smoke
 make shell-smoke
 make semantic-surface-transport-smoke
+make semantic-presentation-smoke
 make normal-exclusion
 ```
 

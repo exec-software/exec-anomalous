@@ -1,6 +1,6 @@
 use crate::capsule::{
-    capsule_color, capsule_command_kind, capsule_rect, capsule_shape, fixture_command_count,
-    render_capsule,
+    capsule_color, capsule_command_kind, capsule_rect, capsule_shape, capsule_slot,
+    fixture_command_count, label_selector, render_capsule,
 };
 use crate::font::{label_pixel, layout};
 use crate::renderer_error;
@@ -14,6 +14,39 @@ pub fn render_row(
     row: u32,
     output: &mut [u8],
 ) -> Result<(), renderer_error> {
+    begin_row(row, output)?;
+    for index in 0..fixture_command_count {
+        let command = capsule.command(index);
+        paint_command_on_row(
+            output,
+            row,
+            paint_command {
+                kind: command.kind,
+                shape: command.shape,
+                color: command.color,
+                secondary_color: command.secondary_color,
+                slot: command.slot,
+                label: command.label,
+                bounds: command.bounds,
+                state_active: command.state_active,
+            },
+        );
+    }
+    Ok(())
+}
+
+pub(crate) struct paint_command {
+    pub(crate) kind: capsule_command_kind,
+    pub(crate) shape: capsule_shape,
+    pub(crate) color: capsule_color,
+    pub(crate) secondary_color: Option<capsule_color>,
+    pub(crate) slot: capsule_slot,
+    pub(crate) label: Option<label_selector>,
+    pub(crate) bounds: capsule_rect,
+    pub(crate) state_active: bool,
+}
+
+pub(crate) fn begin_row(row: u32, output: &mut [u8]) -> Result<(), renderer_error> {
     if row >= frame_height {
         return Err(renderer_error::wrong_row);
     }
@@ -21,47 +54,47 @@ pub fn render_row(
         return Err(renderer_error::wrong_row_buffer_length);
     }
     output.fill(0);
-    for index in 0..fixture_command_count {
-        let command = capsule.command(index);
-        match command.kind {
-            capsule_command_kind::fill => {
-                paint_filled_rect(output, row, command.bounds, command.color);
-            }
-            capsule_command_kind::outline => {
-                paint_outline(output, row, command.bounds, 2, command.color);
-            }
-            capsule_command_kind::label => {
-                if let Some(selector) = command.label {
-                    paint_label(
-                        output,
-                        row,
-                        command.bounds,
-                        command.slot,
-                        selector,
-                        command.color,
-                    );
-                }
-            }
-            capsule_command_kind::enabled_marker => {
-                paint_marker(output, row, command.bounds, command.shape, command.color);
-            }
-            capsule_command_kind::focus_outline => {
-                if command.state_active
-                    && command.shape == capsule_shape::focus_double_outline
-                    && let Some(inner) = command.secondary_color
-                {
-                    paint_focus(output, row, command.bounds, command.color, inner);
-                }
-            }
-            capsule_command_kind::shadow => {
-                paint_offset_rect(output, row, command.bounds, 8, 8, command.color);
-            }
-            capsule_command_kind::highlight => {
-                paint_highlight(output, row, command.bounds, command.color);
+    Ok(())
+}
+
+pub(crate) fn paint_command_on_row(output: &mut [u8], row: u32, command: paint_command) {
+    match command.kind {
+        capsule_command_kind::fill => {
+            paint_filled_rect(output, row, command.bounds, command.color);
+        }
+        capsule_command_kind::outline => {
+            paint_outline(output, row, command.bounds, 2, command.color);
+        }
+        capsule_command_kind::label => {
+            if let Some(selector) = command.label {
+                paint_label(
+                    output,
+                    row,
+                    command.bounds,
+                    command.slot,
+                    selector,
+                    command.color,
+                );
             }
         }
+        capsule_command_kind::enabled_marker => {
+            paint_marker(output, row, command.bounds, command.shape, command.color);
+        }
+        capsule_command_kind::focus_outline => {
+            if command.state_active
+                && command.shape == capsule_shape::focus_double_outline
+                && let Some(inner) = command.secondary_color
+            {
+                paint_focus(output, row, command.bounds, command.color, inner);
+            }
+        }
+        capsule_command_kind::shadow => {
+            paint_offset_rect(output, row, command.bounds, 8, 8, command.color);
+        }
+        capsule_command_kind::highlight => {
+            paint_highlight(output, row, command.bounds, command.color);
+        }
     }
-    Ok(())
 }
 
 fn paint_filled_rect(output: &mut [u8], row: u32, bounds: capsule_rect, color: capsule_color) {

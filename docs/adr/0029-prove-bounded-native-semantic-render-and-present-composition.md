@@ -162,7 +162,16 @@ all of the following are simultaneously true:
 The persistent supervisor consumes that exact successful observation. Complete
 renderer, source, endpoint, scheduler, supervision, address-space, channel,
 mailbox, stack, image, copied-scratch, and private task state is withdrawn and
-cleared while only the bound completed-stage owner is retained.
+cleared while only the unbound, exclusive completed-stage owner is retained.
+
+The architecture-neutral supervision table therefore gains one distinct
+completion-only lifecycle for an already active incarnation. It preserves the
+same exact supervisor/incarnation identity, task-state, prepared-transition,
+event-sequence, observation-consumption, withdrawal, and clearing checks, but
+accepts only a successful exit and never spends or simulates a restart. The
+existing fault-and-replacement lifecycle remains unchanged. This internal
+kernel lifecycle is not a stable supervision ABI or caller-selectable retry
+policy.
 
 This slice proves attempt one only. If the renderer faults, exits early, or
 otherwise fails, the run fails without framebuffer or semantic publication.
@@ -174,10 +183,13 @@ retry and is forbidden.
 
 ### Present only after complete teardown and preflight
 
-Before native work, the proof establishes that the live framebuffer contains
-the exact public revision-1 baseline. Every modeled rejection and all partial
-rendering must preserve every framebuffer byte and leave the host transaction
-at revision 1.
+Before native work, the proof establishes an exact declared framebuffer
+baseline. That full-aperture pattern is a mutation oracle, not a claimed visual
+rendering of ADR 0027 revision 1. Every modeled rejection and all partial
+rendering must preserve every framebuffer byte while the host transaction and
+all of its semantic projections remain at revision 1. Proving an initially
+pixel/semantic-aligned revision-1 frame would require separately rendering and
+verifying that projection and remains outside this slice.
 
 After successful terminal acknowledgement, the kernel follows ADR 0026's
 publication ordering. From a safe kernel stack with interrupts masked, it
@@ -187,12 +199,13 @@ constructs the unique presenter, proves complete source coverage, and prepares
 the allocator metadata transition. Only after all fallible choices are fixed
 does it perform one non-rejecting complete-frame copy.
 
-The kernel then reads back the complete framebuffer against its independent
-expected frame, clears and verifies the complete stage, releases its lease,
-and restores exact resource accounting. The host runner obtains one private
-P6 capture only after the proof reports success. An implementation-independent
-host oracle must compare all 786,432 RGB pixels before the coordinator may
-advance ADR 0027.
+The kernel then reads back every visible framebuffer pixel and padding byte
+against the exact completed stage and declared baseline padding, clears and
+verifies the complete stage, releases its lease, and restores exact resource
+accounting. It does not duplicate semantic rendering policy in ring 0. The
+host runner obtains one private P6 capture only after the proof reports
+success. An implementation-independent host oracle must compare all 786,432
+RGB pixels before the coordinator may advance ADR 0027.
 
 This establishes framebuffer-content evidence under the declared software
 model. It is not a hardware page flip, scanout-completion proof, vsync,
@@ -246,8 +259,10 @@ activity/timing noninterference, or side-channel resistance.
   producer backpressure.
 - A render acknowledgement requires exact delivery, task, channel, supervisor,
   stage, binding, complete-row, and terminal-exit agreement.
-- No modeled failure before the final framebuffer copy changes revision-1
-  pixels or semantics.
+- Completion-only supervision cannot be reached through a fault observation,
+  replacement admission, stale identity, or caller-selected outcome.
+- No modeled failure before the final framebuffer copy changes the declared
+  baseline pixels or revision-1 semantics.
 - The kernel presents only after complete feature teardown and complete
   preflight, then verifies all final framebuffer pixels.
 - Only the host verifier that retains the exact private ADR 0027 owners can use
@@ -269,6 +284,8 @@ This decision does not define or implement:
 - renderer replacement, attempt-two delivery, retry, cancellation, recovery,
   or more than one source, renderer, endpoint, stage, or presentation;
 - cross-process, power-loss, or crash atomicity between pixels and semantics;
+- a proof that the declared initial framebuffer baseline visually represents
+  the host transaction's revision-1 semantic projection;
 - a stable semantic, scene, window, renderer, graphics, Rite, or package ABI;
 - a compositor, window server, display manager, application surface, z-order,
   occlusion, damage, multiple displays, scaling, or normal-image desktop;
@@ -314,13 +331,14 @@ The x86-64 proof must show:
 - one complete submit, source retirement before delivery, header-last delivery,
   independent renderer validation, and endpoint consumption exactly once;
 - exactly 768 ascending row commits into one 576-frame stage while the live
-  framebuffer remains the exact revision-1 baseline;
+  framebuffer remains the exact declared pre-presentation baseline;
 - one exact renderer terminal-success observation bound to delivery and stage,
   with early exit and partial completion rejected;
 - teardown of all source, renderer, supervisor, scheduler, channel, endpoint,
   mapping, address-space, scratch, and private task state before presentation;
-- one complete-frame preflight and copy, complete framebuffer readback, stage
-  clearing, allocator release, and exact accounting restoration; and
+- one complete-frame preflight and copy, complete stage-to-framebuffer
+  readback, stage clearing, allocator release, and exact accounting
+  restoration; and
 - a strict closed-world transcript and private P6 capture whose 786,432 pixels
   match an independent ordinal-61 semantic oracle.
 
