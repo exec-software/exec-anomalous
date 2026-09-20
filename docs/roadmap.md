@@ -253,6 +253,24 @@ is deliberately a trusted host assertion rather than pixel or scanout proof,
 and the service defines no wire format, native transport, compositor, window
 lifecycle, input/focus policy, or stable graphics ABI.
 
+**Bounded native semantic-surface transport implemented and accepted:** ADR
+0028 adds the missing removable native wire proof at implementation checkpoint
+`228a168`. One fixed ring-3 source with only
+`semantic_surface_submit | task_exit` and one fixed ring-3 consumer with only
+`semantic_surface_read | task_exit` exchange one versioned 528-byte body through
+a kernel-owned one-slot copied endpoint. The kernel performs structural and
+trusted-binding validation, while the consumer independently validates the
+complete fixed profile. Submit and delivery are transactional and failure-atomic:
+the source may retire before delivery because the endpoint owns its exact copied
+body, and rejected or fallible paths leave ownership unchanged.
+
+The proof records only redacted, closed-world lifecycle evidence and restores
+all feature-owned channel, endpoint, scratch, task, mapping, scheduler, and
+allocator state before reuse. It does not render, write a framebuffer, present,
+scan out, or publish semantic state. The next logical slice composes delivery
+with supervised rendering and actual framebuffer presentation evidence, then
+binds that evidence to ADR 0027 publication.
+
 This advances the milestone but does not complete it. The kernel, firmware, and
 emulator remain trusted, while the writable and executable supervisor identity
 alias remains a ring-0 bypass. NMI is masked and execution is single-task
@@ -263,12 +281,13 @@ supervision policy, production authenticated session router, production
 semantic-input path or general wait/wake transaction, DMA isolation, or IOMMU
 policy. ADR 0023 accepts only a host model that consumes an external
 authentication assertion; it does not authenticate credentials or deploy that
-router as a runtime service. ADRs 0025 through 0027 now provide one fixed host
-scene, its removable renderer composition, and a bounded host publication
-transaction. They do not provide a native live-scene transport, actual
-presentation-attestation boundary, deployed accessibility service, focus/input
-policy, window lifecycle, display familiar, production compositor, or stable
-graphics ABI.
+router as a runtime service. ADRs 0025 through 0028 now provide one fixed host
+scene, a removable renderer composition, a bounded host publication
+transaction, and one copied native delivery. They do not yet compose delivery
+with supervised rendering and actual framebuffer presentation evidence or bind
+it to publication, and they do not provide a deployed accessibility service,
+focus/input policy, window lifecycle, display familiar, production compositor,
+or stable graphics ABI.
 
 - Generalize the fixed proofs into arbitrary user address spaces, tasks, and
   bounded IPC with an explicit production scheduling and preemption policy.
@@ -279,9 +298,10 @@ graphics ABI.
 - Generalize ADR 0022's fixed reply, readiness, wake, and route-retirement proof
   and ADR 0023's accepted bounded host router into a production session path
   before moving a real shell session out of ring 0.
-- Bridge ADR 0027's fixed host transaction to a copied, versioned native
-  scene/surface transport and actual presentation evidence, then define window
-  lifecycle, focus, action, input, and privacy policy separately.
+- Compose ADR 0028's copied, versioned delivery with supervised rendering and
+  actual framebuffer presentation evidence, then bind that evidence to ADR
+  0027 publication before defining window lifecycle, focus, action, input, and
+  privacy policy separately.
 - Move the first device familiar out of ring 0.
 - Make service and authority graphs inspectable.
 

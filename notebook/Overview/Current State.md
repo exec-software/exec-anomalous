@@ -242,6 +242,34 @@ milestone-0 seed. These are observed capabilities, not roadmap claims:
   boot artifacts, and normal runtime remain unchanged. Its presentation
   receipt is a trusted host assertion, not framebuffer, scanout, or renderer-
   correctness evidence.
+- ADR 0028 accepts the separate removable x86-64 native transport proof. One
+  explicit 528-byte little-endian redacted snapshot crosses from a narrowly
+  granted source into a kernel-owned one-slot copied endpoint and then into a
+  separately granted consumer. Exact task, endpoint, surface, scene, revision,
+  renderer, and attempt state remains trusted correlation rather than wire
+  authority.
+- The packaged source flat image is 2,384 bytes in one page and the consumer
+  flat image is 5,094 bytes in two pages. Their inspected ELF files are
+  1,107,792 and 1,185,928 bytes respectively. The source ELF hash is
+  `8efcac631ad19bff57938b5f1aac82d4b3d9df0c2a6009bff05e8f936d6c0046`,
+  the 528-byte snapshot hash is
+  `97a7e5a8544f2a8a3584beb6df6d1f6052627184df7469c8674545c7fa41871b`,
+  and the consumer ELF hash is
+  `79076d34284168f8c7b3452e8d7610f6a53cba44b60fa89dc7d001a9cc654f94`.
+- The strict QEMU lifecycle completed 11 Rite calls, 9 body copies totaling
+  2,176 bytes, one submission, one delivery, one backpressure result, two
+  authority denials, two malformed results, two terminal exits, and two kernel
+  continuations. It published the consumer reply header last, cleared stale
+  reply bytes, retired the source before delivery from the independent endpoint
+  copy, consumed the body once, and restored every tracked resource exactly.
+- Host fault injection covered every one of the 528 source-copy offsets and
+  every one of the 528 destination-copy offsets without premature mutation or
+  consumption. Runtime-derived protected probes of different values and
+  lengths produced byte-identical bodies and native source payloads; recursive
+  artifact and transcript scans found no protected input. The full configured
+  host/QEMU validation matrix, dedicated transport smoke, all-feature link and
+  precedence checks, warning-denied Clippy, artifact inspection, and normal-
+  image exclusion passed. VirtualBox was not run or required.
 
 The seed commit is `ad53279`; the bootstrap-shell checkpoint is `9025a4e`;
 the diagnostic-fault checkpoint is `03b852a`; ADR 0011 was proposed at
@@ -267,7 +295,8 @@ its implementation checkpoint is `83caf3f` and its acceptance checkpoint is
 checkpoint is `b6546cc`. ADR 0025's reviewed, accepted host-scene checkpoint is
 `2857d8c`. ADR 0026's reviewed supervised-renderer implementation checkpoint is
 `562d5a4`. ADR 0027 was proposed at `9d14a7a`; its host-service implementation
-checkpoint is `2076eba`.
+checkpoint is `2076eba`. ADR 0028's accepted native transport implementation
+checkpoint is `228a168`.
 Generated images, logs, screenshots, and debug artifacts remain under the
 ignored `build/` directory.
 
@@ -358,18 +387,25 @@ authority into ring 0 or the pixel worker. Its build-time conformance step emits
 a stripped redacted capsule; two supervised renderer incarnations write only
 fresh kernel-owned full-frame stages; and only the successfully exited
 replacement publishes. This remains a removable feature proof, not a
-normal-image compositor, window server, display manager, or live native scene
-transport.
+normal-image compositor, window server, display manager, or composition with a
+live transactional surface.
 
 ADR 0027 accepts one host-only transactional surface service around the fixed
 scene. It preserves one committed public revision while one complete successor
 is queued, leased, ready, or presented; applies strict one-slot backpressure;
 permits one fresh renderer retry; and commits semantics only after a trusted
 presentation receipt. Its action/focus facade is revision-bound and
-effect-free. It does not copy a snapshot into a vessel, verify rendered pixels,
-bind a receipt to ADR 0024's presenter, define a native ABI, manage windows, or
-route input. Those are the next desktop boundaries rather than implied
-capabilities of the host proof.
+effect-free. ADR 0028 now separately copies the fixed redacted projection into
+one exact native consumer, but does not complete the service's render lease or
+return an acknowledgement. Neither accepted proof verifies rendered pixels,
+binds a receipt to ADR 0024's presenter, manages windows, or routes input.
+
+ADR 0028 accepts only a removable one-source/one-consumer transport feature.
+Its fixed body, endpoint, tasks, Rite operations, and grants are absent from the
+normal image. It does not connect the delivered body to ADR 0026's supervised
+renderer, ADR 0024's framebuffer presenter, or ADR 0027's acknowledgement and
+publication boundary. Those compositions are the next desktop work rather
+than implied capabilities of successful delivery.
 
 These omissions matter when describing the first shell: an interactive loop in
 the current kernel can be a bring-up instrument, but it cannot be presented as
@@ -379,11 +415,11 @@ a secure user shell or a vessel.
 
 The product-facing destination is a usable user-space desktop and shell with
 simple commands, with the same authoritative semantics available to people and
-machines. The current bootstrap interface, display fixtures, and host-only
-surface transaction are deliberately bounded proofs; the foundational question
-is which minimum native mechanisms and semantic contracts must exist before a
-real shell, compositor, and display manager can move into supervised
-unprivileged vessels.
+machines. The current bootstrap interface, display fixtures, host-only surface
+transaction, and native copied-snapshot transport are deliberately bounded
+proofs; the foundational question is which minimum native mechanisms and
+semantic contracts must exist before a real shell, compositor, and display
+manager can move into supervised unprivileged vessels.
 
 A working dependency sketch, not yet an accepted plan:
 
@@ -431,14 +467,18 @@ A working dependency sketch, not yet an accepted plan:
     rendering and deployment remain open**);
 14. compose that exact scene with one supervised ring-3 renderer and
     failure-atomic full-frame publication
-    (**implemented and accepted in ADR 0026; a live native scene transport and
+    (**implemented and accepted in ADR 0026; live transport composition and a
     compositor remain open**);
 15. preserve one private successor across strict backpressure, one renderer
     replacement, and a trusted presentation-receipt boundary before publishing
     its paired human and machine semantics
-    (**implemented and accepted as the host-only ADR 0027 service; copied
-    native transport and real presentation evidence remain open**); and
-16. compose real shell, window, focus, input, and machine clients over that
+    (**implemented and accepted as the host-only ADR 0027 service; native
+    acknowledgement and real presentation evidence remain open**);
+16. copy one explicit redacted semantic-surface body from a separately granted
+    source through one kernel-owned slot to one separately granted consumer
+    (**implemented and accepted in ADR 0028; rendering, presentation, scanout,
+    acknowledgement, and semantic publication remain open**); and
+17. compose real shell, window, focus, input, and machine clients over that
     shared semantic path without adding ambient authority.
 
 The implemented harness shortens feedback loops, accepts only bounded printable
@@ -666,11 +706,12 @@ carries origin only. The accepted proof does not authenticate credentials,
 decide focus policy, provide secure attention or physical-input routing, define
 a wire or kernel ABI, or deploy a production session runtime.
 
-Desktop publication likewise remains host-local. The next bounded slice must
-connect ADR 0027's fixed redacted snapshot and freshness owners to a copied,
-versioned native scene/surface transport and to actual presentation evidence.
-Window lifecycle, input/focus arbitration, action execution, and general
-composition remain separate policy and authority decisions.
+Desktop publication likewise remains host-local. ADR 0028 now accepts one
+copied, versioned native projection of ADR 0027's fixed redacted snapshot and
+freshness fields, but it does not return renderer acknowledgement or actual
+presentation evidence to that host transaction. Window lifecycle, input/focus
+arbitration, action execution, and general composition remain separate policy
+and authority decisions.
 
 ## Bounded user-space display presentation accepted
 
@@ -729,8 +770,9 @@ This host scene proof itself has no renderer, pixels, hit testing, input route,
 action execution, authentication, secure attention, persistence, stable ABI,
 or normal-image linkage. ADR 0026 accepts its use in a bounded supervised
 user-space renderer composition, and ADR 0027 accepts its use in a bounded host
-publication transaction. Neither generalizes it into a window system, native
-live-scene transport, or deployed desktop service.
+publication transaction. ADR 0028 accepts one fixed copied native projection;
+none of these generalizes the scene into a window system or deployed desktop
+service.
 
 ## Supervised semantic renderer composition accepted
 
@@ -756,8 +798,8 @@ renderer-base tests, and 9 scene-conformance tests. The full established
 non-VirtualBox QEMU matrix and normal-image exclusion passed; exclusion includes
 the renderer glyph fingerprint and private source sentinels. VirtualBox was not
 used. This remains a removable fixed-fixture proof, not a compositor, window
-server, display manager, live native scene transport, general scene protocol,
-or normal-image desktop runtime.
+server, display manager, composition with ADR 0028's native transport, general
+scene protocol, or normal-image desktop runtime.
 
 ## Transactional semantic-surface service accepted
 
@@ -803,9 +845,55 @@ The crate has no kernel, `anomalous-abi`, vessel, Rite, framebuffer, renderer-
 image, capsule, or normal-image dependency. ADR 0026's 416-byte fixed capsule
 and native proof are unchanged. ADR 0027 defines no serialized layout or
 stable ABI, and its presentation receipt does not inspect pixels or prove
-scanout. The next gap is a copied/versioned native scene and surface transport
-bound to real presentation evidence; window lifecycle and input/focus/action
-policy remain separate work.
+scanout. ADR 0028 separately accepts a copied/versioned native projection, but
+delivery neither completes this service's render lease nor proves presentation.
+The next gap is to compose that body with supervised rendering and real
+framebuffer presentation, then return exact acknowledgement and presentation
+evidence to this transaction before semantic publication. Window lifecycle and
+input/focus/action policy remain separate work.
+
+## Native semantic-surface transport accepted
+
+ADR 0028 accepts one removable x86-64 transport proof around a fixed 528-byte
+version-1 body. The core codec is `no_std`, allocation-free, unsafe-free, and
+independent of scene/service policy. Its optional adapter maps the complete
+borrowed ADR 0027 view through explicit named fields; the consumer validates
+the whole body against an independent hand-maintained typed oracle. No private
+Rust object representation, enum discriminant cast, padding, service brand, or
+move-only authority owner crosses the wire.
+
+The source holds only `semantic_surface_submit | task_exit`; the consumer holds
+only `semantic_surface_read | task_exit`. The kernel binds their exact task
+incarnations and a private endpoint generation to the expected surface, scene,
+base/successor revision, renderer generation, and delivery attempt. Submission
+copies before parsing and commits only into an empty one-slot endpoint. Read
+copies before consuming, clears stale destination bytes, and publishes its
+valid reply header last.
+
+At checkpoint `228a168`, the packaged source flat image was 2,384 bytes in one
+page and the consumer flat image was 5,094 bytes in two pages. Their ELF sizes
+were 1,107,792 and 1,185,928 bytes. The dedicated QEMU proof completed 11 Rite
+calls, 9 body copies totaling 2,176 bytes, one committed submit and delivery,
+one backpressure result, two authority denials, two malformed results, two
+terminal exits, and two restored kernel continuations. The source retired
+before the consumer received the independent endpoint-owned copy, and teardown
+restored every tracked channel, task, scheduler, endpoint, mapping, address-
+space, scratch, and allocator count exactly.
+
+Every source and destination body-copy offset was fault-injected across all 528
+bytes with no premature state mutation or consumption. Two runtime-derived
+protected inputs of different bytes and lengths produced identical snapshots
+and source payloads. Derived-probe scans covered Cargo target trees, generated
+files, ELFs, flat images, wrappers, the feature kernel, the normal image, and
+the transcript; none contained the protected values. The accepted validation
+matrix included `make check`, warning-denied host and x86-64 Clippy, all-feature
+precedence/link and artifact checks, every configured QEMU regression, the
+dedicated transport smoke, and final normal-image exclusion. VirtualBox was
+not used or required.
+
+This proof ends at one-time copied delivery. It does not render the body,
+complete an ADR 0027 lease, stage or present pixels, prove scanout, acknowledge
+the transaction, or publish semantic revision N+1.
 
 ## Interactive proof implemented
 
@@ -861,4 +949,6 @@ user-space runtime and production session host around the bounded router proof.
 - [`notebook/Development/2026-09-19 Supervised Semantic Renderer Composition Log.md`](../Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) — deterministic build, native lifecycle, pixel oracle, restoration, privacy, and acceptance evidence
 - [`docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md`](../../docs/adr/0027-prove-bounded-transactional-semantic-surface-publication.md) — accepted host-only transactional semantic-surface publication proof
 - [`notebook/Development/2026-09-19 Transactional Semantic Surface Publication Log.md`](../Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) — proposal, host implementation, ownership/privacy review, and acceptance evidence
+- [`docs/adr/0028-prove-bounded-native-semantic-surface-transport.md`](../../docs/adr/0028-prove-bounded-native-semantic-surface-transport.md) — accepted fixed copied native semantic-surface transport proof
+- [`notebook/Development/2026-09-19 Native Semantic Surface Transport Log.md`](../Development/2026-09-19%20Native%20Semantic%20Surface%20Transport%20Log.md) — explicit wire, copied endpoint, QEMU lifecycle, privacy, fault-injection, and acceptance evidence
 - [`docs/threat-model.md`](../../docs/threat-model.md) — current security gaps and required invariants

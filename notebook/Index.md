@@ -38,6 +38,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Canonical Semantic Desktop Scene Log](Development/2026-09-19%20Canonical%20Semantic%20Desktop%20Scene%20Log.md) | Accepted eight-node canonical scene contract, paired human/machine projections, and exhaustive bounded state proof |
 | [Supervised Semantic Renderer Composition Log](Development/2026-09-19%20Supervised%20Semantic%20Renderer%20Composition%20Log.md) | Accepted deterministic scene capsule, supervised two-generation ring-3 renderer, and verified whole-frame publication |
 | [Transactional Semantic Surface Publication Log](Development/2026-09-19%20Transactional%20Semantic%20Surface%20Publication%20Log.md) | Accepted host-only one-successor transaction service, strict owner-returning backpressure, fresh renderer retry, and presentation-gated paired semantic publication |
+| [Native Semantic Surface Transport Log](Development/2026-09-19%20Native%20Semantic%20Surface%20Transport%20Log.md) | Accepted explicit 528-byte wire body, copied one-slot native delivery, privacy/fault evidence, and exact QEMU teardown |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
 
 ## Organization
@@ -77,7 +78,10 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > accepts the separate host-only transactional surface service that retains one
 > private successor through rendering and publishes its human, accessibility,
 > and machine semantics together only after an exact trusted-host presentation
-> receipt. Canticle remains a proposed user-space design.
+> receipt. ADR 0028 accepts the separate removable native transport that copies
+> one explicit redacted body from a narrowly granted source through a kernel-
+> owned slot to a separately granted consumer. Canticle remains a proposed
+> user-space design.
 >
 > **Observed:** At display implementation checkpoint `b6546cc`, `make check`
 > passed 22 `anomalous-abi` unit tests plus 6 compile-fail documentation tests;
@@ -130,13 +134,26 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > its trusted host receipt does not verify renderer integrity, pixels, or
 > scanout.
 >
-> **Open:** A copied and versioned native live scene/snapshot transport, a
-> production native scene/surface service, task/surface grants and actual native
-> presentation evidence bound to the transaction, a compositor, window server,
-> focus/input/action policy, production display
-> manager, stable graphics ABI, Canticle, credential authentication, production
-> scheduling and supervision, general vessel launch, and a real normal-image
-> shell runtime remain open.
+> ADR 0028 acceptance checkpoint `228a168` adds one 528-byte explicit little-
+> endian body and disjoint submit/read Rite paths. The packaged source and
+> consumer flat images are 2,384 bytes/one page and 5,094 bytes/two pages; their
+> ELF files are 1,107,792 and 1,185,928 bytes. The strict QEMU proof completed
+> 11 calls, 9 copies totaling 2,176 bytes, one submit, one delivery, one
+> backpressure result, two authority denials, two malformed results, two exits,
+> and two restored continuations. Every source and destination copy offset was
+> fault-injected, protected-source variants were byte-identical and absent from
+> artifacts/transcript, header-last and stale clearing held, the source retired
+> before delivery, and teardown restored exact accounting. The complete host
+> and non-VirtualBox QEMU matrix, dedicated smoke, artifact/link/precedence
+> checks, warning-denied Clippy, and normal-image exclusion passed.
+>
+> **Open:** Composition of ADR 0028 delivery with the supervised renderer and
+> real framebuffer presentation, followed by exact transaction acknowledgement
+> and semantic publication, remains open. A production native scene/surface
+> service, compositor, window server, focus/input/action policy, production
+> display manager, stable graphics ABI, Canticle, credential authentication,
+> production scheduling and supervision, general vessel launch, and a real
+> normal-image shell runtime remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

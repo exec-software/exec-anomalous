@@ -56,6 +56,19 @@ pixels or that scanout completed. ADR 0027 defines no native live transport,
 task or surface grant, compositor, window or input protocol, native presentation
 evidence bound to a live semantic transaction, stable ABI, or normal-image
 desktop service.
+[ADR 0028](../adr/0028-prove-bounded-native-semantic-surface-transport.md)
+accepts the next removable native boundary: one versioned 528-byte semantic-
+surface body copied through one kernel-owned slot between separate fixed ring-3
+source and consumer tasks. Their grants are disjoint (`semantic_surface_submit`
+and `semantic_surface_read`), the kernel structurally validates and
+transactionally copies the body, and the consumer independently checks the
+complete fixed profile. A source may retire before delivery because the slot
+owns its copied body; every rejection and fallible copy leaves ownership
+unchanged, and terminal teardown restores and clears the exact feature state.
+The closed-world evidence is redacted and content-free. This proves neither
+rendering, presentation, scanout, nor semantic publication. The next logical
+slice must compose delivery with supervised rendering and actual framebuffer
+presentation evidence, then bind that evidence to ADR 0027 publication.
 
 ```mermaid
 flowchart TB
@@ -215,10 +228,14 @@ strict owner-returning backpressure, one fresh renderer retry, and atomic paired
 semantic publication after a trusted-host presentation assertion. The local
 snapshot is neither a wire format nor native presentation evidence, and the
 trusted assertion does not verify the renderer, pixels, or scanout. A copied and
-versioned native live transport, task and surface authority, native presentation
-evidence bound to the transaction, compositor, window protocol,
-focus/input/action policy, display manager, and normal-image desktop service
-remain open.
+versioned native transport now proves one separate source-to-consumer delivery
+with disjoint task grants, a kernel-owned copied slot, independent consumer
+validation, source retirement before delivery, exact cleanup, and redacted
+closed-world evidence. It does not render, present, scan out, or publish the
+semantic revision. Composing that delivery with supervised rendering and actual
+framebuffer presentation evidence, then ADR 0027 publication, remains open,
+along with a compositor, window protocol, focus/input/action policy, display
+manager, and normal-image desktop service.
 
 ## Observability
 

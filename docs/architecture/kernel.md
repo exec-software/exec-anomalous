@@ -9,7 +9,8 @@ implemented, as are ADR 0018's fixed supervision/restart proof, ADR 0019's
 fixed native rite-gate proof, ADR 0020's fixed composition of rites,
 scheduling, failure containment, and one-restart supervision, and ADR 0022's
 fixed native session-input and exact-wake bridge. ADR 0024's bounded ring-3
-display-presentation proof is also implemented. General address
+display-presentation proof and ADR 0028's one-slot native semantic-surface
+transport proof are also implemented. General address
 spaces, production scheduling, multitask circles, a stable external control
 ABI, authenticated principals, production vessel supervision, and a semantic
 desktop remain designs.
@@ -591,6 +592,38 @@ Pixels remain a presentation projection; a later user-space decision must
 derive both accessible human rendering and machine-readable state from one
 canonical committed scene revision.
 
+## Accepted bounded native semantic-surface transport
+
+[ADR 0028](../adr/0028-prove-bounded-native-semantic-surface-transport.md)
+accepts one removable x86-64 `semantic_surface_transport_test` proof. Two
+separate fixed ring-3 tasks receive only disjoint
+`semantic_surface_submit | task_exit` and `semantic_surface_read | task_exit`
+grants. The source submits one exact versioned 528-byte semantic-surface body
+to a kernel-owned one-slot endpoint; the consumer later receives that copied
+body and independently validates the complete fixed profile. Neither public
+surface, scene, revision, renderer, or attempt value confers authority: the
+kernel binds the exact live task incarnations and endpoint state, and performs
+only structural wire and correlation validation.
+
+The endpoint copy is transactional and failure-atomic. Submit copies before
+parse and commits only after complete validation; read stages the full reply,
+publishes its header last, and consumes the slot only after the destination
+copy is ready. Malformed, denied, stale, full, empty, and failed-copy paths
+leave the relevant owner unchanged. Once the one valid submit commits, the
+source can exit and have its channel, mailbox, mappings, task storage, and
+address space withdrawn before the consumer delivery; the endpoint owns the
+independent body until that delivery. Terminal teardown clears feature-owned
+scratch, endpoint, channel, task, mapping, scheduler, and allocator state and
+restores exact accounting.
+
+The strict QEMU transcript exposes only fixed counts and invariant booleans;
+it is closed-world, redacted, and rejects private content or correlating fields.
+The ordinary image excludes the feature, payloads, generated body, and private
+fixture probes. This is not a renderer, compositor, display path, presentation
+or scanout proof, semantic publication mechanism, or stable IPC/graphics ABI.
+The next composition must connect delivery to supervised rendering and actual
+framebuffer presentation evidence before ADR 0027 may publish the successor.
+
 ## Accepted host-only shell-session ingress model
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
@@ -655,4 +688,7 @@ user-copy behavior, production task-local waiting and exact wake, production
 supervision, and stable control semantics. ADR 0021 adds host-only session
 state-machine evidence; ADR 0022 adds only one removable native
 copy/consume-and-wake proof. ADR 0024 adds only one removable native
-display-presentation proof beneath a future semantic compositor.
+display-presentation proof beneath a future semantic compositor. ADR 0028 adds
+only one copied and versioned source-to-consumer semantic-surface transport;
+it does not establish rendering, presentation, scanout, publication, or a
+general native IPC service.

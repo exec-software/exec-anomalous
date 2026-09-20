@@ -32,4 +32,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0025](0025-prove-bounded-canonical-semantic-desktop-scene.md) | Accepted | Prove a bounded canonical semantic desktop scene |
 | [0026](0026-compose-a-fixed-supervised-semantic-renderer.md) | Accepted | Compose a fixed supervised semantic renderer |
 | [0027](0027-prove-bounded-transactional-semantic-surface-publication.md) | Accepted | Prove bounded transactional semantic-surface publication |
-| [0028](0028-prove-bounded-native-semantic-surface-transport.md) | Proposed | Prove bounded native semantic-surface transport |
+| [0028](0028-prove-bounded-native-semantic-surface-transport.md) | Accepted | Prove bounded native semantic-surface transport |

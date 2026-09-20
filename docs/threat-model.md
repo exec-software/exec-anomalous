@@ -323,6 +323,40 @@ or VirtualBox path. Passing the existing native regressions shows that the
 host-only crate did not disturb those images; it is not runtime evidence for a
 native semantic-surface service.
 
+### Accepted bounded native semantic-surface transport experiment
+
+[ADR 0028](adr/0028-prove-bounded-native-semantic-surface-transport.md)
+accepts one removable x86-64 proof of a copied, versioned semantic-surface
+body crossing one kernel-owned slot. Separate fixed ring-3 source and consumer
+tasks have disjoint submit and read grants; the exact live task incarnations
+and private endpoint state authorize the operation, while body identities are
+correlation only. The kernel validates only the fixed wire structure and
+trusted binding, and the consumer independently validates every defined field
+of the delivered profile.
+
+The source-to-kernel and kernel-to-consumer copies are transactional. No
+malformed, denied, stale, full, empty, or fallible-copy path may install,
+consume, overwrite, coalesce, or expose a partial body. The source task may be
+retired before consumer delivery because the endpoint owns the complete copied
+body; delivery publishes the destination header last and consumes the slot
+once. Teardown withdraws and clears the endpoint, scratch, channels, task
+storage, mappings, address spaces, scheduler state, and allocator ownership
+before reuse. This is logical lifetime evidence, not secure erasure.
+
+The transcript permits only fixed lifecycle records, aggregate counts, and
+invariant booleans. It rejects unknown, reordered, duplicate, malformed,
+error, fatal, content-bearing, and correlating records; protected source bytes
+and exact lengths enter neither target body, image, result shape, nor evidence.
+Activity, ordering, timing, resource pressure, and denial of service remain
+visible nonclaims. The feature and its generated payloads, markers, and private
+probes remain absent from the ordinary image.
+
+Delivery proves no rendering, framebuffer write, presentation, scanout,
+semantic publication, compositor policy, or authenticated service. The next
+threat-bearing composition must bind the delivered body to supervised rendering
+and actual framebuffer presentation evidence, then to ADR 0027's publication
+authority; delivery alone must never advance that host transaction.
+
 ### Bootstrap command environment
 
 The current bootstrap shell executes in ring 0 and therefore provides no
@@ -795,15 +829,17 @@ secret-input path, history policy, parser, evaluator, Canticle runtime, or
 stable ABI.
 
 ADR 0024 keeps raw framebuffer authority out of ring 3, ADR 0025 proves one
-host-only canonical semantic scene, and ADR 0027 proves one host-only
-transactional publication state machine. ADR 0026 composes only one fixed
-build-time scene capsule with the removable native renderer fixture. The
-ordinary image still has no live scene transport, user-space renderer or
-compositor, semantic object service, focus or input policy, accessibility
-service, display manager, capture policy, KPTI boundary, or stable graphics
-ABI. Host-side privacy and machine-readable projection evidence does not prove
-that a deployed native desktop preserves those properties or operates without
-pixel-derived inference.
+host-only canonical semantic scene, ADR 0026 composes one fixed build-time
+capsule with a removable renderer fixture, ADR 0027 proves one host-only
+transactional publication state machine, and ADR 0028 proves only one copied
+native delivery between disjoint ring-3 tasks. The ordinary image still has no
+composition from delivery to supervised rendering and actual framebuffer
+presentation evidence, no ADR 0027 publication binding, user-space compositor,
+semantic object service, focus or input policy, accessibility service, display
+manager, capture policy, KPTI boundary, or stable graphics ABI. Host-side
+privacy and machine-readable projection evidence does not prove that a deployed
+native desktop preserves those properties or operates without pixel-derived
+inference.
 
 Security decisions that settle a boundary require an ADR and tests tied back to
 the invariants in this document.
