@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 // The semantic-surface presentation terminal proof has deliberate highest
 // precedence in combined-feature lint builds, followed by the transport proof.
+// Dispatcher/workspace checks also retain dormant workspace helpers for type
+// checking while selecting the dispatcher. Single-feature checks remain strict.
 #![cfg_attr(
     all(
         any(
@@ -8,7 +10,8 @@
             feature = "display_vessel_test",
             feature = "supervised_renderer_test",
             feature = "semantic_surface_transport_test",
-            feature = "semantic_surface_presentation_test"
+            feature = "semantic_surface_presentation_test",
+            all(feature = "dispatcher_test", feature = "workspace_dev")
         ),
         not(test)
     ),
@@ -20,7 +23,8 @@
             feature = "display_vessel_test",
             feature = "supervised_renderer_test",
             feature = "semantic_surface_transport_test",
-            feature = "semantic_surface_presentation_test"
+            feature = "semantic_surface_presentation_test",
+            all(feature = "dispatcher_test", feature = "workspace_dev")
         ),
         not(test)
     ),
@@ -32,8 +36,11 @@ mod arch;
 mod boot_omen;
 mod circle;
 mod console;
+#[cfg(feature = "desktop_dev")]
+mod desktop_dev;
 #[cfg(any(
     test,
+    feature = "workspace_dev",
     all(
         feature = "display_vessel_test",
         not(feature = "supervised_renderer_test"),
@@ -286,6 +293,21 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         ))]
         arch::run_memory_test();
 
+        #[cfg(all(feature = "desktop_dev", not(test)))]
+        let desktop = if desktop_dev::selected() {
+            let framebuffer = framebuffer
+                .unwrap_or_else(|| desktop_dev::fail(&mut serial, "framebuffer_unavailable"));
+            arch::run_bootstrap_presentation(framebuffer);
+            // SAFETY: The returning native path has destroyed every task and
+            // framebuffer writer; ordinary IRQ initialization has not begun.
+            Some(
+                unsafe { desktop_dev::desktop_frame::capture(framebuffer) }
+                    .unwrap_or_else(|reason| desktop_dev::fail(&mut serial, reason)),
+            )
+        } else {
+            None
+        };
+
         let interrupts = match arch::initialize_external_interrupts() {
             Ok(interrupts) => interrupts,
             Err(error) => reject_interrupts(&mut serial, error.reason(), diagnostic_framebuffer),
@@ -316,6 +338,56 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
                 r#"{{"schema":1,"event":"kernel.input.unavailable","level":"warn","source":"physical_keyboard","reason":"{}","timer_available":true}}"#,
                 interrupts.input_status.reason()
             );
+        }
+
+        #[cfg(all(
+            feature = "workspace_dev",
+            not(feature = "dispatcher_test"),
+            not(test),
+            not(any(
+                feature = "fault_test",
+                feature = "circle_test",
+                feature = "control_test",
+                feature = "rite_test",
+                feature = "memory_test",
+                feature = "interrupt_test",
+                feature = "supervision_test",
+                feature = "shell_vessel_test",
+                feature = "input_wait_test",
+                feature = "display_vessel_test",
+                feature = "supervised_renderer_test",
+                feature = "semantic_surface_transport_test",
+                feature = "semantic_surface_presentation_test",
+                feature = "desktop_dev"
+            ))
+        ))]
+        {
+            // Keep this development branch terminal even when its required
+            // hardware is unavailable; scheduler_test supplies entry helpers
+            // and must not accidentally become the fallback environment.
+            fn enter_workspace_or_shell(
+                framebuffer: Option<boot_omen::framebuffer_info>,
+                input_available: bool,
+                serial: &mut console::serial_port,
+            ) {
+                if let Some(framebuffer) = framebuffer.filter(|_| input_available) {
+                    arch::run_workspace(framebuffer);
+                }
+                let screen = if let Some(framebuffer) = framebuffer {
+                    // SAFETY: No workspace presenter was constructed, and boot
+                    // drawing released the aperture before this console.
+                    unsafe { console::screen_console::with_framebuffer(framebuffer) }
+                } else {
+                    console::screen_console::with_vga_text()
+                };
+                shell::run(screen, serial, input_available)
+            }
+            enter_workspace_or_shell(framebuffer, input_available, &mut serial);
+        }
+
+        #[cfg(all(feature = "desktop_dev", not(test)))]
+        if let Some(desktop) = desktop {
+            desktop.run(&mut serial, input_available);
         }
 
         #[cfg(all(
@@ -358,7 +430,30 @@ pub unsafe extern "C" fn kernel_main(omen_address: *const boot_omen_record) -> !
         }
 
         #[cfg(all(
+            feature = "dispatcher_test",
+            not(test),
+            not(any(
+                feature = "fault_test",
+                feature = "circle_test",
+                feature = "control_test",
+                feature = "rite_test",
+                feature = "memory_test",
+                feature = "interrupt_test",
+                feature = "supervision_test",
+                feature = "shell_vessel_test",
+                feature = "input_wait_test",
+                feature = "display_vessel_test",
+                feature = "supervised_renderer_test",
+                feature = "semantic_surface_transport_test",
+                feature = "semantic_surface_presentation_test",
+                feature = "desktop_dev"
+            ))
+        ))]
+        arch::run_dispatcher_test();
+
+        #[cfg(all(
             feature = "scheduler_test",
+            not(feature = "dispatcher_test"),
             not(feature = "supervision_test"),
             not(feature = "shell_vessel_test"),
             not(feature = "input_wait_test"),

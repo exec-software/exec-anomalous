@@ -25,6 +25,18 @@ case "$vm_mode" in
         serial_log="$repository_root/build/virtualbox.log"
         vm_frontend="${ANOMALOUS_VM_FRONTEND:-gui}"
         ;;
+    desktop)
+        image_path="$repository_root/build/desktop-dev.img"
+        vdi_path="$repository_root/build/desktop-dev.vdi"
+        serial_log="$repository_root/build/virtualbox-desktop.log"
+        vm_frontend="${ANOMALOUS_VM_FRONTEND:-gui}"
+        ;;
+    workspace)
+        image_path="$repository_root/build/workspace-dev.img"
+        vdi_path="$repository_root/build/workspace-dev.vdi"
+        serial_log="$repository_root/build/virtualbox-workspace.log"
+        vm_frontend="${ANOMALOUS_VM_FRONTEND:-gui}"
+        ;;
     control)
         serial_log="$repository_root/build/virtualbox-control.log"
         vm_frontend="${ANOMALOUS_VM_FRONTEND:-headless}"
@@ -53,7 +65,7 @@ case "$vm_mode" in
         verifier_log="build/virtualbox-supervision.log"
         ;;
     *)
-        echo "ANOMALOUS_VM_MODE must be normal, control, scheduler, or supervision" >&2
+        echo "ANOMALOUS_VM_MODE must be normal, desktop, workspace, control, scheduler, or supervision" >&2
         exit 2
         ;;
 esac
@@ -63,13 +75,13 @@ if [[ "$vm_start" != "0" && "$vm_start" != "1" ]]; then
     exit 2
 fi
 
-if [[ "$vm_mode" != "normal" && "$vm_name" != "$default_vm_name" ]]; then
+if [[ "$vm_mode" != "normal" && "$vm_mode" != "desktop" && "$vm_mode" != "workspace" && "$vm_name" != "$default_vm_name" ]]; then
     echo "$vm_mode mode must use VirtualBox VM '$default_vm_name'" >&2
     exit 2
 fi
 
 feature_timeout_seconds="${ANOMALOUS_VM_TIMEOUT_SECONDS:-30}"
-if [[ "$vm_mode" != "normal" ]] &&
+if [[ "$vm_mode" != "normal" && "$vm_mode" != "desktop" && "$vm_mode" != "workspace" ]] &&
     { [[ ! "$feature_timeout_seconds" =~ ^[1-9][0-9]*$ ]] ||
         ((10#$feature_timeout_seconds > 300)); }; then
     echo "ANOMALOUS_VM_TIMEOUT_SECONDS must be an integer from 1 through 300" >&2
@@ -77,7 +89,7 @@ if [[ "$vm_mode" != "normal" ]] &&
 fi
 
 if [[ ! -f "$image_path" ]]; then
-    echo "missing $image_path; run 'make image' first" >&2
+    echo "missing $image_path; run 'make image' (normal/proof) or 'make desktop-image' / 'make workspace-image' first" >&2
     exit 1
 fi
 
@@ -143,9 +155,15 @@ if [[ "$vm_mode" != "normal" ]]; then
 fi
 
 echo "Starting '$vm_name' through the Anomalous Threshold loader"
+if [[ "$vm_mode" == "desktop" || "$vm_mode" == "workspace" ]]; then
+    # The launcher emits only static input/command metadata. Keep the file
+    # private nonetheless; future diagnostics must not become ambient output.
+    (umask 077; : > "$serial_log")
+    chmod 600 "$serial_log"
+fi
 VBoxManage startvm "$vm_name" --type "$vm_frontend"
 
-if [[ "$vm_mode" == "normal" ]]; then
+if [[ "$vm_mode" == "normal" || "$vm_mode" == "desktop" || "$vm_mode" == "workspace" ]]; then
     exit 0
 fi
 

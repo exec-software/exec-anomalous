@@ -13,7 +13,9 @@ pub(super) const interrupt_gate_attributes: u8 = 0x8e;
     feature = "input_wait_test",
     feature = "display_vessel_test",
     feature = "supervised_renderer_test",
-    feature = "semantic_surface_transport_test"
+    feature = "semantic_surface_transport_test",
+    feature = "workspace_dev",
+    feature = "dispatcher_test"
 ))]
 pub(super) const user_interrupt_gate_attributes: u8 = 0xee;
 

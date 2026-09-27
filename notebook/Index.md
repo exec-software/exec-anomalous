@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-20
+date: 2026-09-26
 tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
@@ -17,7 +17,21 @@ the notebook may contain incomplete ideas and must label them accordingly.
 
 | Note | Purpose |
 | --- | --- |
-| [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the immediate foundation target |
+| [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [User Mapping Plan Log](Development/2026-09-26%20User%20Mapping%20Plan%20Log.md) | Inert multi-region geometry, checked physical/kernel address domains, 19 new tests, and 23 passed regression targets |
+| [Owned Mapping Construction Log](Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md) | Real inactive user trees, a temporary supervisor physical alias, retained failure ownership, cleanup retry, and 24 passed regression targets |
+| [Passwordless Identity Log](Development/2026-09-26%20Passwordless%20Identity%20Log.md) | Ethereal comparison and proposed entity, authenticator, authority, administration, recovery, and future biometric boundaries |
+| [Identity and Authority](../docs/architecture/identity-and-authority.md) | Proposed modular passwordless architecture; implemented kernel identity remains distinct from authentication |
+| [Sustained Native Dispatch Log](Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md) | Validated sustained-dispatch proof, final TCG/KVM and full-matrix evidence, VirtualBox limit, and native ABI readiness correction |
+| [Execution Readiness](../docs/architecture/execution-readiness.md) | Source-backed native ABI/artifact audit and modular launch, Reliquary, Linux, and macOS gates |
+| [Window Content Surfaces Log](Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md) | Bounded caller-rendered window content, granted ownership, Graphics Lab, and final native/regression evidence |
+| [Mouse Responsiveness Log](Development/2026-09-26%20Mouse%20Responsiveness%20Log.md) | Measured pointer improvement, bounded batching, exact compositor/transfer optimizations, and final native/regression evidence |
+| [Desktop Click Lifecycle Log](Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md) | Cancellable release activation, canonical pressed feedback, and the checkpoint before further kernel work |
+| [Appearance App Log](Development/2026-09-26%20Appearance%20App%20Log.md) | Built-in settings, canonical choice selection, recoverable policy rejection, and final native/full-matrix evidence |
+| [Clay Frame Assets Log](Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md) | Clay-inspired official pair, original vector controls, canonical pressed state, and validation evidence |
+| [Native Themes and Pointer Log](Development/2026-09-26%20Native%20Themes%20and%20Pointer%20Log.md) | First official themes, pointer window shell, and repeatable native sessions |
+| [Native Workspace Development Log](Development/2026-09-26%20Native%20Workspace%20Development%20Log.md) | Persistent native window owner, canonical human/machine commands, software composition, and measured development evidence |
+| [Interactive Desktop Development Log](Development/2026-09-26%20Interactive%20Desktop%20Development%20Log.md) | Native-rendered launcher, returning bootstrap shell, and interactive VM evidence |
 | [Decision Register](Decisions/Decision%20Register.md) | Accepted constraints and decisions that are still open |
 | [Foundation Log](Development/2026-09-08%20Foundation%20Log.md) | Chronological record of the seed milestone and current direction |
 | [Bootstrap Shell Log](Development/2026-09-08%20Bootstrap%20Shell%20Log.md) | Implementation and VM evidence for the first interactive vertical slice |
@@ -41,6 +55,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Native Semantic Surface Transport Log](Development/2026-09-19%20Native%20Semantic%20Surface%20Transport%20Log.md) | Accepted explicit 528-byte wire body, copied one-slot native delivery, privacy/fault evidence, and exact QEMU teardown |
 | [Native Semantic Presentation Composition Log](Development/2026-09-20%20Native%20Semantic%20Presentation%20Composition%20Log.md) | Accepted live-transaction transport, isolated rendering, private staging, exact pixels, and presentation-gated semantic publication |
 | [Shell Language Questions](Research/Shell%20Language%20Questions.md) | Security, syntax, and human/machine questions to resolve before implementation |
+| [Presentation Recovery Coordination Log](Development/2026-09-26%20Presentation%20Recovery%20Coordination%20Log.md) | Host recovery prerequisite, observation gate, fresh-presenter redraw and native deployment constraints |
 
 ## Organization
 
@@ -165,13 +180,89 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > QEMU run, the declared baseline is not a proven revision-1 visual, and the
 > framebuffer-to-host-publication crash gap remains. VirtualBox was not used.
 >
-> **Open:** A deployed native semantic/window/compositor service and
-> cross-process presentation protocol remain the next desktop boundary,
-> followed by focus, input, action, and window lifecycle. Scanout/page-flip/GPU
-> completion, a general desktop, stable graphics ABI, production display
-> manager, Canticle, credential authentication, production scheduling and
-> supervision, general vessel launch, and a real normal-image shell runtime
-> also remain open.
+> **Implemented and validated:** Proposed ADR 0032 adds a separate native
+> workspace path
+> around a portable window model and software compositor. Four public demo
+> windows and two workspaces exercise shared granted human/machine commands,
+> focus, lifecycle, tiling, and visual settings. Native smoke passed 21 exact
+> full frames and five termination paths with restored resources and working
+> shell fallback. The full 20-target validation matrix passed; the workspace
+> development log records the evidence. At that checkpoint, interactive testing
+> exited the workspace cleanly and QEMU remained at the bootstrap prompt.
+> VirtualBox startup was blocked by the host KVM/AMD-V conflict. Accepted proof
+> history above is unchanged.
+>
+> **Implemented and validated:** Proposed ADR 0033 adds official Light/Dark themes,
+> independent appearance components, mouse window controls and task panel,
+> maximize/restore, and a fresh `desktop` return from the shell. All 20 validation
+> targets passed; native smoke verified 21 keyboard and 124 pointer frames across
+> two sessions. A fresh QEMU was opened for hands-on testing. The theme and pointer
+> log records the evidence, including the continuing VirtualBox host limitation.
+>
+> **Implemented and validated:** Proposed ADR 0034 adds original compiled frame
+> controls, Clay-inspired Dark and interpreted Light, independently validated
+> frame components, blended shadows, and canonical pressed state. All 20
+> validation targets passed; the final compositor suite passed 31 tests. A fresh
+> validated QEMU reached its complete first native frame. Generated SVG sheets
+> remain design references rather than native pixel goldens. The [Clay Frame Assets Log](Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md)
+> tracks this evidence separately from the previous full validation pass.
+>
+> **Implemented and validated:** Proposed ADR 0035 adds the built-in Appearance
+> app, sixteen explicit preferences/actions, canonical keyboard selection, and
+> recoverable bounded policy rejection. All 20 validation targets passed;
+> native smoke verified 21 keyboard and 337 pointer/Appearance frames across
+> two sessions. The final `make check` was repeated after the corner-override
+> correction. The [Appearance App Log](Development/2026-09-26%20Appearance%20App%20Log.md)
+> records the final counts, target durations, image, and interactive session.
+>
+> **Desktop interaction checkpoint:** Proposed ADR 0036 adds cancellable
+> release-to-activate controls with canonical armed feedback. All 20 validation
+> targets passed; native smoke verified 21 keyboard and 410 pointer/Appearance
+> frames, including 73 new release-gesture frames. See the [Desktop Click Lifecycle Log](Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md).
+> The subsequent mouse follow-up is recorded separately below.
+>
+> **Mouse fix implemented and validated:** Composition and bounded frame transfer avoid
+> redundant work, and graphical Linux QEMU prefers KVM with TCG fallback.
+> Proposed [ADR 0037](../docs/adr/0037-batch-ready-desktop-pointer-motion.md)
+> batches at most 16 ready continuous motion packets with complete raw
+> validation, ordered clamping, and separate semantic boundaries. No wait is
+> added; one canonical update still needs full-frame acknowledgement.
+> Final native timings and five sustained-input frame comparisons passed;
+> all 20 validation targets and an additional complete KVM workspace smoke passed. Evidence is in the [Mouse Responsiveness Log](Development/2026-09-26%20Mouse%20Responsiveness%20Log.md).
+>
+> **Native graphics implemented and validated:** Proposed
+> [ADR 0038](../docs/adr/0038-add-native-window-content-surfaces.md) adds immutable
+> RGB8 window content, caller-owned raster drawing, a granted window-specific
+> presentation owner, and complete-frame publication. Graphics Lab exercises
+> the path inside the existing trusted workspace vessel. All 20 validation
+> targets and an additional complete KVM workspace smoke passed, including
+> 23 exact graphics frames per workspace run. Native timing and an exact
+> sustained-input capture also passed. Evidence is in the
+> [Window Content Surfaces Log](Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md).
+> Linux-first TRI-ABI remains the intended direction; no foreign ABI or display
+> protocol is implemented by this native graphics increment.
+>
+> **Current kernel slice implemented and validated:** Proposed
+> [ADR 0039](../docs/adr/0039-prove-bounded-sustained-native-dispatch.md) adds a
+> separate sustained-dispatch proof: 64 real PIT switches, one exact known fault,
+> and 16 sole-runnable timer ticks with measurable progress and no artificial
+> dispatch-sequence advance. Final TCG and KVM runs passed the 14-record
+> transcript with 80 total ticks, 66 dispatches, and all 65,112 free frames
+> restored. All 23 validation targets passed; 228 frozen source/configuration
+> files stayed unchanged. An isolated VirtualBox attempt was blocked by host
+> KVM ownership of AMD-V and cleaned up. The
+> [Sustained Native Dispatch Log](Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)
+> records the new increment. The native format is not done: experimental rites
+> exist, but canonical invocation encoding, a general versioned launch
+> contract, and Reliquary framing remain open. Linux ELF/syscall work follows
+> those gates, then an independent Mach-O/Darwin veil for macOS.
+>
+> **Open:** Independent application producers, private-content policy, an authenticated
+> external agent IPC API, service-loss recovery, text input, durable
+> configuration, scanout/page-flip/GPU completion, and a normal-image desktop.
+> A stable graphics ABI, production display manager, Canticle, credential
+> authentication, production scheduling and supervision, general vessel launch,
+> and a real user-space shell runtime also remain open.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.

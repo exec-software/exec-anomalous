@@ -7,6 +7,25 @@ name = "anomalous-abi"
 version = "0.1.0"
 
 [[package]]
+name = "anomalous-desktop-compositor"
+version = "0.1.0"
+dependencies = [
+ "anomalous-desktop-theme",
+ "anomalous-desktop-workspace",
+ "anomalous-window-surface",
+]
+
+[[package]]
+name = "anomalous-desktop-recovery"
+version = "0.1.0"
+dependencies = [
+ "anomalous-desktop-renderer",
+ "anomalous-desktop-scene",
+ "anomalous-desktop-service",
+ "anomalous-desktop-transport",
+]
+
+[[package]]
 name = "anomalous-desktop-renderer"
 version = "0.1.0"
 dependencies = [
@@ -26,11 +45,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-desktop-theme"
+version = "0.1.0"
+
+[[package]]
 name = "anomalous-desktop-transport"
 version = "0.1.0"
 dependencies = [
  "anomalous-desktop-scene",
  "anomalous-desktop-service",
+]
+
+[[package]]
+name = "anomalous-desktop-workspace"
+version = "0.1.0"
+dependencies = [
+ "anomalous-desktop-theme",
+ "anomalous-window-surface",
 ]
 
 [[package]]
@@ -78,6 +109,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-window-surface"
+version = "0.1.0"
+
+[[package]]
+name = "anomalous-workspace-service"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-desktop-compositor",
+ "anomalous-desktop-workspace",
+ "anomalous-window-surface",
+]
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
@@ -90,6 +135,9 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "anomalous-desktop-compositor",
  "anomalous-desktop-renderer",
  "anomalous-desktop-transport",
+ "anomalous-desktop-workspace",
+ "anomalous-window-surface",
 ]

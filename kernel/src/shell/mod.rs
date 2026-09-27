@@ -7,7 +7,7 @@ use crate::input::{bootstrap_input_decoder, bootstrap_input_delivery, key_event}
 use anomalous_abi::{abi_major, abi_minor};
 use core::fmt::Write;
 use editing::{line_capacity, line_editor};
-use language::{builtin_kind, classify, parse};
+use language::{builtin_kind, classify_for_session, parse};
 
 const shell_version: &str = "0.1.0";
 
@@ -16,8 +16,42 @@ const shell_version: &str = "0.1.0";
 /// This loop exists only to bring up input, rendering, parsing, and observable
 /// command dispatch. It is not the future user-space shell or a security
 /// boundary, and every milestone-zero built-in is a local display operation.
-pub fn run(mut screen: screen_console, serial: &mut serial_port, input_available: bool) -> ! {
+pub fn run(screen: screen_console, serial: &mut serial_port, input_available: bool) -> ! {
     let mut input = bootstrap_input_decoder::new();
+    run_session(screen, serial, input_available, &mut input, false);
+    crate::arch::halt_forever()
+}
+
+/// Borrow the launcher's decoder so held modifiers and input-loss state have
+/// one continuous lifetime across the temporary shell surface.
+#[cfg(feature = "desktop_dev")]
+pub fn run_desktop_session(
+    screen: screen_console,
+    serial: &mut serial_port,
+    input: &mut bootstrap_input_decoder,
+) {
+    run_session(screen, serial, true, input, true);
+}
+
+/// Start a fresh bootstrap input adapter after the native service has retired.
+/// Returning consumes the console owner before the next native presenter starts.
+#[cfg(feature = "workspace_dev")]
+pub fn run_workspace_session(
+    screen: screen_console,
+    serial: &mut serial_port,
+    input_available: bool,
+) {
+    let mut input = bootstrap_input_decoder::new();
+    run_session(screen, serial, input_available, &mut input, input_available);
+}
+
+fn run_session(
+    mut screen: screen_console,
+    serial: &mut serial_port,
+    input_available: bool,
+    input: &mut bootstrap_input_decoder,
+    return_to_desktop: bool,
+) {
     let mut editor = line_editor::new();
     let mut sequence = 0u64;
     let mut capacity_reported = false;
@@ -30,6 +64,10 @@ pub fn run(mut screen: screen_console, serial: &mut serial_port, input_available
         let _ = writeln!(screen, "Input unavailable; timer diagnostics remain active");
     }
     let _ = writeln!(screen, "Type help for available commands.\n");
+    #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+    if return_to_desktop {
+        let _ = writeln!(screen, "Type desktop to open the desktop.\n");
+    }
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1","input_available":{input_available},"input_source_generation":{},"input_queue_capacity":{},"line_capacity":{line_capacity}}}"#,
@@ -127,7 +165,17 @@ pub fn run(mut screen: screen_console, serial: &mut serial_port, input_available
                     sequence = sequence.checked_add(1).unwrap_or_else(|| {
                         input_failure(&mut screen, serial, "sequence_exhausted")
                     });
-                    dispatch(line.command, line.arguments, sequence, &mut screen, serial);
+                    if dispatch(
+                        line.command,
+                        line.arguments,
+                        sequence,
+                        &mut screen,
+                        serial,
+                        return_to_desktop,
+                    ) {
+                        editor.clear();
+                        return;
+                    }
                 }
                 editor.clear();
                 capacity_reported = false;
@@ -163,8 +211,9 @@ fn dispatch(
     sequence: u64,
     screen: &mut screen_console,
     serial: &mut serial_port,
-) {
-    let kind = classify(command);
+    return_to_desktop: bool,
+) -> bool {
+    let kind = classify_for_session(command, return_to_desktop);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"bootstrap_shell.command.received","level":"info","sequence":{sequence},"kind":"{}"}}"#,
@@ -178,10 +227,23 @@ fn dispatch(
             let _ = writeln!(screen, "about      describe this environment");
             let _ = writeln!(screen, "clear      clear the display");
             let _ = writeln!(screen, "echo TEXT  display literal text");
-            let _ = writeln!(
-                serial,
-                r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo"]}}"#
-            );
+            #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+            if return_to_desktop {
+                let _ = writeln!(screen, "desktop    open the development desktop");
+            }
+            #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+            if return_to_desktop {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo","desktop"]}}"#
+                );
+            }
+            if !return_to_desktop {
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"help","commands":["help","version","about","clear","echo"]}}"#
+                );
+            }
             "ok"
         }
         builtin_kind::version => {
@@ -226,6 +288,14 @@ fn dispatch(
             );
             "ok"
         }
+        #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+        builtin_kind::desktop => {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"bootstrap_shell.result","level":"info","sequence":{sequence},"kind":"desktop","returned":true}}"#
+            );
+            "ok"
+        }
         builtin_kind::unknown => {
             let _ = writeln!(screen, "Unknown command. Type help.");
             let _ = writeln!(
@@ -241,4 +311,9 @@ fn dispatch(
         r#"{{"schema":1,"event":"bootstrap_shell.command.completed","level":"info","sequence":{sequence},"kind":"{}","status":"{status}"}}"#,
         kind.name()
     );
+    #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+    if kind == builtin_kind::desktop {
+        return true;
+    }
+    false
 }

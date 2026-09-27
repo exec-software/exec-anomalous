@@ -3,6 +3,11 @@ resolver = "3"
 members = [
     "crates/anomalous-abi",
     "crates/anomalous-desktop-renderer",
+    "crates/anomalous-desktop-theme",
+    "crates/anomalous-window-surface",
+    "crates/anomalous-desktop-workspace",
+    "crates/anomalous-desktop-compositor",
+    "crates/anomalous-desktop-recovery",
     "crates/anomalous-desktop-scene",
     "crates/anomalous-desktop-service",
     "crates/anomalous-desktop-transport",
@@ -14,6 +19,7 @@ members = [
     "vessels/anomalous-semantic-surface-renderer",
     "vessels/anomalous-semantic-surface-source",
     "vessels/anomalous-supervised-renderer",
+    "vessels/anomalous-workspace-service",
 ]
 
 [workspace.package]
@@ -24,6 +30,10 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 anomalous-abi = { path = "crates/anomalous-abi" }
+anomalous-desktop-theme = { path = "crates/anomalous-desktop-theme" }
+anomalous-window-surface = { path = "crates/anomalous-window-surface" }
+anomalous-desktop-workspace = { path = "crates/anomalous-desktop-workspace" }
+anomalous-desktop-compositor = { path = "crates/anomalous-desktop-compositor" }
 anomalous-desktop-scene = { path = "crates/anomalous-desktop-scene" }
 anomalous-desktop-transport = { path = "crates/anomalous-desktop-transport", default-features = false }
 anomalous-session = { path = "crates/anomalous-session" }

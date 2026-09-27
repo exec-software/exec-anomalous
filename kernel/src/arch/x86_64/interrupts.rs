@@ -1,3 +1,7 @@
+#[cfg(feature = "workspace_dev")]
+#[path = "ps2_pointer.rs"]
+pub(super) mod pointer;
+
 use core::arch::asm;
 use core::fmt::Write;
 use core::ptr;
@@ -441,6 +445,47 @@ pub fn enable_external_interrupts() -> bool {
     true
 }
 
+/// Mask the legacy sources for the desktop's one pre-initialization render.
+/// Unlike terminal shutdown this preserves the virgin backend, which the
+/// ordinary one-shot initialization will prepare after every user task exits.
+#[cfg(all(feature = "desktop_dev", not(test)))]
+pub(super) fn prepare_bootstrap_presentation() -> bool {
+    if !bootstrap_presentation_backend_is_virgin() {
+        return false;
+    }
+    mask_all_pic_lines();
+    bootstrap_presentation_backend_is_virgin()
+}
+
+#[cfg(all(feature = "desktop_dev", not(test)))]
+pub(super) fn bootstrap_presentation_backend_is_virgin() -> bool {
+    bootstrap_presentation_state_is_virgin(
+        initialization.load(Ordering::Acquire),
+        master_mask.load(Ordering::Acquire),
+        slave_mask.load(Ordering::Acquire),
+        ps2_configured.load(Ordering::Acquire),
+        input_available.load(Ordering::Acquire),
+        interrupts_enabled(),
+    )
+}
+
+#[cfg(feature = "desktop_dev")]
+const fn bootstrap_presentation_state_is_virgin(
+    state: u8,
+    master: u8,
+    slave: u8,
+    configured: bool,
+    available: bool,
+    enabled: bool,
+) -> bool {
+    state == initialization_uninitialized
+        && master == pic_all_masked
+        && slave == pic_all_masked
+        && !configured
+        && !available
+        && !enabled
+}
+
 /// Restrict the prepared legacy interrupt backend to the real PIT timer.
 ///
 /// This feature-only transition requires active delivery on entry and leaves IF
@@ -556,6 +601,8 @@ pub fn rearm_keyboard_input_after_loss() -> Option<u32> {
         return None;
     }
 
+    #[cfg(feature = "workspace_dev")]
+    pointer::before_keyboard_reset();
     ps2_configured.store(false, Ordering::Release);
     let input_status = initialize_ps2();
     if !input_status.available() {
@@ -649,6 +696,13 @@ pub fn disable_interrupts() {
     // Retaining the default memory effects prevents protected operations from
     // moving across this exclusion boundary.
     unsafe { asm!("cli", options(nostack)) };
+}
+
+/// Report the live source state after a native workspace retires; a failed
+/// loss rearm must not advertise an available keyboard to the fallback shell.
+#[cfg(all(feature = "workspace_dev", not(test)))]
+pub(super) fn workspace_input_available() -> bool {
+    input_available.load(Ordering::Acquire)
 }
 
 fn disable_interrupts_and_read_previous() -> bool {
@@ -759,6 +813,29 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     if usize::from(irq) >= pic_vector_count {
         interrupt_fatal(interrupt_fatal_reason::invalid_vector);
     }
+    let _workspace_input = false;
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    let _workspace_input = super::workspace_runtime::is_active() && matches!(irq, 1 | 12);
     #[cfg(all(
         any(
             feature = "scheduler_test",
@@ -770,7 +847,7 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         ),
         not(test)
     ))]
-    if origin == interrupt_origin::user && irq != 0 {
+    if origin == interrupt_origin::user && irq != 0 && !_workspace_input {
         interrupt_fatal(interrupt_fatal_reason::unexpected_source);
     }
     if initialization.load(Ordering::Acquire) != initialization_ready {
@@ -823,8 +900,22 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             {
                 interrupt_fatal(interrupt_fatal_reason::source_not_armed);
             }
+            #[cfg(feature = "workspace_dev")]
+            if pointer::session_active() {
+                pointer::interrupt(irq);
+            } else {
+                handle_keyboard_interrupt();
+            }
+            #[cfg(not(feature = "workspace_dev"))]
             handle_keyboard_interrupt();
             acknowledge(interrupt_acknowledgement::master);
+        }
+        #[cfg(feature = "workspace_dev")]
+        12 if pointer::session_active() => {
+            // A previously latched IRQ12 can arrive after source loss masks
+            // delivery. Draining/discarding its AUX suffix is still bounded.
+            pointer::interrupt(irq);
+            acknowledge(interrupt_acknowledgement::slave_then_master);
         }
         7 => {
             let in_service = read_pic_in_service(pic_master_command_port);
@@ -851,6 +942,30 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         }
     }
 
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if origin == interrupt_origin::user && super::workspace_runtime::is_active() {
+        return super::workspace_runtime::resume_interrupt(frame_address);
+    }
     frame_address
 }
 
@@ -1593,6 +1708,52 @@ mod tests {
             true
         ));
         assert!(!critical_section_available(initialization_failed, true));
+    }
+
+    #[cfg(feature = "desktop_dev")]
+    #[test]
+    fn bootstrap_presentation_cannot_revive_or_borrow_an_initialized_backend() {
+        assert!(bootstrap_presentation_state_is_virgin(
+            initialization_uninitialized,
+            255,
+            255,
+            false,
+            false,
+            false,
+        ));
+        for state in 1..=u8::MAX {
+            assert!(!bootstrap_presentation_state_is_virgin(
+                state, 255, 255, false, false, false,
+            ));
+        }
+        for mask in 0..255 {
+            assert!(!bootstrap_presentation_state_is_virgin(
+                initialization_uninitialized,
+                mask,
+                255,
+                false,
+                false,
+                false,
+            ));
+            assert!(!bootstrap_presentation_state_is_virgin(
+                initialization_uninitialized,
+                255,
+                mask,
+                false,
+                false,
+                false,
+            ));
+        }
+        for flags in 1..8 {
+            assert!(!bootstrap_presentation_state_is_virgin(
+                initialization_uninitialized,
+                255,
+                255,
+                flags & 1 != 0,
+                flags & 2 != 0,
+                flags & 4 != 0,
+            ));
+        }
     }
 
     #[test]

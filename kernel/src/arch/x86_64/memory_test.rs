@@ -230,6 +230,7 @@ fn run_with_allocator(
         r#"{{"schema":1,"event":"kernel.memory_test.released","level":"info","free_frames":{},"initial_free_frames":{},"data_owned_frames":0,"table_owned_frames":0}}"#,
         final_accounting.free, initial.free
     );
+    super::owned_mapping_test::run(allocator, kernel_cr3);
     Ok(())
 }
 
@@ -337,7 +338,7 @@ fn range_is_zero(range: physical_range) -> bool {
     true
 }
 
-fn fail(reason: &str) -> ! {
+pub(super) fn fail(reason: &str) -> ! {
     let mut serial = serial_port::com1();
     serial.initialize();
     let _ = writeln!(

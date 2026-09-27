@@ -329,6 +329,28 @@ const exception_stubs: [unsafe extern "C" fn(); architectural_exception_count] =
 ];
 
 pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    assert!(super::workspace_runtime::install_gate());
     for (vector, stub) in exception_stubs.iter().enumerate() {
         let interrupt_stack = match vector {
             double_fault_vector => double_fault_ist,
@@ -564,6 +586,28 @@ pub fn initialize(code_selector: u16, double_fault_ist: u8, nmi_ist: u8) {
         debug_assert!(installed);
     }
 
+    #[cfg(all(
+        feature = "dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    assert!(super::dispatcher_runtime::install_gate());
+
     // SAFETY: Every architecturally deliverable gate is initialized, maskable
     // interrupts remain disabled, and NMI remains masked.
     unsafe { idt::load() };
@@ -623,6 +667,33 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     // SAFETY: All exception stubs save the same normalized prefix before
     // passing its address. The dispatcher never returns or outlives that frame.
     let snapshot = unsafe { snapshot_from_frame(frame) };
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::workspace_runtime::is_active()
+        && snapshot.code_segment == u64::from(descriptors::user_code_selector)
+    {
+        exception_active.store(false, Ordering::Release);
+        super::workspace_runtime::fault(frame, snapshot);
+    }
     #[cfg(all(
         any(
             feature = "scheduler_test",

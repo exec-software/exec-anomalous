@@ -9,6 +9,9 @@
 
 use core::mem::size_of;
 
+mod physical_input;
+pub use physical_input::{rite_physical_input_v1, rite_physical_input_v1_size};
+
 /// Magic bytes at the start of each semantic invocation envelope.
 pub const invocation_magic: [u8; 4] = *b"ANOM";
 
@@ -201,6 +204,7 @@ impl rite_payload_kind {
     pub const session_input_delivery: Self = Self(7);
     pub const semantic_surface_snapshot: Self = Self(8);
     pub const semantic_surface_request: Self = Self(9);
+    pub const physical_input_delivery: Self = Self(10);
 
     #[must_use]
     pub const fn from_raw(value: u16) -> Self {
@@ -214,7 +218,7 @@ impl rite_payload_kind {
 
     #[must_use]
     pub const fn is_known(self) -> bool {
-        matches!(self.0, 0..=9)
+        matches!(self.0, 0..=10)
     }
 }
 

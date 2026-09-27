@@ -34,3 +34,16 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0027](0027-prove-bounded-transactional-semantic-surface-publication.md) | Accepted | Prove bounded transactional semantic-surface publication |
 | [0028](0028-prove-bounded-native-semantic-surface-transport.md) | Accepted | Prove bounded native semantic-surface transport |
 | [0029](0029-prove-bounded-native-semantic-render-and-present-composition.md) | Accepted | Prove bounded native semantic render-and-present composition |
+| [0030](0030-prove-bounded-presentation-recovery-coordination.md) | Proposed | Prove bounded host presentation recovery before native service deployment |
+| [0031](0031-add-an-interactive-bootstrap-desktop-development-image.md) | Proposed | Add a removable interactive bootstrap desktop development image |
+| [0032](0032-start-a-native-window-workspace-and-compositor-service.md) | Proposed | Start a native window, workspace, and compositor service |
+| [0033](0033-build-the-first-native-themes-and-pointer-window-shell.md) | Proposed | Build the first native themes and pointer window shell |
+| [0034](0034-build-shared-native-frame-assets-and-canonical-control-states.md) | Proposed | Build shared native frame assets and canonical control states |
+| [0035](0035-add-a-built-in-appearance-app-with-shared-choice-state.md) | Proposed | Add a built-in Appearance app with shared choice state |
+| [0036](0036-activate-desktop-controls-on-pointer-release.md) | Proposed | Activate desktop controls on pointer release with canonical cancellation |
+| [0037](0037-batch-ready-desktop-pointer-motion.md) | Proposed | Batch bounded ready pointer motion while preserving every raw sequence and semantic boundary |
+| [0038](0038-add-native-window-content-surfaces.md) | Proposed | Add bounded native window content surfaces with granted ownership and complete-frame publication |
+| [0039](0039-prove-bounded-sustained-native-dispatch.md) | Proposed | Prove sustained private-task dispatch and continued progress with one runnable survivor |
+| [0040](0040-separate-entity-identity-authentication-and-authority.md) | Proposed | Separate entity identity, passwordless authentication, and scoped authority with local biometric verification as a future option |
+| [0041](0041-plan-bounded-user-mappings-and-physical-access.md) | Proposed | Validate bounded user mapping geometry and distinct physical/kernel address plans before owned construction |
+| [0042](0042-prove-inactive-owned-user-mapping-construction.md) | Proposed | Prove retained ownership, temporary privileged physical access, and retryable cleanup for inactive user trees |

@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Decision Register"
-date: 2026-09-20
+date: 2026-09-26
 tags: [decisions, adr, architecture, shell, display, desktop, vessels, rites, x86-64]
 status: active
 domain: architecture
@@ -40,6 +40,12 @@ there and link it here.
 | [0029](../../docs/adr/0029-prove-bounded-native-semantic-render-and-present-composition.md) | Prove bounded native semantic render-and-present composition | Later deployment must preserve the live retained transaction, exact ordinal-61 copied body, narrow ring-3 renderer authority, complete supervisor-only staging, teardown-before-presentation, full framebuffer readback, independent pixel evidence, and private exact publication controls. This successful-attempt conformance bridge is not scanout/page-flip/GPU evidence, a cross-process presentation protocol, a general desktop, a deployed service, or a stable ABI; its framebuffer-to-host-publication crash gap remains open. |
 
 ## Proposed directions, not yet accepted
+
+[ADR 0030](../../docs/adr/0030-prove-bounded-presentation-recovery-coordination.md)
+defines a host-only presentation-recovery prerequisite. Its coordinator retains
+the actual surface transaction while public semantic reads are unavailable,
+and permits one fresh presenter to redraw the same successor. Native service
+deployment and loss of the canonical owner remain separate work.
 
 ADRs [0004](../../docs/adr/0004-capability-oriented-hybrid-kernel.md),
 [0005](../../docs/adr/0005-shared-semantic-control-plane.md),
@@ -81,9 +87,256 @@ as implemented or irreversible commitments.
 | How are secrets and governed context represented? | History, diagnostics, interpolation, and AI context can leak private data. | Threat-model redaction, lifetime, disclosure labels, and non-persistence defaults. | open |
 | What is the shell called? | A platform term creates a durable abstraction and vocabulary burden. | Evaluate **Canticle** alongside its proposed semantic boundary and conformance evidence. | proposed in ADR 0010 |
 
+## Interactive desktop development proposal
+
+Proposed [ADR 0031](../../docs/adr/0031-add-an-interactive-bootstrap-desktop-development-image.md)
+adds a removable native-rendered launcher and returning bootstrap shell for
+hands-on development. It preserves ordinary boot and terminal proof precedence.
+Persistent native service deployment, authenticated presentation, and semantic
+action/focus policy remain separate decisions. See the
+[development log](../Development/2026-09-26%20Interactive%20Desktop%20Development%20Log.md)
+for implementation and validation evidence.
+
+## Native workspace development proposal
+
+Proposed [ADR 0032](../../docs/adr/0032-start-a-native-window-workspace-and-compositor-service.md)
+starts a separate persistent native window owner and software compositor above
+the kernel. Four public demo windows and two workspaces exercise reversible
+focus, window lifecycle, floating/tiling layout, and declarative customization.
+Privately branded local endpoints grant the same typed operations to human and
+machine clients; preparing a candidate requires observation as well as its
+operation grant. An origin tag or window ID is not authority, and these local
+endpoints do not provide external agent IPC.
+
+The first native failure policy withdraws the service and returns to the
+bootstrap shell after resource reclamation. It discards workspace state rather
+than claiming ADR 0030's surviving-coordinator recovery. Native smoke passed
+21 exact frames and all five termination scenarios with full resource
+restoration and working shell fallback. The full 20-target validation matrix
+passed; the
+[workspace development log](../Development/2026-09-26%20Native%20Workspace%20Development%20Log.md)
+separates measured results from intended contracts. Application surface
+admission, independent client supervision, private content, semantic IPC,
+text input, durable profiles, and GPU composition remain open decisions.
+
 ## Decision capture rule
 
 For every candidate, record context, alternatives, predicted consequences, a
 reversal plan, and the evidence that would disprove it. Use the
 [Decision Note template](../Templates/Decision%20Note.md) while exploring; then
 promote platform-level decisions to a numbered ADR.
+
+## Native theme and pointer shell proposal
+
+Proposed [ADR 0033](../../docs/adr/0033-build-the-first-native-themes-and-pointer-window-shell.md)
+uses the first official Light/Dark themes to define a validated, component-based
+appearance contract. The native service now owns mouse gestures, a task panel,
+shared paint/hit geometry, and bounded atomic command batches. A copied pointer
+ABI and opt-in PS/2 AUX backend supply mechanism below the user-space policy.
+The `desktop` shell command starts a fresh owner after withdrawal; state
+preservation remains separate. Login/audio roles are unavailable until their
+runtime services exist. See the [theme and pointer log](../Development/2026-09-26%20Native%20Themes%20and%20Pointer%20Log.md)
+for measured evidence; this proposal does not amend accepted fixture ADRs.
+
+## Shared native frame assets proposal
+
+Proposed [ADR 0034](../../docs/adr/0034-build-shared-native-frame-assets-and-canonical-control-states.md)
+keeps original compiled control vectors, host reference exports, and native
+composition on one source of geometry. Independent decoration and frame
+components validate against the complete appearance before a revision can
+publish. Pointer pressed state is canonical and follows the same local
+human/machine grants and atomic presentation boundary as window actions.
+
+The official Dark theme follows Antimatter's local Clay reference; Light
+interprets its roles with readable warm light surfaces. SVG sheets and their
+manifest remain internal design references, with no external runtime loader or
+stable asset format. Native smoke, component checks, and the complete 20-target
+matrix passed. See the [Clay Frame Assets Log](../Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md)
+for current evidence. Accepted fixture ADRs remain unchanged.
+
+## Built-in Appearance app proposal
+
+Proposed [ADR 0035](../../docs/adr/0035-add-a-built-in-appearance-app-with-shared-choice-state.md)
+puts explicit settings choices and keyboard selection inside the existing
+canonical workspace owner. The app is a fixed public-content singleton;
+opening, selection, and activation require the grants corresponding to their
+actual effects. Human, machine, and accessibility views share the same option
+identities, preferences, and window state. Component changes retain unrelated
+overrides; validators can reject incompatible candidates without partial
+mutation. Session-local settings introduce neither storage nor a stable app ABI.
+
+The native owner continues after a narrow allowlist of bounded geometry,
+capacity, theme, and layout rejections. Unexpected source, authority,
+transaction, and presentation errors still withdraw through containment.
+This changes the earliest development failure policy without amending accepted
+fixture ADRs. All 20 validation targets passed with final component checks,
+21 native keyboard frames, and 337 pointer/Appearance frames across two
+sessions. The [Appearance App Log](../Development/2026-09-26%20Appearance%20App%20Log.md)
+records the evidence. Private console content remains a separate boundary:
+move-only private text owners and disclosure-aware views must precede adding
+sensitive input, rather than extending the public `Copy` snapshot with text.
+
+## Desktop click lifecycle proposal
+
+Proposed [ADR 0036](../../docs/adr/0036-activate-desktop-controls-on-pointer-release.md)
+makes native buttons activate on matching release. The workspace owns control
+identity and armed feedback, while the user-space adapter requires source,
+revision, target, and topmost-hit continuity. Armed state confers no authority;
+ordinary commands retain their complete grants and presentation rules. Every
+successor must explicitly rearm a continuing press, preventing another actor's
+scene change from preserving stale pressed feedback. Keyboard input, loss,
+chords, or release elsewhere cancel. New sources first observe all buttons up.
+
+No kernel mechanism or stable ABI is added. All 20 validation targets passed,
+including 21 native keyboard frames and 410 pointer/Appearance frames with
+73 new release-gesture frames. The [Desktop Click Lifecycle Log](../Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md)
+records validation and the development-desktop checkpoint before returning to
+foundational task/wait and supervised-service work. Earlier records remain
+historical evidence.
+
+At that desktop checkpoint, the next foundation candidate was a separate
+bounded dispatcher proof with sustained preemption and task-local fault
+containment. Proposed
+[ADR 0039](../../docs/adr/0039-prove-bounded-sustained-native-dispatch.md) now
+implements that experiment; its current evidence is recorded below. The
+desktop ADR accepts neither a general scheduler nor a production vessel
+lifecycle.
+
+## Ready pointer motion proposal
+
+Proposed [ADR 0037](../../docs/adr/0037-batch-ready-desktop-pointer-motion.md)
+allows the user-space pointer adapter to incorporate at most 16 already-ready
+continuous same-button packets into one semantic update. Every incorporated
+raw sequence and generation is validated. Motion clamps to the viewport after
+each packet, while drag and resize retain the original capture anchor. Press,
+release, chord, loss, keyboard, and source boundaries stay separate; at most
+one untouched fetched record is retained for the next loop turn. No deliberate
+wait collects a batch.
+
+One bounded command batch still requires the ordinary grants, exact revision,
+and a complete-frame acknowledgement before shared canonical publication.
+No physical-input ABI, kernel queue, or privilege boundary changes. The change
+explicitly permits fewer displayed intermediate positions under queued motion;
+it does not discard button/key semantics or bypass raw validation. The
+[Mouse Responsiveness Log](../Development/2026-09-26%20Mouse%20Responsiveness%20Log.md)
+records final validation: all 20 targets and an additional complete KVM
+workspace smoke passed, each native run verifying 21 keyboard and 410
+pointer/Appearance frames. Five sustained-input captures matched exact expected
+frames. Sustained-motion timing is
+load-sensitive, and no real-time claim is made. The user subsequently selected
+the native window-content slice below; filesystem and file-app work remain
+later choices.
+
+## Native window content surfaces proposal
+
+Proposed [ADR 0038](../../docs/adr/0038-add-native-window-content-surfaces.md)
+adds bounded validated opaque RGB8 layouts and immutable borrowed frames above
+the kernel. Caller-owned canvases produce raster content; canonical windows
+publish its public descriptor/label and content sequence. A distinct `present`
+grant and move-only owner bind replacement to an exact client generation and
+window incarnation. Preparation and one-successor backpressure preserve the
+existing exact-revision, complete-frame acknowledgement boundary.
+
+The compositor validates complete immutable bindings before presentation, then
+uses the same retained frames for all rows. Sampling is restricted to the
+shared client viewport, retaining chrome and occlusion. The Graphics Lab
+singleton runs within the existing trusted workspace vessel; it provides no
+independent task, external producer identity, private-content policy, general
+semantic content tree, shared-memory transport, or stable graphics ABI.
+
+Linux-first TRI-ABI is a future compatibility direction under ADR 0008. macOS
+has a separate Darwin/XNU foundation and does not inherit Linux's ABI. Native
+rendering does not implement ELF/syscall support, Wayland, X11, or another
+foreign platform. All 20 validation targets and an additional complete KVM
+workspace smoke passed, including 23 exact graphics frames in each workspace
+run. Native timing and an exact sustained-input capture also passed. The
+[Window Content Surfaces Log](../Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md)
+records final evidence without promoting this proposal to a stable graphics ABI.
+
+## Sustained native dispatch and execution readiness proposal
+
+The user selected kernel foundations before the native execution boundary,
+Linux ELF first, and macOS afterward. Proposed
+[ADR 0039](../../docs/adr/0039-prove-bounded-sustained-native-dispatch.md) adds a
+separate removable two-task GPR-only proof with 64 real PIT switches, one exact
+known fault, and 16 further timer ticks with measurable sole-survivor progress.
+The no-peer path must retain the running context without advancing the
+dispatch sequence. Safe continuation, verified clearing, complete reclamation,
+and normal-image exclusion remain required. Final TCG and KVM runs passed the
+exact 14-record transcript with 80 PIT ticks, 66 dispatches, and restoration of
+65,112 free frames. All 23 validation targets passed on unchanged frozen source,
+including normal-image exclusion and retained desktop regressions. An isolated
+VirtualBox attempt was blocked by host KVM ownership of AMD-V and cleaned up.
+The existing accepted scheduler proof and desktop behavior remain separate;
+ADR 0039 remains Proposed.
+
+The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
+corrects the assumption that the native ABI/artifact format is finished.
+Implemented rite prefixes are experimental; canonical semantic invocation
+encoding, a general versioned launch contract, and Reliquary execution framing
+remain open. Current address-space geometry, three-extent capacity, GPR-only
+contexts, fixed user copies, and exact-fixture fault handling are not enough
+for arbitrary Linux ELF programs.
+
+The intended order is the selected kernel prerequisites, native launch
+contract, Reliquary execution envelope, a separate Linux ELF adapter and syscall
+personality, then an independent Mach-O/Darwin veil. Rich artifact parsing and
+foreign policy stay outside the kernel; requested rights never become grants
+through a parser. This records direction without inventing wire fields or
+accepting ADRs 0006/0008. The
+[Sustained Native Dispatch Log](../Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)
+holds the final measured evidence.
+
+## Passwordless entities and scoped administration proposal
+
+Proposed [ADR 0040](../../docs/adr/0040-separate-entity-identity-authentication-and-authority.md)
+records the user's direction: native entities for humans and agents without
+username/password authentication, with future biometric user verification.
+A stable entity is distinct from replaceable authenticators, a live task/session,
+and separately granted sigils. Administrative maintenance and recovery powers
+remain necessary and scoped; identity carries no universal administrator bit.
+Biometrics activate a protected key locally and never become a public identifier,
+a key derivation input, or model-context material.
+
+Ethereal's attenuation, proof-of-possession, revocation, and stateful enforcement
+inform the design without adopting its token format or claiming a deployed
+authentication system. This documentation increment changes no kernel mechanism
+or ABI. The [identity design](../../docs/architecture/identity-and-authority.md)
+and [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md)
+record the implementation gaps, including exact task binding, trusted enrollment,
+protected authenticators, durable recovery, and effect-time authorization.
+
+## Bounded user mapping and physical-access planning proposal
+
+Proposed [ADR 0041](../../docs/adr/0041-plan-bounded-user-mappings-and-physical-access.md)
+selects an inert planning gate before replacing the live bootstrap mapper.
+Eight user extents and eight exclusions have checked complete ranges, W^X,
+exact executable membership, and independent data/user-table budgets. A separate
+physical-window descriptor preserves distinct typed physical and kernel virtual
+geometry. Neither output grants access, allocates leases, constructs pointers,
+or activates a page-table root. The existing low-address reservation remains.
+
+The 19 new tests, focused freestanding checks, and all 23 regression targets
+passed. The [mapping log](../Development/2026-09-26%20User%20Mapping%20Plan%20Log.md)
+records frozen-source verification and byte-identical runtime images.
+This proves bounded planning and rejection, not allocation rollback or safe
+activation. A later native proof must establish a valid privileged physical
+access path and failure-atomic owned construction before low-address execution.
+
+## Inactive owned user-mapping construction proposal
+
+Proposed [ADR 0042](../../docs/adr/0042-prove-inactive-owned-user-mapping-construction.md)
+selects retained, mutable ownership across allocation, table population,
+validation, and retryable cleanup. Every acquired lease remains reachable until
+verified release succeeds. Whole-arena table withdrawal precedes any data
+unbind/release; once withdrawal begins, failures keep the stage unready and
+retain quarantine ownership. Rejected preflight leaves the owner unchanged.
+A temporary supervisor RW+NX high alias provides physical access under the
+original bootstrap root, with explicit installation and removal ownership.
+
+Focused host checks and all 24 regression targets passed, including memory
+proofs at two RAM sizes under TCG and KVM. The
+[construction log](../Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md)
+records final outcomes, source verification, and matching image hashes.
+The constructed user-only roots remain inactive; permanent kernel residency,
+safe activation, global W^X, and general application launch remain open.

@@ -8,6 +8,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+anomalous-window-surface.workspace = true
+anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace" }
+anomalous-desktop-compositor = { path = "../../crates/anomalous-desktop-compositor" }
 anomalous-desktop-transport = { path = "../../crates/anomalous-desktop-transport", features = ["service_adapter"] }
 
 [dev-dependencies]

@@ -442,6 +442,17 @@ impl rite_channel {
         self.state = rite_channel_state::closed;
         Ok(())
     }
+
+    /// Retire after the isolated owner has stopped. A dropped admission has
+    /// already closed the channel; neither outcome retains a pending borrow.
+    #[cfg(any(test, feature = "workspace_dev"))]
+    pub(crate) fn close_retired(&mut self) -> Result<(), rite_error> {
+        match self.state {
+            rite_channel_state::closed => Ok(()),
+            rite_channel_state::idle => self.close_idle(),
+            _ => Err(rite_error::admission_pending),
+        }
+    }
 }
 
 #[cfg(any(test, feature = "input_wait_test"))]
@@ -621,6 +632,29 @@ impl<'a> rite_admission<'a> {
         }
 
         Ok(self.settle_empty(rite_status::would_block))
+    }
+
+    #[cfg(any(test, feature = "workspace_dev"))]
+    pub(crate) fn finish_physical_input_delivery(
+        mut self,
+        tasks: &task_table,
+    ) -> Result<rite_reply, rite_error> {
+        if self.operation != rite_operation::input_read {
+            return self.close_with(rite_error::invalid_completion);
+        }
+        if !task_is_running(tasks, self.vessel) {
+            return self.close_with(rite_error::stale_admission);
+        }
+        let reply = rite_reply::new(
+            rite_status::ok,
+            rite_payload_kind::physical_input_delivery,
+            anomalous_abi::rite_physical_input_v1_size as u32,
+            self.sequence,
+            self.trace_id,
+        );
+        self.channel.state = rite_channel_state::idle;
+        self.settled = true;
+        Ok(reply)
     }
 
     /// Complete an empty semantic-session poll without installing a wait.

@@ -115,18 +115,48 @@ impl<'storage> rgb8_frame_stage<'storage> {
     /// its external lease owner only after this method returns.
     #[must_use]
     pub(crate) fn clear_and_verify(self) -> bool {
-        for byte in self.storage.iter_mut() {
-            // SAFETY: The stage exclusively borrows every byte in `storage`.
-            // Volatile access keeps teardown clearing and verification
-            // observable even when the allocation is immediately released.
-            unsafe { ptr::write_volatile(byte, 0) };
-        }
-        self.storage.iter().all(|byte| {
-            // SAFETY: The same exclusive live allocation remains borrowed
-            // through this consuming method.
-            unsafe { ptr::read_volatile(byte) == 0 }
-        })
+        clear_and_verify_bytes(self.storage)
     }
+
+    /// Consume one completed generation and create a cleared next generation.
+    /// The caller binds its own monotonic frame sequence to each returned owner.
+    #[cfg(any(test, feature = "workspace_dev"))]
+    pub(crate) fn recycle(mut self) -> Result<Self, frame_stage_error> {
+        if !self.is_complete() || !self.completion_issued {
+            return Err(frame_stage_error::incomplete);
+        }
+        if !clear_and_verify_bytes(self.storage) {
+            return Err(frame_stage_error::invalid_storage);
+        }
+        self.next_row = 0;
+        self.completion_issued = false;
+        Ok(self)
+    }
+}
+
+/// Clear and read back the exact owned RAM span. Word accesses reduce the
+/// interrupt-excluded work for a full stage without skipping any byte; the
+/// unaligned prefix and trailing bytes retain byte access.
+fn clear_and_verify_bytes(storage: &mut [u8]) -> bool {
+    // SAFETY: All bit patterns are valid usize values. align_to_mut supplies
+    // disjoint slices covering only this exclusive live allocation, with the
+    // middle slice correctly aligned for every volatile machine-word access.
+    let (prefix, words, suffix) = unsafe { storage.align_to_mut::<usize>() };
+    for byte in prefix.iter_mut().chain(suffix.iter_mut()) {
+        // SAFETY: This byte is inside one exclusively borrowed edge slice.
+        unsafe { ptr::write_volatile(byte, 0) };
+    }
+    for word in words.iter_mut() {
+        // SAFETY: The aligned middle slice exclusively owns this complete word.
+        unsafe { ptr::write_volatile(word, 0) };
+    }
+    prefix.iter().chain(suffix.iter()).all(|byte| {
+        // SAFETY: The cleared edge slices remain exclusively borrowed and live.
+        unsafe { ptr::read_volatile(byte) == 0 }
+    }) && words.iter().all(|word| {
+        // SAFETY: The cleared aligned middle slice remains live and exclusive.
+        unsafe { ptr::read_volatile(word) == 0 }
+    })
 }
 
 /// Borrow-scoped proof that every canonical frame row was admitted once.
@@ -149,6 +179,7 @@ pub(crate) struct framebuffer_presenter {
     width: usize,
     height: usize,
     bytes_per_pixel: usize,
+    aligned_word_pixels: bool,
     red: color_channel,
     green: color_channel,
     blue: color_channel,
@@ -187,6 +218,13 @@ impl framebuffer_presenter {
             width: validated.width,
             height: validated.height,
             bytes_per_pixel: validated.bytes_per_pixel,
+            aligned_word_pixels: validated.bytes_per_pixel == 4
+                && validated
+                    .aperture
+                    .as_ptr()
+                    .addr()
+                    .is_multiple_of(align_of::<u32>())
+                && validated.pitch.is_multiple_of(align_of::<u32>()),
             red: validated.red,
             green: validated.green,
             blue: validated.blue,
@@ -325,6 +363,19 @@ impl framebuffer_presenter {
         let packed = encode_channel(red, self.red)
             | encode_channel(green, self.green)
             | encode_channel(blue, self.blue);
+        if self.aligned_word_pixels {
+            // SAFETY: Construction established four-byte pixels, aligned base
+            // and pitch. Preflight bounds this complete pixel and the unique
+            // presenter borrow excludes aliases. Little endian preserves the
+            // byte conversion for every admitted channel layout, not just BGR.
+            unsafe {
+                ptr::write_volatile(
+                    self.aperture.as_ptr().add(index).cast::<u32>(),
+                    packed.to_le(),
+                )
+            };
+            return;
+        }
         for offset in 0..self.bytes_per_pixel {
             let byte = (packed >> (offset * 8)) as u8;
             // SAFETY: Construction validated the full pitch-by-height aperture.
@@ -352,7 +403,11 @@ impl prepared_framebuffer_patch<'_, '_> {
     ///
     /// No checks that can reject caller data remain, so a successful Rite
     /// reply may be constructed immediately after this method returns.
-    pub(crate) fn commit(self) {
+    pub(crate) fn commit(mut self) {
+        self.write();
+    }
+
+    fn write(&mut self) {
         debug_assert_eq!(self.pixels.len(), self.row_bytes * self.height);
         for (row_index, row) in self.pixels.chunks_exact(self.row_bytes).enumerate() {
             for (column_index, rgb) in row.chunks_exact(3).enumerate() {
@@ -366,6 +421,52 @@ impl prepared_framebuffer_patch<'_, '_> {
                 );
             }
         }
+    }
+
+    /// Copy and compare through the same borrow-scoped source and aperture
+    /// owners. This verifies software readback, not hardware scanout timing.
+    #[cfg(any(test, feature = "workspace_dev"))]
+    pub(crate) fn commit_and_verify(mut self) -> bool {
+        self.write();
+        self.matches_pixels()
+    }
+
+    #[cfg(any(test, feature = "workspace_dev"))]
+    fn matches_pixels(&self) -> bool {
+        for (row_index, row) in self.pixels.chunks_exact(self.row_bytes).enumerate() {
+            for (column_index, rgb) in row.chunks_exact(3).enumerate() {
+                let index = (self.y + row_index) * self.presenter.pitch
+                    + (self.x + column_index) * self.presenter.bytes_per_pixel;
+                let packed = encode_channel(rgb[0], self.presenter.red)
+                    | encode_channel(rgb[1], self.presenter.green)
+                    | encode_channel(rgb[2], self.presenter.blue);
+                if self.presenter.aligned_word_pixels {
+                    // SAFETY: The same construction and preflight invariants
+                    // as write_pixel prove this aligned complete pixel. Read
+                    // every bit, including unused channel/padding bits.
+                    let actual = unsafe {
+                        ptr::read_volatile(
+                            self.presenter.aperture.as_ptr().add(index).cast::<u32>(),
+                        )
+                    };
+                    if actual != packed.to_le() {
+                        return false;
+                    }
+                    continue;
+                }
+                for offset in 0..self.presenter.bytes_per_pixel {
+                    // SAFETY: Preflight validated this exact aperture span;
+                    // this owner retains its sole presenter borrow throughout.
+                    let actual = unsafe {
+                        ptr::read_volatile(self.presenter.aperture.as_ptr().add(index + offset))
+                    };
+                    if actual != (packed >> (offset * 8)) as u8 {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
 
@@ -805,7 +906,7 @@ mod tests {
             .prepare_complete_rgb8_frame(evidence)
             .expect("exact complete-frame publication");
         assert_eq!(framebuffer, before_preflight);
-        prepared.commit();
+        assert!(prepared.commit_and_verify());
         drop(presenter);
 
         for y in 0..rgb8_frame_height {
@@ -826,6 +927,170 @@ mod tests {
 
         assert!(stage.clear_and_verify());
         assert!(storage.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn readback_detects_changed_visible_bytes_through_the_presenter_owner() {
+        let mut bytes = [0xa5; 16];
+        let info = info_for(&mut bytes, 2, 2, 8, blue_high, green_middle, red_low);
+        // SAFETY: This test owns the exact complete aperture throughout.
+        let mut presenter = unsafe { presenter_for(info) };
+        let patch = rite_display_patch_v1::try_new(0, 0, 2, 2).unwrap();
+        let pixels = [255, 0, 0, 0, 255, 0, 0, 0, 255, 0x12, 0x34, 0x56];
+        let mut prepared = presenter.prepare_patch(&patch, &pixels).unwrap();
+        prepared.write();
+        assert!(prepared.matches_pixels());
+        prepared.presenter.write_pixel(1, 1, 0x12, 0x34, 0x57);
+        assert!(!prepared.matches_pixels());
+        drop(prepared);
+        drop(presenter);
+        assert_eq!(&bytes[6..8], &[0xa5; 2]);
+        assert_eq!(&bytes[14..16], &[0xa5; 2]);
+    }
+
+    #[test]
+    fn word_and_byte_pixels_preserve_layout_guards_and_complete_readback() {
+        const width: usize = 4;
+        const height: usize = 3;
+        const guard: u8 = 0xa5;
+        let patch = rite_display_patch_v1::try_new(1, 1, 2, 2).unwrap();
+        let pixels = [
+            0x12, 0x34, 0x56, 0xff, 0x00, 0x80, 0x00, 0xff, 0x01, 0xab, 0xcd, 0xef,
+        ];
+        let layouts = [
+            [red_low, green_middle, blue_high],
+            [blue_high, green_middle, red_low],
+            [
+                color_channel {
+                    position: 13,
+                    size: 11,
+                },
+                color_channel {
+                    position: 5,
+                    size: 8,
+                },
+                color_channel {
+                    position: 0,
+                    size: 5,
+                },
+            ],
+        ];
+        let mut word_cases = 0;
+        let mut byte_cases = 0;
+        for bits in [24, 25, 32] {
+            let bytes_per_pixel = usize::from(bits).div_ceil(8);
+            for prefix in 0..4 {
+                for padding in 0..5 {
+                    for [red, green, blue] in layouts {
+                        let pitch = width * bytes_per_pixel + padding;
+                        let aperture_len = pitch * height;
+                        let mut guarded = vec![guard; prefix + aperture_len + 7];
+                        let mut expected = guarded.clone();
+                        let mut info = info_for(
+                            &mut guarded[prefix..prefix + aperture_len],
+                            width,
+                            height,
+                            pitch,
+                            red,
+                            green,
+                            blue,
+                        );
+                        info.bits_per_pixel = bits;
+                        // SAFETY: This test owns the exact live guarded aperture
+                        // until its only presenter is dropped below.
+                        let mut presenter = unsafe { presenter_for(info) };
+                        if presenter.aligned_word_pixels {
+                            word_cases += 1;
+                        } else {
+                            byte_cases += 1;
+                        }
+                        for (pixel, rgb) in pixels.chunks_exact(3).enumerate() {
+                            // Independent reference arithmetic uses a wider
+                            // integer and constructs the expected byte layout.
+                            let mut packed = 0u64;
+                            for (value, channel) in rgb.iter().zip([red, green, blue]) {
+                                packed |= ((u64::from(*value) * ((1 << channel.size) - 1) + 127)
+                                    / 255)
+                                    << channel.position;
+                            }
+                            let start = prefix
+                                + (pixel / 2 + 1) * pitch
+                                + (pixel % 2 + 1) * bytes_per_pixel;
+                            expected[start..start + bytes_per_pixel]
+                                .copy_from_slice(&packed.to_le_bytes()[..bytes_per_pixel]);
+                        }
+                        let before = guarded.clone();
+                        let mut prepared = presenter.prepare_patch(&patch, &pixels).unwrap();
+                        assert_eq!(guarded, before, "preflight must not write");
+                        prepared.write();
+                        assert!(prepared.matches_pixels());
+                        // Corrupt every byte, including unused channel bits,
+                        // through the still-exclusive presenter owner.
+                        for pixel in 0..4 {
+                            let start = (pixel / 2 + 1) * pitch + (pixel % 2 + 1) * bytes_per_pixel;
+                            for offset in 0..bytes_per_pixel {
+                                // SAFETY: These are exact visible patch bytes
+                                // inside the presenter's validated aperture.
+                                let pointer = unsafe {
+                                    prepared.presenter.aperture.as_ptr().add(start + offset)
+                                };
+                                let previous = unsafe { ptr::read_volatile(pointer) };
+                                unsafe { ptr::write_volatile(pointer, previous ^ 0x80) };
+                                assert!(!prepared.matches_pixels());
+                                unsafe { ptr::write_volatile(pointer, previous) };
+                            }
+                        }
+                        assert!(prepared.matches_pixels());
+                        drop(prepared);
+                        drop(presenter);
+                        assert_eq!(guarded, expected, "exact pixels and all canary bytes");
+                    }
+                }
+            }
+        }
+        assert!(word_cases > 0 && byte_cases > 0);
+    }
+
+    #[test]
+    fn verified_clear_covers_unaligned_edges_and_short_spans_only() {
+        let word = size_of::<usize>();
+        for prefix in 0..word {
+            for length in 0..=word * 3 + 1 {
+                let mut guarded = vec![0xa5; prefix + length + word];
+                assert!(clear_and_verify_bytes(
+                    &mut guarded[prefix..prefix + length]
+                ));
+                assert!(guarded[..prefix].iter().all(|byte| *byte == 0xa5));
+                assert!(
+                    guarded[prefix..prefix + length]
+                        .iter()
+                        .all(|byte| *byte == 0)
+                );
+                assert!(guarded[prefix + length..].iter().all(|byte| *byte == 0xa5));
+            }
+        }
+    }
+
+    #[test]
+    fn recycled_frame_clears_content_and_requires_fresh_complete_admission() {
+        let mut storage = vec![0; rgb8_frame_byte_length];
+        let mut stage = rgb8_frame_stage::try_new(&mut storage).unwrap();
+        let row = [0x6e; rgb8_frame_row_bytes];
+        for y in 0..rgb8_frame_height {
+            stage.stage_row(y, &row).unwrap();
+        }
+        drop(stage.completion().unwrap());
+        let mut next = stage.recycle().unwrap();
+        assert_eq!(next.rows_staged(), 0);
+        assert!(!next.is_complete());
+        assert!(next.storage.iter().all(|byte| *byte == 0));
+        assert!(matches!(
+            next.completion(),
+            Err(frame_stage_error::incomplete)
+        ));
+        assert_eq!(next.stage_row(1, &row), Err(frame_stage_error::invalid_row));
+        assert_eq!(next.stage_row(0, &row), Ok(()));
+        assert!(next.clear_and_verify());
     }
 
     #[test]

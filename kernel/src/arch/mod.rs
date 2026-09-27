@@ -1,5 +1,8 @@
 mod x86_64;
 
+#[cfg(all(feature = "desktop_dev", not(test)))]
+pub use x86_64::run_bootstrap_presentation;
+
 #[allow(unused_imports)]
 pub use x86_64::qemu_exit_success;
 #[cfg(all(
@@ -57,6 +60,7 @@ pub use x86_64::run_memory_test;
 pub use x86_64::run_rite_test;
 #[cfg(all(
     feature = "scheduler_test",
+    not(feature = "dispatcher_test"),
     not(feature = "supervision_test"),
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
@@ -110,3 +114,48 @@ pub use x86_64::{
 pub use x86_64::{
     interrupt_test_force_loss, read_external_interrupt_health, run_interrupt_return_probe,
 };
+
+#[cfg(all(
+    feature = "workspace_dev",
+    not(feature = "dispatcher_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+pub use x86_64::run_workspace;
+
+#[cfg(all(
+    feature = "dispatcher_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+pub use x86_64::run_dispatcher_test;

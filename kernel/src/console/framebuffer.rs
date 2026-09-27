@@ -57,7 +57,7 @@ impl interrupt_failure_surface {
     /// # Safety
     ///
     /// No other execution context may read, write, or withdraw this cell.
-    #[cfg(any(test, all(feature = "supervised_renderer_test", not(test))))]
+    #[cfg(any(test, feature = "supervised_renderer_test", feature = "workspace_dev"))]
     unsafe fn withdraw(&self) -> Option<framebuffer_info> {
         // SAFETY: The caller grants exclusive access to the cell.
         unsafe { (&mut *self.framebuffer.get()).take() }
@@ -74,9 +74,10 @@ impl interrupt_failure_surface {
     }
 }
 
-// SAFETY: Registration occurs once on the BSP before IF is enabled. The only
-// later access is a terminal IF-clear failure path while NMI remains masked and
-// no application processor exists.
+// SAFETY: Registration occurs on the BSP before IF is enabled. The development
+// bootstrap may restore an explicitly withdrawn registration only after the
+// temporary presenter is destroyed, still before IF is enabled. The only later
+// access is a terminal IF-clear failure path with no other running processor.
 unsafe impl Sync for interrupt_failure_surface {}
 
 static registered_interrupt_failure_surface: interrupt_failure_surface =
@@ -95,6 +96,43 @@ pub unsafe fn register_interrupt_failure_surface(info: Option<framebuffer_info>)
     unsafe { registered_interrupt_failure_surface.register(info) };
 }
 
+/// Begin a new diagnostic lifetime after the pre-interrupt desktop presenter
+/// has consumed and released the original aperture ownership.
+///
+/// # Safety
+/// IF must remain clear on the sole BSP, no framebuffer writer may remain,
+/// and `info` must be the same validated aperture returned by that presenter.
+/// The interrupt backend must never have been initialized.
+#[cfg(all(feature = "desktop_dev", not(test)))]
+pub unsafe fn restore_bootstrap_interrupt_failure_surface(info: framebuffer_info) -> bool {
+    // SAFETY: The caller excludes every reader and writer of this cell.
+    if unsafe { registered_interrupt_failure_surface.retained() }.is_some() {
+        return false;
+    }
+    // SAFETY: The previous owner is destroyed and this is a new, serialized
+    // lifetime before ordinary interrupt initialization.
+    unsafe { registered_interrupt_failure_surface.register(Some(info)) };
+    true
+}
+
+/// Restore the diagnostic path after the persistent workspace presenter ends.
+///
+/// # Safety
+/// IF must be clear on the sole BSP, NMI masked, and every previous framebuffer
+/// writer must have been destroyed. `info` is the same validated aperture
+/// consumed by `withdraw_interrupt_failure_surface`. Unlike the bootstrap-only
+/// helper, this transition may follow an initialized external interrupt backend.
+#[cfg(all(feature = "workspace_dev", not(test)))]
+pub unsafe fn restore_retired_interrupt_failure_surface(info: framebuffer_info) -> bool {
+    // SAFETY: The caller excludes every reader and writer of this cell.
+    if unsafe { registered_interrupt_failure_surface.retained() }.is_some() {
+        return false;
+    }
+    // SAFETY: The prior aperture owner is destroyed before this new lifetime.
+    unsafe { registered_interrupt_failure_surface.register(Some(info)) };
+    true
+}
+
 /// Withdraw the retained interrupt-failure aperture before another owner is
 /// constructed.
 ///
@@ -108,8 +146,13 @@ pub unsafe fn register_interrupt_failure_surface(info: Option<framebuffer_info>)
 ///
 /// IF must be clear, NMI must remain masked, and no other processor, terminal
 /// failure path, or display owner may access the registration concurrently.
-/// The caller must not re-register the aperture after transferring ownership.
-#[cfg(all(feature = "supervised_renderer_test", not(test)))]
+/// The caller must not re-register the aperture while that transferred owner
+/// exists. The desktop's separate pre-interrupt restoration operation requires
+/// complete destruction of the presenter before starting a new lifetime.
+#[cfg(all(
+    any(feature = "supervised_renderer_test", feature = "workspace_dev"),
+    not(test)
+))]
 pub unsafe fn withdraw_interrupt_failure_surface() -> Option<framebuffer_info> {
     // SAFETY: The caller provides exclusive access to the single BSP-owned
     // registration cell for this consuming transition.

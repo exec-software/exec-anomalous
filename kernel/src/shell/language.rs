@@ -14,6 +14,8 @@ pub enum builtin_kind {
     about,
     clear,
     echo,
+    #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+    desktop,
     unknown,
 }
 
@@ -26,6 +28,8 @@ impl builtin_kind {
             Self::about => "about",
             Self::clear => "clear",
             Self::echo => "echo",
+            #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+            Self::desktop => "desktop",
             Self::unknown => "unknown",
         }
     }
@@ -61,9 +65,19 @@ pub fn classify(command: &str) -> builtin_kind {
     }
 }
 
+#[must_use]
+pub fn classify_for_session(command: &str, return_to_desktop: bool) -> builtin_kind {
+    #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+    if return_to_desktop && command.eq_ignore_ascii_case("desktop") {
+        return builtin_kind::desktop;
+    }
+    let _ = return_to_desktop;
+    classify(command)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{builtin_kind, classify, parse, parsed_line};
+    use super::{builtin_kind, classify, classify_for_session, parse, parsed_line};
 
     #[test]
     fn parse_separates_literal_arguments() {
@@ -85,5 +99,25 @@ mod tests {
     fn classification_is_ascii_case_insensitive() {
         assert_eq!(classify("HeLp"), builtin_kind::help);
         assert_eq!(classify("help!"), builtin_kind::unknown);
+    }
+
+    #[test]
+    fn desktop_is_not_an_ordinary_shell_command() {
+        assert_eq!(classify("desktop"), builtin_kind::unknown);
+        assert_eq!(
+            classify_for_session("desktop", false),
+            builtin_kind::unknown
+        );
+        assert_eq!(
+            classify_for_session("desktop!", true),
+            builtin_kind::unknown
+        );
+    }
+
+    #[cfg(any(feature = "desktop_dev", feature = "workspace_dev"))]
+    #[test]
+    fn desktop_requires_the_development_session() {
+        assert_eq!(classify_for_session("DeSkToP", true), builtin_kind::desktop);
+        assert_eq!(classify_for_session("echo", true), builtin_kind::echo);
     }
 }

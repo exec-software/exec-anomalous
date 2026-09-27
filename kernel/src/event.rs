@@ -54,13 +54,13 @@ pub(crate) struct event_record<T> {
 
 impl<T> event_record<T> {
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test"))]
+    #[cfg(any(test, feature = "interrupt_test", feature = "workspace_dev"))]
     pub(crate) const fn source(&self) -> event_source {
         self.source
     }
 
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test"))]
+    #[cfg(any(test, feature = "interrupt_test", feature = "workspace_dev"))]
     pub(crate) const fn sequence(&self) -> event_sequence {
         self.sequence
     }

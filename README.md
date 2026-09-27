@@ -23,10 +23,64 @@ AI is a normal participant in computing.
 > publishes an exactly verified replacement frame without mapping the
 > framebuffer. A separate host-only desktop service now proves strict
 > one-successor backpressure, one renderer replacement, and atomic semantic
-> publication after a trusted presentation receipt. It still has no native
-> scene transport, compositor, general process runtime, production scheduler,
-> filesystem, package manager, compatibility layer, or production security. Do
-> not use it for production or sensitive workloads.
+> publication after a trusted presentation receipt. Native copied scene
+> transport and one complete render/presentation composition are also proved.
+> An opt-in development image adds an interactive desktop launcher and a
+> returnable bootstrap shell. A separate native workspace increment now adds a
+> bounded window model and software compositor in a persistent ring-3 vessel,
+> with native mouse windowing, a task panel, and official Light/Dark themes.
+> Its native smoke verifies repeated interactions and contained shell fallback,
+> and the preceding theme/pointer increment passed all 20 validation targets.
+> Clay-inspired frame assets and canonical control states now extend that work;
+> all 20 validation targets passed for the frame increment as well. A built-in
+> Appearance app now adds explicit settings and shared keyboard selection;
+> all 20 validation targets passed for that increment. Release-to-activate
+> controls now complete the desktop interaction checkpoint, with all 20 targets
+> passing again. Mouse responsiveness has improved through measured
+> compositor and transfer optimizations, bounded ready-motion batching, and
+> hardware-accelerated interactive QEMU. All 20 validation targets and an
+> additional complete KVM workspace smoke passed for this fix. The window-content
+> increment adds bounded caller-rendered window content and a Graphics Lab.
+> All 20 validation targets and a separate KVM workspace smoke passed,
+> including 23 new exact graphics frames and retained interaction proofs.
+> Native timing and an exact sustained-input capture also passed. This remains
+> pre-alpha:
+> general application processes, external agent IPC, a production scheduler,
+> filesystem,
+> package manager, compatibility layer, and production security remain open.
+> Do not use it for production or sensitive workloads.
+
+The preceding kernel foundation increment adds a removable sustained-dispatch
+proof: 64 timer-driven switches between two private tasks, one contained exact
+fault, and 16 further timer ticks with continued peer progress and complete
+reclamation. All 23 validation targets passed, including the full regression
+matrix and separate KVM dispatcher/workspace repeats. A separate VirtualBox
+attempt was blocked by host KVM ownership of AMD-V; its isolated VM was cleaned
+up without changing existing VMs or host settings. The
+[dispatch log](notebook/Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)
+records final evidence and limits.
+The memory-planning checkpoint adds allocation-free planning for multiple user
+regions and checked physical/kernel address translation geometry. Nineteen new
+tests cover permissions, complete ranges, exclusions, shared page-table branches,
+and independent resource budgets. Focused tests, Clippy, and all 23 regression
+targets passed. The normal, dispatcher, and workspace images are byte-identical
+to the preceding checkpoint. These plans prepare later owned page-table
+construction; the live mapper retains its existing address restrictions. The
+[mapping log](notebook/Development/2026-09-26%20User%20Mapping%20Plan%20Log.md)
+records this implementation and its remaining activation prerequisites.
+The current increment builds real allocator-owned, multi-branch user page tables
+through a temporary supervisor-only high-half physical window. Failed builds and
+partial cleanup retain their leases for retry. Eleven new kernel tests and three
+new transcript test groups passed. All 24 regression targets passed, including
+the new native proof at 96 MiB and 320 MiB under both TCG and KVM. These user roots remain
+inactive while the bootstrap kernel continues to use its original root. The
+[owned construction log](notebook/Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md)
+records the proof and remaining kernel-residency/activation work.
+The [execution-readiness audit](docs/architecture/execution-readiness.md)
+records remaining kernel gates and the modular order toward a native launch
+contract, Reliquary execution framing, Linux ELF, and later Mach-O/Darwin.
+The existing native Rite ABI is experimental; the native artifact format is
+not yet implemented.
 
 ## What boots today
 
@@ -110,6 +164,65 @@ The repository produces a bootable 16 MiB disk image:
   semantics together only after consuming the presentation receipt. It is not
   linked into the kernel or a renderer image and does not define native
   transport, verified pixels, a window server, or a stable graphics ABI.
+- The host-only `anomalous-desktop-recovery` coordinator extends that surface
+  service with explicit unavailability between framebuffer-copy authorization
+  and final acknowledgement. It retains the exact redacted successor for one
+  fresh presenter to redraw after an interrupted presentation, without
+  publishing its semantic revision twice. This is a local recovery contract
+  documented in proposed [ADR 0030](docs/adr/0030-prove-bounded-presentation-recovery-coordination.md),
+  not a native service or evidence that a framebuffer was actually copied.
+- Proposed [ADR 0032](docs/adr/0032-start-a-native-window-workspace-and-compositor-service.md)
+  starts a distinct workspace service: four public demo windows across two
+  workspaces, reversible focus and window lifecycle, floating and tiled layouts,
+  and declarative visual settings. The allocation-free `no_std` workspace and
+  compositor crates keep desktop policy above the kernel. Local human and
+  machine endpoints use the same granted typed commands; this does not provide
+  an external agent connection or arbitrary application surfaces. The native
+  smoke passed 21 exact complete frames and five contained termination paths;
+  the complete validation matrix passed. Measured evidence is recorded in the
+  [workspace development log](notebook/Development/2026-09-26%20Native%20Workspace%20Development%20Log.md).
+- Proposed [ADR 0033](docs/adr/0033-build-the-first-native-themes-and-pointer-window-shell.md)
+  extends that service with official Light/Dark themes, validated independent
+  appearance components, native PS/2 mouse window controls, and a task panel.
+  The final smoke verified 124 pointer frames across two desktop sessions in
+  addition to the 21 keyboard frames and all five containment paths. All 20
+  validation targets passed; current evidence is in the
+  [theme and pointer log](notebook/Development/2026-09-26%20Native%20Themes%20and%20Pointer%20Log.md).
+- Proposed [ADR 0034](docs/adr/0034-build-shared-native-frame-assets-and-canonical-control-states.md)
+  adds original compiled vector window controls, Clay-inspired Dark and warm
+  interpreted Light, validated frame-state components, rounded silhouettes,
+  blended shadows, and canonical pressed state. The generated
+  [frame asset references](assets/desktop/frames/README.md) share native control
+  geometry but are not exact framebuffer goldens or a runtime asset package.
+  Native smoke and all 20 validation targets passed, with evidence in the
+  [Clay Frame Assets Log](notebook/Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md).
+- Proposed [ADR 0035](docs/adr/0035-add-a-built-in-appearance-app-with-shared-choice-state.md)
+  adds the singleton Appearance app, sixteen explicit choices, canonical
+  keyboard selection, and recoverable bounded policy rejection. Mouse,
+  keyboard, and local machine clients use the same settings and granted actions.
+  All 20 validation targets passed. Native smoke verified 21 keyboard frames
+  and 337 pointer/Appearance frames across two sessions; evidence is in the
+  [Appearance App Log](notebook/Development/2026-09-26%20Appearance%20App%20Log.md).
+- Proposed [ADR 0036](docs/adr/0036-activate-desktop-controls-on-pointer-release.md)
+  makes window, panel, and Appearance buttons activate on matching release.
+  Canonical armed feedback follows the original control; moving away before
+  release cancels the action. Keyboard input, button chords, source loss, and
+  competing scene revisions also cancel. All 20 validation targets passed;
+  native smoke verified 21 keyboard and 410 pointer/Appearance frames.
+  The [Desktop Click Lifecycle Log](notebook/Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md)
+  records that desktop checkpoint. The current
+  [Mouse Responsiveness Log](notebook/Development/2026-09-26%20Mouse%20Responsiveness%20Log.md)
+  records the measured improvement and final passing validation.
+- Proposed [ADR 0038](docs/adr/0038-add-native-window-content-surfaces.md)
+  introduces validated immutable RGB8 window content, a window-specific
+  presentation owner, and complete-frame publication of content metadata.
+  Graphics Lab exercises caller-owned drawing inside the existing trusted
+  workspace vessel. All 20 validation targets and an additional complete KVM
+  workspace smoke passed, each verifying 23 exact graphics frames plus the
+  retained interaction and containment proofs.
+  The [Window Content Surfaces Log](notebook/Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md)
+  tracks this increment. This creates a native graphics foundation without
+  implementing a Linux, Windows, or macOS compatibility veil.
 - The host-only, allocation-free `anomalous-session` crate proves bounded
   semantic actions, private move-only storage, exact FIFO backpressure,
   generational session replacement, and one lost-wake-safe consumer wait. It is
@@ -176,15 +289,191 @@ make display-vessel-smoke # prove bounded ring-3 framebuffer presentation
 make display-demo # leave the proved public frame visible in a QEMU window
 make supervised-renderer-smoke # prove fault-discard and replacement publication
 make supervised-renderer-demo # display the same inspected supervised frame
+make semantic-surface-transport-smoke # prove one copied native scene delivery
+make semantic-presentation-smoke # verify native rendering and host publication
 make scheduler-smoke # prove bounded preemption and contained user failure
+make dispatcher-smoke # prove sustained preemption, sole-peer progress, and reclamation
 make supervision-smoke # prove one bounded supervised-vessel restart
 make memory-smoke # prove bounded ownership at two emulated RAM sizes
 make interrupt-smoke # prove returning PIT/keyboard IRQs, loss, and privacy
 make normal-exclusion # reject enumerated feature-test symbols and payload markers
 make shell-smoke # inject keyboard commands and verify command-text redaction
+make workspace-image # build the separate native window workspace image
+make workspace-run # launch the persistent workspace development vessel
+make workspace-smoke # verify interactions, composition, and contained fallback
+make workspace-virtualbox # launch the workspace image in VirtualBox
+make desktop-run # build and launch the earlier bootstrap desktop image
+make desktop-smoke # verify native frame, shell input/privacy, and desktop return
+make desktop-virtualbox # build and launch that desktop in VirtualBox
 make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
 ~~~
+
+`make workspace-run` is the current windowing development path. It builds the
+separate `build/workspace-dev.img` and launches **Anomalous Workspace
+Development**. Its persistent ring-3 vessel owns both canonical window state
+and CPU composition. Welcome, System Inspector, Activity, Appearance, and
+Graphics Lab are built-in public content inside that owner, not separate
+processes. The initial view has two windows,
+with room for four across two workspaces. The mouse can focus windows, drag
+titlebars, resize from the lower-right corner, and use minimize/maximize/close
+controls. The bottom panel restores windows, switches workspaces, opens another
+demo, and changes appearance.
+
+To try window content, press **F2** for **Graphics Lab**, then **F3** while it
+is focused to switch between the geometry scene and chart. Drag or resize the
+window, or press **X** to maximize/restore it; the content scales within its
+frame. **F2** brings an existing Graphics Lab to the current workspace and
+retains its selected scene. The final validation status for this increment is
+in the [Window Content Surfaces Log](notebook/Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md).
+
+Graphical QEMU runs use hardware acceleration when available on Linux and fall
+back to software emulation when KVM cannot initialize. Set
+`ANOMALOUS_QEMU_ACCEL=auto`, `kvm`, or `tcg` to choose the policy; explicit
+`kvm` requires that backend, while `auto` is the default. On other hosts, `auto`
+uses TCG. Automated proof runners retain their existing software backend. The
+[Mouse Responsiveness Log](notebook/Development/2026-09-26%20Mouse%20Responsiveness%20Log.md)
+records measured input-to-frame timing and current validation status.
+
+Proposed [ADR 0037](docs/adr/0037-batch-ready-desktop-pointer-motion.md) bounds
+continuous motion to at most 16 already-ready packets per canonical frame. Each
+raw sequence is still validated, and each movement is clamped in order. Button
+transitions, loss, keys, and source changes remain separate; one boundary
+record can be retained untouched for the next iteration. The adapter never
+waits to collect motion, and drag/resize retain their original capture anchor.
+Every resulting update still needs the full acknowledged frame before shared
+publication. The final KVM image measured 8.9/11.2 ms median input-to-complete-
+frame time for desktop/Appearance across 24 samples each. Five sustained-input
+captures matched expected complete frames. All 20 validation targets and an
+additional complete KVM workspace smoke passed.
+
+Buttons activate when the left mouse button is released over the same control
+that was pressed. Move away before releasing to cancel; moving away and back
+keeps the original press. Keyboard input, extra mouse buttons, or input loss
+cancel it. A fresh pointer source must first observe all buttons released.
+Window focus, dragging, and resizing remain immediate. The pressed target is
+canonical state shared with human, accessibility, and machine views. See
+[ADR 0036](docs/adr/0036-activate-desktop-controls-on-pointer-release.md) and the
+[Desktop Click Lifecycle Log](notebook/Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md)
+for the checkpoint and validation status.
+
+The **Appearance** header button or **P** opens a settings window with explicit
+theme, density, bitmap text size, cursor shape, frame-corner, shadow, and motion
+choices, plus reset. Reopening restores the same window on the current
+workspace. Its default 840×568 geometry shrinks to fit the work area; very small
+or tiled windows show a maximize prompt instead of hidden active controls.
+Selected settings, keyboard focus, hover/press, and disabled choices remain
+visible. Incompatible retained overrides disable a choice before activation;
+reset can also be disabled if default workarea geometry would strand windows.
+
+The official **Anomalous Dark** theme takes its charcoal surfaces, warm text,
+orange focus, and teal accents from Antimatter's Clay direction. **Anomalous
+Light** interprets the same roles with warm light surfaces and darker chromatic
+inks. High Contrast remains an accessibility preset, and Light remains the
+initial theme. Colors, chrome metrics, decoration-state colors, and frame style
+can be overridden independently in the typed model after complete validation.
+The live panel cycles density, embedded bitmap window-text size, and cursor
+style. Panel controls retain a bounded readable size. The desktop itself will
+receive a separate name later.
+
+Original compiled vectors draw minimize, maximize, restore, and close controls.
+Floating frames have rounded corners and optional blended shadows; tiled and
+maximized frames stay square. Hover, pressed, inactive, and disabled control
+states derive from the same canonical snapshot as window actions. The
+[generated SVG reference package](assets/desktop/frames/README.md) documents
+the geometry and states, while native bitmap text and pixels remain the
+compositor's responsibility.
+
+| Key | Workspace action |
+| --- | --- |
+| **Tab** | Focus the next visible window |
+| **P** | Open or restore Appearance on the current workspace |
+| **F2** | Open or restore Graphics Lab on the current workspace |
+| **F3** | Switch scenes while Graphics Lab is focused |
+| **F6**, **Shift+F6** | Select the next/previous Appearance choice when its controls fit |
+| **Enter**, **Space** | Apply the selected enabled Appearance choice |
+| **T** | Cycle floating, horizontal tile, and vertical tile layouts |
+| **C**, **D** | Cycle theme; toggle compact/comfortable density |
+| **Arrow keys**, **Shift + arrow keys** | Adjust the focused window’s floating position/size |
+| **N**, **Q** | Create a public demo window; close the focused window |
+| **M**, **R** | Minimize the focused window; restore a minimized window |
+| **1**, **2**, **W** | Switch workspace; move the focused window to the other workspace |
+| **G**, **A** | Toggle static depth and reduced-motion preferences |
+| **F**, **V**, **X** | Toggle window text size, cursor style, and maximize/restore |
+| **Esc** | Withdraw the workspace and return to the bootstrap shell |
+| **F11**, **F12** | Exercise watchdog termination and controlled-fault fallback |
+
+High Contrast forces effective flatness while retaining the depth preference.
+Motion preference is canonical state; current effects are static depth and
+focus decoration, with no animation backend. Login screens, sounds, external font/theme packages, durable
+settings, real application clients, and remote agent access remain future work.
+**Esc**, **F11**, and **F12** end this workspace session. At the fallback shell,
+type **`desktop`** to open a fresh native workspace; prior windows and appearance
+are discarded. QEMU releases keyboard/mouse capture with **Ctrl+Alt+G**. Close
+the QEMU window to stop the VM.
+
+Graphics Lab uses two opaque RGB8 scenes drawn once at service startup through
+the portable `anomalous-window-surface` canvas. Both frames remain immutable;
+F3 selects the other frame through the content-update path. The compositor
+stretches immutable content
+inside the shared client viewport while preserving desktop chrome and window
+occlusion. Each published window exposes a public content label, descriptor,
+and content sequence. A distinct `present` grant and move-only window owner
+control replacement; pixels and metadata become current through the existing
+complete-frame publication path. The fixed demo has no independent app process,
+private content, general accessibility tree, or foreign ABI. Component and native
+measurement evidence and the complete passing regression matrix are in the
+[Window Content Surfaces Log](notebook/Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md).
+
+The typed model exposes `appearance_choice::all`, next/previous traversal,
+`render_view::appearance_selected` and `appearance_enabled`, and each window's
+`appearance_selection`. `open_appearance` requires manage plus arrange grants;
+`select_appearance` requires arrange; `activate_appearance` requires arrange
+plus customize. Every command also requires observation and the current
+revision. Enabled checks normalize a copied candidate without changing the
+owner or reserving a transaction. Bounded geometry, capacity, theme, and layout
+rejections retain the session; unexpected authority, input-source,
+transaction, or presentation failures still withdraw it.
+
+The shared `desktop_target` identifies controls; `render_view::pointer_armed`
+exposes the current press without granting its action. `arm_pointer` and
+`cancel_pointer` require observe and arrange authority. Every successor clears
+the arm unless a valid continuation explicitly rearms it. Activation retains
+the ordinary window/settings command and its full grants. An unmapped key or
+rejected keyboard action still publishes cancellation when a control was armed.
+
+`make workspace-image` builds without launching. A graphical launch uses a
+private per-run disk and bounded owner-only logs under `build/desktop-runs/`,
+then releases the shared build lock so the VM can stay open during development.
+`make workspace-virtualbox` selects the separate workspace image in the existing
+**Anomalous Dev [Threshold]** VM, which must first be powered off. See the
+[Appearance App Log](notebook/Development/2026-09-26%20Appearance%20App%20Log.md)
+for current validation status. The [Clay Frame Assets Log](notebook/Development/2026-09-26%20Clay%20Frame%20Assets%20Log.md)
+and [theme and pointer log](notebook/Development/2026-09-26%20Native%20Themes%20and%20Pointer%20Log.md)
+record preceding full passes and host limitations; the earlier
+[workspace development log](notebook/Development/2026-09-26%20Native%20Workspace%20Development%20Log.md)
+records the keyboard-only baseline.
+
+`make desktop-run` opens the opt-in desktop in a QEMU window. Press **Enter**
+on the focused **Open shell** control, use `help`, `version`, `about`, `clear`,
+or `echo`, then type **`desktop`** to return to the launcher. QEMU releases
+keyboard/mouse capture with **Ctrl+Alt+G**. Close the window to stop the VM.
+In this earlier launcher, the secondary control is disabled and there is no
+mouse interaction or window lifecycle. This is a native-rendered bootstrap
+launcher with the existing kernel-hosted shell, not the persistent user-space
+desktop service.
+
+`make desktop-image` builds `build/desktop-dev.img` without starting it.
+The separate image is preserved when normal regression tests rebuild
+`build/anomalous.img`. Each QEMU launch uses its own private disk copy, so you
+can rebuild and run tests while the desktop stays open. Its bounded private
+logs live under `build/desktop-runs/run-*/`. `make desktop-virtualbox` uses the
+stable desktop image in the existing **Anomalous Dev [Threshold]** VM, which
+must first be powered off. Desktop
+serial logs stay in private files; they contain static event metadata and
+command kinds, not typed shell text. See proposed
+[ADR 0031](docs/adr/0031-add-an-interactive-bootstrap-desktop-development-image.md)
+for the bounded runtime and the development log for measured evidence.
 
 `make rite-smoke` builds the fixed x86-64 proof accepted by ADR 0019. Its
 strict 20-record QEMU transcript covers nine ordered ring-3 calls, six
@@ -253,6 +542,10 @@ cargo xtask --help
 | [crates/anomalous-session](crates/anomalous-session) | Host-only bounded private shell-session ingress and waiting proof |
 | [crates/anomalous-desktop-renderer](crates/anomalous-desktop-renderer) | Fixed allocation-free semantic-capsule validator and software rasterizer |
 | [vessels/anomalous-supervised-renderer](vessels/anomalous-supervised-renderer) | Separately linked fixed-address renderer proof image |
+| [crates/anomalous-desktop-theme](crates/anomalous-desktop-theme) | Validated official themes and independent appearance components |
+| [crates/anomalous-desktop-workspace](crates/anomalous-desktop-workspace) | Canonical public windows, Appearance choices/selection, and granted human/machine commands |
+| [crates/anomalous-desktop-compositor](crates/anomalous-desktop-compositor) | Allocation-free RGB composition and shared window/Appearance control geometry |
+| [vessels/anomalous-workspace-service](vessels/anomalous-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
@@ -299,7 +592,14 @@ portability, ABI or API personalities, translation, and deeply integrated
 virtualization. Compatibility logic belongs in isolated user-space veils rather
 than the kernel.
 
-Linux is the most practical first personality. Required IA-32 machine-code
+Linux is the most practical first personality for the planned TRI-ABI work.
+macOS has its own Darwin/XNU foundation, combining Mach and BSD components;
+it is not based on Linux. [Apple's XNU source](https://github.com/apple-oss-distributions/xnu)
+describes that architecture. Native window buffers establish a rendering
+foundation; executable loading, syscalls, runtime libraries, and foreign
+window-system protocols still require their own contracts and evidence.
+
+Required IA-32 machine-code
 execution, including applications using the 32-bit Win32 ABI, will terminate in
 a compatibility veil that translates foreign pointer widths, handles, PE/NT
 object conventions, and calling conventions into the same fixed-width native

@@ -725,6 +725,53 @@ impl scheduler_runtime {
 }
 
 pub(super) fn user_interrupt_frame_is_valid(frame: *const interrupts::interrupt_frame) -> bool {
+    #[cfg(all(
+        feature = "dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active() {
+        return super::dispatcher_runtime::user_frame_valid(frame);
+    }
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::workspace_runtime::is_active() {
+        return super::workspace_runtime::user_frame_valid(frame);
+    }
     #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
     if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
         return super::semantic_surface_presentation_test::user_interrupt_frame_is_valid(frame);
@@ -782,6 +829,53 @@ pub(super) fn dispatch_timer_interrupt(
     frame: *mut interrupts::interrupt_frame,
     observed_at: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
+    #[cfg(all(
+        feature = "dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active() {
+        return super::dispatcher_runtime::timer(frame, observed_at);
+    }
+    #[cfg(all(
+        feature = "workspace_dev",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::workspace_runtime::is_active() {
+        return Some(super::workspace_runtime::timer(frame, observed_at.tick()));
+    }
     #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
     if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
         return super::semantic_surface_presentation_test::dispatch_timer_interrupt(
@@ -932,6 +1026,29 @@ pub(super) fn contain_expected_user_exception(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
+    #[cfg(all(
+        feature = "dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active() {
+        return super::dispatcher_runtime::fault(frame, snapshot);
+    }
     #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
     if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
         return super::semantic_surface_presentation_test::contain_expected_user_exception(
@@ -986,6 +1103,29 @@ pub(super) fn contain_expected_user_exception(
 }
 
 pub(super) fn scheduler_is_active() -> bool {
+    #[cfg(all(
+        feature = "dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active() {
+        return true;
+    }
     #[cfg(all(feature = "semantic_surface_presentation_test", not(test)))]
     if super::semantic_surface_presentation_test::semantic_surface_presentation_is_active() {
         return true;

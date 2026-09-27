@@ -14,7 +14,10 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+mod desktop_dev;
+mod dispatcher_smoke;
 mod supervised_renderer_oracle;
+mod workspace_dev;
 
 const sector_size: u64 = 512;
 const disk_size: u64 = 16 * 1024 * 1024;
@@ -759,6 +762,9 @@ const all_kernel_features: &[&str] = &[
     supervised_renderer_feature,
     semantic_surface_transport_feature,
     semantic_surface_presentation_feature,
+    desktop_dev::feature,
+    workspace_dev::feature,
+    dispatcher_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2191,7 +2197,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let _workspace_lock = acquire_workspace_lock()?;
+    let workspace_guard = acquire_workspace_lock()?;
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
         Some("image") => {
@@ -2265,6 +2271,23 @@ fn run() -> Result<(), String> {
                 path.display()
             );
             Ok(())
+        }
+        Some("dispatcher-image") => {
+            reject_extra_arguments(arguments)?;
+            dispatcher_smoke::build().map(|_| ())
+        }
+        Some("dispatcher-smoke") => {
+            reject_extra_arguments(arguments)?;
+            dispatcher_smoke::smoke()
+        }
+        Some("verify-dispatcher-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-dispatcher-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            dispatcher_smoke::verify_transcript(&transcript)
         }
         Some("scheduler-smoke") => {
             reject_extra_arguments(arguments)?;
@@ -2410,6 +2433,30 @@ fn run() -> Result<(), String> {
             build_and_inspect_normal_image()?;
             let image = build_image(&[semantic_surface_transport_feature])?;
             run_qemu_semantic_surface_transport_smoke(&image)
+        }
+        Some("workspace-image") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::build().map(|_| ())
+        }
+        Some("workspace-run") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::run(workspace_guard)
+        }
+        Some("workspace-smoke") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::smoke()
+        }
+        Some("desktop-image") => {
+            reject_extra_arguments(arguments)?;
+            desktop_dev::build().map(|_| ())
+        }
+        Some("desktop-run") => {
+            reject_extra_arguments(arguments)?;
+            desktop_dev::run(workspace_guard)
+        }
+        Some("desktop-smoke") => {
+            reject_extra_arguments(arguments)?;
+            desktop_dev::smoke()
         }
         Some("semantic-presentation-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -2577,9 +2624,11 @@ unsafe extern "C" {
 }
 
 fn acquire_workspace_lock() -> Result<workspace_lock, String> {
-    let root = repository_root()?;
-    let build = root.join("build");
-    fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
+    acquire_workspace_lock_in(&repository_root()?.join("build"))
+}
+
+fn acquire_workspace_lock_in(build: &Path) -> Result<workspace_lock, String> {
+    fs::create_dir_all(build).map_err(|error| format!("create {}: {error}", build.display()))?;
     let lock_path = build.join("xtask.lock");
 
     #[cfg(unix)]
@@ -2672,6 +2721,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let workspace_payload = if workspace_dev::selected(kernel_features) {
+        Some(workspace_dev::package_image(&root, &build)?)
+    } else {
+        None
+    };
     build_kernel(&root, kernel_features)?;
     let kernel_elf = link_kernel(
         &root,
@@ -2680,7 +2734,13 @@ fn build_image_with_context(
             .as_ref()
             .map(|artifact| artifact.object.as_path()),
         semantic_surface.as_ref(),
+        workspace_payload
+            .as_ref()
+            .map(|artifact| artifact.object.as_path()),
     )?;
+    if let Some(artifact) = workspace_payload.as_ref() {
+        workspace_dev::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
     if let Some(renderer) = supervised_renderer.as_ref() {
         inspect_linked_supervised_renderer_payload(&root, &kernel_elf, renderer)?;
     }
@@ -2691,6 +2751,9 @@ fn build_image_with_context(
     let kernel = binary_from_elf(&root, &kernel_elf, &build.join("kernel.bin"))?;
     if supervised_renderer.is_some() {
         inspect_supervised_renderer_feature_image(&root, &kernel_elf, &kernel)?;
+    }
+    if desktop_dev::selected(kernel_features) {
+        desktop_dev::inspect_image(&root, &kernel_elf, &kernel)?;
     }
     if has_semantic_presentation {
         inspect_semantic_presentation_feature_image(&root, &kernel_elf, &kernel)?;
@@ -2762,7 +2825,15 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join("anomalous.img");
+    let image = build.join(if dispatcher_smoke::selected(kernel_features) {
+        "dispatcher-test.img"
+    } else if workspace_dev::selected(kernel_features) {
+        "workspace-dev.img"
+    } else if desktop_dev::selected(kernel_features) {
+        "desktop-dev.img"
+    } else {
+        "anomalous.img"
+    });
     assemble_raw_disk(&stage_1, &manifest_path, &stage_2, &kernel, &image)?;
     Ok(built_image {
         path: image,
@@ -2830,6 +2901,7 @@ fn link_kernel(
     build: &Path,
     supervised_renderer_payload: Option<&Path>,
     semantic_surface_payloads: Option<&semantic_surface_artifacts>,
+    workspace_payload: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
@@ -2847,6 +2919,9 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
+    if let Some(payload) = workspace_payload {
+        arguments.push(payload.to_path_buf().into_os_string());
+    }
     if let Some(payload) = supervised_renderer_payload {
         arguments.push(payload.to_path_buf().into_os_string());
     }
@@ -5552,6 +5627,7 @@ fn inspect_normal_feature_exclusion(
     )?;
     let symbol_listing = String::from_utf8(symbol_output)
         .map_err(|error| format!("nm output for {} is not UTF-8: {error}", elf.display()))?;
+    desktop_dev::verify_symbols_absent(&symbol_listing)?;
     verify_circle_symbols_absent(&symbol_listing)?;
     verify_control_symbols_absent(&symbol_listing)?;
     verify_rite_symbols_absent(&symbol_listing)?;
@@ -5567,6 +5643,9 @@ fn inspect_normal_feature_exclusion(
     verify_semantic_surface_symbols_absent(&symbol_listing)?;
 
     let bytes = fs::read(binary).map_err(|error| format!("read {}: {error}", binary.display()))?;
+    desktop_dev::verify_bytes_absent(&bytes)?;
+    workspace_dev::verify_absent(&symbol_listing, &bytes)?;
+    dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -7731,7 +7810,7 @@ fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<()
     let large = run_qemu_memory_size(image, "320M", bounds)?;
     verify_memory_size_evidence(small, large)?;
     println!(
-        "memory smoke proved deterministic ownership at 96M and 320M (free frames: {} -> {})",
+        "memory smoke proved deterministic ownership, inactive owned construction, the supervisor high-half physical alias, and failure cleanup/retry at 96M and 320M (free frames: {} -> {})",
         small.initial_free_frames, large.initial_free_frames
     );
     Ok(())
@@ -8486,6 +8565,9 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.roots.withdrawn",
     "kernel.memory_test.reuse.verified",
     "kernel.memory_test.released",
+    "kernel.memory_test.physical_window.ready",
+    "kernel.memory_test.staged.verified",
+    "kernel.memory_test.staged.released",
     "kernel.memory_test.passed",
 ];
 
@@ -8500,6 +8582,9 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.roots.withdrawn",
     "kernel.memory_test.reuse.verified",
     "kernel.memory_test.released",
+    "kernel.memory_test.physical_window.ready",
+    "kernel.memory_test.staged.verified",
+    "kernel.memory_test.staged.released",
     "kernel.memory_test.passed",
 ];
 
@@ -9038,6 +9123,9 @@ fn verify_memory_transcript(
         &lifecycle_records[8],
         &lifecycle_records[9],
         &lifecycle_records[10],
+        &lifecycle_records[11],
+        &lifecycle_records[12],
+        &lifecycle_records[13],
     ];
     let observed_memory_events = memory_records
         .iter()
@@ -9316,17 +9404,136 @@ fn verify_memory_transcript(
     require_number(released, expected_memory_events[6], "data_owned_frames", 0)?;
     require_number(released, expected_memory_events[6], "table_owned_frames", 0)?;
 
-    let passed = memory_records[7];
+    let window = memory_records[7];
+    require_memory_header(
+        window,
+        expected_memory_events[7],
+        &[
+            "base",
+            "length",
+            "supervisor",
+            "writable",
+            "executable",
+            "bootstrap_root_unchanged",
+        ],
+    )?;
+    require_canonical_hex(
+        window,
+        expected_memory_events[7],
+        "base",
+        0xffff_9000_0000_0000,
+    )?;
+    require_number(
+        window,
+        expected_memory_events[7],
+        "length",
+        memory_address_limit,
+    )?;
+    require_bool(window, expected_memory_events[7], "supervisor", true)?;
+    require_bool(window, expected_memory_events[7], "writable", true)?;
+    require_bool(window, expected_memory_events[7], "executable", false)?;
+    require_bool(
+        window,
+        expected_memory_events[7],
+        "bootstrap_root_unchanged",
+        true,
+    )?;
+
+    let staged = memory_records[8];
+    require_memory_header(
+        staged,
+        expected_memory_events[8],
+        &[
+            "regions",
+            "data_frames",
+            "table_frames",
+            "low_code",
+            "exact_walk",
+            "guards_absent",
+            "distinct_ownership",
+            "inactive",
+            "allocation_failures",
+            "population_failures",
+            "cleanup_failures",
+            "retry_restored",
+        ],
+    )?;
+    for (field, expected) in [
+        ("regions", 4),
+        ("data_frames", 7),
+        ("table_frames", 9),
+        ("allocation_failures", 5),
+        ("population_failures", 1),
+        ("cleanup_failures", 6),
+    ] {
+        require_number(staged, expected_memory_events[8], field, expected)?;
+    }
+    require_canonical_hex(staged, expected_memory_events[8], "low_code", 0x0040_0000)?;
+    for field in [
+        "exact_walk",
+        "guards_absent",
+        "distinct_ownership",
+        "inactive",
+        "retry_restored",
+    ] {
+        require_bool(staged, expected_memory_events[8], field, true)?;
+    }
+
+    let staged_released = memory_records[9];
+    require_memory_header(
+        staged_released,
+        expected_memory_events[9],
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "window_removed",
+            "kernel_cr3_restored",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(
+            staged_released,
+            expected_memory_events[9],
+            field,
+            initial_free_frames,
+        )?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+    ] {
+        require_number(staged_released, expected_memory_events[9], field, 0)?;
+    }
+    require_bool(
+        staged_released,
+        expected_memory_events[9],
+        "window_removed",
+        true,
+    )?;
+    require_bool(
+        staged_released,
+        expected_memory_events[9],
+        "kernel_cr3_restored",
+        true,
+    )?;
+
+    let passed = memory_records[10];
     require_memory_header(
         passed,
-        expected_memory_events[7],
+        expected_memory_events[10],
         &["roots", "switches", "reused_frames"],
     )?;
-    require_number(passed, expected_memory_events[7], "roots", 2)?;
-    require_number(passed, expected_memory_events[7], "switches", 3)?;
+    require_number(passed, expected_memory_events[10], "roots", 2)?;
+    require_number(passed, expected_memory_events[10], "switches", 3)?;
     require_number(
         passed,
-        expected_memory_events[7],
+        expected_memory_events[10],
         "reused_frames",
         memory_test_data_frames,
     )?;
@@ -12312,6 +12519,78 @@ fn verify_supervised_renderer_transcript(
     validate_supervised_renderer_passed(&renderer[12])
 }
 
+const semantic_presentation_feature_fields: &[&[&str]] = &[
+    &[
+        "schema",
+        "event",
+        "level",
+        "source_image_pages",
+        "renderer_image_pages",
+        "supervisor_image_pages",
+        "stage_frames",
+        "source_mappings",
+        "renderer_mappings",
+        "supervisor_mappings",
+    ],
+    &["schema", "event", "level", "queued", "task_released"],
+    &[
+        "schema",
+        "event",
+        "level",
+        "deliveries",
+        "rows",
+        "frame_bytes",
+        "observations",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "tasks",
+        "circles",
+        "channels",
+        "endpoints",
+        "supervisions",
+        "retained_stage_frames",
+        "framebuffer_unchanged",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "frame_commits",
+        "framebuffer_verified",
+        "stage_clears",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "free_frames",
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+    ],
+    &[
+        "schema",
+        "event",
+        "level",
+        "rite_calls",
+        "body_copies",
+        "body_bytes",
+        "submissions",
+        "deliveries",
+        "backpressure",
+        "denials",
+        "malformed",
+        "freshness_denials",
+        "rows",
+        "exits",
+        "observations",
+        "frame_commits",
+    ],
+];
+
 fn verify_semantic_presentation_transcript(
     transcript: &str,
     inspected_source_pages: u64,
@@ -12322,77 +12601,6 @@ fn verify_semantic_presentation_transcript(
     let body = transcript.strip_suffix("\r\n").ok_or_else(|| {
         "semantic-presentation transcript lacks canonical CRLF termination".to_string()
     })?;
-    const feature_fields: &[&[&str]] = &[
-        &[
-            "schema",
-            "event",
-            "level",
-            "source_image_pages",
-            "renderer_image_pages",
-            "supervisor_image_pages",
-            "stage_frames",
-            "source_mappings",
-            "renderer_mappings",
-            "supervisor_mappings",
-        ],
-        &["schema", "event", "level", "queued", "task_released"],
-        &[
-            "schema",
-            "event",
-            "level",
-            "deliveries",
-            "rows",
-            "frame_bytes",
-            "observations",
-        ],
-        &[
-            "schema",
-            "event",
-            "level",
-            "tasks",
-            "circles",
-            "channels",
-            "endpoints",
-            "supervisions",
-            "retained_stage_frames",
-            "framebuffer_unchanged",
-        ],
-        &[
-            "schema",
-            "event",
-            "level",
-            "frame_commits",
-            "framebuffer_verified",
-            "stage_clears",
-        ],
-        &[
-            "schema",
-            "event",
-            "level",
-            "free_frames",
-            "data_owned_frames",
-            "table_owned_frames",
-            "active_leases",
-        ],
-        &[
-            "schema",
-            "event",
-            "level",
-            "rite_calls",
-            "body_copies",
-            "body_bytes",
-            "submissions",
-            "deliveries",
-            "backpressure",
-            "denials",
-            "malformed",
-            "freshness_denials",
-            "rows",
-            "exits",
-            "observations",
-            "frame_commits",
-        ],
-    ];
     let mut records = Vec::new();
     for (index, line) in body.split("\r\n").enumerate() {
         if line.is_empty() {
@@ -12412,7 +12620,7 @@ fn verify_semantic_presentation_transcript(
                 .get(index)
                 .copied()
         } else {
-            feature_fields.get(index - 8).copied()
+            semantic_presentation_feature_fields.get(index - 8).copied()
         }
         .ok_or_else(|| "semantic-presentation transcript contains extra records".to_string())?;
         if fields.as_slice() != expected {
@@ -12475,7 +12683,22 @@ fn verify_semantic_presentation_transcript(
 
     validate_control_boot_records(&records[..7])?;
     validate_scheduler_interrupt_ready(&records[7])?;
-    let feature = &records[8..];
+    validate_semantic_presentation_records(
+        &records[4],
+        &records[8..],
+        inspected_source_pages,
+        inspected_renderer_pages,
+    )
+}
+
+// Validate presentation evidence in its caller's actual lifecycle order.
+// Desktop development resumes after presentation; the terminal proof does not.
+fn validate_semantic_presentation_records(
+    memory_record: &structured_record,
+    feature: &[structured_record],
+    inspected_source_pages: u64,
+    inspected_renderer_pages: u64,
+) -> Result<(), String> {
     let ready = &feature[0];
     for (field, expected) in [
         ("source_image_pages", inspected_source_pages),
@@ -12555,7 +12778,7 @@ fn verify_semantic_presentation_transcript(
             )?;
         }
     }
-    let initial_free = required_u64(&records[4], "kernel.memory.ready", "free_frames")?;
+    let initial_free = required_u64(memory_record, "kernel.memory.ready", "free_frames")?;
     require_number(
         &feature[5],
         semantic_presentation_expected_events[13],
@@ -14445,6 +14668,8 @@ Usage:\n\
   cargo xtask verify-control-transcript LOG verify a captured control log\n\
   cargo xtask rite-smoke prove the fixed x86-64 ring-3 rite lifecycle\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
+  cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
+  cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
   cargo xtask scheduler-smoke prove bounded preemption and user-fault containment\n\
   cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
   cargo xtask supervision-smoke prove one bounded vessel restart\n\
@@ -14455,6 +14680,12 @@ Usage:\n\
   cargo xtask verify-input-wait-transcript LOG verify a captured input-wait log\n\
   cargo xtask display-vessel-smoke prove bounded ring-3 display presentation\n\
   cargo xtask display-demo boot the display-vessel fixture in a visible QEMU window\n\
+  cargo xtask workspace-image build the persistent native window service image\n\
+  cargo xtask workspace-run launch native windows, composition and configuration\n\
+  cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
+  cargo xtask desktop-image build an inspected interactive development desktop image\n\
+  cargo xtask desktop-run boot the development desktop; Enter opens the bootstrap shell\n\
+  cargo xtask desktop-smoke verify keyboard shell entry, privacy, and exact desktop restoration\n\
   cargo xtask supervised-renderer-inspect build and inspect the fixed ring-3 renderer image\n\
   cargo xtask supervised-renderer-all-features-link link every kernel feature with renderer precedence\n\
   cargo xtask supervised-renderer-smoke prove supervised rendering and verify the captured frame\n\
@@ -14570,7 +14801,7 @@ mod tests {
         transcript
     }
 
-    fn valid_semantic_presentation_transcript() -> String {
+    pub(super) fn valid_semantic_presentation_transcript() -> String {
         let mut transcript = [
             r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
             r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
@@ -14835,6 +15066,9 @@ mod tests {
             r#"{"schema":1,"event":"kernel.memory_test.roots.withdrawn","level":"info","kernel_cr3_restored":true,"mappings_removed":true,"roots_inactive":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.reuse.verified","level":"info","data_a":"0x0000000000200000","data_b":"0x0000000000201000","zeroed":true,"same_frames":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.physical_window.ready","level":"info","base":"0xffff900000000000","length":4294967296,"supervisor":true,"writable":true,"executable":false,"bootstrap_root_unchanged":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.staged.verified","level":"info","regions":4,"data_frames":7,"table_frames":9,"low_code":"0x0000000000400000","exact_walk":true,"guards_absent":true,"distinct_ownership":true,"inactive":true,"allocation_failures":5,"population_failures":1,"cleanup_failures":6,"retry_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.staged.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
@@ -16508,6 +16742,122 @@ mod tests {
     }
 
     #[test]
+    fn memory_transcript_rejects_staged_lifecycle_mutations() {
+        let valid = valid_memory_transcript();
+        let lines = valid.lines().collect::<Vec<_>>();
+        for event in [
+            "kernel.memory_test.physical_window.ready",
+            "kernel.memory_test.staged.verified",
+            "kernel.memory_test.staged.released",
+        ] {
+            let index = lines
+                .iter()
+                .position(|line| line.contains(&format!(r#""event":"{event}""#)))
+                .expect("staged proof event");
+            let record = lines[index];
+            for (case, replacement) in [
+                ("missing", String::new()),
+                ("duplicate", format!("{record}\n{record}")),
+                (
+                    "unknown",
+                    record.replacen(event, &format!("{event}.unexpected"), 1),
+                ),
+            ] {
+                let transcript = valid.replacen(record, &replacement, 1);
+                assert!(
+                    verify_memory_transcript(&transcript, test_memory_bounds).is_err(),
+                    "accepted {case} event {event}"
+                );
+            }
+            for other in [index - 1, index + 1] {
+                let mut reordered = lines.clone();
+                reordered.swap(index, other);
+                assert!(
+                    verify_memory_transcript(&reordered.join("\n"), test_memory_bounds).is_err(),
+                    "accepted reordered event {event}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn memory_transcript_rejects_every_staged_field_mutation() {
+        let valid = valid_memory_transcript();
+        for event in [
+            "kernel.memory_test.physical_window.ready",
+            "kernel.memory_test.staged.verified",
+            "kernel.memory_test.staged.released",
+        ] {
+            let line = valid
+                .lines()
+                .find(|line| line.contains(&format!(r#""event":"{event}""#)))
+                .expect("staged proof event");
+            let record = json_parser::new(line)
+                .parse_record()
+                .expect("valid fixture");
+            for (field, value) in record {
+                let (original, changed_value, changed_type) = match value {
+                    json_scalar::number(number) => {
+                        let changed = number.parse::<u64>().expect("fixture number") + 1;
+                        (
+                            number.clone(),
+                            changed.to_string(),
+                            format!(r#""{number}""#),
+                        )
+                    }
+                    json_scalar::boolean(value) => (
+                        value.to_string(),
+                        (!value).to_string(),
+                        format!(r#""{value}""#),
+                    ),
+                    json_scalar::string(value) => {
+                        (format!(r#""{value}""#), r#""mutated""#.into(), "0".into())
+                    }
+                    json_scalar::null => panic!("staged fixture must not contain null"),
+                };
+                let original = format!(r#""{field}":{original}"#);
+                assert!(line.contains(&original), "missing fixture field {field}");
+                for replacement in [changed_value, changed_type] {
+                    let replacement = format!(r#""{field}":{replacement}"#);
+                    let mutated_line = line.replacen(&original, &replacement, 1);
+                    let transcript = valid.replacen(line, &mutated_line, 1);
+                    assert!(
+                        verify_memory_transcript(&transcript, test_memory_bounds).is_err(),
+                        "accepted {event} field mutation {original} -> {replacement}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn memory_transcript_rejects_staged_private_and_duplicate_fields() {
+        let valid = valid_memory_transcript();
+        for event in [
+            "kernel.memory_test.physical_window.ready",
+            "kernel.memory_test.staged.verified",
+            "kernel.memory_test.staged.released",
+        ] {
+            let line = valid
+                .lines()
+                .find(|line| line.contains(&format!(r#""event":"{event}""#)))
+                .expect("staged proof event");
+            for extra in [
+                r#""private_root":"0x0000000000200000""#,
+                r#""private_marker":123456789"#,
+                r#""schema":1"#,
+            ] {
+                let mutated_line = format!("{},{extra}}}", line.trim_end_matches('}'));
+                let transcript = valid.replacen(line, &mutated_line, 1);
+                assert!(
+                    verify_memory_transcript(&transcript, test_memory_bounds).is_err(),
+                    "accepted {event} with extra field {extra}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn memory_transcript_rejects_lifecycle_mutations() {
         let valid = valid_memory_transcript();
         for prerequisite in [
@@ -16752,7 +17102,14 @@ mod tests {
         verify_memory_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
         assert!(verify_memory_symbols_absent("run_memory_test T 100000 10\n").is_err());
         verify_memory_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
-        assert!(verify_memory_bytes_absent(b"kernel.memory_test.passed").is_err());
+        for event in [
+            "kernel.memory_test.passed",
+            "kernel.memory_test.physical_window.ready",
+            "kernel.memory_test.staged.verified",
+            "kernel.memory_test.staged.released",
+        ] {
+            assert!(verify_memory_bytes_absent(event.as_bytes()).is_err());
+        }
         assert!(verify_memory_bytes_absent(&memory_test_marker_a.to_le_bytes()).is_err());
         assert!(verify_memory_bytes_absent(&memory_test_marker_b.to_le_bytes()).is_err());
         verify_interrupt_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
@@ -17134,8 +17491,16 @@ mod tests {
                 supervised_renderer_all_kernel_features,
             )
         );
+        const development_features: &[&str] = &[
+            desktop_dev::feature,
+            workspace_dev::feature,
+            dispatcher_smoke::feature,
+        ];
+        let (proof_features, development_tail) =
+            all_kernel_features.split_at(all_kernel_features.len() - development_features.len());
+        assert_eq!(development_tail, development_features);
         assert_eq!(
-            all_kernel_features
+            proof_features
                 .split_last()
                 .expect("semantic presentation feature tier"),
             (

@@ -9,7 +9,12 @@ use crate::time::monotonic_instant;
 use core::cell::UnsafeCell;
 use keyboard::scan_set_1_decoder;
 
-#[cfg(any(test, feature = "interrupt_test"))]
+#[cfg(any(
+    test,
+    feature = "interrupt_test",
+    feature = "desktop_dev",
+    feature = "workspace_dev"
+))]
 pub(crate) use keyboard::key_state;
 pub(crate) use keyboard::{
     bootstrap_input_decoder, bootstrap_input_delivery, key_event, physical_input_delivery,

@@ -18,6 +18,27 @@ mod circle_test;
 mod control_test;
 mod descriptors;
 #[cfg(all(
+    feature = "dispatcher_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+mod dispatcher_runtime;
+#[cfg(all(
     feature = "display_vessel_test",
     not(feature = "supervised_renderer_test"),
     not(feature = "semantic_surface_transport_test"),
@@ -34,6 +55,7 @@ mod idt;
 ))]
 mod input_wait_test;
 mod interrupts;
+mod mapping_plan;
 #[cfg(all(
     feature = "memory_test",
     not(feature = "input_wait_test"),
@@ -42,7 +64,19 @@ mod interrupts;
     not(test)
 ))]
 mod memory_test;
+mod owned_mapping;
+#[cfg(all(
+    feature = "memory_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test"),
+    not(test)
+))]
+mod owned_mapping_test;
 mod paging;
+#[cfg(any(test, feature = "memory_test"))]
+mod physical_access;
+mod physical_window;
 #[cfg(all(
     feature = "rite_test",
     not(feature = "shell_vessel_test"),
@@ -53,6 +87,7 @@ mod paging;
 ))]
 mod rite_test;
 #[cfg(any(
+    feature = "workspace_dev",
     feature = "rite_test",
     feature = "shell_vessel_test",
     feature = "input_wait_test",
@@ -60,6 +95,7 @@ mod rite_test;
     feature = "supervised_renderer_test",
     feature = "semantic_surface_transport_test"
 ))]
+#[cfg_attr(feature = "workspace_dev", allow(dead_code))]
 mod rite_transport;
 #[cfg(any(
     feature = "scheduler_test",
@@ -71,6 +107,8 @@ mod rite_transport;
 ))]
 #[cfg_attr(
     any(
+        feature = "workspace_dev",
+        feature = "dispatcher_test",
         feature = "shell_vessel_test",
         feature = "input_wait_test",
         feature = "supervised_renderer_test",
@@ -108,6 +146,31 @@ mod supervised_renderer_test;
     not(feature = "semantic_surface_transport_test")
 ))]
 mod supervision_test;
+#[cfg(all(
+    feature = "workspace_dev",
+    not(feature = "dispatcher_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+mod workspace_runtime;
+
+#[cfg(test)]
+mod workspace_mailbox;
 
 #[cfg(all(
     feature = "interrupt_test",
@@ -439,6 +502,7 @@ pub fn run_rite_test(screen: crate::console::screen_console) {
 
 #[cfg(all(
     feature = "scheduler_test",
+    not(feature = "dispatcher_test"),
     not(feature = "supervision_test"),
     not(feature = "shell_vessel_test"),
     not(feature = "input_wait_test"),
@@ -508,6 +572,11 @@ pub fn run_semantic_surface_presentation_test(
     semantic_surface_presentation_test::run(framebuffer)
 }
 
+#[cfg(all(feature = "desktop_dev", not(test)))]
+pub fn run_bootstrap_presentation(framebuffer: crate::boot_omen::framebuffer_info) {
+    semantic_surface_presentation_test::run_bootstrap_presentation(framebuffer);
+}
+
 #[cfg(feature = "smoke_test")]
 fn write_debug_exit(value: u32) {
     // SAFETY: This function only exists in the smoke-test kernel, whose QEMU
@@ -521,3 +590,102 @@ fn write_debug_exit(value: u32) {
         );
     }
 }
+
+#[cfg(all(
+    feature = "workspace_dev",
+    not(feature = "dispatcher_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+pub fn run_workspace(framebuffer: crate::boot_omen::framebuffer_info) -> ! {
+    workspace_runtime::run(framebuffer)
+}
+#[cfg(all(
+    feature = "workspace_dev",
+    not(feature = "dispatcher_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/workspace_runtime_entry.S"),
+    options(att_syntax)
+);
+
+#[cfg(all(
+    feature = "dispatcher_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+pub fn run_dispatcher_test() {
+    dispatcher_runtime::run()
+}
+
+#[cfg(all(
+    feature = "dispatcher_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/dispatcher_runtime_entry.S"),
+    options(att_syntax)
+);

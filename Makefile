@@ -1,4 +1,4 @@
-.PHONY: check circle-smoke clean control-smoke display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
+.PHONY: dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -20,6 +20,12 @@ control-smoke:
 
 rite-smoke:
 	cargo xtask rite-smoke
+
+dispatcher-image:
+	cargo xtask dispatcher-image
+
+dispatcher-smoke:
+	cargo xtask dispatcher-smoke
 
 scheduler-smoke:
 	cargo xtask scheduler-smoke
@@ -84,6 +90,30 @@ shell-smoke:
 virtualbox: image
 	./scripts/run-virtualbox.sh
 
+desktop-image:
+	cargo xtask desktop-image
+
+desktop-run:
+	cargo xtask desktop-run
+
+desktop-smoke:
+	cargo xtask desktop-smoke
+
+desktop-virtualbox: desktop-image
+	ANOMALOUS_VM_MODE=desktop ./scripts/run-virtualbox.sh
+
+workspace-image:
+	cargo xtask workspace-image
+
+workspace-run:
+	cargo xtask workspace-run
+
+workspace-smoke:
+	cargo xtask workspace-smoke
+
+workspace-virtualbox: workspace-image
+	ANOMALOUS_VM_MODE=workspace ./scripts/run-virtualbox.sh
+
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
@@ -92,6 +122,16 @@ check:
 	cargo test --package anomalous-desktop-renderer --features transport
 	cargo test --package anomalous-desktop-scene
 	cargo test --package anomalous-desktop-service
+	cargo test --package anomalous-desktop-recovery
+	cargo test --package anomalous-desktop-theme
+	cargo run --package anomalous-desktop-theme --example export_assets --target x86_64-unknown-linux-gnu -- --check
+	cargo test --package anomalous-desktop-workspace
+	cargo test --package anomalous-window-surface
+	cargo test --package anomalous-desktop-compositor
+	cargo test --package anomalous-workspace-service --lib
+	mkdir -p target
+	rustc --edition 2024 --test -D warnings vessels/anomalous-workspace-service/src/mailbox_copy.rs -o target/workspace-mailbox-copy-tests
+	target/workspace-mailbox-copy-tests
 	cargo test --package anomalous-desktop-transport
 	cargo test --package anomalous-desktop-transport --features service_adapter
 	cargo test --package anomalous-session
@@ -101,6 +141,7 @@ check:
 	cargo test --package kernel --lib --features control_test
 	cargo test --package kernel --lib --features rite_test
 	cargo test --package kernel --lib --features scheduler_test
+	cargo test --package kernel --lib --features dispatcher_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
 	cargo test --package kernel --lib --features memory_test
@@ -110,6 +151,9 @@ check:
 	cargo test --package kernel --lib --features supervised_renderer_test
 	cargo test --package kernel --lib --features semantic_surface_transport_test
 	cargo test --package kernel --lib --features semantic_surface_presentation_test
+	cargo test --package kernel --lib --features desktop_dev
+	cargo test --package kernel --lib --features workspace_dev
+	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
 	cargo xtask supervised-renderer-all-features-link
@@ -118,10 +162,24 @@ check:
 	cargo xtask semantic-presentation-inspect
 	cargo xtask semantic-presentation-all-features-link
 	cargo xtask normal-exclusion
+	cargo xtask workspace-image
+	cargo xtask dispatcher-image
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-theme --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-theme --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings
+	cargo clippy --package anomalous-window-surface --all-targets -- -D warnings
+	cargo clippy --package anomalous-window-surface --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --all-targets -- -D warnings
+	cargo clippy --package anomalous-workspace-service --lib -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none -- -D warnings
+	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features -- -D warnings
 	cargo clippy --package anomalous-desktop-renderer --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-service --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-recovery --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-recovery --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-transport --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-session --all-targets -- -D warnings
 	cargo clippy --package anomalous-session-router --all-targets -- -D warnings
@@ -173,6 +231,10 @@ check:
 		--no-default-features \
 		-- -D warnings
 	cargo clippy --package xtask --all-targets -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 
 clean:

@@ -441,6 +441,18 @@ impl task_table {
         Ok(())
     }
 
+    /// Terminate the single, kernel-resumed native service without pretending
+    /// that a peer scheduler context was selected.
+    #[cfg(any(test, feature = "workspace_dev"))]
+    pub(crate) fn fault_unscheduled(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        if record.state != task_state::running || record.context_attached {
+            return Err(task_error::invalid_state);
+        }
+        record.state = task_state::faulted;
+        Ok(())
+    }
+
     /// Attach the one kernel-owned saved-context lifetime used by a scheduler.
     pub(crate) fn attach_context(
         &mut self,

@@ -365,6 +365,7 @@ impl presentation_trace {
 }
 
 struct presentation_runtime {
+    bootstrap_presentation: bool,
     circles: circle_table,
     tasks: task_table,
     scheduler: scheduler_table,
@@ -474,6 +475,35 @@ pub(super) fn run(framebuffer: framebuffer_info) -> ! {
         fail("semantic_presentation_interrupt_mask_invalid");
     }
 
+    run_presentation(framebuffer, false);
+    super::qemu_exit_success();
+    super::halt_forever()
+}
+
+/// Render once before the external-interrupt backend has ever been prepared.
+/// Every native task and temporary owner is destroyed before returning.
+#[cfg(feature = "desktop_dev")]
+pub(super) fn run_bootstrap_presentation(framebuffer: framebuffer_info) {
+    if !active_runtime.load(Ordering::Acquire).is_null()
+        || gate_active.load(Ordering::Acquire)
+        || rite_gate_active.load(Ordering::Acquire)
+        || !interrupts::prepare_bootstrap_presentation()
+    {
+        fail("desktop_bootstrap_presentation_state_invalid");
+    }
+    run_presentation(framebuffer, true);
+    if !interrupts::bootstrap_presentation_backend_is_virgin() {
+        fail("desktop_bootstrap_interrupt_state_changed");
+    }
+    // SAFETY: Presentation has returned, so its exclusive presenter is gone.
+    // IF is still clear on the sole BSP. This starts a new bootstrap console
+    // lifetime after the proof's consuming diagnostic-registration withdrawal.
+    if !unsafe { crate::console::restore_bootstrap_interrupt_failure_surface(framebuffer) } {
+        fail("desktop_bootstrap_failure_surface_restore_failed");
+    }
+}
+
+fn run_presentation(framebuffer: framebuffer_info, bootstrap_presentation: bool) {
     let kernel_cr3 = paging::read_cr3();
     // SAFETY: Threshold keeps NMI masked and this proof is serialized on the
     // BSP until the complete feature runtime has been withdrawn.
@@ -484,6 +514,7 @@ pub(super) fn run(framebuffer: framebuffer_info) -> ! {
             kernel_cr3,
             bootstrap_privilege_stack_top,
             framebuffer,
+            bootstrap_presentation,
         )
     });
     if paging::read_cr3() != kernel_cr3 {
@@ -496,8 +527,6 @@ pub(super) fn run(framebuffer: framebuffer_info) -> ! {
         Err(error) => fail(error.reason()),
     };
     emit_passed(evidence);
-    super::qemu_exit_success();
-    super::halt_forever()
 }
 
 fn run_with_allocator(
@@ -505,6 +534,7 @@ fn run_with_allocator(
     kernel_cr3: u64,
     bootstrap_privilege_stack_top: u64,
     framebuffer: framebuffer_info,
+    bootstrap_presentation: bool,
 ) -> Result<presentation_evidence, &'static str> {
     if interrupts::interrupts_enabled()
         || !interrupts::scheduler_interrupts_are_masked()
@@ -619,6 +649,7 @@ fn run_with_allocator(
 
     seed_framebuffer_baseline(framebuffer)?;
     let mut runtime = presentation_runtime {
+        bootstrap_presentation,
         circles,
         tasks,
         scheduler,
@@ -1874,7 +1905,16 @@ fn resume_kernel(
     runtime: &mut presentation_runtime,
     status: u64,
 ) -> Result<*mut scheduler_frame, &'static str> {
-    interrupts::disable_external_interrupts();
+    if runtime.bootstrap_presentation {
+        #[cfg(feature = "desktop_dev")]
+        if !interrupts::bootstrap_presentation_backend_is_virgin() {
+            return Err("desktop_bootstrap_resume_interrupt_state_invalid");
+        }
+        #[cfg(not(feature = "desktop_dev"))]
+        return Err("desktop_bootstrap_presentation_unavailable");
+    } else {
+        interrupts::disable_external_interrupts();
+    }
     if !interrupts::scheduler_interrupts_are_masked() {
         return Err("semantic_presentation_resume_interrupt_mask_failed");
     }

@@ -472,7 +472,7 @@ pub(super) unsafe fn write_reply(
     unsafe { write_mailbox_bytes(mailbox_alias, 0, &bytes) }
 }
 
-fn encode_reply_bytes(reply: rite_reply) -> [u8; reply_size] {
+pub(super) fn encode_reply_bytes(reply: rite_reply) -> [u8; reply_size] {
     let mut bytes = [0_u8; reply_size];
     bytes[0..2].copy_from_slice(&reply.header_size.to_le_bytes());
     bytes[2..4].copy_from_slice(&reply.status.raw().to_le_bytes());
