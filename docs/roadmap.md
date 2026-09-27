@@ -29,15 +29,47 @@ without changing the live mapper's low-address exclusion or activating new
 translations. The [mapping log](../notebook/Development/2026-09-26%20User%20Mapping%20Plan%20Log.md)
 separates arithmetic/planning evidence from the remaining native ownership proof.
 
-The current increment, proposed
+The preceding increment, proposed
 [ADR 0042](adr/0042-prove-inactive-owned-user-mapping-construction.md), now builds
 and validates inactive multi-branch user trees using real allocator leases and a
 temporary supervisor physical alias. Cleanup retains ownership on failure and
 supports retries. Focused tests and all 24 regression targets passed, including
-two-size native memory proofs under TCG and KVM. Resident kernel placement and
-safe activation of user roots are the next memory gates. The
+two-size native memory proofs under TCG and KVM. These user-only roots remain
+inactive. The
 [construction log](../notebook/Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md)
 records the distinction between this owned stage and a running address space.
+
+The preceding resident increment, proposed
+[ADR 0043](adr/0043-prove-resident-mapping-activation.md), adds bounded explicit
+kernel/stack residency and proves switching between two owned low-user roots.
+The physical alias survives actual virtual/physical address collisions; exact
+CPL0 read-only, guard and NX faults resume only their armed probes. Bootstrap
+restoration precedes complete cleanup. The
+[activation log](../notebook/Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md)
+records all 24 passed regression targets, the two-size TCG/KVM memory proof, and
+matching normal/dispatcher/workspace images at that checkpoint. Durable kernel
+placement remains a separate gate.
+
+The current increment, proposed
+[ADR 0044](adr/0044-prove-owned-low-address-user-execution.md), enters two real
+GPR-only ring-3 tasks over those retained owned mappings. It admits initialized
+code and guarded stack bounds, resumes four exact reports at noninitial stack
+pointers, contains B's supervisor-read fault, and lets A continue to exit. All
+28 frames, eight leases, task/circle identities, and transition state are
+restored. Shared exception snapshots now use actual hardware-saved RSP/SS for
+CPL0/CPL3/IST entry. All 24 validation targets passed, including both RAM sizes
+under TCG and KVM, with 240 frozen source/configuration files unchanged. The
+[user execution log](../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records the exact 23-record native evidence and changed runtime-image hashes
+from the shared diagnostic correction. This closes a bounded user-entry experiment, not a general native launcher.
+
+The next bounded slice is a retained prepared-launch owner for the same
+three-region GPR-only profile: build/populate mappings and attach task/circle
+identity, explicitly commit, or cancel with retained ownership and retries.
+Cancellation must also handle an unstarted ready task. Inject each preparation
+failure, require no runnable task leak and exact restoration, then run the same
+successful ring-3 exit fixture. Keep the input inert and format-neutral, with
+authority supplied separately, before selecting serialized ABI or ELF fields.
 
 The native ABI/artifact format is not done. Experimental rite prefixes are
 implemented, while canonical semantic invocation encoding, a versioned general
@@ -45,9 +77,11 @@ launch contract, and Reliquary execution framing remain open. The
 [execution-readiness audit](architecture/execution-readiness.md) records these
 boundaries and the source evidence. The next gates are:
 
-1. Prove the selected kernel execution prerequisites, including sustained
-   dispatch, suitable user address/mapping geometry, explicit CPU-state limits,
-   failure-atomic launch ownership, user-copy, and task-local fault handling.
+1. Carry the bounded dispatch, retained mapping, and user-entry evidence into
+   the first promised execution profile: failure-atomic launch ownership,
+   explicit CPU-state limits, checked user-copy, and task-local fault handling.
+   Permanent kernel placement and migration of legacy runtime owners remain
+   separate from the feature proofs.
 2. Define and validate one format-neutral native launch contract, then a native
    Reliquary execution envelope. Neither requested rights nor parsed metadata
    confer authority; the kernel independently admits the compact launch.

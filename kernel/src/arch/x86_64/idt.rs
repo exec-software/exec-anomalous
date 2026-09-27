@@ -121,6 +121,89 @@ pub(super) unsafe fn load() {
     }
 }
 
+/// Verify the loaded IDT and every present handler against resident storage.
+///
+/// # Safety
+/// The BSP owns the initialized IDT with IF clear and NMI masked. Kernel linker
+/// symbols and this private table remain live and unmodified during inspection.
+#[cfg(all(
+    feature = "memory_test",
+    not(test),
+    not(any(
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))
+))]
+pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
+    unsafe extern "C" {
+        static kernel_text_start: u8;
+        static kernel_text_end: u8;
+    }
+    let base = ptr::addr_of!(kernel_idt) as u64;
+    let length = mem::size_of::<[idt_gate; idt_entry_count]>() as u64;
+    if start >= end || base < start || base.checked_add(length).is_none_or(|last| last > end) {
+        return false;
+    }
+    let mut loaded = descriptor_table_pointer { limit: 0, base: 0 };
+    // SAFETY: SIDT writes exactly this initialized local packed descriptor.
+    unsafe {
+        asm!("sidt [{}]", in(reg) ptr::addr_of_mut!(loaded), options(nostack, preserves_flags));
+    }
+    if loaded.base != base || u64::from(loaded.limit) + 1 != length {
+        return false;
+    }
+    let text_start = ptr::addr_of!(kernel_text_start) as u64;
+    let text_end = ptr::addr_of!(kernel_text_end) as u64;
+    if text_start >= text_end {
+        return false;
+    }
+    for vector in 0..idt_entry_count {
+        // SAFETY: The full private table is resident and mutation is excluded.
+        let gate = unsafe { ptr::read(ptr::addr_of!(kernel_idt).cast::<idt_gate>().add(vector)) };
+        if gate.attributes & 0x80 == 0 {
+            if vector < 32
+                || gate.offset_low != 0
+                || gate.offset_middle != 0
+                || gate.offset_high != 0
+                || gate.selector != 0
+                || gate.interrupt_stack != 0
+                || gate.attributes != 0
+                || gate.reserved != 0
+            {
+                return false;
+            }
+            continue;
+        }
+        let handler = u64::from(gate.offset_low)
+            | (u64::from(gate.offset_middle) << 16)
+            | (u64::from(gate.offset_high) << 32);
+        if handler < text_start
+            || handler >= text_end
+            || gate.selector != super::descriptors::kernel_code_selector
+            || gate.reserved != 0
+            || ![interrupt_gate_attributes, 0xee].contains(&gate.attributes)
+            || gate.interrupt_stack & !7 != 0
+        {
+            return false;
+        }
+        if vector < 32 {
+            let expected_ist = match vector {
+                2 => 2,
+                8 => 1,
+                _ => 0,
+            };
+            if gate.interrupt_stack != expected_ist || gate.attributes != interrupt_gate_attributes
+            {
+                return false;
+            }
+        } else if gate.interrupt_stack != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

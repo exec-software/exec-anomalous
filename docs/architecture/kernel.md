@@ -12,8 +12,13 @@ fixed native session-input and exact-wake bridge. ADR 0024's bounded ring-3
 display-presentation proof and ADR 0028's one-slot native semantic-surface
 transport proof are also implemented, as is ADR 0029's bounded composition of
 that transport with one isolated renderer, private full-frame staging,
-framebuffer presentation, and host-gated semantic publication. General address
-spaces, production scheduling, multitask circles, a stable external control
+framebuffer presentation, and host-gated semantic publication. Proposed ADRs
+0041–0044 add inert memory planning, retained owned construction, bounded
+resident-root activation, and actual GPR-only user entry over low-address roots.
+All 24 validation targets passed for the latest increment, including two-size
+TCG/KVM memory proofs. The [Owned User Execution Log](../../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records the final evidence and limitations.
+General address spaces, production scheduling, multitask circles, a stable external control
 ABI, authenticated principals, production vessel supervision, and a semantic
 desktop remain designs.
 
@@ -30,8 +35,8 @@ initialized and before it follows addresses carried by `boot_omen`:
 5. emit `kernel.fault_path.ready` with the installed-vector and stack state.
 
 The TSS also carries a separate fixed 16 KiB ring-transition stack. Normal
-images do not enter ring 3. The `circle_test` and `control_test` images use and
-clear this stack for bounded transition proofs; its presence is not evidence of
+images do not enter ring 3. The `circle_test`, `control_test`, and owned-user
+`memory_test` phases use and clear this stack for bounded transition proofs; its presence is not evidence of
 a general scheduler, circle, or vessel.
 
 NMI remains masked after the IDT is installed. Its gate and dedicated stack are
@@ -47,15 +52,24 @@ Narrow assembly stubs normalize CPU frames by placing a vector and error code
 at fixed offsets. Stubs for exceptions that already receive a processor error
 code do not synthesize a second one. The common entry clears the direction flag,
 saves every general-purpose register, aligns the stack for the System V ABI,
-and calls one non-returning Rust dispatcher.
+and calls the Rust dispatcher. The complete long-mode frame is 22 words
+(176 bytes): fifteen GPRs, vector/error, and hardware RIP/CS/RFLAGS/RSP/SS.
+The snapshot reads actual hardware RSP and SS for CPL0, CPL3, and IST entries;
+it never reconstructs interrupted RSP from the exception-frame address. Its
+legacy optional SS representation receives `Some(saved_ss)` for every valid
+long-mode hardware snapshot. Reported `stack_switched` still describes a
+privilege or IST switch, not the presence of saved SS/RSP.
 
-Double fault uses IST 1 and NMI uses IST 2. Other exceptions use the current
-kernel stack. The normal dispatcher is fatal: it never attempts to resume the
-interrupted context. A nested entry emits a minimal fatal event and halts. The
-accepted `circle_test` experiment adds only a feature-local, exact-match escape
-from two known user faults; it must not become implicit production recovery.
-General recovery belongs later with task, circle, and supervisor lifecycle
-semantics.
+Double fault uses IST 1 and NMI uses IST 2. Other kernel-origin exceptions use
+the current kernel stack; user-origin exceptions select TSS.RSP0. Unexpected
+exceptions in the normal image are fatal. Feature-local handlers may return an
+exactly validated frame to the common assembly return path or consume a known
+terminal continuation; those handlers clear the active-exception latch first.
+The resident proof resumes only its armed CPL0 protection probes, and the
+owned-user proof resumes only its exact known reports or terminates the selected
+task. Existing circle and scheduler containment retains its separate profile.
+A nested entry emits a minimal fatal event and halts. None of these exact
+exceptions supplies implicit production recovery or general user-copy policy.
 
 The structured `kernel.exception` record contains:
 
@@ -151,16 +165,17 @@ will not withdraw or destroy the active root. Mapping consumes the noncopyable
 data lease; only successful unmapping returns it, preventing a caller from
 releasing a frame while the page tables still name it.
 
-`make memory-smoke` boots one feature image at 96 MiB and 320 MiB. At each size
-it allocates distinct data and table leases, maps one fixed virtual address to
+The original `make memory-smoke` phase boots one feature image at 96 MiB and
+320 MiB. At each size it allocates distinct data and table leases, maps one fixed virtual address to
 different supervisor RW+NX frames in two roots, switches A-to-B-to-A, restores
 the original CR3, destroys both roots, and reacquires the same data frames as
 verified zero. The trace also explicitly records rejection of virtual overlap,
 duplicate physical binding, and active-root destruction. A strict event parser
-requires complete ordered boot prerequisites, the exact eight-record ownership
+required complete ordered boot prerequisites, the exact eight-record ownership
 evidence set (`kernel.memory.ready` plus seven feature-test records), no error
-or fatal record, and full free-count restoration;
-normal-image inspection rejects the test namespace, symbols, and markers.
+or fatal record, and full free-count restoration at the ADR 0012 checkpoint.
+Subsequent phases below extend that exact event sequence; normal-image
+inspection continues to reject the test namespace, symbols, and markers.
 
 QEMU reported 24,162 free frames at 96 MiB and 81,506 at 320 MiB, an exact
 57,344-frame increase. The dedicated 512 MiB VirtualBox VM completed the same
@@ -177,12 +192,71 @@ establishes bookkeeping and lifecycle correctness rather than isolation from
 compromised ring 0. Firmware remains trusted to describe physical memory
 truthfully after structural validation.
 
+## Retained mappings and owned low-address user execution
+
+Proposed [ADR 0041](../adr/0041-plan-bounded-user-mappings-and-physical-access.md)
+separates checked multi-region user geometry and privileged physical-window
+arithmetic from allocation. [ADR 0042](../adr/0042-prove-inactive-owned-user-mapping-construction.md)
+constructs exact inactive trees with retained table/data leases, quarantine on
+failure, and retryable cleanup. [ADR 0043](../adr/0043-prove-resident-mapping-activation.md)
+adds explicit supervisor section/stack residency below 2 MiB and a retained
+session that borrows two mixed owners plus their high physical alias through
+root selection. Its six exact CPL0 faults test read-only, guard, and NX
+permissions while a colliding low virtual address leaves privileged physical
+access intact. That phase remains distinct from user execution.
+
+Proposed [ADR 0044](../adr/0044-prove-owned-low-address-user-execution.md) adds the
+[`user_entry_plan`](../../kernel/src/arch/x86_64/user_entry_plan.rs) and
+[`user_mapping_test`](../../kernel/src/arch/x86_64/user_mapping_test.rs) proof.
+Two real task/circle identities each retain three mappings: one RX code page
+at 4 MiB, two RW+NX private data pages at 8 MiB, and two guarded RW+NX stack
+pages. Each root owns nine table frames and five data frames. Eight leases retain
+the total 28 frames through bootstrap → B → A → bootstrap.
+
+Entry admission uses one declared initialized executable-byte interval and a
+16-byte-aligned initial stack with bounded headroom; resumed RSP must be
+8-byte aligned and stay inside the admitted stack. B resumes two exact private
+UD2 reports at different noninitial stack pointers, including a nested call,
+then terminates on a precisely matched user read of supervisor kernel text
+(error 5). A subsequently completes its two reports and exact exit. Matching
+binds live task/circle/root, phase, initialized instruction membership,
+selectors/flags, the complete resident frame, and actual saved user stack.
+The fixture preserves distinct private data at identical virtual addresses.
+
+This GPR-only profile admits zero TLS bases, brackets entry with CR0.TS,
+preserves TSS.RSP0, and wipes the dedicated privilege stack after each terminal
+return. No timer scheduling occurs. The root session prevents owner cleanup
+until bootstrap restoration and borrower withdrawal; mapping reclamation and
+child detachment precede task/circle destruction. Final checks require retired
+generations, zero attached contexts, cleared continuations, removed physical
+window, and boot-equal frame accounting. Unexpected failures halt with retained
+owners rather than silently dropping cleanup responsibility.
+
+The extended memory transcript has 23 structured records and 20 selected
+lifecycle records. Exact keys/types/values and mutation tests cover the three
+new `user.ready`, `user.verified`, and `user.released` records; normal-image
+inspection rejects the Rust proof and assembly/payload symbols. TCG and KVM
+proofs passed at 96 MiB and 320 MiB, restoring 24,150/81,494 free frames.
+All 24 regression targets passed on 240 unchanged frozen source/configuration
+files. Focused checks passed 107 x86 tests, eight memory-transcript tests, and
+freestanding Clippy; full suites passed 398 default kernel, 441 all-feature
+kernel, and 92 xtask tests. The
+[Owned User Execution Log](../../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records final hashes, including changed normal/dispatcher/workspace images from
+the shared exception-snapshot correction.
+
+The handshake is private proof machinery, not a syscall ABI. This does not
+migrate the scheduler/desktop or the legacy mapper's failure-retention gap,
+provide general launch/user-copy/fault policy, own FPU/TLS state, or select a
+permanent kernel layout. The high supervisor alias can still write executable
+physical storage, so no global W^X claim follows.
+
 ## Bounded interrupt, time, and input delivery
 
 [ADR 0013](../adr/0013-prove-bounded-interrupt-time-and-input-delivery.md)
 specifies the accepted BSP-only proof. One x86-64 IDT owner installs returning
-assembly stubs for vectors `0x20` through `0x2f` without weakening the separate,
-normally non-returning exception path. The stubs preserve every general-purpose
+assembly stubs for vectors `0x20` through `0x2f` without weakening the separate
+exception admission and fatal fallback. The stubs preserve every general-purpose
 register, clear the direction flag for Rust, normalize and align the call frame,
 and return with `iretq`. Interrupt gates keep nesting disabled during the first
 bounded handlers.

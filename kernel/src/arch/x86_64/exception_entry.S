@@ -42,7 +42,7 @@ x86_64_exception_stub_\vector:
 
 # The processor supplies an error code only for the vectors assigned to the
 # second macro. Every entry leaves vector,error,RIP,CS,RFLAGS at one stable
-# prefix; IST or privilege transitions may append old RSP and SS.
+# prefix; long mode always appends the hardware-saved RSP and SS.
 .macro exception_with_error vector
 .global x86_64_exception_stub_\vector
 .type x86_64_exception_stub_\vector, @function

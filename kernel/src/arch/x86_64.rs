@@ -1,5 +1,13 @@
 use core::arch::{asm, global_asm};
 
+#[cfg(all(
+    feature = "memory_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test"),
+    not(test)
+))]
+mod active_mapping_test;
 mod address_space;
 #[cfg(all(
     feature = "circle_test",
@@ -56,6 +64,42 @@ mod idt;
 mod input_wait_test;
 mod interrupts;
 mod mapping_plan;
+mod user_entry_plan;
+#[cfg(any(
+    test,
+    all(
+        feature = "memory_test",
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    )
+))]
+mod user_fault_gate;
+#[cfg(all(
+    feature = "memory_test",
+    not(test),
+    not(any(
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))
+))]
+mod user_mapping_test;
+#[cfg(all(
+    feature = "memory_test",
+    not(test),
+    not(any(
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/user_mapping_entry.S"),
+    options(att_syntax)
+);
 #[cfg(all(
     feature = "memory_test",
     not(feature = "input_wait_test"),
@@ -77,6 +121,17 @@ mod paging;
 #[cfg(any(test, feature = "memory_test"))]
 mod physical_access;
 mod physical_window;
+mod resident_plan;
+#[cfg(any(
+    test,
+    all(
+        feature = "memory_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
+))]
+mod resident_probe;
 #[cfg(all(
     feature = "rite_test",
     not(feature = "shell_vessel_test"),

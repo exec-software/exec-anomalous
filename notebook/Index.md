@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-26
+date: 2026-09-27
 tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
@@ -18,8 +18,10 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [Owned User Execution Log](Development/2026-09-27%20Owned%20User%20Execution%20Log.md) | Two real low-address ring-3 tasks, exact resumed-stack/terminal proofs, complete restoration, and all 24 passed validation targets including TCG/KVM |
 | [User Mapping Plan Log](Development/2026-09-26%20User%20Mapping%20Plan%20Log.md) | Inert multi-region geometry, checked physical/kernel address domains, 19 new tests, and 23 passed regression targets |
 | [Owned Mapping Construction Log](Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md) | Real inactive user trees, a temporary supervisor physical alias, retained failure ownership, cleanup retry, and 24 passed regression targets |
+| [Resident Mapping Activation Log](Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md) | Two active low-user roots, explicit supervisor residency, exact CPL0 permission faults, physical-alias collision proof, complete restoration, and 24 passed regression targets |
 | [Passwordless Identity Log](Development/2026-09-26%20Passwordless%20Identity%20Log.md) | Ethereal comparison and proposed entity, authenticator, authority, administration, recovery, and future biometric boundaries |
 | [Identity and Authority](../docs/architecture/identity-and-authority.md) | Proposed modular passwordless architecture; implemented kernel identity remains distinct from authentication |
 | [Sustained Native Dispatch Log](Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md) | Validated sustained-dispatch proof, final TCG/KVM and full-matrix evidence, VirtualBox limit, and native ABI readiness correction |
@@ -242,7 +244,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > Linux-first TRI-ABI remains the intended direction; no foreign ABI or display
 > protocol is implemented by this native graphics increment.
 >
-> **Current kernel slice implemented and validated:** Proposed
+> **Sustained dispatch implemented and validated:** Proposed
 > [ADR 0039](../docs/adr/0039-prove-bounded-sustained-native-dispatch.md) adds a
 > separate sustained-dispatch proof: 64 real PIT switches, one exact known fault,
 > and 16 sole-runnable timer ticks with measurable progress and no artificial
@@ -256,6 +258,18 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > exist, but canonical invocation encoding, a general versioned launch
 > contract, and Reliquary framing remain open. Linux ELF/syscall work follows
 > those gates, then an independent Mach-O/Darwin veil for macOS.
+>
+> **Current kernel increment:** Proposed
+> [ADR 0044](../docs/adr/0044-prove-owned-low-address-user-execution.md) executes
+> two real GPR-only ring-3 tasks over owned low-address roots. Four exact private
+> reports resume at noninitial stack pointers; B's denied supervisor read faults
+> only B, then A continues to exit. All 28 frames, eight leases, task/circle
+> identities, and transition state are restored. Shared exception diagnostics
+> now use the actual hardware-saved RSP/SS. All 24 validation targets passed,
+> including both RAM sizes under TCG and KVM, on 240 unchanged frozen source
+> files. The [Owned User Execution Log](Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+> records final results and measured runtime-image changes. This does not define a syscall ABI, loader, general user-copy, or permanent
+> kernel layout.
 >
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable

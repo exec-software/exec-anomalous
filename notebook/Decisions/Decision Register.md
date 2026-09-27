@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Decision Register"
-date: 2026-09-26
+date: 2026-09-27
 tags: [decisions, adr, architecture, shell, display, desktop, vessels, rites, x86-64]
 status: active
 domain: architecture
@@ -340,3 +340,40 @@ proofs at two RAM sizes under TCG and KVM. The
 records final outcomes, source verification, and matching image hashes.
 The constructed user-only roots remain inactive; permanent kernel residency,
 safe activation, global W^X, and general application launch remain open.
+
+## Resident mapping activation proposal
+
+Proposed [ADR 0043](../../docs/adr/0043-prove-resident-mapping-activation.md)
+separates inactive construction, explicit resident geometry, and the unsafe
+activation session that retains two owners and their physical alias. It selects
+4 KiB supervisor mappings for a bounded kernel/stack island below 2 MiB and
+requires exact descriptor/stack admission, hardware permission probes, root
+restoration and resource reclamation. This feature-local CPL0 bridge is not a
+permanent placement decision, a ring-3 launcher, or a global W^X claim. All 24
+regression targets passed, including both memory sizes under TCG and KVM; normal,
+dispatcher, and workspace images matched their baseline at that checkpoint.
+See the [activation log](../Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md).
+
+## Owned low-address user execution proposal
+
+Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md)
+connects retained mixed roots to real task/circle lifetimes in a removable
+GPR-only ring-3 proof. Inert admission bounds declared initialized code and a
+guarded writable stack; initial and resumed stack alignment are checked
+separately. Exact private report/terminal predicates bind the live task, root,
+phase, selectors, flags, complete exception frame, and instruction/stack bounds.
+Two resumed reports precede B's denied supervisor read; A then demonstrates peer
+progress, two reports, and exit. The private UD2 handshake does not become ABI.
+
+Bootstrap restoration and root withdrawal precede mapping reclamation and
+mapping/address-space child detachment. Task/circle destruction retires stale
+generations, clears continuations, and restores all 28 frames/eight leases.
+The actual long-mode hardware RSP/SS tail now supplies shared CPL0/CPL3/IST
+snapshots. Normal, dispatcher, and workspace image hashes changed with that
+shared correction; direct feature exclusion and runtime regressions passed.
+All 24 validation targets passed, including the 96-MiB/320-MiB TCG/KVM memory
+proofs, on 240 unchanged frozen source/configuration files. The
+[user execution log](../Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records final results and image hashes. ADR 0044 remains Proposed. General
+launch ownership, user-copy/fault policy, CPU-state expansion, permanent layout,
+global W^X, and native artifact/foreign ABI work remain separate gates.

@@ -42,7 +42,35 @@ access under the still-selected bootstrap root. Construction and cleanup failure
 retain an inspectable owner; teardown clears the complete table arena before
 withdrawing data bindings. Focused tests and all 24 regression targets passed,
 including two-size memory proofs under TCG and KVM. This establishes owned inactive
-construction, while resident kernel mappings and user-root activation remain open.
+construction; its user-only roots remain ineligible for activation.
+
+Proposed [ADR 0043](../adr/0043-prove-resident-mapping-activation.md) adds an
+explicit supervisor residency profile and a separate activation owner. Two
+mixed roots preserve RX kernel text, read-only NX constants, writable NX data
+and stacks, plus the retained high physical alias. A feature-local CPL0 proof
+selects A, B, A, then bootstrap, checks independent user data and exact hardware
+faults, and reclaims every lease. A permanent layout, general fault recovery,
+and global W^X remain open. This phase is CPL0-only. See the
+[activation log](../../notebook/Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md)
+for validation evidence: all 24 regression targets passed, with the two-size
+memory proof under TCG and KVM and matching normal/dispatcher/workspace images
+at that checkpoint.
+
+Proposed [ADR 0044](../adr/0044-prove-owned-low-address-user-execution.md) adds
+two actual GPR-only user tasks over separate owned low-address roots, with real
+task/circle identities, initialized-code admission, and guarded stack bounds.
+Four exact private reports resume from noninitial stack pointers. B's exact
+supervisor-read fault terminates B; A then continues and exits. Bootstrap, TS,
+TSS selection, continuations, and all 28 owned frames/eight leases are restored.
+The shared exception snapshot now reads the complete hardware RSP/SS tail for
+CPL0, CPL3, and IST frames. All 24 validation targets passed, including the
+96-MiB/320-MiB memory proofs and dispatcher/workspace proofs under TCG and KVM.
+All 240 frozen source/configuration files remained unchanged. The
+[user execution log](../../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records final evidence and the changed runtime-image hashes from the shared
+snapshot correction. The private handshake is not a syscall ABI, and this proof
+adds no general loader, asynchronous dispatch for these roots, or production
+user-copy.
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of

@@ -2,6 +2,7 @@ use core::mem;
 use core::ptr;
 #[cfg(any(
     test,
+    feature = "memory_test",
     feature = "scheduler_test",
     feature = "supervision_test",
     feature = "rite_test",
@@ -186,6 +187,130 @@ pub fn initialize() -> descriptor_state {
     }
 }
 
+/// Check the actual descriptor state and all TSS-selected supervisor stacks.
+///
+/// # Safety
+/// The initialized BSP exclusively owns descriptor state, with IF clear and
+/// NMI masked. `start..end` is independently admitted supervisor RW resident
+/// storage in both roots; no descriptor/stack update may race this inspection.
+#[cfg(all(
+    feature = "memory_test",
+    not(test),
+    not(any(
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))
+))]
+pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
+    use core::arch::asm;
+
+    let gdt_base = ptr::addr_of!(kernel_gdt) as u64;
+    let gdt_length = mem::size_of::<[u64; descriptor_count]>() as u64;
+    let tss_base = ptr::addr_of!(kernel_tss) as u64;
+    let stacks = [
+        ptr::addr_of!(privilege_stack),
+        ptr::addr_of!(double_fault_stack),
+        ptr::addr_of!(nmi_stack),
+    ];
+    if !resident_range(start, end, gdt_base, gdt_length)
+        || !resident_range(
+            start,
+            end,
+            tss_base,
+            mem::size_of::<task_state_segment>() as u64,
+        )
+        || stacks
+            .iter()
+            .any(|stack| !resident_range(start, end, *stack as u64, exception_stack_size as u64))
+    {
+        return false;
+    }
+    let mut loaded = descriptor_table_pointer { limit: 0, base: 0 };
+    let tr: u16;
+    let cs: u16;
+    let ss: u16;
+    let flags: u64;
+    // SAFETY: These instructions only inspect CPL0 descriptor/control state;
+    // SGDT writes exactly the local packed descriptor and PUSHFQ is balanced.
+    unsafe {
+        asm!("sgdt [{}]", in(reg) ptr::addr_of_mut!(loaded), options(nostack, preserves_flags));
+        asm!("str {0:x}", out(reg) tr, options(nomem, nostack, preserves_flags));
+        asm!("mov {0:x}, cs", out(reg) cs, options(nomem, nostack, preserves_flags));
+        asm!("mov {0:x}, ss", out(reg) ss, options(nomem, nostack, preserves_flags));
+        asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags));
+    }
+    if loaded.base != gdt_base
+        || u64::from(loaded.limit) + 1 != gdt_length
+        || tr != kernel_tss_selector
+        || cs != kernel_code_selector
+        || ss != kernel_data_selector
+        || flags & (1 << 9) != 0
+    {
+        return false;
+    }
+    let (tss_low, tss_high) = encode_tss_descriptor(tss_base);
+    let expected = [
+        0,
+        kernel_code_descriptor,
+        kernel_data_descriptor,
+        tss_low | (1 << 41),
+        tss_high,
+        user_data_descriptor,
+        user_code_descriptor,
+    ];
+    for (index, expected) in expected.into_iter().enumerate() {
+        // SAFETY: The full private GDT remains resident and exclusively held.
+        let actual =
+            unsafe { ptr::read_volatile(ptr::addr_of!(kernel_gdt).cast::<u64>().add(index)) };
+        // Loading a code/data segment may set its architectural accessed bit;
+        // LTR must have changed the exact TSS descriptor to the busy type.
+        let permitted = if matches!(index, 1 | 2 | 5 | 6) {
+            1 << 40
+        } else {
+            0
+        };
+        if actual & !permitted != expected {
+            return false;
+        }
+    }
+    // SAFETY: TSS is packed; copying it unaligned avoids references to fields.
+    let current = unsafe { ptr::read_unaligned(ptr::addr_of!(kernel_tss)) };
+    let privilege = current.privilege_stacks;
+    let interrupt = current.interrupt_stacks;
+    if privilege != [stack_top(stacks[0]), 0, 0]
+        || interrupt != [stack_top(stacks[1]), stack_top(stacks[2]), 0, 0, 0, 0, 0]
+        || current.reserved_1 != 0
+        || current.reserved_2 != 0
+        || current.reserved_3 != 0
+        || current.reserved_4 != 0
+        || usize::from(current.io_map_base) != mem::size_of::<task_state_segment>()
+    {
+        return false;
+    }
+    // SAFETY: The same residency/exclusion interval covers the loaded IDT.
+    unsafe { super::idt::resident_state_is_valid(start, end) }
+}
+
+#[cfg(any(
+    test,
+    all(
+        feature = "memory_test",
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    )
+))]
+fn resident_range(start: u64, end: u64, base: u64, length: u64) -> bool {
+    start != 0
+        && start < end
+        && length != 0
+        && base >= start
+        && base.checked_add(length).is_some_and(|last| last <= end)
+}
+
 /// Read the privilege-transition stack selected in the live TSS.
 ///
 /// # Safety
@@ -194,6 +319,7 @@ pub fn initialize() -> descriptor_state {
 /// NMI excluded so no privilege transition can observe a partial bytewise
 /// update of the packed, naturally unaligned RSP0 field.
 #[cfg(any(
+    feature = "memory_test",
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
@@ -266,6 +392,7 @@ pub(super) unsafe fn restore_bootstrap_privilege_stack() -> bool {
 }
 
 #[cfg(any(
+    feature = "memory_test",
     feature = "circle_test",
     feature = "control_test",
     feature = "rite_test",
@@ -313,6 +440,7 @@ fn privilege_stack_top_is_valid(stack_top: u64) -> bool {
 }
 
 #[cfg(any(
+    feature = "memory_test",
     test,
     feature = "scheduler_test",
     feature = "supervision_test",
@@ -374,6 +502,18 @@ fn encode_tss_descriptor(base: u64) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn residency_requires_the_complete_nonempty_extent_without_overflow() {
+        assert!(resident_range(0x1000, 0x3000, 0x1000, 0x2000));
+        assert!(resident_range(0x1000, 0x3000, 0x2800, 0x800));
+        assert!(!resident_range(0x1000, 0x3000, 0x0fff, 1));
+        assert!(!resident_range(0x1000, 0x3000, 0x2800, 0x801));
+        assert!(!resident_range(0x1000, 0x3000, 0x3000, 0));
+        assert!(!resident_range(0, 0x3000, 0x1000, 8));
+        assert!(!resident_range(0x3000, 0x1000, 0x3000, 8));
+        assert!(!resident_range(0x1000, u64::MAX, u64::MAX - 3, 8));
+    }
 
     #[test]
     fn task_state_segment_layout_matches_x86_64() {
@@ -455,4 +595,19 @@ mod tests {
         assert!(!privilege_stack_top_is_valid(0x0000_0000_0020_0008));
         assert!(!privilege_stack_top_is_valid(0x0000_8000_0000_0000));
     }
+}
+
+/// Immutable extent of the separately reserved bootstrap privilege stack.
+#[cfg(all(
+    feature = "memory_test",
+    not(test),
+    not(any(
+        feature = "input_wait_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test"
+    ))
+))]
+pub(super) fn bootstrap_privilege_stack_range() -> (u64, u64) {
+    let base = ptr::addr_of!(privilege_stack) as u64;
+    (base, base + exception_stack_size as u64)
 }

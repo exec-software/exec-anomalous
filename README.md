@@ -68,7 +68,7 @@ to the preceding checkpoint. These plans prepare later owned page-table
 construction; the live mapper retains its existing address restrictions. The
 [mapping log](notebook/Development/2026-09-26%20User%20Mapping%20Plan%20Log.md)
 records this implementation and its remaining activation prerequisites.
-The current increment builds real allocator-owned, multi-branch user page tables
+The preceding increment builds real allocator-owned, multi-branch user page tables
 through a temporary supervisor-only high-half physical window. Failed builds and
 partial cleanup retain their leases for retry. Eleven new kernel tests and three
 new transcript test groups passed. All 24 regression targets passed, including
@@ -76,6 +76,31 @@ the new native proof at 96 MiB and 320 MiB under both TCG and KVM. These user ro
 inactive while the bootstrap kernel continues to use its original root. The
 [owned construction log](notebook/Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md)
 records the proof and remaining kernel-residency/activation work.
+The preceding resident increment adds explicit supervisor kernel and stack residency to two
+owned roots and exercises real low-address mappings across four CR3 switches.
+Exact CPL0 read-only, guard, and NX fault probes check hardware enforcement;
+a retained high physical alias stays valid even when low virtual and physical
+addresses collide. Cleanup restores the bootstrap root and all resources.
+The [resident activation log](notebook/Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md)
+records validation and limits. All 24 regression targets passed, including both
+RAM sizes under TCG and KVM. At that checkpoint, normal, dispatcher, and workspace
+images matched the preceding checkpoint. This CPL0 bridge did not launch user
+tasks or establish a permanent kernel layout.
+The current increment runs two real GPR-only ring-3 tasks using owned low-address
+mappings. Four exact private reports resume at noninitial user stack pointers;
+a denied supervisor read terminates B, then A continues and exits. Entry checks
+admit only declared initialized code and guarded stack bounds. Teardown restores
+all 28 owned frames, eight leases, task/circle state, and transition state.
+All 24 validation targets passed. TCG and KVM memory proofs passed at 96 MiB
+and 320 MiB, restoring exactly 24,150 and 81,494 free frames. All 240 frozen
+source/configuration files remained unchanged during validation.
+The [user execution log](notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records this Proposed ADR 0044 increment. Shared exception diagnostics now read
+the actual hardware-saved RSP/SS for all long-mode frames; normal, dispatcher,
+and workspace image hashes changed with that correction and their regression
+proofs passed. This is a removable fixture, not a general launcher or
+syscall ABI. The next slice will retain preparation, explicit commit, and
+retryable cancellation for this same three-region launch profile.
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
 contract, Reliquary execution framing, Linux ELF, and later Mach-O/Darwin.

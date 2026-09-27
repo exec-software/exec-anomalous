@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-26
+date: 2026-09-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,68 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Owned mapping construction — current memory increment
+## Owned user execution — current kernel increment
+
+Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md)
+connects the retained low-address mapping owner to two real GPR-only ring-3
+tasks and two circle identities. Each root owns RX code at 4 MiB, two RW+NX data
+pages, and two guarded RW+NX stack pages. The pure entry plan admits declared
+initialized executable bytes and distinguishes initial 16-byte stack alignment
+from valid 8-byte-aligned resumed stack pointers.
+
+B executes first, resumes two exact private UD2 reports at different noninitial
+stack pointers, and faults on an exact supervisor kernel-text read. A then
+resumes its two reports and exits. The proof checks independent private data,
+peer progress, preserved TSS.RSP0, restored CR0.TS, wiped privilege stack,
+cleared continuations, and retired task/circle generations. Bootstrap restoration
+and root withdrawal precede reclamation of all 28 owned frames and eight leases.
+The shared exception snapshot reads actual long-mode hardware RSP/SS for CPL0,
+CPL3, and IST frames, correcting ordinary diagnostic consumers as well.
+
+All 24 validation targets passed in 1,346.9 seconds of combined target time.
+TCG and KVM memory proofs passed at 96 MiB and 320 MiB with 23 structured records
+and exact restoration of 24,150/81,494 free frames. All 240 frozen source files
+remained unchanged; initial/TCG/KVM memory images match. Focused checks passed
+107 x86 tests, eight memory-transcript tests, and freestanding Clippy. Full
+suites passed 398 default kernel, 441 all-feature kernel, and 92 xtask tests.
+The [Owned User Execution Log](../Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
+records final evidence. Normal, dispatcher, and workspace image hashes changed
+with the shared snapshot correction; direct feature exclusion and both TCG/KVM
+dispatcher/workspace regressions passed. This fixture defines no syscall
+ABI, general loader, FPU/TLS ownership, asynchronous dispatch for these roots,
+permanent placement, or global W^X. The next slice is a retained prepared-launch
+owner for this same profile, with explicit commit, retryable cancellation of
+partial preparation or an unstarted ready task, and per-failure restoration
+before another successful user exit.
+
+## Resident mapping activation — previous memory increment
+
+Proposed [ADR 0043](../../docs/adr/0043-prove-resident-mapping-activation.md)
+adds explicit 4 KiB supervisor mappings for kernel text, constants, data/BSS
+and the complete Threshold stack, with absent gaps below 2 MiB. Two owned
+roots combine these mappings with the existing four-region user fixture and
+the borrowed supervisor RW+NX high alias. The separate activation session
+retains both owners through A → B → A → bootstrap; it never grants activation
+from a user-only readiness flag.
+
+The native proof checks distinct values at identical low user addresses,
+a physical 4 MiB marker through the high alias while virtual 4 MiB maps another
+frame, and six exact CPL0 faults: two read-only stores, two guard reads and two
+NX instruction fetches. Hardware A/D additions are bounded by entry type.
+All 35 temporary frames and 11 leases must be reclaimed after restoration.
+The [activation log](../Development/2026-09-26%20Resident%20Mapping%20Activation%20Log.md)
+records final evidence. All 24 regression targets passed in 1,111.9 seconds;
+94 focused x86 tests, eight memory transcript tests, and freestanding Clippy
+passed. Full kernel suites passed 385 default and 428 all-feature tests; xtask
+passed 92. TCG and KVM both restored 24,152/81,496 free frames at 96/320 MiB.
+All 236 frozen source files were unchanged, initial/TCG/KVM memory images match,
+and normal/dispatcher/workspace images match the preceding checkpoint.
+Independent reviews found no remaining issue in the new bounded proof.
+
+This is a bounded BSP bridge, with no ring-3 task launch,
+permanent high-half kernel layout, global W^X or general fault containment.
+
+## Owned mapping construction — previous memory increment
 
 Proposed [ADR 0042](../../docs/adr/0042-prove-inactive-owned-user-mapping-construction.md)
 adds a retained owner for real inactive user page tables. Four native fixture
@@ -28,9 +89,9 @@ unchanged; initial, TCG, and KVM memory images match. Normal, dispatcher, and
 workspace images are byte-identical to the preceding checkpoint.
 Independent reviews found no remaining issues.
 The [construction log](../Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md)
-records evidence and limits. These roots are not selected; resident kernel
-separation and activation remain the next gates, and the original bootstrap
-identity map still permits supervisor writable/executable aliases.
+records evidence and limits. These user-only roots remain inactive. The resident
+increment above supplies a separate bounded activation profile; the retained
+physical alias still permits writes to executable physical storage.
 
 ## User mapping plans — previous memory increment
 
@@ -72,8 +133,9 @@ open. This increment documents the direction and source audit; it changes no
 kernel code, authenticator, token format, or native ABI. See the
 [identity design](../../docs/architecture/identity-and-authority.md) and
 [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md).
-Kernel address-space separation and mapping rollback remain the next execution
-foundation gate before the native launch contract and Linux ELF work.
+The bounded memory and user-entry increments above supply separate execution
+evidence. General launch ownership, checked user-copy, and fault policy remain
+gates before the native launch contract and Linux ELF work.
 
 ## Sustained native dispatch — validated kernel increment
 

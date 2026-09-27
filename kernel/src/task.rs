@@ -443,7 +443,7 @@ impl task_table {
 
     /// Terminate the single, kernel-resumed native service without pretending
     /// that a peer scheduler context was selected.
-    #[cfg(any(test, feature = "workspace_dev"))]
+    #[cfg(any(test, feature = "workspace_dev", feature = "memory_test"))]
     pub(crate) fn fault_unscheduled(&mut self, identity: task_identity) -> Result<(), task_error> {
         let record = self.record_mut(identity)?;
         if record.state != task_state::running || record.context_attached {

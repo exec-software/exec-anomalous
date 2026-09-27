@@ -1,6 +1,5 @@
 use core::arch::asm;
 use core::fmt::Write;
-use core::mem;
 use core::ptr;
 #[cfg(all(
     feature = "fault_test",
@@ -12,7 +11,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::console::serial_port;
 
-use super::{descriptors, idt};
+use super::idt;
 
 const architectural_exception_count: usize = 32;
 #[cfg(all(
@@ -141,6 +140,8 @@ pub(super) struct exception_snapshot {
     pub code_segment: u64,
     pub flags: u64,
     pub stack_pointer: u64,
+    // Every hardware long-mode frame supplies SS, including same-CPL entries.
+    // The optional shape remains available for manually assembled diagnostics.
     pub stack_segment: Option<u64>,
     pub fault_address: Option<u64>,
 }
@@ -664,9 +665,45 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         super::halt_forever();
     }
 
-    // SAFETY: All exception stubs save the same normalized prefix before
-    // passing its address. The dispatcher never returns or outlives that frame.
+    // SAFETY: All exception stubs save the same normalized prefix before the
+    // processor-pushed SS:RSP tail. The snapshot does not outlive that frame.
     let snapshot = unsafe { snapshot_from_frame(frame) };
+    #[cfg(all(
+        feature = "memory_test",
+        not(test),
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    ))]
+    // SAFETY: The live hardware frame and snapshot match. The feature admits
+    // only a complete resident frame for its running task and exact phase.
+    if let Some(terminal) = unsafe { super::user_mapping_test::contain(frame, snapshot) } {
+        exception_active.store(false, Ordering::Release);
+        if terminal {
+            // SAFETY: Exact terminal admission consumed the task's user state;
+            // the feature consumes its retained kernel continuation once.
+            unsafe { super::user_mapping_test::resume_kernel() }
+        }
+        return frame;
+    }
+    #[cfg(all(
+        feature = "memory_test",
+        not(test),
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    ))]
+    // SAFETY: The common assembly entry owns this normalized hardware frame;
+    // the feature helper bounds its complete saved SS:RSP tail and accepts
+    // only the armed exact CPL0 page fault under the admitted resident root.
+    if unsafe { super::resident_probe::contain(frame, snapshot) } {
+        exception_active.store(false, Ordering::Release);
+        return frame;
+    }
     #[cfg(all(
         feature = "workspace_dev",
         not(feature = "dispatcher_test"),
@@ -689,7 +726,7 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         ))
     ))]
     if super::workspace_runtime::is_active()
-        && snapshot.code_segment == u64::from(descriptors::user_code_selector)
+        && snapshot.code_segment == u64::from(super::descriptors::user_code_selector)
     {
         exception_active.store(false, Ordering::Release);
         super::workspace_runtime::fault(frame, snapshot);
@@ -706,7 +743,7 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         not(test)
     ))]
     if super::scheduler_test::scheduler_is_active() {
-        if snapshot.code_segment == u64::from(descriptors::user_code_selector)
+        if snapshot.code_segment == u64::from(super::descriptors::user_code_selector)
             && let Some(selected_frame) =
                 super::scheduler_test::contain_expected_user_exception(frame, snapshot)
             && exception_frame_address_is_valid(selected_frame)
@@ -783,7 +820,7 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     not(test)
 ))]
 fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
-    !frame.is_null() && (frame as usize) & (mem::align_of::<exception_frame>() - 1) == 0
+    !frame.is_null() && (frame as usize) & (core::mem::align_of::<exception_frame>() - 1) == 0
 }
 
 #[cfg(any(
@@ -798,37 +835,30 @@ fn exception_frame_address_is_valid(frame: *const exception_frame) -> bool {
 fn user_return_frame_is_valid(frame: &exception_frame) -> bool {
     frame.error_code == 0
         && frame.flags & (1 << 1) != 0
-        && frame.code_segment == u64::from(descriptors::user_code_selector)
+        && frame.code_segment == u64::from(super::descriptors::user_code_selector)
 }
 
-/// Read the normalized prefix and any processor-pushed outer stack fields.
+/// Read the normalized prefix and processor-pushed long-mode SS:RSP tail.
 ///
 /// # Safety
 ///
-/// `frame_address` must point to the live frame built by an Anomalous exception
-/// or feature-local interrupt entry. Its optional RSP and SS words must exist
-/// whenever the saved selector or vector indicates a stack switch.
+/// `frame_address` must be aligned and point to a readable, initialized complete
+/// 22-word frame built by an Anomalous 64-bit exception or feature-local
+/// interrupt entry. RSP and SS must follow the 20-word normalized prefix even
+/// for same-CPL, non-IST entries; a prefix alone is insufficient. The storage
+/// must remain live and unchanged throughout this read. For a page-fault frame,
+/// the caller must execute at CPL0 before another fault changes CR2.
 pub(super) unsafe fn snapshot_from_frame(
     frame_address: *const exception_frame,
 ) -> exception_snapshot {
     // SAFETY: The caller provides the assembly-created frame described above.
     let frame = unsafe { ptr::read(frame_address) };
-    let uses_interrupt_stack = matches!(frame.vector as usize, nmi_vector | double_fault_vector);
-    let changed_privilege = frame.code_segment == u64::from(descriptors::user_code_selector);
-    let stack_switched = uses_interrupt_stack || changed_privilege;
-    let (stack_pointer, stack_segment) = if stack_switched {
-        // SAFETY: x86-64 pushes the interrupted RSP immediately after the
-        // prefix and SS in the following word whenever a stack switch occurs.
-        (
-            unsafe { ptr::read(frame_address.cast::<u64>().add(20)) },
-            Some(unsafe { ptr::read(frame_address.cast::<u64>().add(21)) }),
-        )
-    } else {
-        (
-            frame_address as usize as u64 + mem::size_of::<exception_frame>() as u64,
-            None,
-        )
-    };
+    // SAFETY: Long mode always saves these words, regardless of saved CS or
+    // IST selection (Intel SDM Vol. 3A, 6.14.2). The caller supplies both words.
+    // In particular, hardware may realign a same-CPL stack, so the interrupted
+    // RSP cannot be reconstructed by adding the frame size to its address.
+    let stack_pointer = unsafe { ptr::read(frame_address.cast::<u64>().add(20)) };
+    let stack_segment = Some(unsafe { ptr::read(frame_address.cast::<u64>().add(21)) });
     let fault_address = if frame.vector == page_fault_vector {
         Some(read_cr2())
     } else {
@@ -908,7 +938,7 @@ fn write_exception_record(
         _ => "other",
     };
     let stack_segment = snapshot.stack_segment.unwrap_or(0);
-    let stack_switched = snapshot.stack_segment.is_some();
+    let stack_switched = uses_separate_stack(snapshot.vector, snapshot.code_segment);
     if let Some(fault_address) = snapshot.fault_address {
         let cause = page_fault_cause::decode(snapshot.error_code);
         let _ = writeln!(
@@ -943,6 +973,13 @@ fn write_exception_record(
             snapshot.flags
         );
     }
+}
+
+fn uses_separate_stack(vector: u64, code_segment: u64) -> bool {
+    // This is diagnostic classification for the current CPL0 IDT: only NMI
+    // and double fault use IST. Hardware SS:RSP presence is unconditional and
+    // is not evidence of a privilege or IST switch, nor return authorization.
+    code_segment & 0x03 != 0 || vector == nmi_vector as u64 || vector == double_fault_vector as u64
 }
 
 fn write_nested_exception_record() {
@@ -1003,7 +1040,16 @@ fn exception_name(vector: u64) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use core::mem;
+
     use super::*;
+
+    #[repr(C)]
+    struct complete_frame {
+        prefix: exception_frame,
+        stack_pointer: u64,
+        stack_segment: u64,
+    }
 
     fn test_frame(code_segment: u64) -> exception_frame {
         exception_frame {
@@ -1058,16 +1104,20 @@ mod tests {
         );
         assert_eq!(mem::offset_of!(exception_frame, code_segment), 18 * 8);
         assert_eq!(mem::offset_of!(exception_frame, flags), 19 * 8);
+        assert_eq!(mem::size_of::<complete_frame>(), 22 * 8);
+        assert_eq!(mem::align_of::<complete_frame>(), 8);
+        assert_eq!(mem::offset_of!(complete_frame, stack_pointer), 20 * 8);
+        assert_eq!(mem::offset_of!(complete_frame, stack_segment), 21 * 8);
     }
 
     #[test]
     fn user_return_frame_requires_the_exact_full_selector() {
-        let mut frame = test_frame(u64::from(descriptors::user_code_selector));
+        let mut frame = test_frame(u64::from(super::super::descriptors::user_code_selector));
         assert!(user_return_frame_is_valid(&frame));
 
         frame.code_segment |= 1_u64 << 32;
         assert!(!user_return_frame_is_valid(&frame));
-        frame.code_segment = u64::from(descriptors::user_code_selector);
+        frame.code_segment = u64::from(super::super::descriptors::user_code_selector);
         frame.error_code = 1;
         assert!(!user_return_frame_is_valid(&frame));
         frame.error_code = 0;
@@ -1076,35 +1126,56 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_reads_outer_stack_only_for_exact_user_or_ist_frames() {
-        #[repr(C)]
-        struct outer_frame {
-            prefix: exception_frame,
-            stack_pointer: u64,
-            stack_segment: u64,
+    fn snapshot_reads_hardware_stack_for_kernel_user_and_ist_entries() {
+        let kernel_code = u64::from(super::super::descriptors::kernel_code_selector);
+        let kernel_data = 0x10;
+        let user_code = u64::from(super::super::descriptors::user_code_selector);
+        let user_data = u64::from(super::super::descriptors::user_data_selector);
+        for (vector, code_segment, stack_segment, switched) in [
+            (invalid_opcode_vector, kernel_code, kernel_data, false),
+            (invalid_opcode_vector, user_code, user_data, true),
+            (double_fault_vector as u64, kernel_code, kernel_data, true),
+            (nmi_vector as u64, kernel_code, kernel_data, true),
+            (nmi_vector as u64, user_code, user_data, true),
+        ] {
+            let mut full = complete_frame {
+                prefix: test_frame(code_segment),
+                // Deliberately unaligned: the saved value must survive the
+                // processor's independent alignment of its interrupt frame.
+                stack_pointer: 0x1234_5678,
+                stack_segment,
+            };
+            full.prefix.vector = vector;
+            // SAFETY: `full` supplies every initialized word; none of these
+            // non-page-fault fixtures accesses a privileged register.
+            let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(full.prefix)) };
+            assert_eq!(snapshot.stack_pointer, full.stack_pointer);
+            assert_eq!(snapshot.stack_segment, Some(stack_segment));
+            assert_eq!(snapshot.fault_address, None);
+            assert_eq!(uses_separate_stack(vector, code_segment), switched);
         }
+    }
 
-        let user = outer_frame {
-            prefix: test_frame(u64::from(descriptors::user_code_selector)),
-            stack_pointer: 0x2000,
-            stack_segment: u64::from(descriptors::user_data_selector),
-        };
-        // SAFETY: `user` includes the complete processor-pushed outer stack.
-        let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(user.prefix)) };
-        assert_eq!(snapshot.stack_pointer, 0x2000);
-        assert_eq!(
-            snapshot.stack_segment,
-            Some(u64::from(descriptors::user_data_selector))
-        );
-
-        let nonexact = test_frame((1_u64 << 32) | u64::from(descriptors::user_code_selector));
-        let expected_stack_pointer =
-            ptr::addr_of!(nonexact) as usize as u64 + mem::size_of::<exception_frame>() as u64;
-        // SAFETY: A nonexact selector is handled as a same-ring frame, so the
-        // fixed prefix is the complete storage the snapshot reads.
-        let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(nonexact)) };
-        assert_eq!(snapshot.stack_pointer, expected_stack_pointer);
-        assert_eq!(snapshot.stack_segment, None);
+    #[test]
+    fn snapshot_never_uses_selector_validation_to_shorten_the_hardware_frame() {
+        for code_segment in [
+            0,
+            0x09,
+            (1_u64 << 32) | u64::from(super::super::descriptors::user_code_selector),
+        ] {
+            let full = complete_frame {
+                prefix: test_frame(code_segment),
+                stack_pointer: 0x8877_6655_4433_2211,
+                stack_segment: 0,
+            };
+            // SAFETY: The complete initialized fixture is present even though
+            // its raw selector would not authorize a return to execution.
+            let snapshot = unsafe { snapshot_from_frame(ptr::addr_of!(full.prefix)) };
+            assert_eq!(snapshot.code_segment, code_segment);
+            assert_eq!(snapshot.stack_pointer, full.stack_pointer);
+            assert_eq!(snapshot.stack_segment, Some(0));
+            assert!(!user_return_frame_is_valid(&full.prefix));
+        }
     }
 
     #[test]

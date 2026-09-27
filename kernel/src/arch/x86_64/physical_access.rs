@@ -2,7 +2,8 @@
 
 //! Temporary, feature-proof access to allocator-owned RAM through a high alias.
 //! The aperture also spans holes and devices; its geometry grants no RAM access.
-//! Threshold's borrowed tables remain reserved and the bootstrap root stays active.
+//! Threshold's borrowed tables remain reserved. Explicitly registered resident
+//! roots may share the aperture while a separate session retains their owners.
 
 use core::arch::asm;
 use core::ptr;
@@ -32,6 +33,7 @@ pub(super) struct bootstrap_physical_access {
     root: u64,
     entry: u64,
     window: Option<planned_physical_window>,
+    borrowers: [u64; 2],
 }
 
 impl bootstrap_physical_access {
@@ -40,6 +42,7 @@ impl bootstrap_physical_access {
             root: 0,
             entry: 0,
             window: None,
+            borrowers: [0; 2],
         }
     }
 
@@ -92,7 +95,7 @@ impl bootstrap_physical_access {
     /// All dependent staging owners must be fully cleaned; no raw pointer or
     /// callback may outlive removal. The install exclusivity contract still holds.
     pub(super) unsafe fn remove(&mut self) -> Result<(), access_error> {
-        if !self.is_current() {
+        if !self.is_current() || paging::read_cr3() != self.root || self.borrowers != [0; 2] {
             return Err(access_error::changed_root);
         }
         // SAFETY: This owner is the sole writer of its exact installed slot.
@@ -110,12 +113,86 @@ impl bootstrap_physical_access {
     }
 
     pub(super) fn is_current(&self) -> bool {
-        if self.window.is_none() || paging::read_cr3() != self.root || !supported_cpu_state() {
+        let current = paging::read_cr3();
+        if self.window.is_none()
+            || !self.accepts_root(current)
+            || !supported_cpu_state()
+            || !paging::protections_are_enabled()
+        {
             return false;
         }
-        // SAFETY: A populated owner retains the install contract and its root.
-        let actual = unsafe { ptr::read_volatile((self.root as *const u64).add(window_slot)) };
+        // SAFETY: Installation and registration retain the identical alias in
+        // every admitted root. Their unsafe contracts prohibit its mutation.
+        // Physical table addresses need not have any low identity mapping.
+        let actual = unsafe {
+            ptr::read_volatile(((proof_window_base + current) as *const u64).add(window_slot))
+        };
         actual & !accessed == self.entry
+    }
+
+    pub(super) const fn bootstrap_root(&self) -> u64 {
+        self.root
+    }
+
+    pub(super) fn alias_entry(&self) -> Option<u64> {
+        self.window.map(|_| self.entry)
+    }
+
+    pub(super) fn bootstrap_stack(&self) -> Option<physical_range> {
+        self.window?;
+        let base = self.root.checked_add(bootstrap_table_count * page_size)?;
+        let end = base.checked_add(64 * 1024)?;
+        (end <= 0x30000).then_some(physical_range::new(base, end - base))
+    }
+
+    pub(super) fn accepts_root(&self, root: u64) -> bool {
+        root != 0 && (root == self.root || self.borrowers.contains(&root))
+    }
+
+    /// # Safety
+    /// The caller retains exclusive ownership of a completely validated root
+    /// and its resident mappings until unregistration. Its alias entry and
+    /// borrowed subtree cannot change; only the caller may select this root.
+    pub(super) unsafe fn register_root(&mut self, root: u64) -> Result<(), access_error> {
+        if paging::read_cr3() != self.root
+            || !self.is_current()
+            || root == 0
+            || !root.is_multiple_of(page_size)
+            || root >= paging::identity_map_limit
+            || self.accepts_root(root)
+        {
+            return Err(access_error::invalid_state);
+        }
+        let slot = self
+            .borrowers
+            .iter()
+            .position(|value| *value == 0)
+            .ok_or(access_error::invalid_state)?;
+        // SAFETY: Registration's caller owns the root page, and the bootstrap
+        // aperture is retained independently of the root under examination.
+        if unsafe { self.read_word(root + window_slot as u64 * 8) }
+            .is_none_or(|entry| entry & !accessed != self.entry)
+        {
+            return Err(access_error::invalid_state);
+        }
+        self.borrowers[slot] = root;
+        Ok(())
+    }
+
+    /// # Safety
+    /// Bootstrap CR3 has been restored and the caller prevents all subsequent
+    /// selection or access through this root. No other CPU retains translations.
+    pub(super) unsafe fn unregister_root(&mut self, root: u64) -> Result<(), access_error> {
+        if paging::read_cr3() != self.root || !self.is_current() {
+            return Err(access_error::changed_root);
+        }
+        let slot = self
+            .borrowers
+            .iter()
+            .position(|value| *value == root && root != 0)
+            .ok_or(access_error::invalid_state)?;
+        self.borrowers[slot] = 0;
+        Ok(())
     }
 
     fn address(&self, range: physical_range) -> Option<u64> {
@@ -220,9 +297,18 @@ fn supported_cpu_state() -> bool {
         asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
         asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags));
     }
-    // Four-level paging, no global translations or PCID, no interrupt-driven
-    // mutation while constructing or withdrawing the temporary alias.
-    cr4 & ((1 << 7) | (1 << 12) | (1 << 17)) == 0 && flags & (1 << 9) == 0
+    // Four-level paging, no global translations/PCID, SMEP/SMAP, protection
+    // keys or CET, and no interrupt-driven mutation during this CPL0 proof.
+    cr4 & ((1 << 7)
+        | (1 << 12)
+        | (1 << 17)
+        | (1 << 20)
+        | (1 << 21)
+        | (1 << 22)
+        | (1 << 23)
+        | (1 << 24))
+        == 0
+        && flags & (1 << 9) == 0
 }
 
 /// Pure validation of the exact six-page Threshold layout, before any mutation.

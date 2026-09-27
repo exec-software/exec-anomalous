@@ -6184,7 +6184,11 @@ fn verify_memory_symbols_absent(listing: &str) -> Result<(), String> {
         let Some(symbol) = line.split_whitespace().next() else {
             continue;
         };
-        if symbol.contains("memory_test") {
+        if symbol.contains("memory_test")
+            || symbol.contains("user_mapping_test")
+            || symbol.starts_with("x86_64_owned_user_")
+            || symbol.starts_with("owned_user_")
+        {
             return Err(format!(
                 "normal kernel unexpectedly defines memory-test symbol `{symbol}`"
             ));
@@ -7810,7 +7814,7 @@ fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<()
     let large = run_qemu_memory_size(image, "320M", bounds)?;
     verify_memory_size_evidence(small, large)?;
     println!(
-        "memory smoke proved deterministic ownership, inactive owned construction, the supervisor high-half physical alias, and failure cleanup/retry at 96M and 320M (free frames: {} -> {})",
+        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
         small.initial_free_frames, large.initial_free_frames
     );
     Ok(())
@@ -8568,6 +8572,12 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.physical_window.ready",
     "kernel.memory_test.staged.verified",
     "kernel.memory_test.staged.released",
+    "kernel.memory_test.resident.ready",
+    "kernel.memory_test.resident.verified",
+    "kernel.memory_test.resident.released",
+    "kernel.memory_test.user.ready",
+    "kernel.memory_test.user.verified",
+    "kernel.memory_test.user.released",
     "kernel.memory_test.passed",
 ];
 
@@ -8585,6 +8595,12 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.physical_window.ready",
     "kernel.memory_test.staged.verified",
     "kernel.memory_test.staged.released",
+    "kernel.memory_test.resident.ready",
+    "kernel.memory_test.resident.verified",
+    "kernel.memory_test.resident.released",
+    "kernel.memory_test.user.ready",
+    "kernel.memory_test.user.verified",
+    "kernel.memory_test.user.released",
     "kernel.memory_test.passed",
 ];
 
@@ -9126,6 +9142,12 @@ fn verify_memory_transcript(
         &lifecycle_records[11],
         &lifecycle_records[12],
         &lifecycle_records[13],
+        &lifecycle_records[14],
+        &lifecycle_records[15],
+        &lifecycle_records[16],
+        &lifecycle_records[17],
+        &lifecycle_records[18],
+        &lifecycle_records[19],
     ];
     let observed_memory_events = memory_records
         .iter()
@@ -9523,17 +9545,272 @@ fn verify_memory_transcript(
         true,
     )?;
 
-    let passed = memory_records[10];
+    let resident_ready = memory_records[10];
+    require_memory_header(
+        resident_ready,
+        expected_memory_events[10],
+        &[
+            "roots",
+            "user_regions",
+            "data_frames",
+            "table_frames",
+            "probe_frames",
+            "active_leases",
+            "bound_leases",
+            "kernel_permissions_checked",
+            "descriptor_residency_checked",
+            "supervisor_stack_checked",
+        ],
+    )?;
+    for (field, expected) in [
+        ("roots", 2),
+        ("user_regions", 4),
+        ("data_frames", 14),
+        ("table_frames", 20),
+        ("probe_frames", 1),
+        ("active_leases", 11),
+        ("bound_leases", 10),
+    ] {
+        require_number(resident_ready, expected_memory_events[10], field, expected)?;
+    }
+    for field in [
+        "kernel_permissions_checked",
+        "descriptor_residency_checked",
+        "supervisor_stack_checked",
+    ] {
+        require_bool(resident_ready, expected_memory_events[10], field, true)?;
+    }
+
+    let resident_verified = memory_records[11];
+    require_memory_header(
+        resident_verified,
+        expected_memory_events[11],
+        &[
+            "switches",
+            "low_code",
+            "physical_collision",
+            "isolated_values",
+            "physical_alias_preserved",
+            "read_only_faults",
+            "guard_faults",
+            "no_execute_faults",
+            "exact_fault_resume",
+            "accessed_dirty_validated",
+            "bootstrap_restored",
+        ],
+    )?;
+    for (field, expected) in [
+        ("switches", 4),
+        ("read_only_faults", 2),
+        ("guard_faults", 2),
+        ("no_execute_faults", 2),
+    ] {
+        require_number(
+            resident_verified,
+            expected_memory_events[11],
+            field,
+            expected,
+        )?;
+    }
+    for field in ["low_code", "physical_collision"] {
+        require_canonical_hex(
+            resident_verified,
+            expected_memory_events[11],
+            field,
+            0x0040_0000,
+        )?;
+    }
+    for field in [
+        "isolated_values",
+        "physical_alias_preserved",
+        "exact_fault_resume",
+        "accessed_dirty_validated",
+        "bootstrap_restored",
+    ] {
+        require_bool(resident_verified, expected_memory_events[11], field, true)?;
+    }
+
+    let resident_released = memory_records[12];
+    require_memory_header(
+        resident_released,
+        expected_memory_events[12],
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "window_removed",
+            "kernel_cr3_restored",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(
+            resident_released,
+            expected_memory_events[12],
+            field,
+            initial_free_frames,
+        )?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+    ] {
+        require_number(resident_released, expected_memory_events[12], field, 0)?;
+    }
+    for field in ["window_removed", "kernel_cr3_restored"] {
+        require_bool(resident_released, expected_memory_events[12], field, true)?;
+    }
+
+    let user_ready = memory_records[13];
+    require_memory_header(
+        user_ready,
+        expected_memory_events[13],
+        &[
+            "roots",
+            "tasks",
+            "circles",
+            "regions_per_root",
+            "data_frames",
+            "table_frames",
+            "active_leases",
+            "bound_leases",
+            "code_base",
+            "guarded_stack",
+            "entry_admitted",
+            "privilege_stack_resident",
+            "gpr_only",
+        ],
+    )?;
+    for (field, expected) in [
+        ("roots", 2),
+        ("tasks", 2),
+        ("circles", 2),
+        ("regions_per_root", 3),
+        ("data_frames", 10),
+        ("table_frames", 18),
+        ("active_leases", 8),
+        ("bound_leases", 8),
+    ] {
+        require_number(user_ready, expected_memory_events[13], field, expected)?;
+    }
+    require_canonical_hex(
+        user_ready,
+        expected_memory_events[13],
+        "code_base",
+        0x0040_0000,
+    )?;
+    for field in [
+        "guarded_stack",
+        "entry_admitted",
+        "privilege_stack_resident",
+        "gpr_only",
+    ] {
+        require_bool(user_ready, expected_memory_events[13], field, true)?;
+    }
+
+    let user_verified = memory_records[14];
+    require_memory_header(
+        user_verified,
+        expected_memory_events[14],
+        &[
+            "entries",
+            "resumed_reports",
+            "root_switches",
+            "faulted_tasks",
+            "exited_tasks",
+            "supervisor_read_denied",
+            "peer_continued",
+            "private_data_isolated",
+            "noninitial_stack_return",
+            "bootstrap_restored",
+            "ts_restored",
+            "tss_restored",
+            "continuations_cleared",
+        ],
+    )?;
+    for (field, expected) in [
+        ("entries", 2),
+        ("resumed_reports", 4),
+        ("root_switches", 3),
+        ("faulted_tasks", 1),
+        ("exited_tasks", 1),
+    ] {
+        require_number(user_verified, expected_memory_events[14], field, expected)?;
+    }
+    for field in [
+        "supervisor_read_denied",
+        "peer_continued",
+        "private_data_isolated",
+        "noninitial_stack_return",
+        "bootstrap_restored",
+        "ts_restored",
+        "tss_restored",
+        "continuations_cleared",
+    ] {
+        require_bool(user_verified, expected_memory_events[14], field, true)?;
+    }
+
+    let user_released = memory_records[15];
+    require_memory_header(
+        user_released,
+        expected_memory_events[15],
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "active_tasks",
+            "active_circles",
+            "attached_contexts",
+            "generations_retired",
+            "window_removed",
+            "kernel_cr3_restored",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(
+            user_released,
+            expected_memory_events[15],
+            field,
+            initial_free_frames,
+        )?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+        "active_tasks",
+        "active_circles",
+        "attached_contexts",
+    ] {
+        require_number(user_released, expected_memory_events[15], field, 0)?;
+    }
+    for field in [
+        "generations_retired",
+        "window_removed",
+        "kernel_cr3_restored",
+    ] {
+        require_bool(user_released, expected_memory_events[15], field, true)?;
+    }
+
+    let passed = memory_records[16];
     require_memory_header(
         passed,
-        expected_memory_events[10],
+        expected_memory_events[16],
         &["roots", "switches", "reused_frames"],
     )?;
-    require_number(passed, expected_memory_events[10], "roots", 2)?;
-    require_number(passed, expected_memory_events[10], "switches", 3)?;
+    require_number(passed, expected_memory_events[16], "roots", 2)?;
+    require_number(passed, expected_memory_events[16], "switches", 3)?;
     require_number(
         passed,
-        expected_memory_events[10],
+        expected_memory_events[16],
         "reused_frames",
         memory_test_data_frames,
     )?;
@@ -15069,6 +15346,12 @@ mod tests {
             r#"{"schema":1,"event":"kernel.memory_test.physical_window.ready","level":"info","base":"0xffff900000000000","length":4294967296,"supervisor":true,"writable":true,"executable":false,"bootstrap_root_unchanged":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.staged.verified","level":"info","regions":4,"data_frames":7,"table_frames":9,"low_code":"0x0000000000400000","exact_walk":true,"guards_absent":true,"distinct_ownership":true,"inactive":true,"allocation_failures":5,"population_failures":1,"cleanup_failures":6,"retry_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.staged.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"window_removed":true,"kernel_cr3_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.resident.ready","level":"info","roots":2,"user_regions":4,"data_frames":14,"table_frames":20,"probe_frames":1,"active_leases":11,"bound_leases":10,"kernel_permissions_checked":true,"descriptor_residency_checked":true,"supervisor_stack_checked":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.resident.verified","level":"info","switches":4,"low_code":"0x0000000000400000","physical_collision":"0x0000000000400000","isolated_values":true,"physical_alias_preserved":true,"read_only_faults":2,"guard_faults":2,"no_execute_faults":2,"exact_fault_resume":true,"accessed_dirty_validated":true,"bootstrap_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.resident.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"window_removed":true,"kernel_cr3_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.user.ready","level":"info","roots":2,"tasks":2,"circles":2,"regions_per_root":3,"data_frames":10,"table_frames":18,"active_leases":8,"bound_leases":8,"code_base":"0x0000000000400000","guarded_stack":true,"entry_admitted":true,"privilege_stack_resident":true,"gpr_only":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.user.verified","level":"info","entries":2,"resumed_reports":4,"root_switches":3,"faulted_tasks":1,"exited_tasks":1,"supervisor_read_denied":true,"peer_continued":true,"private_data_isolated":true,"noninitial_stack_return":true,"bootstrap_restored":true,"ts_restored":true,"tss_restored":true,"continuations_cleared":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.user.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_tasks":0,"active_circles":0,"attached_contexts":0,"generations_retired":true,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
@@ -16742,18 +17025,24 @@ mod tests {
     }
 
     #[test]
-    fn memory_transcript_rejects_staged_lifecycle_mutations() {
+    fn memory_transcript_rejects_owned_mapping_lifecycle_mutations() {
         let valid = valid_memory_transcript();
         let lines = valid.lines().collect::<Vec<_>>();
         for event in [
             "kernel.memory_test.physical_window.ready",
             "kernel.memory_test.staged.verified",
             "kernel.memory_test.staged.released",
+            "kernel.memory_test.resident.ready",
+            "kernel.memory_test.resident.verified",
+            "kernel.memory_test.resident.released",
+            "kernel.memory_test.user.ready",
+            "kernel.memory_test.user.verified",
+            "kernel.memory_test.user.released",
         ] {
             let index = lines
                 .iter()
                 .position(|line| line.contains(&format!(r#""event":"{event}""#)))
-                .expect("staged proof event");
+                .expect("owned mapping proof event");
             let record = lines[index];
             for (case, replacement) in [
                 ("missing", String::new()),
@@ -16781,17 +17070,23 @@ mod tests {
     }
 
     #[test]
-    fn memory_transcript_rejects_every_staged_field_mutation() {
+    fn memory_transcript_rejects_every_owned_mapping_field_mutation() {
         let valid = valid_memory_transcript();
         for event in [
             "kernel.memory_test.physical_window.ready",
             "kernel.memory_test.staged.verified",
             "kernel.memory_test.staged.released",
+            "kernel.memory_test.resident.ready",
+            "kernel.memory_test.resident.verified",
+            "kernel.memory_test.resident.released",
+            "kernel.memory_test.user.ready",
+            "kernel.memory_test.user.verified",
+            "kernel.memory_test.user.released",
         ] {
             let line = valid
                 .lines()
                 .find(|line| line.contains(&format!(r#""event":"{event}""#)))
-                .expect("staged proof event");
+                .expect("owned mapping proof event");
             let record = json_parser::new(line)
                 .parse_record()
                 .expect("valid fixture");
@@ -16813,7 +17108,7 @@ mod tests {
                     json_scalar::string(value) => {
                         (format!(r#""{value}""#), r#""mutated""#.into(), "0".into())
                     }
-                    json_scalar::null => panic!("staged fixture must not contain null"),
+                    json_scalar::null => panic!("memory fixture must not contain null"),
                 };
                 let original = format!(r#""{field}":{original}"#);
                 assert!(line.contains(&original), "missing fixture field {field}");
@@ -16826,22 +17121,51 @@ mod tests {
                         "accepted {event} field mutation {original} -> {replacement}"
                     );
                 }
+                let removed = if line.contains(&format!("{original},")) {
+                    line.replacen(&format!("{original},"), "", 1)
+                } else {
+                    line.replacen(&format!(",{original}"), "", 1)
+                };
+                assert_ne!(removed, line, "field removal missed {event} {field}");
+                assert!(
+                    verify_memory_transcript(
+                        &valid.replacen(line, &removed, 1),
+                        test_memory_bounds
+                    )
+                    .is_err(),
+                    "accepted missing field {event} {field}"
+                );
+                let duplicate = format!("{},{original}}}", line.trim_end_matches('}'));
+                assert!(
+                    verify_memory_transcript(
+                        &valid.replacen(line, &duplicate, 1),
+                        test_memory_bounds
+                    )
+                    .is_err(),
+                    "accepted duplicate field {event} {field}"
+                );
             }
         }
     }
 
     #[test]
-    fn memory_transcript_rejects_staged_private_and_duplicate_fields() {
+    fn memory_transcript_rejects_owned_mapping_private_fields() {
         let valid = valid_memory_transcript();
         for event in [
             "kernel.memory_test.physical_window.ready",
             "kernel.memory_test.staged.verified",
             "kernel.memory_test.staged.released",
+            "kernel.memory_test.resident.ready",
+            "kernel.memory_test.resident.verified",
+            "kernel.memory_test.resident.released",
+            "kernel.memory_test.user.ready",
+            "kernel.memory_test.user.verified",
+            "kernel.memory_test.user.released",
         ] {
             let line = valid
                 .lines()
                 .find(|line| line.contains(&format!(r#""event":"{event}""#)))
-                .expect("staged proof event");
+                .expect("owned mapping proof event");
             for extra in [
                 r#""private_root":"0x0000000000200000""#,
                 r#""private_marker":123456789"#,
@@ -17101,12 +17425,32 @@ mod tests {
         );
         verify_memory_symbols_absent("kernel_main T 100000 10\n").expect("normal symbols");
         assert!(verify_memory_symbols_absent("run_memory_test T 100000 10\n").is_err());
+        assert!(
+            verify_memory_symbols_absent(
+                "_ZN17anomalous_kernel17user_mapping_test3run17h1234567890abcdefE t 100000 10\n"
+            )
+            .is_err()
+        );
+        for symbol in [
+            "x86_64_owned_user_enter",
+            "x86_64_owned_user_resume",
+            "owned_user_payload_start",
+            "owned_user_report_one",
+        ] {
+            assert!(verify_memory_symbols_absent(&format!("{symbol} T 100000 10\n")).is_err());
+        }
         verify_memory_bytes_absent(b"ordinary normal kernel").expect("normal bytes");
         for event in [
             "kernel.memory_test.passed",
             "kernel.memory_test.physical_window.ready",
             "kernel.memory_test.staged.verified",
             "kernel.memory_test.staged.released",
+            "kernel.memory_test.resident.ready",
+            "kernel.memory_test.resident.verified",
+            "kernel.memory_test.resident.released",
+            "kernel.memory_test.user.ready",
+            "kernel.memory_test.user.verified",
+            "kernel.memory_test.user.released",
         ] {
             assert!(verify_memory_bytes_absent(event.as_bytes()).is_err());
         }

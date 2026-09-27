@@ -231,6 +231,8 @@ fn run_with_allocator(
         final_accounting.free, initial.free
     );
     super::owned_mapping_test::run(allocator, kernel_cr3);
+    super::active_mapping_test::run(allocator, kernel_cr3);
+    super::user_mapping_test::run(allocator, kernel_cr3);
     Ok(())
 }
 
