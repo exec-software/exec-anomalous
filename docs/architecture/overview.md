@@ -198,9 +198,22 @@ and loader bounds. Each route independently passed the document wire oracle,
 uncertain-save fault cases and final-pixel checks. Bounded qualification is
 complete; evidence is in the
 [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
-The next gate retains the RAM service across editor owner replacement, followed
-by scoped filesystem persistence with explicit durability semantics. Full
-Antimatter/Electron remains open.
+Proposed [ADR 0058](../adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+adds native editor replacement with the same RAM service retained. An explicit
+bootstrap-stack maintenance interval retires only the editor, checks unchanged
+service ownership/private state, and constructs a fresh editor and route
+generation. The service receives checked successor metadata and changes its
+document authority in userspace. The kernel does not recover document policy.
+
+The three cases distinguish unsaved editor state, a queued save discarded before
+commit and a committed save with a lost reply. A strict 122-record oracle checks
+both editor incarnations against independent document bytes and semantic
+checkpoints, with shared-renderer pixel evidence. Five focused verifier tests
+passed; implementation and full qualification remain in progress in the
+[Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
+Scoped filesystem persistence with explicit durability semantics follows. This
+does not retain bytes across service destruction or implement full Antimatter/
+Electron.
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of
@@ -412,9 +425,9 @@ veil. ADR 0054 qualifies a fixed two-caller shared service; production service
 discovery and asynchronous requests remain open. ADR 0055 implements bounded
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies the bounded RAM document service.
-ADR 0057 qualifies its bounded ELF comparison. Retaining the RAM service across
-editor owner replacement and then scoped filesystem persistence with explicit
-durability semantics follow;
+ADR 0057 qualifies its bounded ELF comparison. ADR 0058 adds native editor
+replacement with the RAM service retained; full qualification is pending.
+Scoped filesystem persistence with explicit durability semantics follows;
 Windows and macOS comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real
 multi-ABI application test. The

@@ -103,12 +103,22 @@ mod veil_profile;
     feature = "native_runtime_test",
     any(
         not(feature = "elf_application_test"),
-        all(feature = "elf_document_test", not(feature = "linux_application_test"))
+        all(
+            any(feature = "elf_document_test", feature = "native_relaunch_test"),
+            not(feature = "linux_application_test")
+        )
     )
 ))]
-#[cfg_attr(feature = "native_document_test", path = "native_document_profile.rs")]
+#[cfg_attr(feature = "native_relaunch_test", path = "native_relaunch_profile.rs")]
 #[cfg_attr(
-    not(feature = "native_document_test"),
+    all(
+        not(feature = "native_relaunch_test"),
+        feature = "native_document_test"
+    ),
+    path = "native_document_profile.rs"
+)]
+#[cfg_attr(
+    not(any(feature = "native_document_test", feature = "native_relaunch_test")),
     path = "native_runtime_profile.rs"
 )]
 mod native_runtime_profile;
@@ -225,7 +235,7 @@ pub(super) fn install_gate() -> bool {
 #[cfg(all(
     feature = "elf_application_test",
     not(feature = "linux_application_test"),
-    not(feature = "elf_document_test")
+    not(any(feature = "elf_document_test", feature = "native_relaunch_test"))
 ))]
 pub(super) fn run() -> ! {
     elf_profile::run()
@@ -248,7 +258,10 @@ pub(super) fn run() {
     feature = "native_runtime_test",
     any(
         not(feature = "elf_application_test"),
-        all(feature = "elf_document_test", not(feature = "linux_application_test"))
+        all(
+            any(feature = "elf_document_test", feature = "native_relaunch_test"),
+            not(feature = "linux_application_test")
+        )
     )
 ))]
 pub(super) fn run() -> ! {
@@ -999,7 +1012,10 @@ pub(super) fn is_active() -> bool {
         feature = "native_runtime_test",
         any(
             not(feature = "elf_application_test"),
-            all(feature = "elf_document_test", not(feature = "linux_application_test"))
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
         )
     ))]
     if native_runtime_profile::is_active() {
@@ -1017,7 +1033,10 @@ pub(super) fn user_frame_valid(frame: *const interrupts::interrupt_frame) -> boo
         feature = "native_runtime_test",
         any(
             not(feature = "elf_application_test"),
-            all(feature = "elf_document_test", not(feature = "linux_application_test"))
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
         )
     ))]
     if native_runtime_profile::is_active() {
@@ -1050,7 +1069,10 @@ pub(super) fn timer(
         feature = "native_runtime_test",
         any(
             not(feature = "elf_application_test"),
-            all(feature = "elf_document_test", not(feature = "linux_application_test"))
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
         )
     ))]
     if native_runtime_profile::is_active() {
@@ -1091,7 +1113,10 @@ pub(super) fn fault(
         feature = "native_runtime_test",
         any(
             not(feature = "elf_application_test"),
-            all(feature = "elf_document_test", not(feature = "linux_application_test"))
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
         )
     ))]
     if native_runtime_profile::is_active() {
@@ -1158,7 +1183,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         feature = "native_runtime_test",
         any(
             not(feature = "elf_application_test"),
-            all(feature = "elf_document_test", not(feature = "linux_application_test"))
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
         )
     ))]
     if native_runtime_profile::is_active() {

@@ -15,6 +15,7 @@ const profile: smoke_profile = smoke_profile {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&"native_relaunch_test")
         && !features.contains(&elf_document_smoke::feature)
         && !features.contains(&"veil_application_test")
         && !features.contains(&"shared_veil_test")

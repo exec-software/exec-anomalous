@@ -35,6 +35,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | native_runtime_smoke::feature
                     | native_document_smoke::feature
                     | elf_document_smoke::feature
+                    | native_relaunch_smoke::feature
                     | "elf_application_test"
                     | "linux_application_test"
                     | "veil_application_test"

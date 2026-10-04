@@ -70,6 +70,17 @@ struct transition_stack {
     bound: bool,
 }
 
+#[cfg(all(
+    feature = "native_relaunch_test",
+    not(feature = "linux_application_test")
+))]
+struct native_maintenance {
+    service: task_identity,
+    service_root: u64,
+    service_stack: u64,
+    editor: Option<task_identity>,
+}
+
 pub(super) type owned_execution = owned_execution_group<2>;
 
 /// Bounded task-group ownership; every root, lease and transition stack
@@ -88,6 +99,11 @@ pub(super) struct owned_execution_group<const task_count: usize> {
     selecting: bool,
     finishing: bool,
     released: bool,
+    #[cfg(all(
+        feature = "native_relaunch_test",
+        not(feature = "linux_application_test")
+    ))]
+    maintenance: Option<native_maintenance>,
 }
 
 impl<const task_count: usize> owned_execution_group<task_count> {
@@ -105,6 +121,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             selecting: false,
             finishing: false,
             released: false,
+            #[cfg(all(
+                feature = "native_relaunch_test",
+                not(feature = "linux_application_test")
+            ))]
+            maintenance: None,
         }
     }
 
@@ -1085,6 +1106,375 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         self.prepared = false;
         self.released = true;
         Ok(())
+    }
+}
+
+#[cfg(all(
+    feature = "native_relaunch_test",
+    not(feature = "linux_application_test")
+))]
+impl owned_execution_group<2> {
+    fn native_service_matches(
+        &self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        service: task_identity,
+    ) -> bool {
+        self.launches[1].as_ref().and_then(prepared_launch::task) == Some(service)
+            && self.registered[1]
+            && self.activated[1]
+            && tasks.snapshot(service).is_ok_and(|s| {
+                s.state() == crate::task::task_state::running && s.context_attached()
+            })
+            && scheduler
+                .snapshot(tasks)
+                .is_ok_and(|s| s.current() == Some(service) && s.reservation().is_none())
+    }
+
+    /// Preserve the running service's logical gate invocation while moving to
+    /// the bootstrap root. The caller must subsequently abandon this handler
+    /// stack through the separate integer-only maintenance continuation.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked; service CPU state has been captured, all
+    /// editor routes closed, and the exact terminal editor can never resume.
+    pub(super) unsafe fn native_maintenance_bootstrap(
+        &mut self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        editor: task_identity,
+        service: task_identity,
+    ) -> Result<(), &'static str> {
+        if self.maintenance.is_some()
+            || !self.prepared
+            || !self.selecting
+            || self.finishing
+            || self.released
+            || !self.access.is_current()
+            || !self.current_stack_is_owned()
+            || !self.native_service_matches(tasks, scheduler, service)
+            || self.launches[0].as_ref().and_then(prepared_launch::task) != Some(editor)
+            || !tasks
+                .snapshot(editor)
+                .is_ok_and(|s| s.state().is_terminal())
+            || !scheduler.snapshot(tasks).is_ok_and(|s| s.runnable() == 0)
+        {
+            return Err("native_maintenance_admission");
+        }
+        let service_root = self.root(1)?;
+        let service_stack = self.transition_stack_top(1)?;
+        if paging::read_cr3() != service_root
+            || unsafe { descriptors::selected_privilege_stack_top() } != service_stack
+        {
+            return Err("native_maintenance_current");
+        }
+        self.maintenance = Some(native_maintenance {
+            service,
+            service_root,
+            service_stack,
+            editor: Some(editor),
+        });
+        self.selecting = false;
+        // SAFETY: The independent bootstrap root retains the same live alias;
+        // the old handler stack remains owned until after the nonlocal return.
+        unsafe {
+            paging::write_cr3(self.access.bootstrap_root());
+            if !descriptors::select_privilege_stack_top(self.original_rsp0) {
+                return Err("native_maintenance_rsp0");
+            }
+        }
+        if !self.access.is_current() {
+            return Err("native_maintenance_root");
+        }
+        Ok(())
+    }
+
+    fn native_maintenance_valid(&self, tasks: &task_table, scheduler: &scheduler_table) -> bool {
+        let Some(state) = &self.maintenance else {
+            return false;
+        };
+        !self.selecting
+            && !self.finishing
+            && !self.released
+            && self.access.is_current()
+            && paging::read_cr3() == self.access.bootstrap_root()
+            && stack_contains_rsp(self.bootstrap_stack, 16 * 1024)
+            && unsafe { descriptors::selected_privilege_stack_top() } == self.original_rsp0
+            && self.native_service_matches(tasks, scheduler, state.service)
+            && self.root(1).ok() == Some(state.service_root)
+            && self.transition_stack_top(1).ok() == Some(state.service_stack)
+    }
+
+    /// Release only slot zero. Every successful step is recorded before the
+    /// next fallible clear; a retained stack-clear failure may be retried.
+    /// `expected` is the exact retained identity, or None for a failed prepare.
+    ///
+    /// # Safety
+    /// On the original bootstrap stack, IF clear/NMI masked. The editor's
+    /// scheduler context is already withdrawn; service ownership stays live.
+    pub(super) unsafe fn native_release_editor(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        scheduler: &scheduler_table,
+        expected: Option<task_identity>,
+        fail_stack_clear: bool,
+    ) -> Result<(), &'static str> {
+        if !self.native_maintenance_valid(tasks, scheduler)
+            || self.maintenance.as_ref().and_then(|state| state.editor) != expected
+        {
+            return Err("native_editor_release_state");
+        }
+        let launch = self.launches[0]
+            .as_ref()
+            .ok_or("native_editor_release_missing")?;
+        if let Some(identity) = launch.task() {
+            if Some(identity) != expected
+                || !tasks.snapshot(identity).is_ok_and(|s| {
+                    !s.context_attached()
+                        && (s.state().is_terminal() || s.state() == crate::task::task_state::ready)
+                })
+            {
+                return Err("native_editor_release_context");
+            }
+        } else if expected.is_some() && !launch.is_released() {
+            return Err("native_editor_release_identity");
+        }
+        if self.registered[0] {
+            // SAFETY: Bootstrap is selected; the exact editor is unresumable.
+            unsafe { self.access.unregister_root(self.root(0)?) }
+                .map_err(|_| "native_editor_unregister")?;
+            self.registered[0] = false;
+        }
+        let launch = self.launches[0]
+            .as_mut()
+            .ok_or("native_editor_release_missing")?;
+        if self.activated[0] && !self.revalidated[0] {
+            let mapping = unsafe { launch.committed_mapping_mut() }
+                .map_err(|_| "native_editor_release_commit")?;
+            unsafe { mapping.validate(allocator, &mut self.access) }
+                .map_err(|_| "native_editor_release_validate")?;
+            self.revalidated[0] = true;
+        }
+        // SAFETY: Only this editor's mappings/attachments are passed to cancel.
+        // It retains partial clear/release progress and rejects live contexts.
+        unsafe { launch.cancel(allocator, &mut self.access, tasks, circles) }
+            .map_err(|_| "native_editor_release_launch")?;
+        if let Some(stack) = self.stacks[0].as_mut() {
+            if stack.bound {
+                allocator
+                    .unbind(&stack.lease)
+                    .map_err(|_| "native_editor_stack_unbind")?;
+                stack.bound = false;
+            }
+            unsafe {
+                allocator.release_with(&mut stack.lease, |range| {
+                    !fail_stack_clear && self.access.clear_and_verify(range)
+                })
+            }
+            .map_err(|_| "native_editor_stack_clear")?;
+            self.stacks[0] = None;
+        }
+        self.launches[0] = None;
+        self.activated[0] = false;
+        self.revalidated[0] = false;
+        self.maintenance
+            .as_mut()
+            .ok_or("native_maintenance_missing")?
+            .editor = None;
+        Ok(())
+    }
+
+    /// Construct a fresh four-region editor without publishing a task. A false
+    /// population probe deliberately leaves the partial owner for cancellation.
+    ///
+    /// # Safety
+    /// Same immutable-source and exclusive bootstrap contracts as preparation;
+    /// the retained service cannot execute until maintenance explicitly ends.
+    #[inline(never)]
+    pub(super) unsafe fn native_prepare_editor(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        image: ((u64, u64), u64),
+        fail_population: bool,
+    ) -> Result<(), &'static str> {
+        if !self.native_maintenance_valid(tasks, scheduler)
+            || self.launches[0].is_some()
+            || self.stacks[0].is_some()
+            || self.registered[0]
+            || self
+                .maintenance
+                .as_ref()
+                .and_then(|state| state.editor)
+                .is_some()
+        {
+            return Err("native_editor_prepare_state");
+        }
+        let ((source, length), arena_base) = image;
+        if source < linker_address!(kernel_rodata_start)
+            || length == 0
+            || length > 8 * page_size
+            || source
+                .checked_add(length)
+                .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+        {
+            return Err("native_editor_payload_extent");
+        }
+        let mapping = make_native_arena_stage(&self.access, self.bootstrap_stack, arena_base)?;
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, length, user_code_base, 3, user_stack_top)
+                .map_err(|_| "native_editor_entry_plan")?;
+        self.launches[0] = Some(prepared_launch::new_with_native_arena(
+            mapping, admission, arena_base,
+        ));
+        let launch = self.launches[0]
+            .as_mut()
+            .ok_or("native_editor_prepare_missing")?;
+        unsafe {
+            launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                populate(mapping, access, 0, source, length)
+                    && populate(mapping, access, 1, 0, 0)
+                    && !fail_population
+            })
+        }
+        .map_err(|_| "native_editor_prepare_population")?;
+        let lease = unsafe {
+            allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                self.access.clear_and_verify(range)
+            })
+        }
+        .map_err(|_| "native_editor_stack_allocate")?;
+        self.stacks[0] = Some(transition_stack {
+            lease,
+            bound: false,
+        });
+        let stack = self.stacks[0]
+            .as_mut()
+            .ok_or("native_editor_stack_missing")?;
+        allocator
+            .bind(&stack.lease)
+            .map_err(|_| "native_editor_stack_bind")?;
+        stack.bound = true;
+        let mut initial = scheduler_frame::initial(admission.bounds().entry());
+        initial.stack_pointer = admission.bounds().initial_stack_pointer();
+        unsafe { ptr::write(self.frame(0)?, initial) };
+        Ok(())
+    }
+
+    pub(super) fn native_commit_editor(
+        &mut self,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        scheduler: &scheduler_table,
+        principal: u64,
+    ) -> Result<task_identity, &'static str> {
+        if !self.native_maintenance_valid(tasks, scheduler)
+            || self
+                .maintenance
+                .as_ref()
+                .and_then(|state| state.editor)
+                .is_some()
+        {
+            return Err("native_editor_commit_state");
+        }
+        let identity = self.commit(0, tasks, circles, principal)?;
+        // No fallible operation follows task publication before retaining it.
+        self.maintenance
+            .as_mut()
+            .expect("validated native maintenance")
+            .editor = Some(identity);
+        Ok(identity)
+    }
+
+    /// # Safety
+    /// The fresh committed editor remains unpublished to the scheduler; its
+    /// immutable mappings and transition stack stay owned through final entry.
+    pub(super) unsafe fn native_activate_editor(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+    ) -> Result<(), &'static str> {
+        if !self.native_maintenance_valid(tasks, scheduler)
+            || self.maintenance.as_ref().and_then(|state| state.editor) != Some(identity)
+            || self.registered[0]
+            || !tasks
+                .snapshot(identity)
+                .is_ok_and(|s| s.state() == crate::task::task_state::ready && !s.context_attached())
+        {
+            return Err("native_editor_activate_state");
+        }
+        let launch = self.launches[0]
+            .as_mut()
+            .ok_or("native_editor_activate_missing")?;
+        let mapping = unsafe { launch.committed_mapping_mut() }
+            .map_err(|_| "native_editor_activate_commit")?;
+        unsafe { mapping.prepare_activation(allocator, &mut self.access) }
+            .map_err(|_| "native_editor_activate_validate")?;
+        self.activated[0] = true;
+        unsafe { self.access.register_root(self.root(0)?) }
+            .map_err(|_| "native_editor_register")?;
+        self.registered[0] = true;
+        Ok(())
+    }
+
+    /// End the unpublished interval only after both exact contexts are admitted.
+    /// The caller next selects the unchanged service and restores its saved CPU.
+    pub(super) fn native_maintenance_resume(
+        &mut self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        editor: task_identity,
+    ) -> Result<(), &'static str> {
+        if !self.native_maintenance_valid(tasks, scheduler)
+            || self.maintenance.as_ref().and_then(|state| state.editor) != Some(editor)
+            || !self.registered[0]
+            || !self.activated[0]
+            || self.launches[0].as_ref().and_then(prepared_launch::task) != Some(editor)
+            || !tasks
+                .snapshot(editor)
+                .is_ok_and(|s| s.state() == crate::task::task_state::ready && s.context_attached())
+            || !scheduler
+                .snapshot(tasks)
+                .is_ok_and(|s| s.admitted() == 2 && s.runnable() == 1)
+            || scheduler.context(tasks, editor).ok()
+                != Some(crate::scheduler::scheduler_context::initial)
+        {
+            return Err("native_maintenance_resume_state");
+        }
+        self.maintenance = None;
+        self.selecting = true;
+        Ok(())
+    }
+
+    /// Full RW, arena, user-stack and transition-stack observation while the
+    /// service is quiescent on the independent bootstrap continuation.
+    pub(super) fn native_service_hashes(
+        &self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+    ) -> Option<[u64; 4]> {
+        if !self.native_maintenance_valid(tasks, scheduler) {
+            return None;
+        }
+        let launch = self.launches[1].as_ref()?;
+        let stack = self.stacks[1].as_ref()?.lease.range()?;
+        unsafe {
+            Some([
+                self.access
+                    .proof_hash_range(launch.mapping().data_range(1)?)?,
+                self.access
+                    .proof_hash_range(launch.mapping().data_range(2)?)?,
+                self.access
+                    .proof_hash_range(launch.mapping().data_range(launch.stack_region())?)?,
+                self.access.proof_hash_range(stack)?,
+            ])
+        }
     }
 }
 

@@ -247,10 +247,19 @@ records the evidence. Proposed [ADR 0057](docs/adr/0057-prove-elf-loading-of-the
 qualifies the same bounded contract through the userspace ELF loader, retaining
 the native `int 0xf4` personality and unchanged native client bytes.
 The [ELF Document Log](notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
-records the completed comparison and verified zero-tail compaction. The next gate
-retains the RAM service across editor owner replacement, followed by scoped
-filesystem persistence with explicit durability semantics. No saved bytes survive
-destruction of this RAM service, and a full Antimatter/Electron port remains open.
+records the completed comparison and verified zero-tail compaction.
+
+Proposed [ADR 0058](docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+adds native editor replacement while the same RAM document service stays alive.
+Three cases distinguish unsaved edits, a discarded queued save and a committed
+save whose reply is lost. Fresh task/channel generations and document handles
+separate the replacement editor from the retired owner. The strict oracle checks
+122 records, including independently specified document packets and surfaces.
+Five focused verifier tests passed; implementation and full qualification remain
+in progress in the [Native Relaunch Log](notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
+Scoped filesystem persistence with explicit durability semantics follows. No
+saved bytes survive destruction of this RAM service, and a full Antimatter/
+Electron port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -285,9 +294,9 @@ startup/syscall route. ADR 0053 implements the bounded userspace policy
 relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies bounded RAM document open/save within that fixed proof.
-ADR 0057 qualifies the same bounded contract's ELF comparison. Retaining the
-service across editor owner replacement and then scoped filesystem persistence
-with explicit durability semantics follow.
+ADR 0057 qualifies the same bounded contract's ELF comparison. ADR 0058 adds
+native editor replacement with the service retained; qualification is pending.
+Scoped filesystem persistence with explicit durability semantics follows.
 Windows and macOS comparisons follow later.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
@@ -524,6 +533,9 @@ make native-document-smoke # exercise open/save/reopen and uncertain save outcom
 make elf-document-inspect # inspect zero-tail compaction and the unchanged loader bounds
 make elf-document-image # build the native/ELF document comparison
 make elf-document-smoke # compare exact saves, uncertain faults and final pixels
+make native-relaunch-inspect # inspect the native editor-replacement artifact
+make native-relaunch-image # build replacement with a retained RAM document service
+make native-relaunch-smoke # verify saved bytes, stale authority and service continuity
 make elf-application-inspect # inspect client, compact ELF, loader and inert plan
 make elf-application-image # build the separate userspace ELF loading comparison
 make elf-application-smoke # compare native/ELF loading, pixels and cleanup

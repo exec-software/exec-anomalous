@@ -334,12 +334,15 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// control checks for every word. This exposes only a hash, never an alias.
     ///
     /// # Safety
-    /// The caller retains read authority over all 8192 bytes of owned RAM.
+    /// The caller retains read authority over the complete bounded owned range.
     /// Sole BSP, IF clear and NMI masked throughout; roots, mapping leases and
     /// alias tables remain unchanged until return. No callback or pointer escapes.
-    #[cfg(feature = "shared_veil_test")]
+    #[cfg(any(feature = "shared_veil_test", feature = "native_relaunch_test"))]
     pub(super) unsafe fn proof_hash_range(&self, range: physical_range) -> Option<u64> {
-        if range.length != 8192 || !range.base.is_multiple_of(8) {
+        if !(range.length == 8192
+            || (cfg!(feature = "native_relaunch_test") && matches!(range.length, 16384 | 32768)))
+            || !range.base.is_multiple_of(8)
+        {
             return None;
         }
         // address validates the complete range and retained current root/alias,
@@ -347,7 +350,9 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
         let address = self.address(range)?;
         // SAFETY: Full readable aligned range is checked above and retained by
         // the caller's exclusion contract through this nonescaping observation.
-        let words = unsafe { core::slice::from_raw_parts(address as *const u64, 1024) };
+        let words = unsafe {
+            core::slice::from_raw_parts(address as *const u64, range.length as usize / 8)
+        };
         let hash = proof_hash_words(words);
         self.is_current().then_some(hash)
     }
@@ -370,7 +375,7 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
 // Volatile word reads retain full observation coverage even when other kernel
 // code owns the writable mapping. Little-endian byte order matches the existing
 // per-word proof and packet FNV hashes; this function has no privileged accesses.
-#[cfg(any(test, feature = "shared_veil_test"))]
+#[cfg(any(test, feature = "shared_veil_test", feature = "native_relaunch_test"))]
 fn proof_hash_words(words: &[u64]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for word in words {

@@ -25,9 +25,10 @@ A terminal task is never reset to ready.
 Add an opt-in `native_relaunch_test` profile, `native-relaunch` tooling and a
 separately inspected `anomalous-native-relaunch-client` fixture. Retain the
 native `int 0xf4` personality, bounded document records and four-region native
-owner geometry. Each scenario has one service lifetime and two editor
-lifetimes, with at most two tasks live at once. The preceding native and ELF
-profiles keep their acceptance rules.
+owner geometry. Each scenario has one service lifetime and two executed editor
+lifetimes, plus a committed but unadmitted editor cancellation probe, with at
+most two tasks live at once. The preceding native and ELF profiles keep their
+acceptance rules.
 
 ### Three observable outcomes
 
@@ -52,9 +53,9 @@ reply at handle generation two, rejects the old handle, then performs another
 edit/save/read/close/reopen/close sequence. Reopen uses handle generation three.
 The fresh save request sequence begins at one against the recovered version.
 The replacement does not inherit the old editor's pending snapshot, undo
-history, saved acknowledgement or
-private memory. A fresh open reports the surviving store's current state; it
-does not retroactively acknowledge a lost request to a destroyed editor.
+history, saved acknowledgement or private memory. A fresh open reports the
+surviving store's current state; it does not retroactively acknowledge a lost
+request to a destroyed editor.
 
 ### Retained service and destructive owner replacement
 
@@ -81,21 +82,24 @@ and restart the whole CPU session or rewrite the service's document store.
 
 Construct the replacement through retained preparation ownership after the old
 owner is gone. Check strictly advancing task and circle generations, zeroed
-data/stack/arena storage before startup overlay, separate root/stack ownership and a clean
-editor CPU image. Validate the selected service frame/root/TSS and all new
-bindings before publishing another single-use user-session continuation.
-No allocator alias or checked-copy span crosses that publication. Failed
-admission and cancellation may consume generations; advancement need not be
-exactly one.
+data/stack/arena storage before startup overlay, separate root/stack ownership
+and a clean editor CPU image. Validate the selected service frame/root/TSS and
+all new bindings before publishing another single-use user-session continuation.
+No allocator alias or checked-copy span crosses that publication. Cancellation
+of a committed but unadmitted replacement may consume a task generation;
+advancement need not be exactly one.
 
 The pair owns 66 frames and twelve leases. With only the retained service it
 owns 33 frames (24 data and nine page-table frames) and six leases. Replacing
 the editor restores the 66-frame/twelve-lease live pair; final teardown returns
 the original accounting. An injected release failure must retain the old
-editor's remaining ownership for retry. An injected replacement preparation
-failure must retain its partial owner until cancellation. Neither failure may
-clear, replace or dispatch the service, publish an incomplete editor, or make
-ambiguous storage allocatable.
+editor's remaining ownership for retry. An injected replacement population
+callback failure must retain its partial prepared owner until cancellation and
+retry. A separate publication-preflight failure cancels a committed but
+unadmitted replacement before another attempt. This does not roll back an
+already admitted scheduler task. None of these paths may clear, replace or
+dispatch the service, publish an incomplete editor, or make ambiguous storage
+allocatable.
 
 ### Userspace document authority
 
@@ -107,8 +111,9 @@ the ordinary descriptor format remains unchanged. A separate acknowledgement
 must name the exact current replacement task generation before new client work
 is admitted. Wrong-role, wrong-generation and repeated acknowledgements fail
 without advancing that lifecycle. Userspace policy checks the expected previous
-client before changing its client binding, invalidates the previous open handle, and retains
-the document identity, committed bytes, version and nonwrapping handle history.
+client before changing its client binding, invalidates the previous open handle,
+and retains the document identity, committed bytes, version and nonwrapping
+handle history.
 Wrong or stale replacement observations fail before mutation. Old client
 authority and old document handles remain rejected after a successful change.
 
@@ -120,7 +125,8 @@ from its retained userspace state and performs the policy transition itself.
 ## Acceptance and evidence
 
 Preserve the original 21-record native baseline, then require an exact ordered
-relaunch transcript. Independently construct expected document wire bytes and
+122-record relaunch transcript, including 24 surfaces and 69 document packet
+hashes. Independently construct expected document wire bytes and
 surface checkpoints without calling the guest store or save-state methods.
 Verify both initial-editor and replacement-editor sequences, committed versions,
 fresh handle generations, stale-authority rejection, discarded queued work,
@@ -136,10 +142,12 @@ root/stack bindings. Require actual fresh zero observations and retry evidence,
 not solely a final success boolean. Emit no private text, pointers, physical
 addresses, saved register values or arbitrary user-provided serial content.
 
-Host tests cover failed lifecycle preflights without mutation, owner-specific
-release and construction failure/retry, stale prepared tokens, authority change
-and generation exhaustion. Retain and inspect the exact kernel/client binaries,
-all admitted indirect targets and bootstrap/gate/fault/timer/client stack bounds.
+Host tests cover the userspace authority change, descriptor validation,
+generation exhaustion and strict evidence mutations. Existing launch/channel
+tests remain mandatory. The native proof exercises the owner-specific release,
+preparation and publication-preflight failures and retries described above.
+Retain and inspect the exact kernel/client binaries, all admitted indirect
+targets and bootstrap/gate/fault/timer/client stack bounds.
 The eight-page RX, two-page data, guarded 32 KiB arena, two-page user stack and
 Threshold staging limits remain mandatory.
 

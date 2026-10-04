@@ -66,3 +66,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0056: Prove task-bound native document open and save](0056-prove-task-bound-native-document-open-and-save.md) — Proposed; native RAM document service implemented, bounded qualification complete.
 
 - [0057: Prove ELF loading of the native document contract](0057-prove-elf-loading-of-the-native-document-contract.md) — Proposed; bounded ELF/native document comparison with verified zero-tail compaction implemented and qualified.
+
+- [0058: Prove native editor replacement with a retained document service](0058-prove-native-editor-replacement-with-a-retained-document-service.md) — Proposed; implementation and full qualification in progress, with focused protocol/tooling checks passed.

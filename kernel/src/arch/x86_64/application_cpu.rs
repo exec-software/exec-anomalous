@@ -269,6 +269,28 @@ impl<const task_count: usize> cpu_session_group<task_count> {
         self.tasks.get(index)
     }
 
+    /// A captured user is quiescent while the clean kernel image remains live.
+    /// Maintenance retains this session and never restores bootstrap controls.
+    #[cfg(feature = "native_relaunch_test")]
+    pub(super) fn maintenance_is_ready(&self) -> bool {
+        task_count == 2 && self.controls_are_active() && self.user_owner.is_none()
+    }
+
+    /// Reset only the retired editor's image before another task occupies slot
+    /// zero. The controller has withdrawn that task and retains service slot one.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, on the bootstrap maintenance continuation.
+    /// No old editor context can resume, and the service image stays retained.
+    #[cfg(feature = "native_relaunch_test")]
+    pub(super) unsafe fn reset_native_editor(&mut self) -> bool {
+        if !self.maintenance_is_ready() {
+            return false;
+        }
+        self.tasks[0].initialize();
+        self.tasks[0].is_initial_clean()
+    }
+
     /// Establish the same legacy CPU profile plus an explicitly owned SYSCALL
     /// boundary. Initial SCE remains required clear; `prepare` and all native
     /// profiles keep their original rejection of boot-provided entry targets.
@@ -504,6 +526,44 @@ unsafe fn write_efer(value: u64) {
 
 #[cfg(not(test))]
 core::arch::global_asm!(include_str!("application_cpu_entry.S"), options(att_syntax));
+
+// This continuation deliberately keeps the CPU session active with its clean
+// kernel image selected. It is separate from the terminal resume contract,
+// which requires restoration of original controls and a complete session wipe.
+#[cfg(all(not(test), feature = "native_relaunch_test"))]
+core::arch::global_asm!(
+    ".text",
+    ".global x86_64_application_checkpoint_kernel",
+    ".type x86_64_application_checkpoint_kernel, @function",
+    "x86_64_application_checkpoint_kernel:",
+    "cli",
+    "movw $0x10, %ax",
+    "movw %ax, %ds",
+    "movw %ax, %es",
+    "movw %ax, %ss",
+    "movw %ax, %fs",
+    "movw %ax, %gs",
+    "movq %rsi, %rsp",
+    "popq %r15",
+    "popq %r14",
+    "popq %r13",
+    "popq %r12",
+    "popq %rbp",
+    "popq %rbx",
+    "movq %rdi, %rax",
+    "retq",
+    ".size x86_64_application_checkpoint_kernel, . - x86_64_application_checkpoint_kernel",
+    options(att_syntax)
+);
+
+#[cfg(all(not(test), feature = "native_relaunch_test"))]
+unsafe extern "C" {
+    /// # Safety
+    /// Exact single-use suspended application-enter continuation; bootstrap
+    /// CR3/TSS restored, IF clear, saved service CPU image retained, clean kernel
+    /// image active. All subsequent maintenance Rust remains integer-only.
+    pub(super) fn x86_64_application_checkpoint_kernel(status: u64, kernel_rsp: u64) -> !;
+}
 
 #[cfg(not(test))]
 unsafe extern "C" {

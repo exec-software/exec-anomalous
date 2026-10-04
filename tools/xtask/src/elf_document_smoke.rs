@@ -24,6 +24,7 @@ const profile: smoke_profile = smoke_profile {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&"native_relaunch_test")
         && !features.iter().any(|value| {
             matches!(
                 *value,

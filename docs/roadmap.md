@@ -29,10 +29,14 @@ Proposed [ADR 0057](adr/0057-prove-elf-loading-of-the-native-document-contract.m
 qualifies the same bounded contract through ELF while preserving native client
 bytes, the native personality and existing loader bounds. The
 [ELF Document Log](../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
-records the completed qualification. Retaining the RAM service across editor
-owner replacement comes next, then scoped filesystem persistence with explicit
-durability semantics. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
-own named execution/service personality.
+records the completed qualification. Proposed
+[ADR 0058](adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+adds native editor replacement while retaining the RAM service. Implementation
+and full qualification remain in progress in the
+[Native Relaunch Log](../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
+Scoped filesystem persistence with explicit durability semantics follows. The
+Linux Antimatter copy outside the VM remains the behavioral reference. Windows
+and macOS comparisons come later, each with its own execution/service personality.
 
 The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
 audits the sibling projects and proposes the application gates. Ny's host target,
@@ -228,10 +232,11 @@ boundaries and the source evidence. The next gates are:
    Preserve ADR 0056's qualified RAM document service, exact snapshot
    acknowledgements and unknown-outcome handling, together with ADR 0057's
    qualified bounded ELF comparison. Close/reopen keeps bytes only while the
-   same service lives. Next retain that service across editor owner replacement,
-   then introduce scoped filesystem persistence with explicit durability
-   semantics; each requires separate evidence. Live growth, threads/TLS, asynchronous events, queues and restart
-   retain independent gates. ELF parsing confers no execution authority.
+   same service lives. Complete ADR 0058's native editor-replacement qualification
+   with the service retained, then introduce scoped filesystem persistence with
+   explicit durability semantics. Each requires separate evidence. Live growth,
+   threads/TLS, asynchronous events, queues and service restart retain independent
+   gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy
    on the host outside the VM, then add Windows and macOS comparisons. Foreign
    startup, syscalls and runtime dependencies require separate coverage evidence.

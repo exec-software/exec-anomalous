@@ -558,4 +558,35 @@ mod tests {
         );
         assert_eq!(observed(&state), stable);
     }
+
+    #[test]
+    fn acknowledged_edit_then_undo_and_reedit_preserves_next_save_binding() {
+        let mut state = opened_editor_state::from_open(11, 1, 1, b"const before = 1;").unwrap();
+        edit(&mut state);
+        let first = state.begin_save().unwrap();
+        state.acknowledge_save(reply(&first)).unwrap();
+        assert_eq!(state.text(), b"const after = 1;");
+        assert_eq!(state.version(), 2);
+        assert!(!state.is_dirty());
+        assert_eq!(state.undo_depth(), 1);
+
+        state.undo().unwrap();
+        assert_eq!(state.text(), b"const before = 1;");
+        assert_eq!(state.revision(), 3);
+        assert_eq!(state.undo_depth(), 0);
+        assert!(state.is_dirty());
+        state.set_selection(6, 12).unwrap();
+        state.insert(b"later").unwrap();
+        let next = state.begin_save().unwrap();
+        assert_eq!(next.text(), b"const later = 1;");
+        assert_eq!(next.document(), 11);
+        assert_eq!(next.generation(), 1);
+        assert_eq!(next.base_version(), 2);
+        assert_eq!(next.request(), 2);
+        assert_eq!(next.revision(), 4);
+        assert_eq!(state.saved_text(), b"const after = 1;");
+        assert_eq!(state.selection(), (11, 11));
+        assert_eq!(state.undo_depth(), 1);
+        assert!(state.is_dirty());
+    }
 }

@@ -327,11 +327,12 @@ fn old_editor(
     assert_eq!(state.version(), 2);
     assert!(!state.is_dirty());
     publish(state, handles, 3, buffers);
-    receive_command(state, handles, 3, selection(6, 11), buffers);
+    receive_command(state, handles, 3, application_input_action::undo, buffers);
+    receive_command(state, handles, 4, selection(6, 12), buffers);
     receive_command(
         state,
         handles,
-        4,
+        5,
         application_input_action::replace_selection(b"later"),
         buffers,
     );
@@ -353,7 +354,7 @@ fn old_editor(
     assert_eq!(startup.scenario(), 2);
     // A separate input handshake proves the service has reached its cut point.
     // The semantic saved reply stays unread in its route when this task faults.
-    receive_command(state, handles, 5, selection(11, 11), buffers);
+    receive_command(state, handles, 6, selection(11, 11), buffers);
     state
         .mark_save_unknown(
             snapshot.document(),
@@ -388,7 +389,7 @@ fn replacement_editor(
     assert_eq!(state.undo_depth(), 0);
     assert!(!state.is_dirty());
     assert!(state.pending_save().is_none());
-    let old_save = record::save(startup.document(), 1, 2, 2, 3, pending).unwrap();
+    let old_save = record::save(startup.document(), 1, 2, 2, 4, pending).unwrap();
     // The same numeric route family and document handle from the retired
     // editor grant no access to this fresh task or the new service route.
     buffers.request.copy_from_slice(&old_save.encode());
@@ -641,6 +642,8 @@ fn replace_editor(
     expect_status(call(9, 0, 0, 0, 0), 0);
     // The service resumes on its original stack/arena/CPU continuation before
     // any successor runs. Failed metadata copies leave the receipt available.
+    expect_status(call(4, 0, 0, 0, 0), 4);
+    expect_status(call(5, 0, 0, 0, 0), 4);
     check_canary(buffers);
     observe_store(store, expected_text, expected_version);
     buffers.response.fill(0x6b);
@@ -683,7 +686,7 @@ fn replace_editor(
         store.reassign_editor(startup.authority(), successor.authority()),
         Err(replacement_error::stale_authority)
     );
-    let replay = record::save(startup.document(), 1, 2, 2, 3, pending).unwrap();
+    let replay = record::save(startup.document(), 1, 2, 2, 4, pending).unwrap();
     assert_eq!(
         store.execute(startup.authority(), &replay),
         Err(service_error::wrong_authority)
@@ -739,11 +742,12 @@ fn service(
     accept_save(state, serve_document(startup, 2, store, buffers));
     observe_store(store, committed, 2);
     inspect_surface(state, 3, handles, buffers);
-    service_command(state, handles, 3, selection(6, 11), buffers);
+    service_command(state, handles, 3, application_input_action::undo, buffers);
+    service_command(state, handles, 4, selection(6, 12), buffers);
     service_command(
         state,
         handles,
-        4,
+        5,
         application_input_action::replace_selection(b"later"),
         buffers,
     );
@@ -753,7 +757,7 @@ fn service(
         let request = record::decode(buffers.request).unwrap();
         assert_eq!(
             request,
-            record::save(startup.document(), 1, 2, 2, 3, pending).unwrap()
+            record::save(startup.document(), 1, 2, 2, 4, pending).unwrap()
         );
         let reply = store.execute(startup.authority(), &request).unwrap();
         assert_eq!(reply.kind(), operation::saved);
@@ -762,15 +766,15 @@ fn service(
         buffers.response.copy_from_slice(&reply.encode());
         send(handles[3], buffers.response, 3);
         poison(buffers.response);
-        application_input_v1::try_new(5, selection(11, 11))
+        application_input_v1::try_new(6, selection(11, 11))
             .unwrap()
             .encode_into(buffers.input)
             .unwrap();
-        send(handles[1], buffers.input, 5);
+        send(handles[1], buffers.input, 6);
         poison(buffers.input);
     }
     // The old editor consumes the last surface ACK, then exits or faults. In
-    // case2 it consumes only input5; response3 remains queued and is revoked.
+    // case2 it consumes only input6; response3 remains queued and is revoked.
     yield_peer();
     let successor = replace_editor(startup, store, buffers);
     let handles = successor.handles();

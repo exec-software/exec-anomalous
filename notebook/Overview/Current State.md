@@ -27,9 +27,10 @@ implements that policy in a separate userspace veil. ADR 0054 qualifies a
 shared two-caller service. ADR 0055 now implements copied native startup and
 private arenas, with bounded qualification complete. ADR 0056 implements a native
 RAM document service, now qualified as a bounded proof. ADR 0057 qualifies its
-bounded ELF comparison. Retaining the service across editor owner replacement
-comes next, then scoped filesystem persistence with explicit durability
-semantics; Windows/macOS remain later work.
+bounded ELF comparison. ADR 0058 adds native editor replacement while retaining
+the service; implementation and full qualification are in progress. Scoped
+filesystem persistence with explicit durability semantics follows; Windows/macOS
+remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -65,6 +66,36 @@ persistence and full Antimatter integration need their own proofs. Antimatter re
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
 
+## Native editor replacement — implementation and qualification in progress
+
+Proposed [ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
+adds the `native_relaunch_test` proof and a separate native Rust client. One RAM
+document service retains its task, circle, mappings, saved frame, private memory
+and CPU image while the controller destructively retires and replaces an editor
+on the original kernel stack. The service applies the new document-authority
+binding in userspace after receiving checked successor metadata.
+
+The three cases replace the editor after an acknowledged save followed by
+unsaved edits, a fault before a second queued save executes, and a fault after
+that save commits but before its reply is consumed. Fresh opens must recover
+the actual committed bytes/version. Old routes and handles are revoked; the new
+editor starts with zeroed private storage and performs another save/read/reopen
+sequence. The proof includes owner-specific cleanup and construction retries
+while the same service remains retained.
+
+The independent oracle requires 122 ordered records, including 24 surface
+checkpoints and 69 document packet hashes across both editor incarnations.
+Five focused verifier tests passed. Native execution, emitted-code review and
+full regression qualification remain pending; the
+[Native Relaunch Log](../Development/2026-10-04%20Native%20Relaunch%20Log.md)
+records current receipts. Commands are `make native-relaunch-inspect`,
+`make native-relaunch-image` and `make native-relaunch-smoke`.
+
+This retains the native `int 0xf4` personality and fixed mapping bounds. It adds
+no filesystem, durability across service/machine restart, general process
+manager or full Antimatter/Electron port. Scoped filesystem persistence with
+explicit durability semantics is the next document gate.
+
 ## ELF document comparison — bounded qualification complete
 
 Proposed [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md)
@@ -82,8 +113,9 @@ KVM/AMD at 96 MiB and 320 MiB with captures. The
 records the final receipts. Use `make elf-document-inspect`,
 `make elf-document-image` and `make elf-document-smoke`. This introduces no
 Linux personality, arbitrary ELF admission or persistence beyond a live RAM
-service. The next gate retains the RAM service across editor owner replacement,
-then introduces scoped filesystem persistence with explicit durability semantics.
+service. ADR 0058 adds native editor replacement with the service retained,
+with qualification pending. Scoped filesystem persistence with explicit durability
+semantics follows.
 
 ## Native document open/save — bounded qualification complete
 
@@ -109,9 +141,9 @@ records the qualification and memory/artifact receipts. Commands are
 `make native-document-smoke`. Bytes survive close/reopen only inside the same
 live service. This does not prove saved data across editor/service destruction,
 a filesystem, durable storage or full Antimatter/Electron. ADR 0057 qualifies
-the contract's bounded ELF comparison. Retaining the service across editor owner
-replacement comes next, followed by scoped filesystem persistence with explicit
-durability semantics.
+the contract's bounded ELF comparison. ADR 0058 adds native editor replacement
+with the service retained, with qualification pending. Scoped filesystem
+persistence with explicit durability semantics follows.
 
 ## Native startup and private arenas — bounded qualification complete
 
@@ -133,9 +165,10 @@ in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.m
 
 ADR 0056 now implements the bounded native RAM document follow-up described
 above, now qualified. ADR 0057 also qualifies the bounded contract through ELF.
-Retaining the service across editor owner replacement comes next, then scoped
-filesystem persistence with explicit durability semantics. A general runtime
-and full Antimatter/Electron remain open; Ny/HAG retain their separate gates.
+ADR 0058 adds native editor replacement with the service retained; qualification
+is pending. Scoped filesystem persistence with explicit durability semantics
+follows. A general runtime and full Antimatter/Electron remain open; Ny/HAG retain
+their separate gates.
 
 ## Shared two-caller userspace veil — completed checkpoint
 
