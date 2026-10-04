@@ -503,6 +503,7 @@ The supported bring-up host is currently x86-64 Linux. Install:
 
 - rustup;
 - GNU Make and Bash;
+- Python 3.11 or newer for the isolated VirtualBox runner and its host tests;
 - GNU binutils (`as`, `ld`, `nm`, `objcopy`, and `addr2line`);
 - QEMU for the automated smoke test; and
 - VirtualBox 7 for the primary interactive workflow.
@@ -817,6 +818,8 @@ python3 scripts/virtualbox-proof.py --image build/anomalous.img \
   --output build/virtualbox-normal-run --expect-event boot.ready
 ~~~
 
+Each run also gets a unique `VBOX_IPC_SOCKETID`: changing the settings directory
+alone does not isolate an already-running VirtualBox background service.
 The runner uses one CPU and 512 MiB, disables network/USB/audio, retains the raw
 image, VDI, VM configuration, command receipts, serial log, PNG and process
 cgroups, then powers the VM off. Each CLI call and guest wait has a deadline.
@@ -827,6 +830,13 @@ existing `cargo xtask verify-native-relaunch-log` or `verify-elf-relaunch-log`
 oracle. The corresponding `verify-*-relaunch-frame` command accepts a complete
 canonical `P6\n1024 768\n255\n` RGB capture and checks the editor patch. Full-frame
 comparison against a retained qualified capture is a separate check.
+
+On the current AMD host, VirtualBox 7.2.6 boots the normal shell and workspace
+desktop, but masks the `XSaveErPtr` capability required by the newer application
+CPU profile. Both replacement proofs correctly stop at admission. Keep
+using QEMU for that ABI proof until VirtualBox CPU-state preservation is
+separately qualified; see the
+[host investigation](notebook/Development/2026-10-04%20Persistence%20Foundation%20and%20VirtualBox%20Log.md).
 
 The portable durable-document foundation is in
 `anomalous_document_protocol::durable`, under proposed

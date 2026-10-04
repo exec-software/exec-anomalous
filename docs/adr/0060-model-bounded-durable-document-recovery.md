@@ -1,6 +1,6 @@
 # ADR 0060: Model bounded durable document recovery
 
-- Status: Proposed; portable implementation under qualification
+- Status: Proposed; portable model qualified, native device integration pending
 - Date: 2026-10-04
 - Related: ADR 0004, ADR 0013, ADR 0045, ADR 0056, ADR 0058, ADR 0059
 
@@ -25,6 +25,9 @@ operations. Its successful flush must make preceding successful writes survive
 the restart being modeled. Writes may be torn or uncertain on failure. The
 adapter must preserve sectors outside a write's addressed sector; the model
 does not cover arbitrary disk corruption, dishonest flushes, or media rollback.
+Before reusing a failed adapter, its previous commands must have completed,
+been aborted/reset, or otherwise been fenced. Dropping the Rust store alone
+cannot prevent a delayed timed-out write from overwriting a reused slot.
 
 Formatting is a deliberate operation on a dedicated disposable extent, allowed
 only after all five sectors are verified zero. Recovery never silently formats
@@ -33,12 +36,16 @@ volume/object identity. Two alternating body/commit pairs hold sequence, mount
 epoch, content version and at most 31 printable ASCII bytes. Integrity checks
 detect accidental corruption, not hostile modification or authority. The
 experimental layout is versioned but is not a stable filesystem format.
+Recovery guarantees assume torn/corrupt records are detected; CRC32C collisions
+are explicitly excluded. Prefix-tear tests do not enumerate every possible
+corruption pattern.
 
 A transition writes the inactive body, flushes, writes its matching commit
 record, then flushes again. It leaves the active pair intact. Recovery accepts
 only a complete canonical matching pair and selects the newer sequence. It
-rejects ambiguous equal-sequence records, foreign identity, invalid geometry
-and exhausted counters. A partially prepared inactive pair cannot publish
+rejects ambiguous equal-sequence records, foreign identity and invalid geometry.
+Recovery can read an exhausted valid checkpoint; mount/save reject further
+counter advancement without writes. A partially prepared inactive pair cannot publish
 mixed content or erase the last acknowledged snapshot under the stated
 device contract.
 
@@ -58,6 +65,10 @@ semantic rejection. Further calls cannot reinterpret the uncertainty as a
 stale request or version conflict; the caller must preserve the pending save
 and recover. A reply lost after the final flush may leave a newer recoverable
 snapshot even though the client cannot yet know the outcome.
+The 128-byte document wire format is unchanged. Durability belongs to this
+explicitly selected service/adapter contract; a `saved` record from the existing
+RAM service still has only RAM semantics. Later native startup/route policy must
+make that distinction explicit rather than inferring durability from the opcode.
 
 ## Qualification
 

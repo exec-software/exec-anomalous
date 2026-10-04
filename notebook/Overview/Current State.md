@@ -68,25 +68,32 @@ persistence and full Antimatter integration need their own proofs. Antimatter re
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
 
-## Durable document foundation and VirtualBox — qualification in progress
+## Durable document foundation and VirtualBox — portable qualification complete
 
 Proposed [ADR 0060](../../docs/adr/0060-model-bounded-durable-document-recovery.md)
 adds a separate safe `no_std` five-sector document store. It commits a fresh
 mount epoch before granting handles and acknowledges a save only after body and
 commit flushes. Uncertain I/O quarantines the store. Independent crash tests
 cover operation failures, torn writes, partial flushes and stale identities.
+All 16 required repository checks passed, along with native/ELF replacement and
+workspace regressions. The final document suite passed 28 unit and ten crash
+tests. The isolated VirtualBox runner passed 13 host tests and four live probes
+while the ordinary background service remained active. No OOM, soft-limit or
+hard-limit events occurred; peak scope memory was 2.85 GiB. Normal, workspace
+and both replacement images remain byte-for-byte unchanged.
 This is portable policy over a sector adapter; the guest clients remain RAM-only
 until a device path and full restart proof are qualified.
 
 Actual VirtualBox 7.2.6 probes booted and rendered the normal shell and workspace
 desktop. The earlier direct `/dev/vboxdrv` permission check was insufficient:
 the installed launcher starts correctly without host permission changes.
-The native replacement proof safely rejects VirtualBox's masked AMD
+Both replacement proofs safely reject VirtualBox's masked AMD
 `XSaveErPtr` capability. The kernel guard is preserved; newer native/ELF
 application tests continue through QEMU pending separate VirtualBox CPU-state
 qualification. `make workspace-virtualbox` remains the interactive desktop
 entry point. The isolated proof runner retains captures and diagnostics without
-adopting the development VM. See the
+adopting the development VM. The existing **Anomalous Dev [Threshold]** VM is
+refreshed with the workspace disk and ready for interactive testing. See the
 [Persistence Foundation and VirtualBox Log](../Development/2026-10-04%20Persistence%20Foundation%20and%20VirtualBox%20Log.md)
 for exact scope, evidence, host limits and the CPU-mask investigation.
 
