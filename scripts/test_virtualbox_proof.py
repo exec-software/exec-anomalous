@@ -138,6 +138,28 @@ class harness_tests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             proof.proof_run(self.arguments)
 
+    def test_each_run_overrides_inherited_config_and_ipc_namespace(self):
+        inherited = {'VBOX_USER_HOME': '/existing/config',
+                     'VBOX_IPC_SOCKETID': 'existing-service'}
+        with mock.patch.dict(proof.os.environ, inherited):
+            first = proof.proof_run(self.arguments)
+            second_arguments = argparse.Namespace(**vars(self.arguments))
+            second_arguments.output = self.root / 'second-run'
+            second = proof.proof_run(second_arguments)
+            self.assertNotEqual(first.ipc_socket_id, second.ipc_socket_id)
+            self.assertNotEqual(first.private_home, second.private_home)
+            for run in (first, second):
+                self.assertEqual(run.environment['VBOX_USER_HOME'], str(run.private_home))
+                self.assertEqual(run.environment['VBOX_IPC_SOCKETID'], run.ipc_socket_id)
+                self.assertNotEqual(run.ipc_socket_id, inherited['VBOX_IPC_SOCKETID'])
+                self.assertRegex(run.ipc_socket_id, r'^anomalous-[0-9a-f-]{36}$')
+                socket_path = f'/tmp/.vbox-{run.ipc_socket_id}-ipc/ipcd'.encode('ascii')
+                self.assertLess(len(socket_path), 108)
+                receipt = json.loads((run.output / 'receipt.json').read_text())
+                self.assertEqual(receipt['vbox_ipc_socket_id'], run.ipc_socket_id)
+            for key, value in inherited.items():
+                self.assertEqual(proof.os.environ[key], value)
+
     def test_guard_rejects_foreign_uuid_without_poweroff(self):
         run = fake_run(self.arguments)
         run.prepare()
@@ -216,6 +238,7 @@ class harness_tests(unittest.TestCase):
         kill.assert_called_once_with(child.pid, signal.SIGKILL)
         self.assertTrue(spawn.call_args.kwargs['start_new_session'])
         self.assertEqual(spawn.call_args.kwargs['env']['VBOX_USER_HOME'], str(run.private_home))
+        self.assertEqual(spawn.call_args.kwargs['env']['VBOX_IPC_SOCKETID'], run.ipc_socket_id)
         child.wait.assert_called_once_with(timeout=2)
 
 

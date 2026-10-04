@@ -150,10 +150,16 @@ class proof_run:
         self.commands.mkdir(mode=0o700)
         self.vm_uuid = str(uuid.uuid4())
         self.vm_name = 'Anomalous Proof ' + self.vm_uuid
+        # XPCOM chooses its service by this socket ID, not VBOX_USER_HOME.
+        # /tmp/.vbox-<ID>-ipc/ipcd is 66 ASCII bytes, below Linux's 108-byte limit.
+        self.ipc_socket_id = 'anomalous-' + self.vm_uuid
         self.config = self.machines / self.vm_name / (self.vm_name + '.vbox')
         self.serial = self.output / 'serial.log'
         self.serial.touch(mode=0o600, exist_ok=False)
-        self.environment = dict(os.environ, VBOX_USER_HOME=str(self.private_home))
+        self.environment = dict(
+            os.environ, VBOX_USER_HOME=str(self.private_home),
+            VBOX_IPC_SOCKETID=self.ipc_socket_id,
+        )
         self.command_index = 0
         self.last_sample = 0.0
         self.created = False
@@ -162,6 +168,7 @@ class proof_run:
             'expected_event': arguments.expect_event, 'event_observed': False,
             'vm_uuid': self.vm_uuid, 'vm_name': self.vm_name,
             'vbox_user_home': str(self.private_home), 'memory_mib': arguments.memory,
+            'vbox_ipc_socket_id': self.ipc_socket_id,
             'timeout_seconds': arguments.timeout,
             'cleanup_powered_off': False,
         }
