@@ -245,11 +245,25 @@ pub(super) fn inspect_vessel(
     prefix: &str,
     initialized: bool,
 ) -> Result<inspected_image, String> {
-    inspect_vessel_profile(root, path, prefix, initialized, false)
+    inspect_vessel_profile(root, path, prefix, initialized, false, false)
 }
 
 pub(super) fn inspect_linux_vessel(root: &Path, path: &Path) -> Result<inspected_image, String> {
-    inspect_vessel_profile(root, path, "anomalous_linux_client", true, true)
+    inspect_vessel_profile(root, path, "anomalous_linux_client", true, true, false)
+}
+
+pub(super) fn inspect_native_runtime_vessel(
+    root: &Path,
+    path: &Path,
+) -> Result<inspected_image, String> {
+    inspect_vessel_profile(
+        root,
+        path,
+        "anomalous_native_runtime_client",
+        false,
+        false,
+        true,
+    )
 }
 
 fn inspect_vessel_profile(
@@ -258,10 +272,13 @@ fn inspect_vessel_profile(
     prefix: &str,
     initialized: bool,
     linux: bool,
+    native_runtime: bool,
 ) -> Result<inspected_image, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let parsed = parse_elf64(&bytes)?;
-    let rx = if initialized {
+    let rx = if native_runtime {
+        native_application_artifact::inspect_native_runtime_image(&bytes, &parsed)?
+    } else if initialized {
         native_application_artifact::inspect_image_with_canary(&bytes, &parsed, data_canary)?
     } else {
         native_application_artifact::inspect_elf_loader_image(&bytes, &parsed)?

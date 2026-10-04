@@ -11,6 +11,7 @@ const profile: smoke_profile = smoke_profile {
     artifact_prefix: "linux-application",
     records: 25,
     verify: verify_records,
+    verify_frame: native_application_smoke::verify_frame,
 };
 
 pub(super) fn selected(features: &[&str]) -> bool {

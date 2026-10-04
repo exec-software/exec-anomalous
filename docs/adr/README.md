@@ -60,3 +60,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0053: Prove a supervised userspace syscall veil](0053-prove-a-supervised-userspace-syscall-veil.md) — Proposed; independent three-task runtime policy boundary implemented, bounded qualification complete.
 
 - [0054: Prove a shared multi-caller userspace veil](0054-prove-a-shared-multi-caller-userspace-veil.md) — Proposed; fixed two-caller serial service qualified by 41 qualification checks and two restorations.
+
+- [0055: Prove native startup and private userspace arenas](0055-prove-native-startup-and-private-userspace-arenas.md) — Proposed; copied startup and private arena profile implemented, bounded qualification complete.

@@ -218,7 +218,7 @@ tracks the native comparison, producer fault and staged-veil-fault scenarios.
 This remains one fixed caller relation; startup construction stays in the
 proof controller. ADR 0054 below extends its fixed caller relationship.
 
-The current proposed [ADR 0054](docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -228,7 +228,18 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
+
+The current proposed [ADR 0055](docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
+copied native startup data and a private, guarded 32 KiB arena per task.
+A bounded Rust editor allocates its state and transport/render buffers there,
+using supplied document bytes and task-bound opaque handles. The proof covers
+two documents/layouts, guard-write and NX faults, and fresh arena zeroing after
+cleanup. **All 43 qualification checks and two image restorations passed**; the
+[Native Runtime Log](notebook/Development/2026-10-04%20Native%20Runtime%20Log.md) tracks evidence.
+The next gate is a bounded native document service with exact saved-snapshot
+acknowledgements, followed by an ELF comparison of that same contract. Full
+Antimatter/Electron remains unimplemented.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -260,8 +271,9 @@ The selected ELF loading comparison is now qualified as a bounded proof under
 proposed ADR 0051. The Linux Antimatter copy outside the VM remains the
 behavioral reference; ADR 0052 qualifies the separate bounded guest Linux
 startup/syscall route. ADR 0053 implements the bounded userspace policy
-relocation. ADR 0054 qualifies a shared two-caller service. Further native
-runtime capabilities are the next architectural gates.
+relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
+native startup and private arenas, with bounded qualification complete. Bounded
+document open/save services are the next architectural gate.
 Windows and macOS comparisons follow later.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
@@ -489,6 +501,9 @@ make ny-object-smoke # prove the Ny startup/failure/peer paths at 96/320 MiB
 make native-application-inspect # inspect the bounded Rust client build artifact
 make native-application-image # build the separate native surface/input proof
 make native-application-smoke # exercise copied editor/service tasks and final display
+make native-runtime-inspect # inspect the copied startup/arena client artifact
+make native-runtime-image # build the separate guarded native arena proof
+make native-runtime-smoke # qualify startup, arena copies, faults and reclamation
 make elf-application-inspect # inspect client, compact ELF, loader and inert plan
 make elf-application-image # build the separate userspace ELF loading comparison
 make elf-application-smoke # compare native/ELF loading, pixels and cleanup

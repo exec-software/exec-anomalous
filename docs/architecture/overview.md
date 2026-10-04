@@ -162,7 +162,7 @@ The fixed startup fixture remains in the proof controller. This is one bounded
 caller relation; ADR 0054 below extends its membership. Application runtime
 services remain separately gated.
 
-The current proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -172,7 +172,17 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](../../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
+
+Proposed [ADR 0055](../adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements the next bounded
+native startup contract: a copied versioned descriptor, task-bound handles and
+separately retained 32 KiB RW/NX arenas. An explicit four-region profile leaves
+legacy three-region admission and copy checks intact. The editor's working
+state and buffers live in userspace arena allocations; kernel ownership remains
+authoritative independently of descriptor bytes. All 43 qualification checks and two image restorations passed,
+recorded in the [Native Runtime Log](../../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md).
+A bounded native document service with exact save acknowledgements follows,
+then an ELF comparison. This does not establish a full Antimatter/Electron port.
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of
@@ -381,7 +391,10 @@ The Linux Antimatter copy outside the VM remains the behavioral
 reference; ADR 0052 separately qualifies bounded guest Linux startup and
 record-device syscalls. ADR 0053 implements a bounded independent userspace
 veil. ADR 0054 qualifies a fixed two-caller shared service; production service
-discovery, asynchronous requests and application runtime capabilities remain open. Windows and macOS comparisons follow later. Full native frontend and
+discovery and asynchronous requests remain open. ADR 0055 implements bounded
+native startup and private arenas, with bounded qualification complete. Native
+document services and their later ELF comparison follow; Windows and macOS
+comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real
 multi-ABI application test. The
 [Native Antimatter Direction Log](../../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)

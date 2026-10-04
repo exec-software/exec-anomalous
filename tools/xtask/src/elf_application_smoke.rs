@@ -10,6 +10,7 @@ const profile: smoke_profile = smoke_profile {
     artifact_prefix: "elf-application",
     records: 23,
     verify: verify_records,
+    verify_frame: native_application_smoke::verify_frame,
 };
 
 pub(super) fn selected(features: &[&str]) -> bool {
@@ -21,7 +22,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             &features
                 .iter()
                 .copied()
-                .filter(|value| *value != feature)
+                .filter(|value| *value != feature && *value != native_runtime_smoke::feature)
                 .chain(core::iter::once(native_application_smoke::feature))
                 .collect::<Vec<_>>(),
         )

@@ -158,12 +158,27 @@ impl circle_record {
 
 pub(crate) struct circle_table {
     records: [circle_record; circle_capacity],
+    #[cfg(any(test, feature = "native_runtime_test"))]
+    mapping_capacity: u16,
 }
 
 impl circle_table {
     pub(crate) const fn new() -> Self {
         Self {
             records: [circle_record::empty(); circle_capacity],
+            #[cfg(any(test, feature = "native_runtime_test"))]
+            mapping_capacity: circle_mapping_capacity,
+        }
+    }
+
+    /// Explicit trusted launch policy for the bounded native arena proof.
+    /// It is immutable for this table's lifetime; ordinary tables retain the
+    /// three-mapping limit even when both profiles are compiled together.
+    #[cfg(any(test, feature = "native_runtime_test"))]
+    pub(crate) const fn new_native_arenas() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: 4,
         }
     }
 
@@ -247,6 +262,10 @@ impl circle_table {
         kind: circle_child_kind,
         amount: u16,
     ) -> Result<(), circle_error> {
+        #[cfg(not(any(test, feature = "native_runtime_test")))]
+        let mapping_limit = circle_mapping_capacity;
+        #[cfg(any(test, feature = "native_runtime_test"))]
+        let mapping_limit = self.mapping_capacity;
         let record = self.record_mut(identity)?;
         let count = record.children.count_mut(kind);
         let Some(next) = count.checked_add(amount) else {
@@ -257,7 +276,7 @@ impl circle_table {
             | circle_child_kind::task_context
             | circle_child_kind::supervision
             | circle_child_kind::address_space => 1,
-            circle_child_kind::mapping => circle_mapping_capacity,
+            circle_child_kind::mapping => mapping_limit,
             circle_child_kind::endpoint | circle_child_kind::sigil => u16::MAX,
         };
         if next > limit {
@@ -531,6 +550,57 @@ mod tests {
             Err(circle_error::child_limit_exceeded)
         );
         assert_eq!(circles.snapshot(identity), Ok(before));
+    }
+
+    #[test]
+    fn native_arena_mapping_policy_is_explicit_bounded_and_failure_atomic() {
+        let mut ordinary = circle_table::new();
+        let identity = ordinary.create().unwrap();
+        let before = ordinary.snapshot(identity).unwrap();
+        assert_eq!(
+            ordinary.attach_children(identity, circle_child_kind::mapping, 4),
+            Err(circle_error::child_limit_exceeded)
+        );
+        assert_eq!(ordinary.snapshot(identity), Ok(before));
+
+        let mut arenas = circle_table::new_native_arenas();
+        let identity = arenas.create().unwrap();
+        let before = arenas.snapshot(identity).unwrap();
+        assert_eq!(
+            arenas.attach_children(identity, circle_child_kind::mapping, 5),
+            Err(circle_error::child_limit_exceeded)
+        );
+        assert_eq!(arenas.snapshot(identity), Ok(before));
+        arenas
+            .attach_children(identity, circle_child_kind::mapping, 4)
+            .unwrap();
+        let before = arenas.snapshot(identity).unwrap();
+        assert_eq!(before.children().mappings(), 4);
+        assert_eq!(before.children().total(), 4);
+        assert_eq!(arenas.accounting().mappings, 4);
+        assert_eq!(
+            arenas.attach_child(identity, circle_child_kind::mapping),
+            Err(circle_error::child_limit_exceeded)
+        );
+        assert_eq!(
+            arenas.detach_children(identity, circle_child_kind::mapping, 5),
+            Err(circle_error::child_count_underflow)
+        );
+        assert_eq!(arenas.snapshot(identity), Ok(before));
+        arenas
+            .detach_children(identity, circle_child_kind::mapping, 4)
+            .unwrap();
+        arenas.destroy(identity).unwrap();
+        assert_eq!(arenas.accounting(), circle_table::new().accounting());
+        let next = arenas.create().unwrap();
+        assert_ne!(next, identity);
+        arenas
+            .attach_children(next, circle_child_kind::mapping, 4)
+            .unwrap();
+        assert_eq!(
+            arenas.attach_child(next, circle_child_kind::mapping),
+            Err(circle_error::child_limit_exceeded)
+        );
     }
 
     #[test]

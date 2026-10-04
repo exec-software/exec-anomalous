@@ -18,6 +18,8 @@ use super::resident_plan::{resident_plan, resident_request};
 #[cfg(feature = "veil_application_test")]
 use super::scheduler_test::user_return_fields_are_valid_within_stack;
 use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
+#[cfg(feature = "native_runtime_test")]
+use super::user_copy::validate_arena_copy_binding;
 #[cfg(feature = "veil_application_test")]
 use super::user_copy::validate_suspended_copy_binding;
 #[cfg(feature = "application_profile_test")]
@@ -188,6 +190,65 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         code_pages: u64,
         initial_stacks: [u64; task_count],
     ) -> Result<(), &'static str> {
+        // SAFETY: Explicitly retain the legacy three-region profile.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                payloads,
+                data,
+                (code_pages, initial_stacks),
+                #[cfg(feature = "native_runtime_test")]
+                None,
+            )
+        }
+    }
+
+    /// Prepare two independently owned, guarded, zeroed native arenas. This
+    /// profile is chosen by the controller, never by startup/artifact bytes.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    #[cfg(feature = "native_runtime_test")]
+    pub(super) unsafe fn prepare_native_arenas(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+        data: [(u64, u64); task_count],
+        arena_bases: [u64; task_count],
+    ) -> Result<(), &'static str> {
+        if task_count != 2
+            || arena_bases
+                .iter()
+                .any(|base| !matches!(*base, 0x804000 | 0x814000))
+        {
+            return Err("owned_arena_profile");
+        }
+        // SAFETY: Exact trusted four-region selection; no live-root mutation.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                payloads,
+                data,
+                (8, [user_stack_top; task_count]),
+                Some(arena_bases),
+            )
+        }
+    }
+
+    #[cfg_attr(feature = "elf_application_test", inline(never))]
+    unsafe fn prepare_profile(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+        data: [(u64, u64); task_count],
+        entry_profile: (u64, [u64; task_count]),
+        #[cfg(feature = "native_runtime_test")] arena_bases: Option<[u64; task_count]>,
+    ) -> Result<(), &'static str> {
+        let (code_pages, initial_stacks) = entry_profile;
         if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
             || !matches!(code_pages, 1 | 8)
         {
@@ -208,6 +269,13 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             return Err("owned_bootstrap_state");
         }
         for (index, (source, length)) in payloads.into_iter().enumerate() {
+            #[cfg(feature = "native_runtime_test")]
+            let mapping = if let Some(bases) = arena_bases {
+                make_native_arena_stage(&self.access, self.bootstrap_stack, bases[index])?
+            } else {
+                make_stage(&self.access, self.bootstrap_stack, code_pages)?
+            };
+            #[cfg(not(feature = "native_runtime_test"))]
             let mapping = make_stage(&self.access, self.bootstrap_stack, code_pages)?;
             if source < linker_address!(kernel_rodata_start)
                 || length == 0
@@ -229,18 +297,25 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             {
                 return Err("owned_data_extent");
             }
+            let stack_region = mapping.plan().regions().count() - 1;
             let admission = user_entry_plan::new(
                 mapping.plan(),
                 0,
                 length,
                 user_code_base,
-                2,
+                stack_region,
                 initial_stacks[index],
             )
             .map_err(|_| "owned_entry_plan")?;
-            self.launches[index] = Some(prepared_launch::new_with_code_pages(
-                mapping, admission, code_pages,
-            ));
+            #[cfg(feature = "native_runtime_test")]
+            let launch = if let Some(bases) = arena_bases {
+                prepared_launch::new_with_native_arena(mapping, admission, bases[index])
+            } else {
+                prepared_launch::new_with_code_pages(mapping, admission, code_pages)
+            };
+            #[cfg(not(feature = "native_runtime_test"))]
+            let launch = prepared_launch::new_with_code_pages(mapping, admission, code_pages);
+            self.launches[index] = Some(launch);
             let launch = self.launches[index]
                 .as_mut()
                 .ok_or("owned_launch_missing")?;
@@ -412,6 +487,25 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // SAFETY: Complete aligned word inside this retained private data lease.
         unsafe { self.access.read_word(address) }
     }
+
+    #[cfg(feature = "native_runtime_test")]
+    pub(super) fn arena_extent(&self, index: usize) -> Option<(u64, u64)> {
+        if !self.prepared || self.finishing || self.released {
+            return None;
+        }
+        self.launches.get(index)?.as_ref()?.arena_extent()
+    }
+
+    /// Controller observation only; no user identity or pointer grants access.
+    #[cfg(feature = "native_runtime_test")]
+    pub(super) fn read_arena(&self, index: usize, offset: u64) -> Option<u64> {
+        self.arena_extent(index)?;
+        let address = self.word_address(index, 2, offset)?;
+        // SAFETY: The whole aligned word belongs to this retained arena lease;
+        // physical access independently verifies the live supervisor alias.
+        unsafe { self.access.read_word(address) }
+    }
+
     /// Whole-region observation for the shared-service isolation proof. This is
     /// privileged controller evidence, not a user-copy or cross-task capability.
     #[cfg(feature = "shared_veil_test")]
@@ -419,9 +513,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         if !self.prepared || !self.selecting || self.finishing || self.released {
             return None;
         }
-        let mapping = self.launches.get(index)?.as_ref()?.mapping();
+        let launch = self.launches.get(index)?.as_ref()?;
+        let mapping = launch.mapping();
         let data = mapping.data_range(1)?;
-        let stack = mapping.data_range(2)?;
+        let stack = mapping.data_range(launch.stack_region())?;
         // SAFETY: Both complete private ranges belong to this retained owner.
         // The physical-access preflight checks IF-clear and the selected owned
         // alias; sole-BSP/NMI exclusion keeps mappings and storage live while the
@@ -451,7 +546,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
     pub(super) fn read_stack(&self, index: usize, offset: u64) -> Option<u64> {
-        let address = self.word_address(index, 2, offset)?;
+        let region = self.launches.get(index)?.as_ref()?.stack_region();
+        let address = self.word_address(index, region, offset)?;
         // SAFETY: Complete aligned word inside this retained private user stack.
         unsafe { self.access.read_word(address) }
     }
@@ -475,8 +571,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         {
             return Err("owned_stack_write_state");
         }
+        let region = self.launches[index]
+            .as_ref()
+            .ok_or("owned_launch_missing")?
+            .stack_region();
         let address = self
-            .word_address(index, 2, offset)
+            .word_address(index, region, offset)
             .ok_or("owned_stack_extent")?;
         // SAFETY: Exact aligned word in this retained, unpublished user stack;
         // preparation is exclusive to the sole BSP with IRQ/NMI excluded.
@@ -517,7 +617,14 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         {
             return Err(user_copy_error::owner_unavailable);
         }
-        validate_copy_binding(
+        let validate_binding = validate_copy_binding;
+        #[cfg(feature = "native_runtime_test")]
+        let validate_binding = if launch.arena_extent().is_some() {
+            validate_arena_copy_binding
+        } else {
+            validate_binding
+        };
+        validate_binding(
             identity,
             launch.admission().bounds(),
             tasks,
@@ -1033,6 +1140,63 @@ fn make_stage<const task_count: usize>(
         },
     )
     .map_err(|_| "owned_mapping_plan")?;
+    make_resident_stage(access, stack, plan)
+}
+
+#[cfg(feature = "native_runtime_test")]
+fn make_native_arena_stage<const task_count: usize>(
+    access: &bootstrap_physical_access_group<task_count>,
+    stack: physical_range,
+    arena_base: u64,
+) -> Result<staged_mapping, &'static str> {
+    if !matches!(arena_base, 0x804000 | 0x814000) {
+        return Err("owned_arena_profile");
+    }
+    let requests = [
+        (user_code_base, 8, false, true),
+        (user_data_base, 2, true, false),
+        (arena_base, 8, true, false),
+        (user_stack_base, 2, true, false),
+    ]
+    .map(
+        |(virtual_address, page_count, writable, executable)| mapping_request {
+            virtual_address,
+            page_count,
+            permissions: page_permissions {
+                user: true,
+                writable,
+                executable,
+            },
+        },
+    );
+    let reserved = [
+        (0, 512),
+        (arena_base - page_size, 1),
+        (arena_base + 8 * page_size, 1),
+        (user_stack_base - page_size, 1),
+        (user_stack_top, 1),
+    ]
+    .map(|(virtual_address, page_count)| reserved_request {
+        virtual_address,
+        page_count,
+    });
+    let plan = mapping_plan::new(
+        &requests,
+        &reserved,
+        mapping_budget {
+            data_pages: 20,
+            table_frames: 8,
+        },
+    )
+    .map_err(|_| "owned_arena_plan")?;
+    make_resident_stage(access, stack, plan)
+}
+
+fn make_resident_stage<const task_count: usize>(
+    access: &bootstrap_physical_access_group<task_count>,
+    stack: physical_range,
+    plan: mapping_plan,
+) -> Result<staged_mapping, &'static str> {
     let text = (
         linker_address!(kernel_text_start),
         linker_address!(kernel_text_end),

@@ -24,7 +24,10 @@ The Linux Antimatter copy on the host outside the VM remains the behavioral
 reference; explicit guest Linux startup and a bounded syscall personality are
 now qualified in proposed ADR 0052's fixed record-device proof. ADR 0053
 implements that policy in a separate userspace veil. ADR 0054 qualifies a
-shared two-caller service; native application runtime capabilities are next. Windows and macOS comparisons follow later. Antimatter is largely Electron today; the qualified bounded native service proof uses a
+shared two-caller service. ADR 0055 now implements copied native startup and
+private arenas, with bounded qualification complete. Native document services and
+their later ELF comparison are next; Windows and macOS follow later.
+Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
 It establishes no full Antimatter, Electron, or Ny runtime port. Ny still needs
@@ -59,9 +62,32 @@ persistence and full Antimatter integration need their own proofs. Antimatter re
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
 
-## Shared two-caller userspace veil — current increment
+## Native startup and private arenas — bounded qualification complete
 
-The current proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+Proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements a copied,
+versioned 128-byte startup descriptor and a guarded 32 KiB private arena per
+task. Supplied document bytes establish the editor's clean baseline; userspace
+allocates editor state and render/transport buffers from that arena. Opaque
+handles are checked against live task/channel bindings, and the descriptor
+cannot create authority. An explicit four-region launch/circle policy preserves
+the qualified three-region profiles.
+
+The new proof includes two documents and arena layouts, guard-write and NX
+fault containment, complete ownership return and fresh zeroed arenas.
+Its execution order places the second normal document after the fault cases.
+**All 43 qualification checks and two image restorations passed**; measured results and failed attempts are retained
+in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.md). The commands are
+`make native-runtime-inspect`, `make native-runtime-image` and
+`make native-runtime-smoke`.
+
+The next gate is a bounded native document open/save service with exact
+saved-snapshot acknowledgements, followed by an ELF comparison of the same
+contract. Filesystem persistence, a general runtime and full Antimatter/Electron
+remain unimplemented; Ny and HAG keep their separate qualification gates.
+
+## Shared two-caller userspace veil — completed checkpoint
+
+The preceding proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -71,7 +97,7 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](../Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
 
 ## Supervised userspace syscall veil — preceding increment
 
@@ -99,8 +125,8 @@ records the final regression matrix, TCG/KVM comparison, emitted stack
 review, artifact identity and restoration evidence. ADR 0053 remains Proposed.
 This is one fixed caller/veil relation; initial Linux stack construction remains
 in the proof controller, and this profile does not rerun the separately
-qualified ELF loader. Multi-caller supervision and the runtime/service
-capabilities needed for Antimatter come next. Full Electron, libc, signals,
+qualified ELF loader. ADR 0054 subsequently qualified multi-caller supervision;
+ADR 0055 implements bounded native startup and arenas with bounded qualification complete. Full Electron, libc, signals,
 TLS and general process admission remain open.
 
 ## Linux startup and record devices — completed checkpoint

@@ -143,14 +143,14 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
 }
 
 pub(super) fn inspect_image(bytes: &[u8], elf: &parsed_elf64) -> Result<Vec<u8>, String> {
-    inspect_image_profile(bytes, elf, None, false)
+    inspect_image_profile(bytes, elf, None, rodata_metadata::plain)
 }
 
 pub(super) fn inspect_elf_loader_image(
     bytes: &[u8],
     elf: &parsed_elf64,
 ) -> Result<Vec<u8>, String> {
-    inspect_image_profile(bytes, elf, None, true)
+    inspect_image_profile(bytes, elf, None, rodata_metadata::merge)
 }
 
 /// The ELF deployment fixture permits exactly one initialized u64 following
@@ -163,14 +163,30 @@ pub(super) fn inspect_image_with_canary(
     if canary == 0 {
         return Err("ELF data canary must exercise nonzero initialization".into());
     }
-    inspect_image_profile(bytes, elf, Some(canary), true)
+    inspect_image_profile(bytes, elf, Some(canary), rodata_metadata::merge)
+}
+
+/// This profile alone permits the new runtime client's merged string-only
+/// readonly output. These ELF linker flags grant neither write nor execute.
+pub(super) fn inspect_native_runtime_image(
+    bytes: &[u8],
+    elf: &parsed_elf64,
+) -> Result<Vec<u8>, String> {
+    inspect_image_profile(bytes, elf, None, rodata_metadata::merge_strings)
+}
+
+#[derive(Clone, Copy)]
+enum rodata_metadata {
+    plain,
+    merge,
+    merge_strings,
 }
 
 fn inspect_image_profile(
     bytes: &[u8],
     elf: &parsed_elf64,
     canary: Option<u64>,
-    elf_metadata: bool,
+    metadata: rodata_metadata,
 ) -> Result<Vec<u8>, String> {
     if elf.kind != 2
         || elf.machine != 62
@@ -241,12 +257,15 @@ fn inspect_image_profile(
             ".bss" => (rw, 8, 3),
             _ => return Err("native client has an undeclared allocated section".into()),
         };
-        // The ELF fixtures add compiler constants whose output rodata retains
-        // SHF_MERGE. It changes linker deduplication, not runtime permissions.
-        // Admit only this exact readonly metadata combination for these
-        // explicit profiles; the preceding native profile stays unchanged.
-        let flags = if elf_metadata && section.name == ".rodata" && section.flags == 0x12 {
-            0x12
+        // Admit exact readonly linker metadata only for explicitly selected
+        // profiles. The original native/ELF/Linux accepted flags stay unchanged.
+        let allowed_metadata = match metadata {
+            rodata_metadata::plain => false,
+            rodata_metadata::merge => section.flags == 0x12,
+            rodata_metadata::merge_strings => matches!(section.flags, 0x12 | 0x32),
+        };
+        let flags = if section.name == ".rodata" && allowed_metadata {
+            section.flags
         } else {
             flags
         };
@@ -831,6 +850,28 @@ mod tests {
         merged.section_headers[1].flags = 0x12;
         inspect_elf_loader_image(&zero, &merged).unwrap();
         assert!(inspect_image(&zero, &merged).is_err());
+    }
+
+    #[test]
+    fn runtime_string_metadata_is_explicit_and_does_not_relax_legacy_profiles() {
+        let (bytes, mut elf) = image_fixture();
+        for flags in [2, 0x12, 0x32] {
+            elf.section_headers[1].flags = flags;
+            inspect_native_runtime_image(&bytes, &elf).unwrap();
+        }
+        assert!(inspect_image(&bytes, &elf).is_err());
+        assert!(inspect_elf_loader_image(&bytes, &elf).is_err());
+        // Metadata applies only to rodata, never any other protection domain.
+        elf.section_headers[1].flags = 2;
+        for index in [0, 2, 3] {
+            let mut changed = elf.clone();
+            changed.section_headers[index].flags = 0x32;
+            assert!(inspect_native_runtime_image(&bytes, &changed).is_err());
+        }
+        for flags in [0x22, 0x33, 0x36, 0x432, 0x200032] {
+            elf.section_headers[1].flags = flags;
+            assert!(inspect_native_runtime_image(&bytes, &elf).is_err());
+        }
     }
 
     fn instructions() -> (Vec<u8>, String) {

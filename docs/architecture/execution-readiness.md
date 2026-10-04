@@ -1,6 +1,6 @@
 # Native execution and compatibility readiness
 
-Date: 2026-10-04 (ELF/Linux proofs qualified; userspace veil bounded qualification complete)
+Date: 2026-10-04 (shared veil qualified; native startup/arena bounded qualification complete)
 
 This audit separates implemented mechanisms from proposed formats and the
 remaining execution prerequisites. It does not stabilize an ABI or select wire
@@ -18,6 +18,7 @@ personality are qualified within proposed ADR 0052's fixed record-device proof.
 ADR 0053 implements a separate userspace policy vessel; its bounded three-task
 qualification passed 39 matrix jobs and two restorations. ADR 0054 now qualifies
 a fixed two-caller shared service through 41 qualification checks and two restorations.
+ADR 0055 implements bounded native startup and private arenas; all 43 qualification checks and two image restorations passed. Native document services precede their next ELF comparison.
 Windows and macOS comparisons follow later. Antimatter is largely Electron today. The first native contract proof uses a bounded Rust
 client under proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md);
 it does not attempt a full Electron, Antimatter, or Ny runtime port.
@@ -55,6 +56,7 @@ establishes foreign or Electron compatibility.
 | Linux entry/device subset | Proposed ADR 0052 implements real SYSCALL entry, a minimal initial stack and read/write/poll/yield/exit over two fixed task-bound record devices. All 37 matrix jobs and two restoration jobs passed on 313 unchanged frozen files, including two-size TCG/KVM and captures. | Feature-private proof controller, not a production userspace veil, Linux pipes, libc, signals, TLS or general Linux compatibility. |
 | Userspace syscall veil | Proposed ADR 0053 implements an independent policy task, sealed blocked-caller authority, inert staging and fault containment across three retained tasks. Qualification passed 39 matrix jobs and two restorations. | One fixed caller/veil relation; startup remains a controller fixture. No multi-caller production service, arbitrary Linux runtime, Mach-O execution or Darwin personality. |
 | Shared userspace veil | Proposed ADR 0054 qualifies five retained tasks, sealed two-caller membership, independent routes, caller survival and shared service-loss containment. All 41 qualification checks and two restorations passed. | Fixed two-member serial service and controller startup; no concurrent request queue, restart, general runtime or full Antimatter/Electron. |
+| Native startup and private arena | Proposed ADR 0055 implements a versioned 128-byte copied descriptor, task-bound handles, guarded 32 KiB private arenas, and heap-backed editor state/buffers. All 43 qualification checks and two image restorations passed. | Explicit four-region fixture; no live growth, general launch format, file service, threads/TLS or full Antimatter/Electron. |
 
 The implementation anchors are
 [`anomalous-abi`](../../crates/anomalous-abi/src/lib.rs),
@@ -131,8 +133,10 @@ supervisor RW+NX alias can still write executable physical storage.
    qualifies Linux initial process state, SYSCALL entry and a fixed record-device
    adapter inside the feature-private proof controller. ADR 0053 implements
    runtime policy in a separate veil. ADR 0054 qualifies fixed two-caller
-   membership and service-loss containment. Native runtime capabilities and
-   startup policy remain separately gated. Signals,
+   membership and service-loss containment. ADR 0055 implements copied native
+   startup and private arenas, with bounded qualification complete. Next add bounded
+   native document open/save services with exact saved-snapshot acknowledgements,
+   then compare that contract through ELF. Signals,
    threads, dynamic linking and general runtime behavior remain exclusions.
 3. **Compare matching behavior against the host reference.** Run the Linux copy
    of Antimatter outside the VM as a reference for document, selection, undo,
@@ -170,9 +174,26 @@ live native task/channel and retain its revocation semantics. Future biometrics
 verify a human locally for key use; they add no biometric fields or special
 administrator identity to the kernel ABI. This binding remains unimplemented.
 
-## Current shared two-caller userspace veil increment
+## Current native startup and private arena increment
 
-The current proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+Proposed [ADR 0055](../adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements explicit native
+startup data and owned userspace working memory. The opt-in four-region profile
+adds one guarded RW/NX arena; default launch and circle policies remain strict
+three-region profiles. Two retained tasks own 66 frames and twelve leases.
+Descriptor fields describe the launch while live kernel bindings enforce
+memory and channel authority. The same native client uses two documents and
+layouts, with guard/NX fault cases followed by a fresh zeroed launch.
+
+All 43 qualification checks and two image restorations passed; the
+[Native Runtime Log](../../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md) retains current receipts
+and failures. Use `make native-runtime-inspect`, `make native-runtime-image`
+and `make native-runtime-smoke`. A bounded native document service with exact
+save acknowledgements is next; its ELF comparison follows native qualification.
+This remains a Rust proof client, not full Antimatter/Electron.
+
+## Completed shared two-caller userspace veil increment
+
+The preceding proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -182,7 +203,7 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](../../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
 
 ## Preceding supervised userspace veil increment
 

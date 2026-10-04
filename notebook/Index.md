@@ -18,6 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md) | Copied native startup, guarded private arenas and arena-backed editor state; implementation complete, bounded qualification complete |
 | [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md) | Independent three-task syscall-policy boundary and staged dependency-fault containment; bounded qualification complete |
 | [Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md) | Qualified Linux startup/SYSCALL and bounded record-device comparison; 37 matrix jobs plus two restorations |
 | [ELF Application Log](Development/2026-10-03%20ELF%20Application%20Log.md) | Qualified userspace ELF/native loading comparison; 35 matrix jobs and two restoration jobs passed |
@@ -331,12 +332,19 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > The [Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md)
 > records the fixed device subset and limits.
 >
-> **Current increment:** Proposed [ADR 0053](../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+> **Completed veil checkpoint:** Proposed [ADR 0053](../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md)
 > implements a third userspace policy task, sealed blocked-caller transactions,
 > inert effects and dependency-fault containment. All 39 matrix jobs and two restorations passed; evidence is
 > in the [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md). Fixed startup
-> remains a controller fixture; multi-caller supervision and application
-> runtime/service capabilities are the next gates.
+> remains a controller fixture; ADR 0054 subsequently qualified fixed two-caller
+> supervision. General runtime/service capabilities remain separately gated.
+>
+> **Current increment:** Proposed
+> [ADR 0055](../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements copied native startup
+> and private arena allocations for the bounded editor client. All 43 checks
+> and two image restorations passed; receipts are in the [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md).
+> A bounded native document service with exact save acknowledgements is next,
+> followed by its ELF comparison. This remains short of full Antimatter/Electron.
 >
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable

@@ -16,7 +16,9 @@
 //! an Electron port, a filesystem, or a stable editor/application ABI.
 
 mod font;
+mod loaded;
 mod render;
+pub use loaded::{loaded_editor_state, render_loaded};
 pub use render::{frame_byte_count, frame_height, frame_metadata, frame_width, render};
 
 pub const text_capacity: usize = 31;

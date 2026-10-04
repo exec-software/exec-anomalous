@@ -110,7 +110,7 @@ unpublished effects and continues the native service. All 39 matrix jobs and two
 Fixed startup remains a controller fixture; ADR 0054 below extends membership.
 Application runtime capabilities remain open.
 
-The current proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -120,7 +120,15 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](../Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
+
+The current proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
+versioned copied startup and separately owned private arenas for a bounded
+native editor client. Kernel task/channel bindings remain authoritative; only
+the explicit arena launch/circle profile permits four mappings. All 43 qualification checks and two image restorations passed, recorded in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.md).
+The next gate is a bounded native document service with exact saved-snapshot
+acknowledgements, followed by an ELF comparison. No full Antimatter/Electron
+runtime is established.
 
 ## Accepted constraints
 
@@ -494,3 +502,5 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 - [ADR 0053](../../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md): Proposed; independent userspace syscall policy, sealed blocked-caller transactions and dependency-fault containment implemented; bounded qualification complete. Fixed startup remains a controller fixture; ADR 0054 qualifies fixed two-caller membership, while general runtime services remain open.
 
 - [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md): Proposed; shared two-caller userspace veil qualified by 41 qualification checks and two restorations; fixed serial membership, independent routes, caller survival and shared-loss containment.
+
+- [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md): Proposed; copied native startup, guarded private arenas and supplied document baselines implemented; bounded qualification complete.

@@ -103,6 +103,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-native-runtime"
+version = "0.1.0"
+
+[[package]]
+name = "anomalous-native-runtime-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-editor-contract",
+ "anomalous-native-runtime",
+]
+
+[[package]]
 name = "anomalous-semantic-surface-consumer"
 version = "0.1.0"
 dependencies = [
@@ -171,6 +184,7 @@ dependencies = [
  "anomalous-abi",
  "anomalous-desktop-transport",
  "anomalous-elf-adapter",
+ "anomalous-native-runtime",
  "anomalous-session",
  "anomalous-veil-protocol",
 ]
@@ -186,5 +200,6 @@ dependencies = [
  "anomalous-desktop-workspace",
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
+ "anomalous-native-runtime",
  "anomalous-window-surface",
 ]

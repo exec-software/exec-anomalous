@@ -130,6 +130,31 @@ pub(super) fn validate_copy_binding(
     scheduler: &scheduler_table,
     identity: task_identity,
 ) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<3>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
+/// The retained native-arena owner selects this exact four-mapping profile.
+/// A user descriptor or an observed circle count must never select it.
+#[cfg(any(test, feature = "native_runtime_test"))]
+pub(super) fn validate_arena_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<4>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
+fn validate_profile_copy_binding<const mapping_count: u16>(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
     if retained != identity {
         return Err(user_copy_error::task_binding);
     }
@@ -145,10 +170,17 @@ pub(super) fn validate_copy_binding(
     if scheduled.current() != Some(identity) || scheduled.reservation().is_some() {
         return Err(user_copy_error::task_not_current);
     }
-    validate_circle_binding(circles, identity)
+    validate_profile_circle_binding::<mapping_count>(circles, identity)
 }
 
 fn validate_circle_binding(
+    circles: &circle_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_circle_binding::<3>(circles, identity)
+}
+
+fn validate_profile_circle_binding<const mapping_count: u16>(
     circles: &circle_table,
     identity: task_identity,
 ) -> Result<(), user_copy_error> {
@@ -159,8 +191,8 @@ fn validate_circle_binding(
     if children.tasks() != 1
         || children.task_contexts() != 1
         || children.address_spaces() != 1
-        || children.mappings() != 3
-        || children.total() != 6
+        || children.mappings() != mapping_count
+        || children.total() != u32::from(mapping_count) + 3
     {
         return Err(user_copy_error::circle_binding);
     }
@@ -382,6 +414,144 @@ mod tests {
         live_group::<2>()
     }
 
+    #[test]
+    fn native_arena_copy_preserves_legacy_count_and_exact_live_identity_checks() {
+        let (tasks, mut circles, scheduler, [current, peer], bounds) =
+            live_group_with_circles(circle_table::new_native_arenas());
+        assert_eq!(
+            validate_arena_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .attach_child(current.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            validate_arena_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Ok(())
+        );
+        assert_eq!(
+            validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        for (retained, identity) in [(current, peer), (peer, current), (peer, peer)] {
+            assert_eq!(
+                validate_arena_copy_binding(
+                    retained, bounds, &tasks, &circles, &scheduler, identity
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        let changed = task_bounds::new(
+            code,
+            code + 64,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_arena_copy_binding(current, changed, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::task_binding)
+        );
+        assert_eq!(
+            circles.attach_child(current.circle(), circle_child_kind::mapping),
+            Err(crate::circle::circle_error::child_limit_exceeded)
+        );
+        circles
+            .attach_child(current.circle(), circle_child_kind::endpoint)
+            .unwrap();
+        assert_eq!(
+            validate_arena_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .detach_child(current.circle(), circle_child_kind::endpoint)
+            .unwrap();
+        circles
+            .detach_child(current.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn arena_copy_geometry_spans_pages_but_never_either_guard_or_rx_write() {
+        for arena in [0x804000, 0x814000] {
+            let mapping = mapping_plan::new(
+                &[
+                    (code, 8, false, true),
+                    (data, 2, true, false),
+                    (arena, 8, true, false),
+                    (stack, 2, true, false),
+                ]
+                .map(|(virtual_address, page_count, writable, executable)| {
+                    mapping_request {
+                        virtual_address,
+                        page_count,
+                        permissions: page_permissions {
+                            user: true,
+                            writable,
+                            executable,
+                        },
+                    }
+                }),
+                &[
+                    reserved_request {
+                        virtual_address: arena - page_size,
+                        page_count: 1,
+                    },
+                    reserved_request {
+                        virtual_address: arena + 8 * page_size,
+                        page_count: 1,
+                    },
+                ],
+                mapping_budget {
+                    data_pages: 20,
+                    table_frames: 8,
+                },
+            )
+            .unwrap();
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                for page in 1..8 {
+                    let plan =
+                        copy_plan::new(&mapping, direction, arena + page * page_size - 7, 19)
+                            .unwrap();
+                    assert_eq!(plan.spans().len(), 2);
+                    assert_eq!(plan.spans()[0].region, 2);
+                    assert_eq!(plan.spans()[0].region_offset, page * page_size - 7);
+                    assert_eq!(plan.spans()[0].length, 7);
+                    assert_eq!(plan.spans()[1].region, 2);
+                    assert_eq!(plan.spans()[1].region_offset, page * page_size);
+                    assert_eq!(plan.spans()[1].length, 12);
+                }
+                for (address, length) in [
+                    (arena - 1, 2),
+                    (arena + 8 * page_size - 1, 2),
+                    (arena + 8 * page_size, 1),
+                ] {
+                    assert_eq!(
+                        copy_plan::new(&mapping, direction, address, length),
+                        Err(user_copy_error::unmapped)
+                    );
+                }
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, stack, 8)
+                        .unwrap()
+                        .spans()[0]
+                        .region,
+                    3
+                );
+            }
+            assert_eq!(
+                copy_plan::new(&mapping, copy_direction::to_user, code, 1),
+                Err(user_copy_error::permission_denied)
+            );
+        }
+    }
+
     fn live_group<const count: usize>() -> (
         task_table,
         circle_table,
@@ -389,8 +559,19 @@ mod tests {
         [task_identity; count],
         task_bounds,
     ) {
+        live_group_with_circles(circle_table::new())
+    }
+
+    fn live_group_with_circles<const count: usize>(
+        mut circles: circle_table,
+    ) -> (
+        task_table,
+        circle_table,
+        scheduler_table,
+        [task_identity; count],
+        task_bounds,
+    ) {
         let mut tasks = task_table::new();
-        let mut circles = circle_table::new();
         let mut scheduler = scheduler_table::new(count).unwrap();
         let bounds = task_bounds::new(
             code,

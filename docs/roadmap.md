@@ -17,7 +17,11 @@ startup and a bounded record-device syscall personality are qualified in
 ADR 0052. ADR 0053 implements that foreign policy in an independent userspace
 veil; qualification passed 39 matrix jobs and two restorations. ADR 0054 now
 qualifies a shared two-caller veil through 41 qualification checks and two restorations.
-The native runtime capabilities needed for Antimatter are the next gate. The Linux Antimatter copy outside the VM remains the
+Proposed [ADR 0055](adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements copied native
+startup and private arenas. All 43 checks and two image restorations passed;
+receipts are in the [Native Runtime Log](../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md).
+A bounded native document service with exact save acknowledgements follows,
+then an ELF comparison of that contract. The Linux Antimatter copy outside the VM remains the
 behavioral reference. Windows and macOS comparisons come later, each with its
 own named execution/service personality.
 
@@ -189,7 +193,7 @@ qualification scenarios. All 39 matrix jobs and two restorations passed; evidenc
 [Userspace Veil Log](../notebook/Development/2026-10-04%20Userspace%20Veil%20Log.md);
 fixed startup remains a controller fixture.
 
-The current proposed [ADR 0054](adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+The preceding proposed [ADR 0054](adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
 producers and two native services sharing one supervised veil. Exact sealed
 membership, per-caller routes and copied-memory isolation preserve the native
 baseline. A caller fault leaves its peer progressing; a veil fault revokes both
@@ -199,7 +203,7 @@ KVM/AMD at both guest sizes with capture comparison. All twelve preceding
 embedded artifact blobs remain unchanged and no OOM occurred. The
 [Shared Veil Log](../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
 This is a fixed two-member serial service, not full Antimatter/Electron or a
-general process/runtime service. Native runtime facilities remain the next gate.
+general process/runtime service.
 
 The native ABI/artifact format is not done. Experimental rite prefixes are
 implemented, while canonical semantic invocation encoding, a versioned general
@@ -211,13 +215,13 @@ boundaries and the source evidence. The next gates are:
    retained ownership, exact copied frames and exit/fault cleanup. This bounded
    proof uses Rust; Ny's broader frontend/runtime requirements
    remain independently gated.
-2. Expand native runtime capabilities above ADR 0054's qualified two-caller
-   supervised service. Memory/thread/TLS ownership, events and filesystem
-   services need independent evidence; asynchronous request queues and restart
-   remain separate gates. Preserve the
-   qualified Linux entry/device subset, ADR 0051 loader boundary and exact
-   native comparison. Move remaining startup policy into userspace before
-   general process admission; ELF parsing confers no execution authority.
+2. Preserve ADR 0055's qualified native startup and private arena profile and
+   the qualified three-region and foreign comparison baselines. Add bounded
+   native document open/save services with
+   task-bound document authority and exact saved-snapshot acknowledgements;
+   compare that same contract through ELF after native qualification. Live
+   memory growth, threads/TLS, asynchronous events, queues and restart retain
+   independent gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy
    on the host outside the VM, then add Windows and macOS comparisons. Foreign
    startup, syscalls and runtime dependencies require separate coverage evidence.

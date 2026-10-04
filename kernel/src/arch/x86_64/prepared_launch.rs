@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Retained preparation for the bounded three-region, unscheduled user proof.
+//! Retained preparation for explicitly selected bounded user profiles.
 //!
 //! Preparation owns initialized mappings and circle attachments but publishes
 //! no task. Explicit commit creates the ready task as its final operation.
@@ -46,6 +46,8 @@ pub(super) struct prepared_launch {
     mapping: staged_mapping,
     admission: user_entry_plan,
     expected_code_pages: u64,
+    #[cfg(any(test, feature = "native_runtime_test"))]
+    arena_base: Option<u64>,
     circle: Option<circle_id>,
     task: Option<task_identity>,
     address_space_attached: bool,
@@ -72,12 +74,49 @@ impl prepared_launch {
             mapping,
             admission,
             expected_code_pages: code_pages,
+            #[cfg(any(test, feature = "native_runtime_test"))]
+            arena_base: None,
             circle: None,
             task: None,
             address_space_attached: false,
             mappings_attached: false,
             phase: launch_phase::empty,
         }
+    }
+
+    /// Trusted opt-in selection, independent of every artifact field. The
+    /// exact arena geometry and guards are rechecked before allocation.
+    #[cfg(any(test, feature = "native_runtime_test"))]
+    pub(super) fn new_with_native_arena(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        arena_base: u64,
+    ) -> Self {
+        let mut launch = Self::new_with_code_pages(mapping, admission, 8);
+        launch.arena_base = Some(arena_base);
+        launch
+    }
+
+    pub(super) fn stack_region(&self) -> usize {
+        usize::from(self.mapping_count()) - 1
+    }
+
+    fn mapping_count(&self) -> u16 {
+        #[cfg(any(test, feature = "native_runtime_test"))]
+        if self.arena_base.is_some() {
+            return 4;
+        }
+        3
+    }
+
+    /// Geometry is informative, not a transferable access grant. Only a fully
+    /// prepared or committed owner can report an admitted native arena.
+    #[cfg(any(test, feature = "native_runtime_test"))]
+    pub(super) fn arena_extent(&self) -> Option<(u64, u64)> {
+        if !(self.is_prepared() || self.is_committed()) || !self.mapping.is_ready() {
+            return None;
+        }
+        self.arena_base.map(|base| (base, 8 * page_size))
     }
 
     pub(super) fn mapping(&self) -> &staged_mapping {
@@ -168,7 +207,7 @@ impl prepared_launch {
             .map_err(launch_error::circle)?;
         self.address_space_attached = true;
         circles
-            .attach_children(circle, circle_child_kind::mapping, 3)
+            .attach_children(circle, circle_child_kind::mapping, self.mapping_count())
             .map_err(launch_error::circle)?;
         self.mappings_attached = true;
         self.phase = launch_phase::prepared;
@@ -252,7 +291,7 @@ impl prepared_launch {
         if let Some(circle) = self.circle {
             if self.mappings_attached {
                 circles
-                    .detach_children(circle, circle_child_kind::mapping, 3)
+                    .detach_children(circle, circle_child_kind::mapping, self.mapping_count())
                     .map_err(launch_error::circle)?;
                 self.mappings_attached = false;
             }
@@ -292,7 +331,11 @@ impl prepared_launch {
                 .map_err(launch_error::circle)?
                 .children();
             let address_spaces = u16::from(self.address_space_attached);
-            let mappings = if self.mappings_attached { 3 } else { 0 };
+            let mappings = if self.mappings_attached {
+                self.mapping_count()
+            } else {
+                0
+            };
             let tasks = u16::from(self.task.is_some());
             if children.address_spaces() != address_spaces
                 || children.mappings() != mappings
@@ -310,15 +353,48 @@ impl prepared_launch {
     fn validate_profile(&self) -> Result<(), launch_error> {
         let plan = self.mapping.plan();
         if !matches!(self.expected_code_pages, 1 | 8)
-            || plan.regions().count() != 3
+            || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
         {
             return Err(launch_error::invalid_profile);
+        }
+        #[cfg(any(test, feature = "native_runtime_test"))]
+        if let Some(base) = self.arena_base {
+            let arena = plan.regions().nth(2).ok_or(launch_error::invalid_profile)?;
+            let stack_base = super::mapping_plan::user_address_limit - 4 * page_size;
+            if !matches!(base, 0x804000 | 0x814000)
+                || self.expected_code_pages != 8
+                || arena.extent().start() != base
+                || plan
+                    .regions()
+                    .map(|region| region.extent().start())
+                    .ne([0x400000, 0x800000, base, stack_base])
+                || plan.reservations().count() != 5
+                || !plan
+                    .reservations()
+                    .any(|reservation| reservation.start() == 0 && reservation.page_count() == 512)
+                || ![
+                    base - page_size,
+                    base + 8 * page_size,
+                    stack_base - page_size,
+                    stack_base + 2 * page_size,
+                ]
+                .into_iter()
+                .all(|guard| {
+                    plan.reservations().any(|reservation| {
+                        reservation.start() == guard && reservation.page_count() == 1
+                    })
+                })
+            {
+                return Err(launch_error::invalid_profile);
+            }
         }
         for (index, region) in plan.regions().enumerate() {
             let permissions = region.permissions();
             let pages = if index == 0 {
                 self.expected_code_pages
+            } else if self.mapping_count() == 4 && index == 2 {
+                8
             } else {
                 2
             };
@@ -341,7 +417,7 @@ impl prepared_launch {
             0,
             length,
             bounds.entry(),
-            2,
+            self.stack_region(),
             bounds.initial_stack_pointer(),
         )
         .map_err(launch_error::entry)?;
@@ -364,11 +440,11 @@ mod tests {
     use crate::arch::x86_64::resident_plan::{resident_plan, resident_request};
     use crate::boot_omen::memory_region;
     use crate::circle::circle_capacity;
-    use crate::memory::physical::{frame_accounting, physical_range};
+    use crate::memory::physical::{frame_accounting, frame_purpose, physical_range};
     use std::vec;
     use std::vec::Vec;
 
-    const frame_count: usize = 64;
+    const frame_count: usize = 128;
     const code_base: u64 = 0x400000;
     const stack_base: u64 = user_address_limit - 4 * page_size;
     const stack_top: u64 = user_address_limit - 2 * page_size;
@@ -554,6 +630,323 @@ mod tests {
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 2, stack_top).unwrap();
         prepared_launch::new(mapping, admission)
+    }
+
+    fn arena_mapping(
+        base: u64,
+        arena_permissions: page_permissions,
+        guard: bool,
+    ) -> staged_mapping {
+        let requests = [
+            (code_base, 8, rx),
+            (0x800000, 2, rw),
+            (base, 8, arena_permissions),
+            (stack_base, 2, rw),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        );
+        let guards = [
+            (0, 512),
+            (stack_base - page_size, 1),
+            (stack_top, 1),
+            (base - page_size, 1),
+            (base + 8 * page_size, 1),
+        ]
+        .map(|(virtual_address, page_count)| reserved_request {
+            virtual_address,
+            page_count,
+        });
+        let plan = mapping_plan::new(
+            &requests,
+            &guards[..if guard { 5 } else { 3 }],
+            mapping_budget {
+                data_pages: 20,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            9,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    fn arena_owner(base: u64) -> prepared_launch {
+        let mapping = arena_mapping(base, rw, true);
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
+        prepared_launch::new_with_native_arena(mapping, admission, base)
+    }
+
+    #[test]
+    fn arena_launch_on_legacy_circle_policy_retains_partial_attachments_for_cancel() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = arena_owner(0x804000);
+        // SAFETY: Isolated inactive memory; the ordinary circle policy must
+        // reject the fourth mapping after allocation without losing ownership.
+        assert_eq!(
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) },
+            Err(launch_error::circle(circle_error::child_limit_exceeded))
+        );
+        assert_eq!(owner.mapping().retained_leases(), 5);
+        assert_eq!(circles.accounting().address_spaces, 1);
+        assert_eq!(circles.accounting().mappings, 0);
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(owner.arena_extent(), None);
+        // SAFETY: No task was published and no hardware consumer exists.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn native_arenas_are_separate_zeroed_owned_regions_with_exact_lifecycle_counts() {
+        for base in [0x804000, 0x814000] {
+            for publish in [false, true] {
+                let mut ledger = [0; frame_count / 4];
+                let mut allocator = allocator(&mut ledger);
+                let initial = allocator.accounting();
+                let mut memory = fake_memory::new();
+                let mut circles = circle_table::new_native_arenas();
+                let mut tasks = task_table::new();
+                let mut owner = arena_owner(base);
+                assert_eq!(owner.arena_extent(), None);
+                // SAFETY: All physical accesses are isolated modeled RAM; the
+                // callback initializes/readbacks every declared code byte.
+                unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }
+                    .unwrap();
+                assert_eq!(owner.arena_extent(), Some((base, 8 * page_size)));
+                assert_eq!(owner.stack_region(), 3);
+                assert_eq!(owner.mapping().retained_leases(), 5);
+                assert_eq!(allocator.accounting().data_owned, 20);
+                assert_eq!(allocator.accounting().table_owned, 9);
+                assert_eq!(initial.free - allocator.accounting().free, 29);
+                assert_eq!(circles.accounting().mappings, 4);
+                let arena = owner.mapping().data_range(2).unwrap();
+                let arena_words = memory.range(arena).unwrap();
+                assert!(
+                    memory.words[arena_words.clone()]
+                        .iter()
+                        .all(|word| *word == 0)
+                );
+                memory.words[arena_words.clone()].fill(0x517a_a11c_ffff_ffff);
+                if publish {
+                    commit(&mut owner, &mut tasks, &mut circles).unwrap();
+                }
+                // Mismatched children must fail before clearing dirty arena RAM.
+                let circle = owner.circle().unwrap();
+                circles
+                    .detach_child(circle, circle_child_kind::mapping)
+                    .unwrap();
+                let before = allocator.accounting();
+                assert_eq!(
+                    unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) },
+                    Err(launch_error::attachment_mismatch)
+                );
+                assert_eq!(allocator.accounting(), before);
+                assert!(
+                    memory.words[arena_words.clone()]
+                        .iter()
+                        .all(|word| *word == 0x517a_a11c_ffff_ffff)
+                );
+                circles
+                    .attach_child(circle, circle_child_kind::mapping)
+                    .unwrap();
+                // SAFETY: No task was started; no context/root consumer exists.
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .unwrap();
+                assert_released(&owner, &allocator, initial, &tasks, &circles);
+                assert_eq!(owner.arena_extent(), None);
+                assert!(memory.words[arena_words].iter().all(|word| *word == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn native_arena_profile_rejects_legacy_selection_wrong_base_permissions_and_missing_guards() {
+        for variant in 0..7 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let permissions = match variant {
+                2 => page_permissions {
+                    writable: false,
+                    ..rw
+                },
+                3 => rx,
+                _ => rw,
+            };
+            let mapping = arena_mapping(0x804000, permissions, variant != 4);
+            let admission =
+                user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
+            let mut owner = if variant == 0 {
+                prepared_launch::new_with_code_pages(mapping, admission, 8)
+            } else {
+                prepared_launch::new_with_native_arena(
+                    mapping,
+                    admission,
+                    if variant == 1 {
+                        0x814000
+                    } else if variant == 5 {
+                        u64::MAX
+                    } else {
+                        0x804000
+                    },
+                )
+            };
+            if variant == 6 {
+                // A profile may not use the arena itself as the return stack.
+                owner.admission =
+                    user_entry_plan::new(owner.mapping.plan(), 0, 4, code_base, 2, 0x80c000)
+                        .unwrap();
+            }
+            // SAFETY: Invalid inert profile must reject before any access.
+            assert!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid arena populated")
+                    })
+                }
+                .is_err()
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(circles.accounting(), circle_table::new().accounting());
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn every_native_arena_clear_and_partial_population_failure_remains_cancellable() {
+        for fail_clear in 1..=6 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = arena_owner(0x804000);
+            if fail_clear <= 5 {
+                memory.fail_clear = Some(fail_clear);
+            }
+            // SAFETY: Modeled inactive memory; intentional failure retains all
+            // acquired leases, including partially dirtied arena contents.
+            let result = unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    |mapping, memory| {
+                        let arena = memory.range(mapping.data_range(2).unwrap()).unwrap();
+                        memory.words[arena].fill(u64::MAX);
+                        false
+                    },
+                )
+            };
+            assert!(result.is_err());
+            assert_eq!(owner.arena_extent(), None);
+            assert_eq!(tasks.active_count(), 0);
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn two_native_arenas_with_private_transition_stacks_reclaim_exactly_sixty_six_frames() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_native_arenas();
+        let mut tasks = task_table::new();
+        let mut owners = [arena_owner(0x804000), arena_owner(0x814000)];
+        let mut stacks = [None, None];
+        for (index, owner) in owners.iter_mut().enumerate() {
+            // SAFETY: Isolated inactive RAM, including every transition stack.
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+            let lease = unsafe {
+                allocator.allocate_with(4, 1, frame_purpose::data, |range| {
+                    memory.clear_and_verify(range)
+                })
+            }
+            .unwrap();
+            allocator.bind(&lease).unwrap();
+            stacks[index] = Some(lease);
+            commit(owner, &mut tasks, &mut circles).unwrap();
+        }
+        let allocated = allocator.accounting();
+        assert_eq!((allocated.data_owned, allocated.table_owned), (48, 18));
+        assert_eq!((allocated.active_leases, allocated.bound_leases), (12, 12));
+        assert_eq!(initial.free - allocated.free, 66);
+        assert_eq!(circles.accounting().mappings, 8);
+        assert_ne!(
+            owners[0].mapping().data_range(2),
+            owners[1].mapping().data_range(2)
+        );
+        for (owner, stack) in owners.iter_mut().zip(stacks.iter_mut()) {
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            let lease = stack.as_mut().unwrap();
+            allocator.unbind(lease).unwrap();
+            unsafe { allocator.release_with(lease, |range| memory.clear_and_verify(range)) }
+                .unwrap();
+        }
+        assert_eq!(allocator.accounting(), initial);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+        assert_eq!(tasks.active_count(), 0);
+    }
+
+    #[test]
+    fn native_arena_cleanup_failures_retain_every_remaining_lease_for_retry() {
+        // Table clear, four region releases, and final table release.
+        for failure in 1..=6 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = arena_owner(0x814000);
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+            let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+            memory.fail_clear = Some(memory.clears + failure);
+            assert!(
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .is_err()
+            );
+            assert_eq!(tasks.snapshot(task).unwrap().state(), task_state::exited);
+            assert_eq!(owner.task(), Some(task));
+            assert_eq!(owner.arena_extent(), None);
+            assert_eq!(circles.accounting().mappings, 4);
+            assert!(owner.mapping().retained_leases() > 0);
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
     }
 
     fn populate(mapping: &staged_mapping, memory: &mut fake_memory) -> bool {

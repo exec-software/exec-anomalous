@@ -21,6 +21,12 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
 - Keep working observations, experiments, and open questions in `notebook/`;
   keep normative architecture and accepted decisions in `docs/`.
 
+## Version control
+
+Commit and push small, tested checkpoints regularly. Do not accumulate multiple
+completed development slices in an uncommitted working tree. Preserve unrelated
+work and keep each checkpoint reviewable.
+
 ## Validation
 
 Run all commands before handing off a code change:

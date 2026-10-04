@@ -49,16 +49,16 @@ static dispatch_active: AtomicBool = AtomicBool::new(false);
 // The ELF comparison repeats five owned sessions. Keep the large suspended
 // runtime in explicitly reserved supervisor BSS instead of consuming bootstrap
 // stack headroom with a second set of aggregate move temporaries.
-#[cfg(feature = "elf_application_test")]
+#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
 struct retained_runtime_storage(UnsafeCell<core::mem::MaybeUninit<runtime>>);
-#[cfg(feature = "elf_application_test")]
+#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
 // SAFETY: Sole BSP, IF clear; storage_busy covers construction through complete
 // teardown. Only the published active pointer lends it to serialized handlers.
 unsafe impl Sync for retained_runtime_storage {}
-#[cfg(feature = "elf_application_test")]
+#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
 static retained_runtime: retained_runtime_storage =
     retained_runtime_storage(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
-#[cfg(feature = "elf_application_test")]
+#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
 static storage_busy: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
@@ -98,6 +98,10 @@ mod linux_profile;
     path = "veil_application_runtime.rs"
 )]
 mod veil_profile;
+
+#[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+#[path = "native_runtime_profile.rs"]
+mod native_runtime_profile;
 
 #[derive(Clone, Copy)]
 struct artifact {
@@ -229,7 +233,12 @@ pub(super) fn run() {
     veil_profile::run()
 }
 
-#[cfg(not(feature = "elf_application_test"))]
+#[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+pub(super) fn run() -> ! {
+    native_runtime_profile::run()
+}
+
+#[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
 pub(super) fn run() -> ! {
     if is_active()
         || dispatch_active.load(Ordering::Acquire)
@@ -310,7 +319,7 @@ fn run_owned(
 /// Keeping this outlined prevents inactive construction temporaries from sharing
 /// the suspended dispatcher frame. Failures retain every initialized field and
 /// keep the storage latch held; no cleanup is delegated to Drop or replacement.
-#[cfg(feature = "elf_application_test")]
+#[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
 #[inline(never)]
 fn initialize_pair(
     allocator: &mut frame_allocator<'_>,
@@ -351,13 +360,17 @@ fn initialize_pair(
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
         let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
         let scheduler = &mut *ptr::addr_of_mut!((*pointer).scheduler);
+        #[cfg(feature = "elf_application_test")]
+        let data = images.map(|i| i.data);
+        #[cfg(not(feature = "elf_application_test"))]
+        let data = [(0, 0); 2];
         #[cfg(not(feature = "linux_application_test"))]
         execution
             .prepare_segments(
                 allocator,
                 circles,
                 images.map(|i| (i.source, i.length)),
-                images.map(|i| i.data),
+                data,
                 code_pages,
             )
             .unwrap_or_else(|reason| fail(reason));
@@ -367,7 +380,7 @@ fn initialize_pair(
                 allocator,
                 circles,
                 images.map(|i| (i.source, i.length)),
-                images.map(|i| i.data),
+                data,
                 code_pages,
                 images.map(|i| {
                     if i.linux && !i.loader {
@@ -378,10 +391,15 @@ fn initialize_pair(
                 }),
             )
             .unwrap_or_else(|reason| fail(reason));
-        for (index, image) in images.into_iter().enumerate() {
+        for (index, _image) in images.into_iter().enumerate() {
+            #[cfg(feature = "elf_application_test")]
+            let image = _image;
             for offset in (0..8192).step_by(8) {
-                if execution.read_data(index, offset)
-                    != Some(elf_profile::data_word(image, offset, 0))
+                #[cfg(feature = "elf_application_test")]
+                let expected = elf_profile::data_word(image, offset, 0);
+                #[cfg(not(feature = "elf_application_test"))]
+                let expected = 0;
+                if execution.read_data(index, offset) != Some(expected)
                     || execution.read_stack(index, offset) != Some(0)
                 {
                     fail("initial_storage");
@@ -425,6 +443,7 @@ fn initialize_pair(
             channel.write(
                 application_channel::try_new(binding).unwrap_or_else(|_| fail("channel_create")),
             );
+            #[cfg(feature = "elf_application_test")]
             if image.loader {
                 (*channel)
                     .close(binding)
@@ -446,6 +465,7 @@ fn run_pair(
     scenario: usize,
     initial: frame_accounting,
 ) -> (&'static str, evidence) {
+    #[cfg(any(feature = "elf_application_test", not(feature = "native_runtime_test")))]
     let image = images[0];
     if interrupts::interrupts_enabled()
         || !paging::protections_are_enabled()
@@ -460,7 +480,7 @@ fn run_pair(
     {
         fail("setup_state");
     }
-    #[cfg(not(feature = "elf_application_test"))]
+    #[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
     let mut state = {
         let mut circles = circle_table::new();
         let mut tasks = task_table::new();
@@ -548,10 +568,10 @@ fn run_pair(
             original_ts: paging::read_cr0() & 8,
         }
     };
-    #[cfg(feature = "elf_application_test")]
+    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
     let state = initialize_pair(allocator, images, kernel_cr3, bootstrap_stack, scenario);
     let identities = state.identities;
-    #[cfg(feature = "elf_application_test")]
+    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
     {
         let accounting = allocator.accounting();
         if accounting.free.checked_add(owned_frames) != Some(initial.free)
@@ -597,9 +617,9 @@ fn run_pair(
         fail("first_dispatch");
     }
     let frame = state.select(0);
-    #[cfg(not(feature = "elf_application_test"))]
+    #[cfg(not(any(feature = "elf_application_test", feature = "native_runtime_test")))]
     let pointer = ptr::from_mut(&mut state);
-    #[cfg(feature = "elf_application_test")]
+    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
     let pointer = ptr::from_mut(&mut *state);
     if active
         .compare_exchange(
@@ -721,7 +741,7 @@ fn run_pair(
         fail("final_accounting");
     }
     let result = (state.cpu.cpu_vendor(), state.evidence);
-    #[cfg(feature = "elf_application_test")]
+    #[cfg(any(feature = "elf_application_test", feature = "native_runtime_test"))]
     {
         // Every owner was explicitly finished and all handler pointers withdrawn.
         // No fallible resource cleanup is delegated to storage reuse or Drop.
@@ -958,6 +978,11 @@ fn channel_status(error: channel_error) -> u64 {
     }
 }
 pub(super) fn is_active() -> bool {
+    #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+    if native_runtime_profile::is_active() {
+        return true;
+    }
+
     #[cfg(feature = "veil_application_test")]
     if veil_profile::is_active() {
         return true;
@@ -965,6 +990,11 @@ pub(super) fn is_active() -> bool {
     !active.load(Ordering::Acquire).is_null()
 }
 pub(super) fn user_frame_valid(frame: *const interrupts::interrupt_frame) -> bool {
+    #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+    if native_runtime_profile::is_active() {
+        return native_runtime_profile::user_frame_valid(frame);
+    }
+
     #[cfg(feature = "veil_application_test")]
     if veil_profile::is_active() {
         return veil_profile::user_frame_valid(frame);
@@ -987,6 +1017,11 @@ pub(super) fn timer(
     frame: *mut interrupts::interrupt_frame,
     observed: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
+    #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+    if native_runtime_profile::is_active() {
+        return native_runtime_profile::timer(frame, observed);
+    }
+
     #[cfg(feature = "veil_application_test")]
     if veil_profile::is_active() {
         return veil_profile::timer(frame, observed);
@@ -1017,6 +1052,11 @@ pub(super) fn fault(
     frame: *mut exceptions::exception_frame,
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
+    #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+    if native_runtime_profile::is_active() {
+        return native_runtime_profile::fault(frame, snapshot);
+    }
+
     #[cfg(feature = "veil_application_test")]
     if veil_profile::is_active() {
         return veil_profile::fault(frame, snapshot);
@@ -1073,6 +1113,11 @@ pub(super) fn resume_kernel_after_fault() -> ! {
 unsafe extern "C" fn x86_64_native_application_gate_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
+    #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
+    if native_runtime_profile::is_active() {
+        return native_runtime_profile::gate(frame);
+    }
+
     #[cfg(feature = "veil_application_test")]
     if veil_profile::is_active() {
         return veil_profile::gate(frame);

@@ -60,6 +60,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"
+                    | "native_runtime_test"
             )
         })
 }
@@ -86,6 +87,7 @@ pub(super) struct smoke_profile {
     pub(super) artifact_prefix: &'static str,
     pub(super) records: usize,
     pub(super) verify: fn(&str) -> Result<run_evidence, String>,
+    pub(super) verify_frame: fn(&[u8]) -> Result<(), String>,
 }
 
 const native_profile: smoke_profile = smoke_profile {
@@ -93,6 +95,7 @@ const native_profile: smoke_profile = smoke_profile {
     artifact_prefix: "native-application",
     records: 21,
     verify: verify_records,
+    verify_frame,
 };
 
 pub(super) fn prepare_smoke(profile: smoke_profile) -> Result<PathBuf, String> {
@@ -287,7 +290,7 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
                 return Err("native application PPM exceeds fixed full-frame bound".into());
             }
             Ok(metadata) if metadata.len() == ppm_size as u64 => {
-                verify_frame(&read_frame(&frame_path)?)?;
+                (profile.verify_frame)(&read_frame(&frame_path)?)?;
                 break;
             }
             Ok(_) => {}
@@ -312,7 +315,7 @@ fn capture(image: &Path, directory: &Path, profile: smoke_profile) -> Result<(),
         ));
     }
     (profile.verify)(&read_bounded_optional_utf8_file(&log, transcript_limit)?)?;
-    verify_frame(&read_frame(&frame_path)?)?;
+    (profile.verify_frame)(&read_frame(&frame_path)?)?;
     fs::write(&receipt_path, format!("{{\"schema\":1,\"boot_kind\":\"host_quit_capture\",\"isa_debug_exit\":false,\"host_exit_status\":0,\"transcript_records\":{},\"width\":1024,\"height\":768,\"verified_x\":32,\"verified_y\":32,\"verified_width\":384,\"verified_height\":24,\"verified_pixels\":9216}}\n", profile.records))
         .map_err(|error| format!("retain native application capture receipt: {error}"))?;
     println!(
@@ -352,11 +355,18 @@ fn read_frame(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn verify_frame(bytes: &[u8]) -> Result<(), String> {
+pub(super) fn verify_frame(bytes: &[u8]) -> Result<(), String> {
+    let (_, expected) = reference()?;
+    verify_frame_pixels(bytes, &expected)
+}
+
+pub(super) fn verify_frame_pixels(
+    bytes: &[u8],
+    expected: &[u8; frame_byte_count],
+) -> Result<(), String> {
     if bytes.len() != ppm_size || !bytes.starts_with(ppm_header) {
         return Err("native application frame requires complete canonical P6 1024x768 RGB8".into());
     }
-    let (_, expected) = reference()?;
     let observed = &bytes[ppm_header.len()..];
     for y in 0..24 {
         for x in 0..384 {

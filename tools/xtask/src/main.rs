@@ -23,6 +23,8 @@ mod linux_application_artifact;
 mod linux_application_smoke;
 mod native_application_artifact;
 mod native_application_smoke;
+mod native_runtime_artifact;
+mod native_runtime_smoke;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod owned_dispatcher_smoke;
@@ -782,6 +784,7 @@ const all_kernel_features: &[&str] = &[
     application_profile_smoke::feature,
     ny_object_smoke::feature,
     native_application_smoke::feature,
+    native_runtime_smoke::feature,
     elf_application_smoke::feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
@@ -2293,6 +2296,27 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("native-runtime-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_runtime_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-native-runtime" | "native-runtime-image") => {
+            reject_extra_arguments(arguments)?;
+            native_runtime_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-runtime" | "native-runtime-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_runtime_smoke::smoke()
+        }
+        Some("verify-native-runtime-log" | "verify-native-runtime-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-runtime-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_runtime_smoke::verify_transcript(&transcript)
+        }
         Some("shared-veil-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -2929,6 +2953,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let native_runtime_payload = if native_runtime_smoke::selected(kernel_features) {
+        Some(native_runtime_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let native_payload = if native_application_smoke::selected(kernel_features) {
         Some(native_application_artifact::package_image(&root, &build)?)
     } else {
@@ -2964,6 +2993,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                native_runtime_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 native_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -2973,7 +3007,8 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        shared_veil_smoke::selected(kernel_features),
+        shared_veil_smoke::selected(kernel_features)
+            || native_runtime_smoke::selected(kernel_features),
     )?;
     if let Some(artifact) = veil_payload.as_ref() {
         veil_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -2983,6 +3018,9 @@ fn build_image_with_context(
     }
     if let Some(artifact) = elf_payload.as_ref() {
         elf_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_runtime_payload.as_ref() {
+        native_runtime_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = native_payload.as_ref() {
         native_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3085,6 +3123,8 @@ fn build_image_with_context(
         "linux-application-test.img"
     } else if elf_application_smoke::selected(kernel_features) {
         "elf-application-test.img"
+    } else if native_runtime_smoke::selected(kernel_features) {
+        "native-runtime-test.img"
     } else if native_application_smoke::selected(kernel_features) {
         "native-application-test.img"
     } else if ny_object_smoke::selected(kernel_features) {
@@ -3189,10 +3229,10 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
-    // The five-task proof otherwise retains unused archive libm sections and
-    // exceeds Threshold's existing 384 KiB staging bound. Remove only sections
-    // unreachable from kernel_main/entry relocations; keep every old profile's
-    // link unchanged. Post-link payload inspection still requires all 12 blobs.
+    // The shared-veil and native-runtime proofs remove archive sections
+    // unreachable from kernel_main/entry relocations within Threshold's existing
+    // 384 KiB staging bound. Other profiles retain their original link behavior;
+    // post-link inspection still requires every selected, qualified payload.
     if discard_unreferenced_sections {
         arguments.push(OsString::from("--gc-sections"));
     }
@@ -5930,6 +5970,7 @@ fn inspect_normal_feature_exclusion(
     application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
     ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15302,6 +15343,10 @@ Usage:\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
+  cargo xtask native-runtime-inspect inspect the native startup and arena client\n\
+  cargo xtask build-native-runtime build the guarded native arena proof image\n\
+  cargo xtask smoke-native-runtime prove startup, arena copies, faults and reclamation\n\
+  cargo xtask verify-native-runtime-log <log> validate native startup and arena evidence\n\
   cargo xtask shared-veil-inspect inspect the unchanged shared veil and client artifacts\n\
   cargo xtask build-shared-veil build the two-caller supervised veil image\n\
   cargo xtask smoke-shared-veil prove shared veil ownership and fault isolation\n\
@@ -18276,6 +18321,63 @@ mod tests {
     }
 
     #[test]
+    fn native_runtime_integration_keeps_each_application_profile_exclusive() {
+        let runtime = native_runtime_smoke::feature;
+        assert!(native_runtime_smoke::selected(&[runtime]));
+        for lower in [
+            native_application_smoke::feature,
+            ny_object_smoke::feature,
+            application_profile_smoke::feature,
+            owned_dispatcher_smoke::feature,
+            dispatcher_smoke::feature,
+            workspace_dev::feature,
+        ] {
+            let features = [runtime, lower];
+            assert!(native_runtime_smoke::selected(&features));
+            assert!(!native_application_smoke::selected(&features));
+            assert!(!ny_object_smoke::selected(&features));
+            assert!(!application_profile_smoke::selected(&features));
+            assert!(!owned_dispatcher_smoke::selected(&features));
+            assert!(!dispatcher_smoke::selected(&features));
+            assert!(!workspace_dev::selected(&features));
+        }
+        for (higher, selected) in [
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+        ] {
+            let features = [runtime, higher];
+            assert!(!native_runtime_smoke::selected(&features));
+            assert!(selected(&features));
+        }
+        let applications = [
+            runtime,
+            native_application_smoke::feature,
+            elf_application_smoke::feature,
+            linux_application_smoke::feature,
+            veil_application_smoke::feature,
+            shared_veil_smoke::feature,
+        ];
+        assert!(shared_veil_smoke::selected(&applications));
+        assert!(!native_runtime_smoke::selected(&applications));
+        assert!(!native_application_smoke::selected(&applications));
+        assert!(!elf_application_smoke::selected(&applications));
+        assert!(!linux_application_smoke::selected(&applications));
+        assert!(!veil_application_smoke::selected(&applications));
+        assert!(!native_runtime_smoke::selected(all_kernel_features));
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -18314,6 +18416,7 @@ mod tests {
             application_profile_smoke::feature,
             ny_object_smoke::feature,
             native_application_smoke::feature,
+            native_runtime_smoke::feature,
             elf_application_smoke::feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
