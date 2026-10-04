@@ -1,6 +1,6 @@
 # ADR 0058: Prove native editor replacement with a retained document service
 
-- Status: Proposed; implementation in progress
+- Status: Proposed; bounded implementation qualified
 - Date: 2026-10-04
 - Related: ADR 0018, ADR 0045, ADR 0046, ADR 0048, ADR 0055, ADR 0056, ADR 0057
 
@@ -157,6 +157,19 @@ exclusion and restored development images. Serialize builds and QEMU under
 recorded memory/OOM limits. Record final counts, hashes and measurements only
 after qualification; implementation work does not establish completion.
 
+Bounded qualification is complete: all 50 matrix checks and two development-image
+restorations passed, including TCG/Intel and KVM/AMD at 96 MiB and 320 MiB with
+matching captures. The strict oracle verified 122 records, 24 surfaces and 69
+document packets. Within the new profile, nine executed task lifetimes span
+three retained services and three editor replacements; three committed but
+unstarted candidates are cancelled separately. Two editor faults are contained
+and 294,912 arena bytes are verified freshly zeroed. Earlier artifact payloads
+and captures, plus normal/workspace development images, remain unchanged.
+The [Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
+retains exact binaries, host counts, emitted-code reviews, failed attempts and
+measured memory receipts. No OOM or hard-limit event occurred; recorded soft-limit
+throttling is distinct from those failures.
+
 ## Limits and follow-up
 
 This is a fixed native Rust client and one bounded RAM document service, not
@@ -166,6 +179,12 @@ service discovery, durable file, filesystem namespace or restart of the service.
 Saved bytes survive editor replacement only while this exact service remains
 alive. Service destruction or machine restart still loses the store.
 
-The next document gate is scoped filesystem persistence with explicit durability
-and failure semantics. ELF comparison of replacement, Windows/macOS personalities,
-Ny runtime adoption, HAG and Displacer remain separate qualification work.
+With this native proof qualified, the next bounded gate repeats the same
+retained-service editor replacement through the userspace ELF loader against
+this native baseline. Both routes must independently satisfy the document,
+lifecycle and pixel oracle while retaining the native `int 0xf4` personality;
+ELF parsing itself grants no execution or document authority.
+
+Scoped filesystem persistence with explicit durability and failure semantics
+follows that comparison. Windows/macOS personalities, Ny runtime adoption, HAG
+and Displacer remain separate qualification work.

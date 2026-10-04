@@ -31,12 +31,15 @@ bytes, the native personality and existing loader bounds. The
 [ELF Document Log](../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
 records the completed qualification. Proposed
 [ADR 0058](adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
-adds native editor replacement while retaining the RAM service. Implementation
-and full qualification remain in progress in the
-[Native Relaunch Log](../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
-Scoped filesystem persistence with explicit durability semantics follows. The
-Linux Antimatter copy outside the VM remains the behavioral reference. Windows
-and macOS comparisons come later, each with its own execution/service personality.
+qualifies native editor replacement while retaining the RAM service. All 50
+qualification checks and two development-image restorations passed; the
+[Native Relaunch Log](../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
+records the completed evidence.
+Next, repeat retained-service editor replacement through the userspace ELF loader
+against the native baseline. Scoped filesystem persistence with explicit durability
+semantics follows that comparison. The Linux Antimatter copy outside the VM
+remains the behavioral reference. Windows and macOS comparisons come later,
+each with its own execution/service personality.
 
 The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
 audits the sibling projects and proposes the application gates. Ny's host target,
@@ -232,9 +235,12 @@ boundaries and the source evidence. The next gates are:
    Preserve ADR 0056's qualified RAM document service, exact snapshot
    acknowledgements and unknown-outcome handling, together with ADR 0057's
    qualified bounded ELF comparison. Close/reopen keeps bytes only while the
-   same service lives. Complete ADR 0058's native editor-replacement qualification
-   with the service retained, then introduce scoped filesystem persistence with
-   explicit durability semantics. Each requires separate evidence. Live growth,
+   same service lives. Preserve ADR 0058's qualified native editor replacement
+   with the service retained, then repeat the same replacement cases through the
+   userspace ELF loader against the native baseline. Preserve native personality
+   and require independent document, lifecycle and pixel checks on both routes.
+   Scoped filesystem persistence with explicit durability semantics follows that
+   comparison. Each requires separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy

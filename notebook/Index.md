@@ -18,7 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
-| [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md) | Native editor replacement with a retained RAM document service and fresh authority; implementation and full qualification in progress |
+| [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md) | Native editor replacement with a retained RAM document service and fresh authority; all 50 qualification checks and two restorations passed |
 | [ELF Document Log](Development/2026-10-04%20ELF%20Document%20Log.md) | Same bounded document contract through native/ELF spans with verified zero-tail compaction; qualification complete |
 | [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md) | Native RAM open/save/close/reopen, exact snapshot acknowledgements and uncertain outcomes; bounded qualification complete |
 | [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md) | Copied native startup, guarded private arenas and arena-backed editor state; implementation complete, bounded qualification complete |
@@ -360,9 +360,12 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > **Current native slice:** Proposed [ADR 0058](../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md)
 > adds editor replacement with the same RAM service retained. Independent packet
 > and surface checkpoints distinguish discarded saves from committed saves with
-> lost replies. Host checks passed; native execution and full qualification are
-> pending in the [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md).
-> Scoped filesystem persistence with explicit durability semantics follows.
+> lost replies. All 50 qualification checks and two development-image restorations
+> passed; the [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md)
+> records completed bounded qualification.
+> Next, compare retained-service replacement through the userspace ELF loader
+> against the native baseline. Scoped filesystem persistence with explicit
+> durability semantics follows that comparison.
 >
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable

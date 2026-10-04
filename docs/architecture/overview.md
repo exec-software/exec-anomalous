@@ -208,10 +208,14 @@ document authority in userspace. The kernel does not recover document policy.
 The three cases distinguish unsaved editor state, a queued save discarded before
 commit and a committed save with a lost reply. A strict 122-record oracle checks
 both editor incarnations against independent document bytes and semantic
-checkpoints, with shared-renderer pixel evidence. Five focused verifier tests
-passed; implementation and full qualification remain in progress in the
-[Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
-Scoped filesystem persistence with explicit durability semantics follows. This
+checkpoints, with shared-renderer pixel evidence. All 50 qualification checks
+and two development-image restorations passed, including TCG/Intel and KVM/AMD
+at 96 MiB and 320 MiB with matching captures. The
+[Native Relaunch Log](../../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
+records the completed evidence.
+The next bounded follow-up repeats retained-service editor replacement through
+the userspace ELF loader against the native baseline. Scoped filesystem
+persistence with explicit durability semantics follows that comparison. This
 does not retain bytes across service destruction or implement full Antimatter/
 Electron.
 
@@ -426,9 +430,10 @@ discovery and asynchronous requests remain open. ADR 0055 implements bounded
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies the bounded RAM document service.
 ADR 0057 qualifies its bounded ELF comparison. ADR 0058 adds native editor
-replacement with the RAM service retained; full qualification is pending.
-Scoped filesystem persistence with explicit durability semantics follows;
-Windows and macOS comparisons remain later work. Full native frontend and
+replacement with the RAM service retained; bounded qualification is complete.
+Next, repeat retained-service editor replacement through the userspace ELF
+loader against the native baseline, then add scoped filesystem persistence with
+explicit durability semantics. Windows and macOS comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real
 multi-ABI application test. The
 [Native Antimatter Direction Log](../../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)

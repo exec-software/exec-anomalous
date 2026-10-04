@@ -255,11 +255,13 @@ Three cases distinguish unsaved edits, a discarded queued save and a committed
 save whose reply is lost. Fresh task/channel generations and document handles
 separate the replacement editor from the retired owner. The strict oracle checks
 122 records, including independently specified document packets and surfaces.
-Five focused verifier tests passed; implementation and full qualification remain
-in progress in the [Native Relaunch Log](notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md).
-Scoped filesystem persistence with explicit durability semantics follows. No
-saved bytes survive destruction of this RAM service, and a full Antimatter/
-Electron port remains open.
+All 50 qualification checks and two development-image restorations passed,
+including TCG/Intel and KVM/AMD at 96 MiB and 320 MiB with matching captures.
+The [Native Relaunch Log](notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
+records the completed evidence. Next, repeat retained-service editor replacement through
+the userspace ELF loader against this native baseline, then add scoped filesystem
+persistence with explicit durability semantics. No saved bytes survive destruction
+of this RAM service, and a full Antimatter/Electron port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -295,9 +297,11 @@ relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies bounded RAM document open/save within that fixed proof.
 ADR 0057 qualifies the same bounded contract's ELF comparison. ADR 0058 adds
-native editor replacement with the service retained; qualification is pending.
-Scoped filesystem persistence with explicit durability semantics follows.
-Windows and macOS comparisons follow later.
+native editor replacement with the service retained; bounded qualification is complete.
+Next, compare the same retained-service replacement through the userspace ELF
+loader against the native baseline. Scoped filesystem persistence with explicit
+durability semantics follows that comparison. Windows and macOS comparisons
+remain later work.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
