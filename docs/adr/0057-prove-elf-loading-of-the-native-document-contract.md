@@ -1,6 +1,6 @@
 # ADR 0057: Prove ELF loading of the native document contract
 
-- Status: Proposed; qualification in progress
+- Status: Proposed; bounded ELF/native document comparison qualified
 - Date: 2026-10-04
 - Related: ADR 0045, ADR 0051, ADR 0055, ADR 0056
 
@@ -41,17 +41,18 @@ introduced.
 
 The bounded prototype produces a 28,800-byte deployment and a 32,240-byte
 loader RX image, leaving 528 bytes inside the unchanged 32,768-byte limit.
-Those measurements are artifact-fit evidence, not completed runtime
-qualification. Linker and inspection bounds remain mandatory; later growth
-past the limit requires a separate design decision rather than automatic
-widening. The preceding loader and application profiles retain their old
-acceptance rules.
+Those artifact-fit measurements do not alone establish runtime qualification.
+Linker and inspection bounds remain mandatory; later growth past the limit
+requires a separate design decision rather than automatic widening. The
+preceding loader and application profiles retain their old acceptance rules.
 
-Two independently owned ring-3 loader tasks parse the complete immutable
-deployment themselves. Only the controller-designated loader role can offer
-one copied plan. The kernel checks current ownership, exact wire encoding and
-equality with the independently inspected immutable manifest. It does not
-parse ELF headers. Wrong role, bad copy, short/corrupt records, altered geometry
+Two independently owned ring-3 loader tasks receive the full immutable
+28,800-byte deployment slice. They parse its ELF headers and program-header
+table and validate extents and padding; payload bytes remain opaque. Only the
+controller-designated loader role can offer one copied plan. The kernel checks
+current ownership, exact wire encoding and equality with the independently
+inspected immutable manifest. It does not parse ELF headers. Wrong role, bad
+copy, short/corrupt records, altered geometry
 and duplicate admission fail without publishing application tasks. A valid
 offer after the negative probes must still succeed. Both loader tasks, roots,
 contexts, CPU state and leases retire before any document pair is allocated;
@@ -115,6 +116,16 @@ restored development images. Preserve the preceding native client and qualified
 payload bytes. The new profile stays excluded from ordinary images. Builds and
 QEMU runs remain serialized under recorded memory/OOM limits. Record final
 counts, hashes and peak memory only after qualification completes.
+
+## Bounded qualification
+
+All 48 qualification checks and two development-image restorations passed.
+The native and ELF routes each passed the document wire oracle and compared
+final pixels under TCG/Intel and KVM/AMD at 96 MiB and 320 MiB, with retained
+captures. Exact final artifact and emitted-stack reviews accompany the runtime
+evidence in the [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
+The qualification is for the fixed inspected fixture and native personality
+described here; this ADR remains Proposed and does not stabilize an ABI.
 
 ## Limits and follow-up
 

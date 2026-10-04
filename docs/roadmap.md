@@ -26,10 +26,12 @@ qualification passed; the
 [Native Document Log](../notebook/Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence.
 Proposed [ADR 0057](adr/0057-prove-elf-loading-of-the-native-document-contract.md)
-implements the same contract through ELF while preserving native client bytes
-and existing loader bounds. Focused host/artifact checks passed; full
-qualification is pending in the [ELF Document Log](../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
-Owner replacement and filesystem persistence follow. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
+qualifies the same bounded contract through ELF while preserving native client
+bytes, the native personality and existing loader bounds. The
+[ELF Document Log](../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
+records the completed qualification. Retaining the RAM service across editor
+owner replacement comes next, then scoped filesystem persistence with explicit
+durability semantics. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
 own named execution/service personality.
 
 The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
@@ -224,10 +226,11 @@ boundaries and the source evidence. The next gates are:
    remain independently gated.
 2. Preserve ADR 0055's qualified startup/arena profile and earlier ABI baselines.
    Preserve ADR 0056's qualified RAM document service, exact snapshot
-   acknowledgements and unknown-outcome handling. Complete qualification of
-   ADR 0057's implemented ELF comparison. Close/reopen keeps bytes only while that service lives;
-   editor owner replacement and filesystem-backed persistence require separate
-   evidence. Live growth, threads/TLS, asynchronous events, queues and restart
+   acknowledgements and unknown-outcome handling, together with ADR 0057's
+   qualified bounded ELF comparison. Close/reopen keeps bytes only while the
+   same service lives. Next retain that service across editor owner replacement,
+   then introduce scoped filesystem persistence with explicit durability
+   semantics; each requires separate evidence. Live growth, threads/TLS, asynchronous events, queues and restart
    retain independent gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy
    on the host outside the VM, then add Windows and macOS comparisons. Foreign

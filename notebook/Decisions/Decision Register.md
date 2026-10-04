@@ -133,11 +133,12 @@ native qualification passed; the
 [Native Document Log](../Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence. Close/reopen retains bytes
 only while the same service lives. Proposed [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md)
-implements the ELF comparison using the unchanged native client and verified
-zero-tail compaction within existing loader bounds. Focused host/artifact checks
-passed; full qualification is pending in the [ELF Document Log](../Development/2026-10-04%20ELF%20Document%20Log.md).
-Owner replacement and filesystem persistence follow; no cross-destruction save
-is claimed.
+qualifies the bounded ELF comparison using the unchanged native client and
+verified zero-tail compaction within existing loader bounds. The
+[ELF Document Log](../Development/2026-10-04%20ELF%20Document%20Log.md)
+records the completed qualification. Retaining the RAM service across editor
+owner replacement comes next, then scoped filesystem persistence with explicit
+durability semantics. No save across service destruction is claimed.
 
 ## Accepted constraints
 
@@ -516,4 +517,4 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 
 - [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md): Proposed; native RAM document open/save and exact snapshot acknowledgement implemented; bounded qualification complete.
 
-- [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md): Proposed; ELF/native document comparison with verified zero-tail compaction implemented; full qualification pending.
+- [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md): Proposed; bounded ELF/native document comparison with verified zero-tail compaction implemented; qualification complete.

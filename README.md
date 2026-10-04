@@ -244,12 +244,13 @@ committed bytes while that service survives. Lost replies retain an unknown,
 unsynchronized state. Bounded native qualification passed; the
 [Native Document Log](notebook/Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence. Proposed [ADR 0057](docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md)
-implements the same contract through the userspace ELF loader. Focused host tests,
-artifact inspection and image construction passed; full qualification is pending.
+qualifies the same bounded contract through the userspace ELF loader, retaining
+the native `int 0xf4` personality and unchanged native client bytes.
 The [ELF Document Log](notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
-records the comparison and verified zero-tail compaction. Owner replacement and
-filesystem persistence follow. No saved bytes survive destruction of this RAM service, and a full
-Antimatter/Electron port remains open.
+records the completed comparison and verified zero-tail compaction. The next gate
+retains the RAM service across editor owner replacement, followed by scoped
+filesystem persistence with explicit durability semantics. No saved bytes survive
+destruction of this RAM service, and a full Antimatter/Electron port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -284,8 +285,9 @@ startup/syscall route. ADR 0053 implements the bounded userspace policy
 relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies bounded RAM document open/save within that fixed proof.
-ADR 0057 implements the same contract's ELF comparison, with qualification
-pending. Owner replacement and filesystem work follow.
+ADR 0057 qualifies the same bounded contract's ELF comparison. Retaining the
+service across editor owner replacement and then scoped filesystem persistence
+with explicit durability semantics follow.
 Windows and macOS comparisons follow later.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The

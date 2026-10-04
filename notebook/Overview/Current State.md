@@ -26,9 +26,10 @@ now qualified in proposed ADR 0052's fixed record-device proof. ADR 0053
 implements that policy in a separate userspace veil. ADR 0054 qualifies a
 shared two-caller service. ADR 0055 now implements copied native startup and
 private arenas, with bounded qualification complete. ADR 0056 implements a native
-RAM document service, now qualified as a bounded proof. ADR 0057 implements its
-ELF comparison, with full qualification pending. Owner replacement and filesystem
-persistence follow; Windows/macOS remain later work.
+RAM document service, now qualified as a bounded proof. ADR 0057 qualifies its
+bounded ELF comparison. Retaining the service across editor owner replacement
+comes next, then scoped filesystem persistence with explicit durability
+semantics; Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -64,7 +65,7 @@ persistence and full Antimatter integration need their own proofs. Antimatter re
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
 
-## ELF document comparison — implemented, qualification pending
+## ELF document comparison — bounded qualification complete
 
 Proposed [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md)
 compares the qualified document client through native flat spans and guest-parsed
@@ -73,14 +74,16 @@ and RX bytes remain unchanged. A profile-specific compactor converts a verified
 zero RW file tail to zero-filled memory and checks the complete virtual image,
 keeping the existing parser, inert plan and 32 KiB loader bound.
 
-Both routes must independently satisfy the existing document wire oracle,
-uncertain-save fault cases, cleanup and final pixels. The focused tooling suite
-passed 195 tests; artifact inspection/image construction and first TCG
-96/320 MiB runs with capture passed. Full qualification is pending; the [ELF Document Log](../Development/2026-10-04%20ELF%20Document%20Log.md)
-records current receipts. Use `make elf-document-inspect`,
+Both routes independently passed the existing document wire oracle,
+uncertain-save fault cases, cleanup and final-pixel checks. All 48 qualification
+checks and two development-image restorations passed, including TCG/Intel and
+KVM/AMD at 96 MiB and 320 MiB with captures. The
+[ELF Document Log](../Development/2026-10-04%20ELF%20Document%20Log.md)
+records the final receipts. Use `make elf-document-inspect`,
 `make elf-document-image` and `make elf-document-smoke`. This introduces no
 Linux personality, arbitrary ELF admission or persistence beyond a live RAM
-service. Owner replacement and filesystem persistence follow.
+service. The next gate retains the RAM service across editor owner replacement,
+then introduces scoped filesystem persistence with explicit durability semantics.
 
 ## Native document open/save — bounded qualification complete
 
@@ -105,9 +108,10 @@ records the qualification and memory/artifact receipts. Commands are
 `make native-document-inspect`, `make native-document-image` and
 `make native-document-smoke`. Bytes survive close/reopen only inside the same
 live service. This does not prove saved data across editor/service destruction,
-a filesystem, durable storage or full Antimatter/Electron. ADR 0057 implements
-the contract's ELF comparison with qualification pending, before owner
-replacement and filesystem work.
+a filesystem, durable storage or full Antimatter/Electron. ADR 0057 qualifies
+the contract's bounded ELF comparison. Retaining the service across editor owner
+replacement comes next, followed by scoped filesystem persistence with explicit
+durability semantics.
 
 ## Native startup and private arenas — bounded qualification complete
 
@@ -128,8 +132,9 @@ in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.m
 `make native-runtime-smoke`.
 
 ADR 0056 now implements the bounded native RAM document follow-up described
-above, now qualified. ADR 0057 implements the same contract through ELF, with
-qualification pending before owner replacement and filesystem persistence. A general runtime
+above, now qualified. ADR 0057 also qualifies the bounded contract through ELF.
+Retaining the service across editor owner replacement comes next, then scoped
+filesystem persistence with explicit durability semantics. A general runtime
 and full Antimatter/Electron remain open; Ny/HAG retain their separate gates.
 
 ## Shared two-caller userspace veil — completed checkpoint

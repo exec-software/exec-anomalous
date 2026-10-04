@@ -1,6 +1,6 @@
 # Native execution and compatibility readiness
 
-Date: 2026-10-04 (native document service qualified; ELF document comparison implemented, qualification pending)
+Date: 2026-10-04 (bounded native document service and ELF document comparison qualified)
 
 This audit separates implemented mechanisms from proposed formats and the
 remaining execution prerequisites. It does not stabilize an ABI or select wire
@@ -18,7 +18,7 @@ personality are qualified within proposed ADR 0052's fixed record-device proof.
 ADR 0053 implements a separate userspace policy vessel; its bounded three-task
 qualification passed 39 matrix jobs and two restorations. ADR 0054 now qualifies
 a fixed two-caller shared service through 41 qualification checks and two restorations.
-ADR 0055 implements bounded native startup and private arenas; all 43 qualification checks and two image restorations passed. ADR 0056 qualifies the bounded native RAM document service. ADR 0057 implements its ELF comparison; focused host/artifact checks passed and full qualification is pending.
+ADR 0055 implements bounded native startup and private arenas; all 43 qualification checks and two image restorations passed. ADR 0056 qualifies the bounded native RAM document service. ADR 0057 qualifies its bounded ELF comparison; all 48 qualification checks and two development-image restorations passed.
 Windows and macOS comparisons follow later. Antimatter is largely Electron today. The first native contract proof uses a bounded Rust
 client under proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md);
 it does not attempt a full Electron, Antimatter, or Ny runtime port.
@@ -58,7 +58,7 @@ establishes foreign or Electron compatibility.
 | Shared userspace veil | Proposed ADR 0054 qualifies five retained tasks, sealed two-caller membership, independent routes, caller survival and shared service-loss containment. All 41 qualification checks and two restorations passed. | Fixed two-member serial service and controller startup; no concurrent request queue, restart, general runtime or full Antimatter/Electron. |
 | Native startup and private arena | Proposed ADR 0055 implements a versioned 128-byte copied descriptor, task-bound handles, guarded 32 KiB private arenas, and heap-backed editor state/buffers. All 43 qualification checks and two image restorations passed. | Explicit four-region fixture; no live growth, general launch format, file service, threads/TLS or full Antimatter/Electron. |
 | Native RAM document service | Proposed ADR 0056 implements independent editor/service tasks, copied open/read/save/close records, exact delayed-save acknowledgements, stale-handle rejection and uncertain service-loss outcomes. Bounded native qualification passed. | One bounded document; close/reopen retains bytes only in the same live service. No durable storage, owner-replacement recovery, general filesystem or full Antimatter/Electron. |
-| ELF document comparison | Proposed ADR 0057 implements the same document trace through native and guest-parsed ELF spans, with verified zero-tail compaction and independent semantic/pixel checks. Focused host/artifact checks passed; full qualification pending. | Same native personality and fixed inspected client; parser, 96-byte plan and 32 KiB loader bound unchanged. No arbitrary ELF or new persistence claim. |
+| ELF document comparison | Proposed ADR 0057 implements the same document trace through native and guest-parsed ELF spans, with verified zero-tail compaction, an independent document wire oracle and compared final pixels. Bounded qualification complete. | Same native personality and fixed inspected client; parser, 96-byte plan and 32 KiB loader bound unchanged. No arbitrary ELF or new persistence claim. |
 
 The implementation anchors are
 [`anomalous-abi`](../../crates/anomalous-abi/src/lib.rs),
@@ -137,9 +137,9 @@ supervisor RW+NX alias can still write executable physical storage.
    runtime policy in a separate veil. ADR 0054 qualifies fixed two-caller
    membership and service-loss containment. ADR 0055 implements copied native
    startup and private arenas, with bounded qualification complete. ADR 0056
-   qualifies bounded RAM document open/save. ADR 0057 implements its ELF
-   comparison; full qualification is pending. Owner replacement and filesystem
-   persistence follow separately. Signals,
+   qualifies bounded RAM document open/save. ADR 0057 qualifies its bounded ELF
+   comparison. Retaining the RAM service across editor owner replacement comes
+   next, then scoped filesystem persistence with explicit durability semantics. Signals,
    threads, dynamic linking and general runtime behavior remain exclusions.
 3. **Compare matching behavior against the host reference.** Run the Linux copy
    of Antimatter outside the VM as a reference for document, selection, undo,
@@ -193,12 +193,13 @@ current checkpoint and evidence. Use `make native-document-inspect`,
 `make native-document-image` and `make native-document-smoke`.
 Close/reopen preserves bytes only while the RAM service survives. Proposed
 [ADR 0057](../adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
-the same contract through the userspace ELF loader, with full qualification
-pending. The [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
-records focused host/artifact evidence and unchanged native client bytes. Use
+the same contract through the userspace ELF loader, with bounded qualification
+complete. The [ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md)
+records the final evidence and unchanged native client bytes. Use
 `make elf-document-inspect`, `make elf-document-image` and
-`make elf-document-smoke`. Editor owner replacement and a scoped filesystem
-service with explicit durability semantics follow.
+`make elf-document-smoke`. Retaining the RAM service across editor owner
+replacement comes next, then a scoped filesystem service with explicit
+durability semantics.
 
 ## Completed native startup and private arena increment
 
@@ -214,8 +215,8 @@ All 43 qualification checks and two image restorations passed; the
 [Native Runtime Log](../../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md) retains current receipts
 and failures. Use `make native-runtime-inspect`, `make native-runtime-image`
 and `make native-runtime-smoke`. ADR 0056 implements the bounded native document
-follow-up above, now qualified; ADR 0057 implements its ELF comparison with
-qualification pending. This remains
+follow-up above, now qualified; ADR 0057 also qualifies its bounded ELF
+comparison. This remains
 a Rust proof client, not full Antimatter/Electron.
 
 ## Completed shared two-caller userspace veil increment
