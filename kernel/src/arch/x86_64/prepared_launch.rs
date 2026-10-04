@@ -1,0 +1,985 @@
+#![cfg_attr(not(test), allow(dead_code))]
+
+//! Retained preparation for the bounded three-region, unscheduled user proof.
+//!
+//! Preparation owns initialized mappings and circle attachments but publishes
+//! no task. Explicit commit creates the ready task as its final operation.
+//! Neither operation activates a root, attaches a scheduler context, or supplies
+//! execution authority from artifact metadata. This is not a general loader.
+
+use super::owned_mapping::{mapping_error, mapping_memory, staged_mapping};
+use super::paging::page_size;
+use super::user_entry_plan::{user_entry_error, user_entry_plan};
+use crate::circle::{circle_child_kind, circle_error, circle_table};
+use crate::identity::{circle_id, fixture_principal_id, task_identity};
+use crate::memory::physical::frame_allocator;
+use crate::task::{synthetic_origin_metadata, task_binding, task_error, task_state, task_table};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum launch_error {
+    invalid_state,
+    invalid_profile,
+    entry(user_entry_error),
+    mapping(mapping_error),
+    population_failed,
+    circle(circle_error),
+    task(task_error),
+    attachment_mismatch,
+    poisoned,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum launch_phase {
+    empty,
+    preparing,
+    prepared,
+    committed,
+    cancelling,
+    released,
+    poisoned,
+}
+
+/// No fallible Drop: retain this value and its allocator/access/lifecycle tables
+/// after any failure until explicit cancellation succeeds or the proof halts.
+#[must_use = "retain launch ownership until cancellation or terminal cleanup succeeds"]
+pub(super) struct prepared_launch {
+    mapping: staged_mapping,
+    admission: user_entry_plan,
+    expected_code_pages: u64,
+    circle: Option<circle_id>,
+    task: Option<task_identity>,
+    address_space_attached: bool,
+    mappings_attached: bool,
+    phase: launch_phase,
+}
+
+impl prepared_launch {
+    /// Take ownership without granting readiness or discarding anything on an
+    /// error. `prepare` rechecks the supplied admission against this exact plan.
+    pub(super) fn new(mapping: staged_mapping, admission: user_entry_plan) -> Self {
+        Self::new_with_code_pages(mapping, admission, 1)
+    }
+
+    /// Explicit trusted selection of the one-page proof or eight-page native
+    /// application profile. Artifact metadata cannot select this policy;
+    /// `prepare` rejects unsupported counts before acquiring any resources.
+    pub(super) fn new_with_code_pages(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        code_pages: u64,
+    ) -> Self {
+        Self {
+            mapping,
+            admission,
+            expected_code_pages: code_pages,
+            circle: None,
+            task: None,
+            address_space_attached: false,
+            mappings_attached: false,
+            phase: launch_phase::empty,
+        }
+    }
+
+    pub(super) fn mapping(&self) -> &staged_mapping {
+        &self.mapping
+    }
+
+    pub(super) const fn admission(&self) -> user_entry_plan {
+        self.admission
+    }
+
+    /// Inspection only; the circle number is not a grant to mutate its children.
+    pub(super) const fn circle(&self) -> Option<circle_id> {
+        self.circle
+    }
+
+    pub(super) const fn task(&self) -> Option<task_identity> {
+        self.task
+    }
+
+    pub(super) fn is_prepared(&self) -> bool {
+        self.phase == launch_phase::prepared
+    }
+
+    pub(super) fn is_committed(&self) -> bool {
+        self.phase == launch_phase::committed
+    }
+
+    pub(super) fn is_released(&self) -> bool {
+        self.phase == launch_phase::released
+    }
+
+    /// Borrow the mapping for the separate retained activation session.
+    ///
+    /// # Safety
+    /// The caller must retain complete privileged residency and access, borrow
+    /// this mapping through every active root/continuation, and restore and
+    /// withdraw them before ending that borrow. It may validate or activate the
+    /// mapping but must not replace, rebuild, clean, or change its payload.
+    pub(super) unsafe fn committed_mapping_mut(
+        &mut self,
+    ) -> Result<&mut staged_mapping, launch_error> {
+        if self.phase != launch_phase::committed {
+            return Err(launch_error::invalid_state);
+        }
+        Ok(&mut self.mapping)
+    }
+
+    /// Build, populate/read back, and attach the retained circle resources.
+    /// Errors retain every acquired resource. A failed preparation must be
+    /// cancelled; it cannot be resumed with a different population callback.
+    ///
+    /// # Safety
+    /// The staged-mapping build contract holds, with exclusive allocator,
+    /// lifecycle tables, and independently live privileged access. `populate`
+    /// must copy and independently verify every declared initialized code byte
+    /// and every intended data byte, writing only retained data leases. It must
+    /// not modify tables, activate roots, or retain pointers. Returning true
+    /// asserts that complete contract, not merely that the callback ran.
+    pub(super) unsafe fn prepare<M: mapping_memory>(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        memory: &mut M,
+        circles: &mut circle_table,
+        populate: impl FnOnce(&staged_mapping, &mut M) -> bool,
+    ) -> Result<(), launch_error> {
+        if self.phase != launch_phase::empty
+            || self.mapping.is_ready()
+            || self.mapping.retained_leases() != 0
+        {
+            return Err(launch_error::invalid_state);
+        }
+        self.phase = launch_phase::preparing;
+        self.validate_profile()?;
+        // SAFETY: The caller supplies exclusive RAM, inactive-root ownership,
+        // and a privileged access mapping that survives all retained leases.
+        unsafe { self.mapping.build(allocator, memory) }.map_err(launch_error::mapping)?;
+        if !populate(&self.mapping, memory) {
+            return Err(launch_error::population_failed);
+        }
+        // A callback must not mutate tables; revalidation also catches an
+        // accidental violation before circle attachment or task publication.
+        // SAFETY: The same inactive ownership/access contract remains in force.
+        unsafe { self.mapping.validate(allocator, memory) }.map_err(launch_error::mapping)?;
+        let circle = circles.create().map_err(launch_error::circle)?;
+        self.circle = Some(circle);
+        circles
+            .attach_child(circle, circle_child_kind::address_space)
+            .map_err(launch_error::circle)?;
+        self.address_space_attached = true;
+        circles
+            .attach_children(circle, circle_child_kind::mapping, 3)
+            .map_err(launch_error::circle)?;
+        self.mappings_attached = true;
+        self.phase = launch_phase::prepared;
+        Ok(())
+    }
+
+    /// Publish the first task only after complete preparation. Principal/origin
+    /// are trusted fixture metadata supplied separately from the inert plan;
+    /// they do not authenticate anyone or constitute a general authority API.
+    /// A create failure leaves preparation intact for a retry or cancellation.
+    pub(super) fn commit(
+        &mut self,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        principal: fixture_principal_id,
+        origin: synthetic_origin_metadata,
+    ) -> Result<task_identity, launch_error> {
+        if self.phase != launch_phase::prepared
+            || self.task.is_some()
+            || !self.mapping.is_ready()
+            || !self.address_space_attached
+            || !self.mappings_attached
+        {
+            return Err(launch_error::invalid_state);
+        }
+        let circle = self.circle.ok_or(launch_error::invalid_state)?;
+        self.validate_attachments(circles)?;
+        let task = tasks
+            .create(
+                circles,
+                task_binding::new(circle, principal, origin, self.admission.bounds()),
+            )
+            .map_err(launch_error::task)?;
+        // Nothing fallible may follow publication before retaining its identity.
+        self.task = Some(task);
+        self.phase = launch_phase::committed;
+        Ok(task)
+    }
+
+    /// Cancel partial preparation, an unstarted ready task, or a terminal task.
+    /// A running/scheduled task is rejected before ownership changes. Each
+    /// successfully withdrawn attachment is recorded before the next fallible
+    /// operation; mapping clear/release failures remain retryable.
+    ///
+    /// # Safety
+    /// All roots, registrations, saved contexts and continuations using this
+    /// mapping have been withdrawn and flushed. The privileged access and
+    /// exclusive lifecycle-table contracts from preparation remain valid.
+    pub(super) unsafe fn cancel(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+    ) -> Result<(), launch_error> {
+        if self.phase == launch_phase::poisoned {
+            return Err(launch_error::poisoned);
+        }
+        if self.phase == launch_phase::released {
+            return Ok(());
+        }
+        self.validate_attachments(circles)?;
+        if let Some(identity) = self.task {
+            let task = tasks.snapshot(identity).map_err(launch_error::task)?;
+            if task.context_attached() {
+                return Err(launch_error::task(task_error::context_still_attached));
+            }
+            if task.state() == task_state::ready {
+                tasks
+                    .cancel_unstarted(identity)
+                    .map_err(launch_error::task)?;
+            } else if !task.state().is_terminal() {
+                return Err(launch_error::task(task_error::invalid_state));
+            }
+        }
+        self.phase = launch_phase::cancelling;
+        // SAFETY: The caller withdrew every active/software consumer, and the
+        // mapping retains all leases even if a preceding cleanup released only
+        // a prefix. Never require ready-state validation during cancellation.
+        unsafe { self.mapping.cleanup(allocator, memory) }.map_err(launch_error::mapping)?;
+        if let Some(circle) = self.circle {
+            if self.mappings_attached {
+                circles
+                    .detach_children(circle, circle_child_kind::mapping, 3)
+                    .map_err(launch_error::circle)?;
+                self.mappings_attached = false;
+            }
+            if self.address_space_attached {
+                circles
+                    .detach_child(circle, circle_child_kind::address_space)
+                    .map_err(launch_error::circle)?;
+                self.address_space_attached = false;
+            }
+            if let Some(task) = self.task {
+                if let Err(error) = tasks.destroy(circles, task) {
+                    if error == task_error::record_clearing_failed {
+                        // The table deliberately tombstoned the record; retain
+                        // provenance and stop instead of retrying a stale ID.
+                        self.phase = launch_phase::poisoned;
+                    }
+                    return Err(launch_error::task(error));
+                }
+                self.task = None;
+            }
+            if let Err(error) = circles.destroy(circle) {
+                if error == circle_error::record_clearing_failed {
+                    self.phase = launch_phase::poisoned;
+                }
+                return Err(launch_error::circle(error));
+            }
+            self.circle = None;
+        }
+        self.phase = launch_phase::released;
+        Ok(())
+    }
+
+    fn validate_attachments(&self, circles: &circle_table) -> Result<(), launch_error> {
+        if let Some(circle) = self.circle {
+            let children = circles
+                .snapshot(circle)
+                .map_err(launch_error::circle)?
+                .children();
+            let address_spaces = u16::from(self.address_space_attached);
+            let mappings = if self.mappings_attached { 3 } else { 0 };
+            let tasks = u16::from(self.task.is_some());
+            if children.address_spaces() != address_spaces
+                || children.mappings() != mappings
+                || children.tasks() != tasks
+                || children.total() != u32::from(address_spaces + mappings + tasks)
+            {
+                return Err(launch_error::attachment_mismatch);
+            }
+        } else if self.task.is_some() || self.address_space_attached || self.mappings_attached {
+            return Err(launch_error::attachment_mismatch);
+        }
+        Ok(())
+    }
+
+    fn validate_profile(&self) -> Result<(), launch_error> {
+        let plan = self.mapping.plan();
+        if !matches!(self.expected_code_pages, 1 | 8)
+            || plan.regions().count() != 3
+            || self.mapping.residency().is_none()
+        {
+            return Err(launch_error::invalid_profile);
+        }
+        for (index, region) in plan.regions().enumerate() {
+            let permissions = region.permissions();
+            let pages = if index == 0 {
+                self.expected_code_pages
+            } else {
+                2
+            };
+            if region.extent().page_count() != pages
+                || !permissions.user
+                || permissions.writable != (index != 0)
+                || permissions.executable != (index == 0)
+            {
+                return Err(launch_error::invalid_profile);
+            }
+        }
+        let bounds = self.admission.bounds();
+        let length = bounds
+            .code_end()
+            .checked_sub(bounds.code_start())
+            .filter(|length| *length > 0 && *length <= self.expected_code_pages * page_size)
+            .ok_or(launch_error::invalid_profile)?;
+        let admission = user_entry_plan::new(
+            plan,
+            0,
+            length,
+            bounds.entry(),
+            2,
+            bounds.initial_stack_pointer(),
+        )
+        .map_err(launch_error::entry)?;
+        if admission != self.admission {
+            return Err(launch_error::invalid_profile);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use crate::arch::x86_64::mapping_plan::{
+        mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
+    };
+    use crate::arch::x86_64::paging::{self, entries_per_table, page_permissions};
+    use crate::arch::x86_64::resident_plan::{resident_plan, resident_request};
+    use crate::boot_omen::memory_region;
+    use crate::circle::circle_capacity;
+    use crate::memory::physical::{frame_accounting, physical_range};
+    use std::vec;
+    use std::vec::Vec;
+
+    const frame_count: usize = 64;
+    const code_base: u64 = 0x400000;
+    const stack_base: u64 = user_address_limit - 4 * page_size;
+    const stack_top: u64 = user_address_limit - 2 * page_size;
+    const rx: page_permissions = page_permissions {
+        user: true,
+        writable: false,
+        executable: true,
+    };
+    const rw: page_permissions = page_permissions {
+        user: true,
+        writable: true,
+        executable: false,
+    };
+
+    struct fake_memory {
+        words: Vec<u64>,
+        active: u64,
+        clears: usize,
+        writes: usize,
+        reads: usize,
+        fail_clear: Option<usize>,
+        fail_write: Option<usize>,
+        fail_read: Option<usize>,
+    }
+
+    impl fake_memory {
+        fn new() -> Self {
+            Self {
+                words: vec![u64::MAX; frame_count * entries_per_table],
+                active: 0,
+                clears: 0,
+                writes: 0,
+                reads: 0,
+                fail_clear: None,
+                fail_write: None,
+                fail_read: None,
+            }
+        }
+
+        fn range(&self, range: physical_range) -> Option<core::ops::Range<usize>> {
+            if !range.base.is_multiple_of(8) || !range.length.is_multiple_of(8) {
+                return None;
+            }
+            let start = usize::try_from(range.base / 8).ok()?;
+            let end = usize::try_from(range.end()? / 8).ok()?;
+            (start < end && end <= self.words.len()).then_some(start..end)
+        }
+
+        fn word(&self, table: u64, index: usize) -> Option<usize> {
+            if !table.is_multiple_of(page_size) || index >= entries_per_table {
+                return None;
+            }
+            let offset = usize::try_from(table / 8).ok()?.checked_add(index)?;
+            (offset < self.words.len()).then_some(offset)
+        }
+
+        fn reset_faults(&mut self) {
+            self.fail_clear = None;
+            self.fail_write = None;
+            self.fail_read = None;
+        }
+    }
+
+    // SAFETY: Every modeled address is bounded into an isolated vector, never
+    // dereferenced as a host physical pointer. Partial failed clears/writes are
+    // permitted; successful clear reads back the entire range. Roots do not
+    // switch during any callback and no unrelated storage is mutated.
+    unsafe impl mapping_memory for fake_memory {
+        unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
+            self.clears += 1;
+            let Some(bounds) = self.range(range) else {
+                return false;
+            };
+            if self.fail_clear == Some(self.clears) {
+                let middle = bounds.start + (bounds.end - bounds.start) / 2;
+                self.words[bounds.start..middle].fill(0);
+                return false;
+            }
+            self.words[bounds.clone()].fill(0);
+            self.words[bounds].iter().all(|word| *word == 0)
+        }
+
+        unsafe fn read_entry(&mut self, table: u64, index: usize) -> Option<u64> {
+            self.reads += 1;
+            if self.fail_read == Some(self.reads) {
+                return None;
+            }
+            Some(self.words[self.word(table, index)?])
+        }
+
+        unsafe fn write_entry(&mut self, table: u64, index: usize, value: u64) -> bool {
+            self.writes += 1;
+            let Some(offset) = self.word(table, index) else {
+                return false;
+            };
+            self.words[offset] = value;
+            self.fail_write != Some(self.writes)
+        }
+
+        fn active_root(&self) -> u64 {
+            self.active
+        }
+    }
+
+    fn allocator(ledger: &mut [u8]) -> frame_allocator<'_> {
+        frame_allocator::initialize(
+            ledger,
+            &[memory_region {
+                base: 0,
+                length: frame_count as u64 * page_size,
+                kind: 1,
+                attributes: 1,
+            }],
+            &[physical_range::new(0, page_size)],
+        )
+        .unwrap()
+    }
+
+    fn mapping(code: u64) -> staged_mapping {
+        mapping_with_code_pages(code, 1)
+    }
+
+    fn mapping_with_code_pages(code: u64, code_pages: u64) -> staged_mapping {
+        let plan = mapping_plan::new(
+            &[
+                mapping_request {
+                    virtual_address: code,
+                    page_count: code_pages,
+                    permissions: rx,
+                },
+                mapping_request {
+                    virtual_address: 0x800000,
+                    page_count: 2,
+                    permissions: rw,
+                },
+                mapping_request {
+                    virtual_address: stack_base,
+                    page_count: 2,
+                    permissions: rw,
+                },
+            ],
+            &[
+                reserved_request {
+                    virtual_address: 0,
+                    page_count: 512,
+                },
+                reserved_request {
+                    virtual_address: stack_base - page_size,
+                    page_count: 1,
+                },
+                reserved_request {
+                    virtual_address: stack_top,
+                    page_count: 1,
+                },
+            ],
+            mapping_budget {
+                data_pages: code_pages + 4,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            // The borrowed alias lives outside modeled RAM and is never
+            // followed by these inactive host tests.
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            9,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    fn owner() -> prepared_launch {
+        let mapping = mapping(code_base);
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, 4, code_base, 2, stack_top).unwrap();
+        prepared_launch::new(mapping, admission)
+    }
+
+    fn populate(mapping: &staged_mapping, memory: &mut fake_memory) -> bool {
+        let code = mapping.data_range(0).unwrap();
+        let data = mapping.data_range(1).unwrap();
+        let code_index = memory.range(code).unwrap().start;
+        let data_index = memory.range(data).unwrap().start;
+        memory.words[code_index] = 0x9090_9090;
+        memory.words[data_index] = 0x517a;
+        memory.words[code_index] == 0x9090_9090 && memory.words[data_index] == 0x517a
+    }
+
+    fn commit(
+        owner: &mut prepared_launch,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+    ) -> Result<task_identity, launch_error> {
+        owner.commit(
+            tasks,
+            circles,
+            fixture_principal_id::new(1).unwrap(),
+            synthetic_origin_metadata::machine_role_fixture,
+        )
+    }
+
+    fn assert_released(
+        owner: &prepared_launch,
+        allocator: &frame_allocator<'_>,
+        initial: frame_accounting,
+        tasks: &task_table,
+        circles: &circle_table,
+    ) {
+        assert!(owner.is_released());
+        assert_eq!(owner.mapping().retained_leases(), 0);
+        assert!(owner.task().is_none());
+        assert!(owner.circle().is_none());
+        assert_eq!(allocator.accounting(), initial);
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+    }
+
+    #[test]
+    fn explicit_eight_page_profile_populates_commits_and_reclaims_every_owned_frame() {
+        for publish in [false, true] {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mapping = mapping_with_code_pages(code_base, 8);
+            let admission =
+                user_entry_plan::new(mapping.plan(), 0, 8 * page_size, code_base, 2, stack_top)
+                    .unwrap();
+            let mut owner = prepared_launch::new_with_code_pages(mapping, admission, 8);
+            // SAFETY: All RAM is isolated vector storage, the root stays
+            // inactive, and every declared code byte is populated/read back.
+            unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    |mapping, memory| {
+                        let range = memory.range(mapping.data_range(0).unwrap()).unwrap();
+                        assert_eq!(range.len() * 8, 8 * page_size as usize);
+                        for (offset, word) in memory.words[range.clone()].iter_mut().enumerate() {
+                            *word = 0x9090_9090_0000_0000 | offset as u64;
+                        }
+                        memory.words[range]
+                            .iter()
+                            .enumerate()
+                            .all(|(offset, word)| *word == (0x9090_9090_0000_0000 | offset as u64))
+                    },
+                )
+            }
+            .unwrap();
+            assert!(owner.is_prepared());
+            assert_eq!(tasks.active_count(), 0);
+            assert_eq!(allocator.accounting().data_owned, 12);
+            assert_eq!(allocator.accounting().table_owned, 9);
+            assert_eq!(initial.free - allocator.accounting().free, 21);
+            assert_eq!(circles.accounting().mappings, 3);
+            let retained = [
+                owner.mapping().table_range().unwrap(),
+                owner.mapping().data_range(0).unwrap(),
+                owner.mapping().data_range(1).unwrap(),
+                owner.mapping().data_range(2).unwrap(),
+            ];
+            let task = publish.then(|| commit(&mut owner, &mut tasks, &mut circles).unwrap());
+            if let Some(task) = task {
+                assert!(owner.is_committed());
+                assert_eq!(tasks.snapshot(task).unwrap().state(), task_state::ready);
+            }
+            // SAFETY: No task was entered and no mapping consumer was attached.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+            for range in retained {
+                assert!(
+                    memory.words[memory.range(range).unwrap()]
+                        .iter()
+                        .all(|word| *word == 0)
+                );
+            }
+            if let Some(task) = task {
+                assert!(tasks.validate(task).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_mismatched_and_overlong_code_profiles_reject_before_resource_mutation() {
+        // Admission may have been built from another inert mapping. Recheck
+        // both explicit policy and initialized byte extent before acquiring RAM.
+        for (mapped_pages, admitted_pages, length, selected_pages, use_default) in [
+            (8, 8, 8 * page_size, 1, true),
+            (8, 8, 4, 1, false),
+            (1, 1, 4, 8, false),
+            (2, 2, 2 * page_size, 2, false),
+            (8, 8, 4, 0, false),
+            (8, 8, 4, 9, false),
+            (8, 8, 4, u64::MAX, false),
+            (8, 9, 8 * page_size + 1, 8, false),
+        ] {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let before = memory.words.clone();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let admitted = mapping_with_code_pages(code_base, admitted_pages);
+            let admission =
+                user_entry_plan::new(admitted.plan(), 0, length, code_base, 2, stack_top).unwrap();
+            let mapping = mapping_with_code_pages(code_base, mapped_pages);
+            let mut owner = if use_default {
+                prepared_launch::new(mapping, admission)
+            } else {
+                prepared_launch::new_with_code_pages(mapping, admission, selected_pages)
+            };
+            // SAFETY: Invalid inert metadata is rejected before this callback,
+            // any mapping memory access, or lifecycle-table mutation.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid profile reached population")
+                    })
+                },
+                Err(launch_error::invalid_profile)
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!(memory.words, before);
+            assert_eq!((memory.clears, memory.reads, memory.writes), (0, 0, 0));
+            assert_eq!(circles.accounting(), circle_table::new().accounting());
+            assert_eq!(tasks.active_count(), 0);
+            assert_eq!(owner.mapping().retained_leases(), 0);
+            assert_eq!(
+                commit(&mut owner, &mut tasks, &mut circles),
+                Err(launch_error::invalid_state)
+            );
+            // SAFETY: The rejected owner never acquired hardware consumers.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn preparation_publishes_no_task_and_commit_is_explicit_and_single_use() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = owner();
+        assert_eq!(
+            commit(&mut owner, &mut tasks, &mut circles),
+            Err(launch_error::invalid_state)
+        );
+        // SAFETY: All modeled ownership is local and the callback verifies it.
+        unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+        assert!(owner.is_prepared());
+        assert_eq!(tasks.active_count(), 0);
+        assert!(owner.task().is_none());
+        assert_eq!(circles.accounting().mappings, 3);
+        // SAFETY: This rejected query activates nothing.
+        assert_eq!(
+            unsafe { owner.committed_mapping_mut() }.err(),
+            Some(launch_error::invalid_state)
+        );
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        let circle = owner.circle().unwrap();
+        assert!(owner.is_committed());
+        assert_eq!(tasks.snapshot(task).unwrap().state(), task_state::ready);
+        assert_eq!(
+            commit(&mut owner, &mut tasks, &mut circles),
+            Err(launch_error::invalid_state)
+        );
+        // SAFETY: The modeled root has never been activated or borrowed.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert!(tasks.validate(task).is_err());
+        assert!(circles.validate(circle).is_err());
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+        // SAFETY: Completed cancellation has no live consumers and is idempotent.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+    }
+
+    #[test]
+    fn every_allocation_failure_and_partial_population_retains_cancellable_ownership() {
+        for failure in 0..8 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut owner = owner();
+            match failure {
+                0..=3 => memory.fail_clear = Some(failure + 1),
+                4 => memory.fail_write = Some(1),
+                5 => memory.fail_read = Some(1),
+                _ => {}
+            }
+            // SAFETY: The deliberately failing callback writes only the owned
+            // image; all failure variants retain the owner and inactive model.
+            let result = unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    |mapping, memory| {
+                        let copied = populate(mapping, memory);
+                        if failure == 7 {
+                            memory.fail_read = Some(memory.reads + 1);
+                        }
+                        copied && failure != 6
+                    },
+                )
+            };
+            assert!(result.is_err(), "failure {failure}");
+            assert_eq!(tasks.active_count(), 0);
+            assert!(!owner.is_prepared());
+            assert_eq!(
+                commit(&mut owner, &mut tasks, &mut circles),
+                Err(launch_error::invalid_state)
+            );
+            memory.reset_faults();
+            // SAFETY: Every failed construction remains inactive and retained.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn circle_exhaustion_retains_mapping_and_does_not_touch_other_circles() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let existing = core::array::from_fn::<_, circle_capacity, _>(|_| circles.create().unwrap());
+        let accounting = circles.accounting();
+        let mut tasks = task_table::new();
+        let mut owner = owner();
+        // SAFETY: Only the local vector and exclusively borrowed tables mutate.
+        assert_eq!(
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) },
+            Err(launch_error::circle(circle_error::capacity_exhausted))
+        );
+        assert!(owner.mapping().retained_leases() > 0);
+        assert_eq!(tasks.active_count(), 0);
+        // SAFETY: The incomplete owner has no consumers and no circle to detach.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_eq!(circles.accounting(), accounting);
+        for circle in existing {
+            circles.destroy(circle).unwrap();
+        }
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn prepared_owner_without_task_can_be_cancelled() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = owner();
+        // SAFETY: The vector models all retained RAM and no root is active.
+        unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+        let circle = owner.circle().unwrap();
+        // SAFETY: No task or root consumer was ever published.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert!(circles.validate(circle).is_err());
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn every_cleanup_clear_failure_cancels_ready_task_and_preserves_retryable_ownership() {
+        // Table-arena clear, three data releases, and table-arena release.
+        for failure in 1..=5 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut owner = owner();
+            // SAFETY: Local modeled RAM/owners; no active root or continuation.
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+            let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+            let circle = owner.circle().unwrap();
+            memory.fail_clear = Some(memory.clears + failure);
+            // SAFETY: The ready task is unstarted and root has no consumers.
+            assert!(
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .is_err()
+            );
+            assert_eq!(tasks.snapshot(task).unwrap().state(), task_state::exited);
+            assert!(tasks.start(task).is_err());
+            assert_eq!(owner.task(), Some(task));
+            assert_eq!(owner.circle(), Some(circle));
+            assert_eq!(circles.accounting().mappings, 3);
+            assert!(owner.mapping().retained_leases() > 0);
+            assert!(!owner.is_committed());
+            memory.reset_faults();
+            // SAFETY: The retained prefix is inactive and remains exclusively owned.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn running_task_cannot_be_cancelled_but_terminal_task_can_be_reclaimed() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = owner();
+        // SAFETY: Local vector-backed ownership; no actual execution occurs.
+        unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        tasks.start(task).unwrap();
+        let allocated = allocator.accounting();
+        let children = circles.accounting();
+        let clears = memory.clears;
+        // SAFETY: No hardware execution exists; the lifecycle state deliberately
+        // rejects this request before any memory operation.
+        assert_eq!(
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) },
+            Err(launch_error::task(task_error::invalid_state))
+        );
+        assert_eq!(allocator.accounting(), allocated);
+        assert_eq!(circles.accounting(), children);
+        assert_eq!(memory.clears, clears);
+        assert!(owner.is_committed());
+        tasks.exit(task).unwrap();
+        // SAFETY: The modeled task is terminal with no consumers.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn foreign_children_block_commit_and_cleanup_without_mutation() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = owner();
+        // SAFETY: Only isolated vector-backed storage is accessed.
+        unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+        let circle = owner.circle().unwrap();
+        circles
+            .attach_child(circle, circle_child_kind::endpoint)
+            .unwrap();
+        let allocated = allocator.accounting();
+        let children = circles.accounting();
+        let clears = memory.clears;
+        assert_eq!(
+            commit(&mut owner, &mut tasks, &mut circles),
+            Err(launch_error::attachment_mismatch)
+        );
+        // SAFETY: No root consumers exist; unexpected bookkeeping is rejected.
+        assert_eq!(
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) },
+            Err(launch_error::attachment_mismatch)
+        );
+        assert!(owner.is_prepared());
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(allocator.accounting(), allocated);
+        assert_eq!(circles.accounting(), children);
+        assert_eq!(memory.clears, clears);
+        circles
+            .detach_child(circle, circle_child_kind::endpoint)
+            .unwrap();
+        commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        // SAFETY: Removed the foreign attachment; the ready task is unstarted.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn admission_for_a_different_mapping_is_rejected_before_allocation() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let original = mapping(code_base);
+        let admission =
+            user_entry_plan::new(original.plan(), 0, 4, code_base, 2, stack_top).unwrap();
+        let mut owner = prepared_launch::new(mapping(code_base + page_size), admission);
+        // SAFETY: Rejection occurs before the callback or any modeled allocation.
+        assert!(
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.is_err()
+        );
+        assert_eq!(allocator.accounting(), initial);
+        assert_eq!(memory.clears, 0);
+        assert_eq!(tasks.active_count(), 0);
+        // SAFETY: Empty retained ownership has never acquired a consumer.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+}

@@ -25,6 +25,14 @@ memory_test = ["smoke_test"]
 interrupt_test = ["smoke_test"]
 scheduler_test = ["smoke_test"]
 dispatcher_test = ["scheduler_test"]
+owned_dispatcher_test = ["dispatcher_test"]
+application_profile_test = ["owned_dispatcher_test"]
+ny_object_test = ["application_profile_test"]
+native_application_test = ["application_profile_test"]
+elf_application_test = ["native_application_test", "dep:anomalous-elf-adapter"]
+linux_application_test = ["elf_application_test"]
+shared_veil_test = ["veil_application_test"]
+veil_application_test = ["linux_application_test", "dep:anomalous-veil-protocol"]
 supervision_test = ["smoke_test"]
 shell_vessel_test = ["smoke_test"]
 input_wait_test = ["smoke_test"]
@@ -39,6 +47,8 @@ desktop_dev = ["semantic_surface_presentation_test"]
 workspace_dev = ["scheduler_test"]
 
 [dependencies]
+anomalous-veil-protocol = { path = "../crates/anomalous-veil-protocol", optional = true, default-features = false }
+anomalous-elf-adapter = { workspace = true, optional = true }
 anomalous-abi.workspace = true
 anomalous-desktop-transport = { workspace = true, optional = true }
 

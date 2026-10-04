@@ -38,7 +38,7 @@ use super::rite_transport::{
 use super::scheduler_test::{
     attach_task_space, cr0_task_switched, frame_address_matches_stack, initial_user_flags,
     invalid_opcode_vector, prepare_task_space, privilege_stack_pages, read_mailbox_word,
-    release_task_space, relocated_user_address, running_user_flags, scheduler_frame,
+    release_task_space, relocated_user_address, resume_flag, running_user_flags, scheduler_frame,
     scheduler_gate_vector, timer_vector, user_mailbox_address as supervisor_mailbox_address,
     user_stack_top as supervisor_stack_top,
 };
@@ -2410,7 +2410,9 @@ fn expected_invalid_opcode_matches(
         && snapshot.error_code == 0
         && snapshot.instruction_pointer == expected_instruction
         && snapshot.code_segment == u64::from(descriptors::user_code_selector)
-        && snapshot.flags == expected_fault_flags
+        // Fault-class exceptions may set RF in the saved return flags.
+        && (snapshot.flags == expected_fault_flags
+            || snapshot.flags == expected_fault_flags | resume_flag)
         && snapshot.stack_pointer == renderer_stack_top
         && snapshot.stack_segment == Some(u64::from(descriptors::user_data_selector))
         && snapshot.fault_address.is_none()

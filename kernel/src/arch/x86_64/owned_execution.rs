@@ -1,0 +1,1237 @@
+//! Feature-private aggregate owner for bounded scheduled, prepared low-root launches.
+//! No fallible Drop: callers retain this aggregate on every error until finish.
+
+#[cfg(not(feature = "application_profile_test"))]
+use core::fmt::Write;
+use core::{arch::asm, mem, ptr};
+
+use super::descriptors;
+use super::mapping_plan::{
+    mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
+};
+use super::owned_mapping::{mapping_memory, staged_mapping};
+use super::paging::{self, page_permissions, page_size};
+use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
+use super::physical_window::planned_physical_window;
+use super::prepared_launch::prepared_launch;
+use super::resident_plan::{resident_plan, resident_request};
+#[cfg(feature = "veil_application_test")]
+use super::scheduler_test::user_return_fields_are_valid_within_stack;
+use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
+#[cfg(feature = "veil_application_test")]
+use super::user_copy::validate_suspended_copy_binding;
+#[cfg(feature = "application_profile_test")]
+use super::user_copy::{copy_direction, user_copy_error, validate_copy_binding};
+use super::user_entry_plan::user_entry_plan;
+use crate::circle::circle_table;
+#[cfg(not(feature = "application_profile_test"))]
+use crate::console::serial_port;
+use crate::identity::{fixture_principal_id, task_identity};
+use crate::memory::physical::{frame_allocator, frame_lease, frame_purpose, physical_range};
+#[cfg(feature = "veil_application_test")]
+use crate::scheduler::scheduler_call_authorization;
+use crate::scheduler::scheduler_table;
+#[cfg(not(feature = "application_profile_test"))]
+use crate::scheduler::{scheduler_context, scheduler_error};
+use crate::task::{synthetic_origin_metadata, task_table};
+
+pub(super) const user_code_base: u64 = 0x400000;
+pub(super) const user_data_base: u64 = 0x800000;
+pub(super) const user_stack_top: u64 = user_address_limit - 2 * page_size;
+const user_stack_base: u64 = user_stack_top - 2 * page_size;
+const transition_pages: usize = 4;
+
+unsafe extern "C" {
+    static kernel_image_start: u8;
+    static kernel_text_start: u8;
+    static kernel_text_end: u8;
+    static kernel_rodata_start: u8;
+    static kernel_rodata_end: u8;
+    static kernel_data_start: u8;
+    static kernel_data_end: u8;
+    static kernel_bss_start: u8;
+    static kernel_memory_end: u8;
+}
+
+macro_rules! linker_address {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: Materialize the numeric marker, including adjacent symbols.
+        unsafe { asm!("lea {out}, [rip + {symbol}]", out = out(reg) address,
+            symbol = sym $symbol, options(nomem, nostack, preserves_flags)); }
+        address
+    }};
+}
+
+struct transition_stack {
+    lease: frame_lease,
+    bound: bool,
+}
+
+pub(super) type owned_execution = owned_execution_group<2>;
+
+/// Bounded task-group ownership; every root, lease and transition stack
+/// remains retained until explicit teardown. The legacy alias keeps two slots.
+#[must_use = "retain every acquired resource through explicit finish, including errors"]
+pub(super) struct owned_execution_group<const task_count: usize> {
+    launches: [Option<prepared_launch>; task_count],
+    stacks: [Option<transition_stack>; task_count],
+    access: bootstrap_physical_access_group<task_count>,
+    registered: [bool; task_count],
+    activated: [bool; task_count],
+    revalidated: [bool; task_count],
+    bootstrap_stack: physical_range,
+    original_rsp0: u64,
+    prepared: bool,
+    selecting: bool,
+    finishing: bool,
+    released: bool,
+}
+
+impl<const task_count: usize> owned_execution_group<task_count> {
+    pub(super) fn new() -> Self {
+        Self {
+            launches: core::array::from_fn(|_| None),
+            stacks: core::array::from_fn(|_| None),
+            access: bootstrap_physical_access_group::new(),
+            registered: [false; task_count],
+            activated: [false; task_count],
+            revalidated: [false; task_count],
+            bootstrap_stack: physical_range::new(0, 0),
+            original_rsp0: 0,
+            prepared: false,
+            selecting: false,
+            finishing: false,
+            released: false,
+        }
+    }
+
+    /// # Safety
+    /// Sole BSP, IF clear, NMI masked, exact reserved Threshold bootstrap tree.
+    /// Payloads are immutable initialized linked rodata. Retain self on all errors.
+    #[cfg_attr(feature = "native_application_test", allow(dead_code))]
+    pub(super) unsafe fn prepare(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+    ) -> Result<(), &'static str> {
+        // SAFETY: Preserve the original one-page profile and caller contract.
+        unsafe { self.prepare_with_code_pages(allocator, circles, payloads, 1) }
+    }
+
+    /// Bounded extension for the native application fixture. All three user
+    /// regions and retained teardown obligations are unchanged; only RX length
+    /// grows within the same page-table branch.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    pub(super) unsafe fn prepare_with_code_pages(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+        code_pages: u64,
+    ) -> Result<(), &'static str> {
+        // SAFETY: The default profile has no initialized writable bytes.
+        unsafe {
+            self.prepare_segments(
+                allocator,
+                circles,
+                payloads,
+                [(0, 0); task_count],
+                code_pages,
+            )
+        }
+    }
+
+    /// Populate immutable admitted source spans before committing any task.
+    /// Initialized RW data never supplies task identity, roots, or service grants.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    pub(super) unsafe fn prepare_segments(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+        data: [(u64, u64); task_count],
+        code_pages: u64,
+    ) -> Result<(), &'static str> {
+        // SAFETY: The wrapper forwards the same exclusive preparation contract.
+        unsafe {
+            self.prepare_segments_with_initial_stack(
+                allocator,
+                circles,
+                payloads,
+                data,
+                code_pages,
+                [user_stack_top; task_count],
+            )
+        }
+    }
+
+    /// Admit each initial stack pointer through the same guarded-stack bounds as
+    /// the native top-of-stack entry. The stack remains zeroed until privileged
+    /// initialization, and no task is published by preparation.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    // Keep transient mapping plans out of the suspended dispatcher frame.
+    #[cfg_attr(feature = "elf_application_test", inline(never))]
+    pub(super) unsafe fn prepare_segments_with_initial_stack(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); task_count],
+        data: [(u64, u64); task_count],
+        code_pages: u64,
+        initial_stacks: [u64; task_count],
+    ) -> Result<(), &'static str> {
+        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+            || !matches!(code_pages, 1 | 8)
+        {
+            return Err("owned_code_profile");
+        }
+        if self.access.alias_entry().is_some() || self.prepared || self.finishing || self.released {
+            return Err("owned_prepare_state");
+        }
+        // SAFETY: The caller excludes IRQ/NMI and retains all alias dependents.
+        unsafe { self.access.install() }.map_err(|_| "owned_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("owned_bootstrap_stack")?;
+        // SAFETY: Descriptors are initialized and exclusively owned by this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("owned_bootstrap_state");
+        }
+        for (index, (source, length)) in payloads.into_iter().enumerate() {
+            let mapping = make_stage(&self.access, self.bootstrap_stack, code_pages)?;
+            if source < linker_address!(kernel_rodata_start)
+                || length == 0
+                || length > code_pages * page_size
+                || source
+                    .checked_add(length)
+                    .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+            {
+                return Err("owned_payload_extent");
+            }
+            let (data_source, data_length) = data[index];
+            if data_length > 2 * page_size
+                || (data_length == 0 && data_source != 0)
+                || (data_length != 0
+                    && (data_source < linker_address!(kernel_rodata_start)
+                        || data_source
+                            .checked_add(data_length)
+                            .is_none_or(|end| end > linker_address!(kernel_rodata_end))))
+            {
+                return Err("owned_data_extent");
+            }
+            let admission = user_entry_plan::new(
+                mapping.plan(),
+                0,
+                length,
+                user_code_base,
+                2,
+                initial_stacks[index],
+            )
+            .map_err(|_| "owned_entry_plan")?;
+            self.launches[index] = Some(prepared_launch::new_with_code_pages(
+                mapping, admission, code_pages,
+            ));
+            let launch = self.launches[index]
+                .as_mut()
+                .ok_or("owned_launch_missing")?;
+            // SAFETY: Retained before any allocation. Copy/readback uses only its
+            // owned code lease through the independent checked physical alias.
+            unsafe {
+                launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    populate(mapping, access, 0, source, length)
+                        && populate(mapping, access, 1, data_source, data_length)
+                })
+            }
+            .map_err(|_| "owned_launch_prepare")?;
+            // SAFETY: Allocate exclusive RAM and clear/readback through our alias.
+            let lease = unsafe {
+                allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                    self.access.clear_and_verify(range)
+                })
+            }
+            .map_err(|_| "owned_stack_allocate")?;
+            self.stacks[index] = Some(transition_stack {
+                lease,
+                bound: false,
+            });
+            let stack = self.stacks[index].as_mut().ok_or("owned_stack_missing")?;
+            allocator
+                .bind(&stack.lease)
+                .map_err(|_| "owned_stack_bind")?;
+            stack.bound = true;
+            let frame = self.frame(index)?;
+            let mut initial = scheduler_frame::initial(admission.bounds().entry());
+            initial.stack_pointer = admission.bounds().initial_stack_pointer();
+            // SAFETY: Exact aligned tail of this retained private 16KiB stack;
+            // no scheduler consumer exists and the alias is supervisor-only NX.
+            unsafe {
+                ptr::write(frame, initial);
+            }
+        }
+        self.prepared = true;
+        Ok(())
+    }
+
+    pub(super) fn commit(
+        &mut self,
+        index: usize,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        principal: u64,
+    ) -> Result<task_identity, &'static str> {
+        if !self.prepared || self.finishing {
+            return Err("owned_commit_state");
+        }
+        self.launches
+            .get_mut(index)
+            .and_then(Option::as_mut)
+            .ok_or("owned_launch_missing")?
+            .commit(
+                tasks,
+                circles,
+                fixture_principal_id::new(principal).ok_or("owned_principal")?,
+                synthetic_origin_metadata::machine_role_fixture,
+            )
+            .map_err(|_| "owned_launch_commit")
+    }
+
+    /// # Safety
+    /// All code, stacks, descriptors and bootstrap/alias mappings stay retained.
+    /// Sole BSP and inactive private roots; retain self on partial registration.
+    pub(super) unsafe fn activate(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), &'static str> {
+        if !self.prepared
+            || self.finishing
+            || self.selecting
+            || self.registered != [false; task_count]
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !stack_contains_rsp(self.bootstrap_stack, 16 * 1024)
+        {
+            return Err("owned_activation_state");
+        }
+        for index in 0..task_count {
+            let launch = self.launches[index]
+                .as_mut()
+                .ok_or("owned_launch_missing")?;
+            // SAFETY: Exclusive retained committed owner; the root is inactive.
+            let mapping =
+                unsafe { launch.committed_mapping_mut() }.map_err(|_| "owned_activation_commit")?;
+            // SAFETY: Complete resident profile and alias were admitted above.
+            unsafe { mapping.prepare_activation(allocator, &mut self.access) }
+                .map_err(|_| "owned_activation_validate")?;
+            self.activated[index] = true;
+        }
+        for index in 0..task_count {
+            // SAFETY: All fully admitted mappings and the borrowed alias remain
+            // owned until finish unregisters them on the restored bootstrap root.
+            unsafe { self.access.register_root(self.root(index)?) }
+                .map_err(|_| "owned_root_register")?;
+            self.registered[index] = true;
+        }
+        self.selecting = true;
+        Ok(())
+    }
+
+    pub(super) fn admission(&self, index: usize) -> Result<user_entry_plan, &'static str> {
+        Ok(self
+            .launches
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or("owned_launch_missing")?
+            .admission())
+    }
+    pub(super) fn root(&self, index: usize) -> Result<u64, &'static str> {
+        self.launches
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or("owned_launch_missing")?
+            .mapping()
+            .root_address()
+            .ok_or("owned_root_missing")
+    }
+    fn stack_extent(&self, index: usize) -> Result<physical_range, &'static str> {
+        let stack = self
+            .stacks
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or("owned_stack_missing")?;
+        if !stack.bound || !self.access.is_current() {
+            return Err("owned_stack_unavailable");
+        }
+        let range = stack.lease.range().ok_or("owned_stack_range")?;
+        let extent = planned_physical_window::new(
+            physical_range::new(0, paging::identity_map_limit),
+            proof_window_base,
+        )
+        .and_then(|window| window.plan_virtual_extent(range))
+        .map_err(|_| "owned_stack_alias")?;
+        Ok(physical_range::new(extent.base(), extent.length()))
+    }
+    pub(super) fn transition_stack_top(&self, index: usize) -> Result<u64, &'static str> {
+        self.stack_extent(index)?.end().ok_or("owned_stack_top")
+    }
+    pub(super) fn frame(&self, index: usize) -> Result<*mut scheduler_frame, &'static str> {
+        Ok(
+            (self.transition_stack_top(index)? - mem::size_of::<scheduler_frame>() as u64)
+                as *mut scheduler_frame,
+        )
+    }
+    pub(super) fn frame_owned(&self, index: usize, frame: *const scheduler_frame) -> bool {
+        self.stack_extent(index)
+            .is_ok_and(|stack| frame_address_matches_stack(frame, stack))
+    }
+    fn word_address(&self, index: usize, region: usize, offset: u64) -> Option<u64> {
+        if !offset.is_multiple_of(8) || self.finishing {
+            return None;
+        }
+        let range = self
+            .launches
+            .get(index)?
+            .as_ref()?
+            .mapping()
+            .data_range(region)?;
+        if offset.checked_add(8)? > range.length {
+            return None;
+        }
+        range.base.checked_add(offset)
+    }
+    pub(super) fn read_data(&self, index: usize, offset: u64) -> Option<u64> {
+        let address = self.word_address(index, 1, offset)?;
+        // SAFETY: Complete aligned word inside this retained private data lease.
+        unsafe { self.access.read_word(address) }
+    }
+    /// Whole-region observation for the shared-service isolation proof. This is
+    /// privileged controller evidence, not a user-copy or cross-task capability.
+    #[cfg(feature = "shared_veil_test")]
+    pub(super) fn proof_private_hashes(&self, index: usize) -> Option<[u64; 2]> {
+        if !self.prepared || !self.selecting || self.finishing || self.released {
+            return None;
+        }
+        let mapping = self.launches.get(index)?.as_ref()?.mapping();
+        let data = mapping.data_range(1)?;
+        let stack = mapping.data_range(2)?;
+        // SAFETY: Both complete private ranges belong to this retained owner.
+        // The physical-access preflight checks IF-clear and the selected owned
+        // alias; sole-BSP/NMI exclusion keeps mappings and storage live while the
+        // nonescaping read hashes every word. No task can run inside this call.
+        unsafe {
+            Some([
+                self.access.proof_hash_range(data)?,
+                self.access.proof_hash_range(stack)?,
+            ])
+        }
+    }
+
+    pub(super) fn write_data(
+        &mut self,
+        index: usize,
+        offset: u64,
+        value: u64,
+    ) -> Result<(), &'static str> {
+        let address = self
+            .word_address(index, 1, offset)
+            .ok_or("owned_data_extent")?;
+        // SAFETY: Sole BSP, IF clear, no simultaneous user access to this lease.
+        if unsafe { self.access.write_word(address, value) } {
+            Ok(())
+        } else {
+            Err("owned_data_write")
+        }
+    }
+    pub(super) fn read_stack(&self, index: usize, offset: u64) -> Option<u64> {
+        let address = self.word_address(index, 2, offset)?;
+        // SAFETY: Complete aligned word inside this retained private user stack.
+        unsafe { self.access.read_word(address) }
+    }
+
+    /// Initialize a retained stack before its task is committed. Runtime user
+    /// writes instead use the current-task-bound checked copy operation.
+    #[cfg(feature = "linux_application_test")]
+    pub(super) fn write_stack(
+        &mut self,
+        index: usize,
+        offset: u64,
+        value: u64,
+    ) -> Result<(), &'static str> {
+        if !self.prepared
+            || self.selecting
+            || self
+                .launches
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_none_or(|launch| launch.is_committed())
+        {
+            return Err("owned_stack_write_state");
+        }
+        let address = self
+            .word_address(index, 2, offset)
+            .ok_or("owned_stack_extent")?;
+        // SAFETY: Exact aligned word in this retained, unpublished user stack;
+        // preparation is exclusive to the sole BSP with IRQ/NMI excluded.
+        if unsafe { self.access.write_word(address, value) } {
+            Ok(())
+        } else {
+            Err("owned_stack_write")
+        }
+    }
+
+    #[cfg(feature = "application_profile_test")]
+    fn copy_task_index(
+        &self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+    ) -> Result<usize, user_copy_error> {
+        if !self.prepared || !self.selecting || self.finishing || self.released {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        let index = self
+            .launches
+            .iter()
+            .position(|launch| {
+                launch
+                    .as_ref()
+                    .is_some_and(|launch| launch.task() == Some(identity))
+            })
+            .ok_or(user_copy_error::task_binding)?;
+        let launch = self.launches[index]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?;
+        if !launch.is_committed()
+            || !launch.mapping().is_ready()
+            || !self.registered[index]
+            || !self.activated[index]
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        validate_copy_binding(
+            identity,
+            launch.admission().bounds(),
+            tasks,
+            circles,
+            scheduler,
+            identity,
+        )?;
+        if !self.access.is_current()
+            || !self.current_stack_is_owned()
+            || self.root(index).ok() != Some(paging::read_cr3())
+            || self.transition_stack_top(index).ok()
+                != Some(unsafe { descriptors::selected_privilege_stack_top() })
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        Ok(index)
+    }
+
+    /// Copy an exact current task's bounded user range into trusted kernel RAM.
+    /// Every returned error precedes the first destination byte. The retained
+    /// sole-BSP activation interval excludes concurrent users and owner changes.
+    #[cfg(feature = "application_profile_test")]
+    pub(super) fn copy_from_user(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        user_address: u64,
+        destination: &mut [u8],
+    ) -> Result<(), user_copy_error> {
+        let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
+        let mapping = self.launches[index]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Exact live task/root/stack ownership was checked above. All
+        // leases and the independent alias remain retained under this borrow.
+        let spans = unsafe {
+            mapping.preflight_user_copy(
+                &mut self.access,
+                copy_direction::from_user,
+                user_address,
+                destination.len(),
+            )
+        }?;
+        // SAFETY: Every physical span was checked against the retained user
+        // mapping's actual path. Trusted kernel destination does not alias it.
+        let access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::from_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        access.read_into(destination);
+        Ok(())
+    }
+
+    /// Copy trusted kernel bytes only into the exact current task's writable
+    /// user pages. Full permission/extent/alias preflight precedes every write.
+    /// A privileged hardware fault is fatal, not a recoverable partial copy.
+    #[cfg(feature = "application_profile_test")]
+    #[cfg_attr(feature = "ny_object_test", allow(dead_code))]
+    pub(super) fn copy_to_user(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        user_address: u64,
+        source: &[u8],
+    ) -> Result<(), user_copy_error> {
+        let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
+        let mapping = self.launches[index]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: The validated current task cannot execute concurrently, and
+        // no allocator/table/root mutation can occur during the exclusive copy.
+        let spans = unsafe {
+            mapping.preflight_user_copy(
+                &mut self.access,
+                copy_direction::to_user,
+                user_address,
+                source.len(),
+            )
+        }?;
+        // SAFETY: Every span is owned writable user RAM, separate from trusted
+        // kernel source storage, with the alias retained through the commit.
+        let access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::to_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        access.write_from(source);
+        Ok(())
+    }
+
+    #[cfg(feature = "veil_application_test")]
+    fn suspended_caller_index(
+        &self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+    ) -> Result<(usize, u64), user_copy_error> {
+        scheduler
+            .validate_call_authorization(tasks, authorization)
+            .map_err(|_| user_copy_error::task_binding)?;
+        // Reuse the unchanged current-task path for the running veil. It checks
+        // its exact retained generation, CR3, TSS.RSP0 and live privileged stack.
+        let veil = self.copy_task_index(tasks, circles, scheduler, authorization.veil())?;
+        let caller = self
+            .launches
+            .iter()
+            .position(|launch| {
+                launch
+                    .as_ref()
+                    .is_some_and(|launch| launch.task() == Some(authorization.caller()))
+            })
+            .ok_or(user_copy_error::task_binding)?;
+        let launch = self.launches[caller]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?;
+        let veil_launch = self.launches[veil]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?;
+        if caller == veil
+            || !launch.is_committed()
+            || !launch.mapping().is_ready()
+            || !self.registered[caller]
+            || !self.activated[caller]
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        validate_suspended_copy_binding(
+            (authorization.caller(), launch.admission().bounds()),
+            (authorization.veil(), veil_launch.admission().bounds()),
+            tasks,
+            circles,
+            scheduler,
+            authorization,
+        )?;
+        let root = self
+            .root(caller)
+            .map_err(|_| user_copy_error::owner_unavailable)?;
+        let current_root = self
+            .root(veil)
+            .map_err(|_| user_copy_error::owner_unavailable)?;
+        if root == current_root || !self.access.accepts_root(root) {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        let frame = self
+            .frame(caller)
+            .map_err(|_| user_copy_error::owner_unavailable)?;
+        if !self.frame_owned(caller, frame) {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        // SAFETY: The sealed authority proves the caller is blocked with saved
+        // context. Its exact frame lies in our retained supervisor stack alias,
+        // which the current veil cannot access or change. IF/NMI are excluded.
+        let saved = unsafe { ptr::read(frame) };
+        if !user_return_fields_are_valid_within_stack(saved, launch.admission().bounds())
+            || !launch
+                .admission()
+                .accepts_return(saved.instruction_pointer, saved.stack_pointer)
+        {
+            return Err(user_copy_error::task_binding);
+        }
+        Ok((caller, current_root))
+    }
+
+    /// Authenticate a raw-call query without giving the veil a selectable task
+    /// identity or any memory authority beyond its sealed suspended caller.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn validate_suspended_caller(
+        &self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+    ) -> Result<(), user_copy_error> {
+        self.suspended_caller_index(tasks, circles, scheduler, authorization)
+            .map(|_| ())
+    }
+
+    /// Validate a complete future write without touching a destination byte.
+    /// This grants no durable copy authority: completion repeats every check
+    /// while the scheduler's prepared reply still retains the blocked caller.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn preflight_to_suspended_caller(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+        user_address: u64,
+        length: usize,
+    ) -> Result<(), user_copy_error> {
+        let (caller, current_root) =
+            self.suspended_caller_index(tasks, circles, scheduler, authorization)?;
+        let mapping = self.launches[caller]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Both roots, the current veil and blocked caller were validated
+        // under the retained sole-BSP interval. No owner mutation can intervene.
+        let spans = unsafe {
+            mapping.preflight_inactive_user_copy(
+                &mut self.access,
+                current_root,
+                copy_direction::to_user,
+                user_address,
+                length,
+            )
+        }?;
+        // SAFETY: All spans are owned writable caller RAM. This only checks the
+        // retained alias and discards the admission without reading or writing.
+        unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::to_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        Ok(())
+    }
+
+    /// Read only the blocked caller selected by a sealed live call authority.
+    /// Every returned error precedes any trusted destination modification.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn copy_from_suspended_caller(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+        user_address: u64,
+        destination: &mut [u8],
+    ) -> Result<(), user_copy_error> {
+        let (caller, current_root) =
+            self.suspended_caller_index(tasks, circles, scheduler, authorization)?;
+        let mapping = self.launches[caller]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Exact sealed task/frame/root bindings were checked above;
+        // both roots and every lease remain retained throughout this borrow.
+        let spans = unsafe {
+            mapping.preflight_inactive_user_copy(
+                &mut self.access,
+                current_root,
+                copy_direction::from_user,
+                user_address,
+                destination.len(),
+            )
+        }?;
+        // SAFETY: The complete physical spans belong to the blocked caller and
+        // the trusted destination cannot alias user storage.
+        let access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::from_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        access.read_into(destination);
+        Ok(())
+    }
+
+    /// Write a fully preflighted range of the sealed blocked caller's writable
+    /// RAM before an infallible scheduler reply commit. No user VA is touched.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn copy_to_suspended_caller(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+        user_address: u64,
+        source: &[u8],
+    ) -> Result<(), user_copy_error> {
+        let (caller, current_root) =
+            self.suspended_caller_index(tasks, circles, scheduler, authorization)?;
+        let mapping = self.launches[caller]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Exact sealed task/frame/root bindings were checked above and
+        // the caller remains blocked until the surrounding prepared reply ends.
+        let spans = unsafe {
+            mapping.preflight_inactive_user_copy(
+                &mut self.access,
+                current_root,
+                copy_direction::to_user,
+                user_address,
+                source.len(),
+            )
+        }?;
+        // SAFETY: Every byte is writable owned caller RAM, disjoint from the
+        // trusted source, with both roots and the alias retained through commit.
+        let access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::to_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        access.write_from(source);
+        Ok(())
+    }
+
+    /// # Safety
+    /// IRQ gate or bootstrap caller owns execution, with IF clear and NMI masked.
+    /// All retained stacks share an identical supervisor alias in every root.
+    pub(super) unsafe fn select(&mut self, index: usize) -> Result<(), &'static str> {
+        if index >= task_count
+            || !self.selecting
+            || self.finishing
+            || !self.registered[index]
+            || !self.access.is_current()
+            || !self.current_stack_is_owned()
+        {
+            return Err("owned_select_state");
+        }
+        let root = self.root(index)?;
+        let top = self.transition_stack_top(index)?;
+        // SAFETY: Validated resident kernel/alias keeps the current handler stack
+        // accessible across CR3. No interrupt can observe an intermediate RSP0.
+        unsafe {
+            paging::write_cr3(root);
+            if !descriptors::select_privilege_stack_top(top) {
+                return Err("owned_select_rsp0");
+            }
+        }
+        if paging::read_cr3() != root || !self.access.is_current() {
+            return Err("owned_select_root");
+        }
+        Ok(())
+    }
+
+    fn current_stack_is_owned(&self) -> bool {
+        stack_contains_rsp(self.bootstrap_stack, 16 * 1024)
+            || (0..task_count).any(|index| {
+                self.stack_extent(index)
+                    .is_ok_and(|stack| stack_contains_rsp(stack, 4096))
+            })
+    }
+
+    /// # Safety
+    /// All user consumers are terminal. Caller resumes the separate bootstrap
+    /// continuation before finish can clear any transition-stack storage.
+    pub(super) unsafe fn restore_bootstrap(&mut self) -> Result<(), &'static str> {
+        if !self.selecting
+            || self.finishing
+            || !self.access.is_current()
+            || !self.current_stack_is_owned()
+        {
+            return Err("owned_restore_state");
+        }
+        self.selecting = false;
+        // SAFETY: Original bootstrap covers the live shared alias and resident
+        // return path; all mappings remain owned until the nonlocal return.
+        unsafe {
+            paging::write_cr3(self.access.bootstrap_root());
+            if !descriptors::select_privilege_stack_top(self.original_rsp0) {
+                return Err("owned_restore_rsp0");
+            }
+        }
+        if !self.access.is_current() {
+            return Err("owned_restore_root");
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// Every scheduler context has been withdrawn. Run only after returning on
+    /// the original bootstrap stack, with IF clear/NMI masked and no other CPU.
+    /// Clear/release failures retain progress and permit retry. A failed mapping
+    /// revalidation remains retained and fail-closed; it is not a recovery path.
+    pub(super) unsafe fn finish(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+    ) -> Result<(), &'static str> {
+        // SAFETY: This is the same exclusive teardown with no injected failure.
+        unsafe { self.finish_with_failure(allocator, tasks, circles, None) }
+    }
+
+    unsafe fn finish_with_failure(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        fail_stack: Option<usize>,
+    ) -> Result<(), &'static str> {
+        if self.released {
+            return Ok(());
+        }
+        if self.selecting
+            || !self.access.is_current()
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !stack_contains_rsp(self.bootstrap_stack, 16 * 1024)
+            || tasks.attached_context_count() != 0
+            || unsafe { descriptors::selected_privilege_stack_top() } != self.original_rsp0
+        {
+            return Err("owned_finish_state");
+        }
+        self.finishing = true;
+        for index in 0..task_count {
+            if self.registered[index] {
+                // SAFETY: Bootstrap is active and selecting is irrevocably off.
+                unsafe { self.access.unregister_root(self.root(index)?) }
+                    .map_err(|_| "owned_root_unregister")?;
+                self.registered[index] = false;
+            }
+        }
+        for index in 0..task_count {
+            if let Some(launch) = self.launches[index].as_mut() {
+                if self.activated[index] && !self.revalidated[index] {
+                    // SAFETY: Inactive and unregistered, after all contexts left.
+                    let mapping = unsafe { launch.committed_mapping_mut() }
+                        .map_err(|_| "owned_finish_commit")?;
+                    unsafe { mapping.validate(allocator, &mut self.access) }
+                        .map_err(|_| "owned_finish_validate")?;
+                    self.revalidated[index] = true;
+                }
+                // SAFETY: No hardware/software consumer remains. Alias outlives
+                // all releases; prepared_launch retains partial teardown state.
+                unsafe { launch.cancel(allocator, &mut self.access, tasks, circles) }
+                    .map_err(|_| "owned_launch_cancel")?;
+            }
+            if let Some(stack) = self.stacks[index].as_mut() {
+                if stack.bound {
+                    allocator
+                        .unbind(&stack.lease)
+                        .map_err(|_| "owned_stack_unbind")?;
+                    stack.bound = false;
+                }
+                // SAFETY: Neither CPU, TSS nor scheduler refers to this stack.
+                // Failure leaves the unbound lease retained for a later retry.
+                unsafe {
+                    allocator.release_with(&mut stack.lease, |range| {
+                        if fail_stack == Some(index) {
+                            false
+                        } else {
+                            self.access.clear_and_verify(range)
+                        }
+                    })
+                }
+                .map_err(|_| "owned_stack_clear")?;
+                self.stacks[index] = None;
+            }
+        }
+        // SAFETY: All private resources and root registrations are gone; the
+        // current bootstrap stack and descriptor stack are outside this alias.
+        unsafe { self.access.remove() }.map_err(|_| "owned_alias_remove")?;
+        self.launches = core::array::from_fn(|_| None);
+        self.access = bootstrap_physical_access_group::new();
+        self.bootstrap_stack = physical_range::new(0, 0);
+        self.original_rsp0 = 0;
+        self.activated = [false; task_count];
+        self.revalidated = [false; task_count];
+        self.prepared = false;
+        self.released = true;
+        Ok(())
+    }
+}
+
+fn stack_contains_rsp(stack: physical_range, headroom: u64) -> bool {
+    let rsp: u64;
+    // SAFETY: Observe the live stack only; all operands remain numeric.
+    unsafe {
+        asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags));
+    }
+    stack
+        .base
+        .checked_add(headroom)
+        .is_some_and(|start| rsp >= start)
+        && stack.end().is_some_and(|end| rsp < end)
+}
+
+fn make_stage<const task_count: usize>(
+    access: &bootstrap_physical_access_group<task_count>,
+    stack: physical_range,
+    code_pages: u64,
+) -> Result<staged_mapping, &'static str> {
+    let requests = [
+        (user_code_base, code_pages, false, true),
+        (user_data_base, 2, true, false),
+        (user_stack_base, 2, true, false),
+    ]
+    .map(
+        |(virtual_address, page_count, writable, executable)| mapping_request {
+            virtual_address,
+            page_count,
+            permissions: page_permissions {
+                user: true,
+                writable,
+                executable,
+            },
+        },
+    );
+    let reserved = [
+        (0, 512),
+        (user_stack_base - page_size, 1),
+        (user_stack_top, 1),
+    ]
+    .map(|(virtual_address, page_count)| reserved_request {
+        virtual_address,
+        page_count,
+    });
+    let plan = mapping_plan::new(
+        &requests,
+        &reserved,
+        mapping_budget {
+            data_pages: code_pages + 4,
+            table_frames: 8,
+        },
+    )
+    .map_err(|_| "owned_mapping_plan")?;
+    let text = (
+        linker_address!(kernel_text_start),
+        linker_address!(kernel_text_end),
+    );
+    let rodata = (
+        linker_address!(kernel_rodata_start),
+        linker_address!(kernel_rodata_end),
+    );
+    let data = (
+        linker_address!(kernel_data_start),
+        linker_address!(kernel_memory_end),
+    );
+    if linker_address!(kernel_image_start) != 0x100000
+        || text.0 != 0x100000
+        || text.1 != rodata.0
+        || rodata.1 != data.0
+        || data.1 > 0x200000
+        || linker_address!(kernel_data_end) > linker_address!(kernel_bss_start)
+        || linker_address!(kernel_bss_start) > data.1
+        || stack.end().is_none_or(|end| end > text.0)
+        || !stack_contains_rsp(stack, 16 * 1024)
+        || !unsafe { descriptors::resident_state_is_valid(data.0, data.1) }
+    {
+        return Err("owned_resident_geometry");
+    }
+    let mut resident = [resident_request {
+        virtual_address: 0,
+        page_count: 0,
+        permissions: page_permissions {
+            user: false,
+            writable: false,
+            executable: false,
+        },
+    }; 4];
+    for (index, (start, end, writable, executable)) in [
+        (text.0, text.1, false, true),
+        (rodata.0, rodata.1, false, false),
+        (data.0, data.1, true, false),
+        (
+            stack.base,
+            stack.end().ok_or("owned_stack_end")?,
+            true,
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if end <= start || !start.is_multiple_of(page_size) || !end.is_multiple_of(page_size) {
+            return Err("owned_resident_alignment");
+        }
+        resident[index] = resident_request {
+            virtual_address: start,
+            page_count: (end - start) / page_size,
+            permissions: page_permissions {
+                user: false,
+                writable,
+                executable,
+            },
+        };
+    }
+    let residency = resident_plan::new(
+        &plan,
+        &resident,
+        access.alias_entry().ok_or("owned_alias_missing")?,
+        plan.tables().len() + 1,
+    )
+    .map_err(|_| "owned_resident_plan")?;
+    staged_mapping::new_resident(plan, residency).map_err(|_| "owned_resident_stage")
+}
+
+fn populate<const task_count: usize>(
+    mapping: &staged_mapping,
+    access: &mut bootstrap_physical_access_group<task_count>,
+    region: usize,
+    source: u64,
+    length: u64,
+) -> bool {
+    let Some(code) = mapping.data_range(region) else {
+        return false;
+    };
+    // Read back the complete region, including zero-filled BSS and page slack.
+    for offset in (0..code.length).step_by(8) {
+        let mut bytes = [0; 8];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            if offset + (index as u64) < length {
+                // SAFETY: Caller validated the immutable linked rodata interval.
+                *byte =
+                    unsafe { ptr::read_volatile((source + offset + index as u64) as *const u8) };
+            }
+        }
+        let word = u64::from_le_bytes(bytes);
+        // SAFETY: Complete aligned word inside the retained exclusive user lease;
+        // root is inactive and the independent supervisor alias is writable.
+        if !unsafe { access.write_word(code.base + offset, word) }
+            || unsafe { access.read_word(code.base + offset) } != Some(word)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn tls_bases_are_zero() -> bool {
+    for register in [0xc000_0100_u32, 0xc000_0101, 0xc000_0102] {
+        let low: u32;
+        let high: u32;
+        // SAFETY: Architectural FS/GS MSRs in the admitted CPL0 environment.
+        unsafe {
+            asm!("rdmsr", in("ecx") register, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+        }
+        if low != 0 || high != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Exercise real retained resources with one scheduler slot and failed clears.
+/// Unexpected errors halt in the owning scope; only fully reclaimed state returns.
+#[cfg(not(feature = "application_profile_test"))]
+pub(super) fn prove_rollback(
+    allocator: &mut frame_allocator<'_>,
+    payloads: [(u64, u64); 2],
+) -> Result<(), &'static str> {
+    let initial = allocator.accounting();
+    let root = paging::read_cr3();
+    let mut execution = owned_execution::new();
+    let mut tasks = task_table::new();
+    let mut circles = circle_table::new();
+    // SAFETY: Invoked under the same exclusive pre-dispatch bootstrap contract.
+    unsafe { execution.prepare(allocator, &mut circles, payloads) }
+        .unwrap_or_else(|reason| fail(reason));
+    let ids = core::array::from_fn::<_, 2, _>(|index| {
+        execution
+            .commit(index, &mut tasks, &mut circles, index as u64 + 1)
+            .unwrap_or_else(|reason| fail(reason))
+    });
+    let mut scheduler =
+        scheduler_table::new(1).unwrap_or_else(|_| fail("owned_rollback_scheduler"));
+    scheduler
+        .admit(&mut circles, &mut tasks, ids[0])
+        .unwrap_or_else(|_| fail("owned_rollback_admit"));
+    if scheduler.admit(&mut circles, &mut tasks, ids[1]) != Err(scheduler_error::capacity_exhausted)
+        || scheduler.withdraw_unstarted_context(&mut circles, &mut tasks, ids[0])
+            != Ok(scheduler_context::initial)
+    {
+        fail("owned_rollback_withdraw");
+    }
+    let snapshot = scheduler
+        .snapshot(&tasks)
+        .unwrap_or_else(|_| fail("owned_rollback_snapshot"));
+    if snapshot.admitted() != 0
+        || snapshot.runnable() != 0
+        || snapshot.current().is_some()
+        || snapshot.next_dispatch_sequence() != Some(0)
+        || snapshot.next_preemption_sequence() != Some(0)
+    {
+        fail("owned_rollback_scheduler_changed");
+    }
+    for index in 0..2 {
+        // SAFETY: Never selected, contexts withdrawn, bootstrap unchanged. Each
+        // injected failure must retain its unbound lease and the physical alias.
+        if unsafe {
+            execution.finish_with_failure(allocator, &mut tasks, &mut circles, Some(index))
+        } != Err("owned_stack_clear")
+            || !execution.access.is_current()
+            || execution.stacks[index]
+                .as_ref()
+                .is_none_or(|stack| stack.bound || stack.lease.range().is_none())
+        {
+            fail("owned_rollback_retention");
+        }
+    }
+    // SAFETY: Retry finishes the retained partial teardown in the same scope.
+    unsafe { execution.finish(allocator, &mut tasks, &mut circles) }
+        .unwrap_or_else(|reason| fail(reason));
+    if allocator.accounting() != initial
+        || tasks.active_count() != 0
+        || tasks.attached_context_count() != 0
+        || circles.accounting() != circle_table::new().accounting()
+        || paging::read_cr3() != root
+        || ids
+            .iter()
+            .any(|id| tasks.validate(*id).is_ok() || circles.validate(id.circle()).is_ok())
+    {
+        fail("owned_rollback_resources");
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "application_profile_test"))]
+fn fail(reason: &'static str) -> ! {
+    super::interrupts::disable_external_interrupts();
+    let mut serial = serial_port::com1();
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.owned_dispatcher_test.failed","level":"fatal","reason":"{reason}"}}"#
+    );
+    super::qemu_exit_failure();
+    super::halt_forever()
+}

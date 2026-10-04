@@ -15,7 +15,11 @@ pub use framebuffer::restore_bootstrap_interrupt_failure_surface;
 pub use framebuffer::restore_retired_interrupt_failure_surface;
 pub use framebuffer::screen_console;
 #[cfg(all(
-    any(feature = "supervised_renderer_test", feature = "workspace_dev"),
+    any(
+        feature = "supervised_renderer_test",
+        feature = "workspace_dev",
+        feature = "native_application_test"
+    ),
     not(test)
 ))]
 pub use framebuffer::withdraw_interrupt_failure_surface;

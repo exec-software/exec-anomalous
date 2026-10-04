@@ -11,6 +11,8 @@ use core::ptr;
 use super::owned_mapping::mapping_memory;
 use super::paging::{self, entries_per_table, huge_page, no_execute, page_size, present, writable};
 use super::physical_window::planned_physical_window;
+#[cfg(any(test, feature = "application_profile_test"))]
+use super::user_copy::{copy_byte_limit, copy_direction, copy_span_capacity};
 use crate::memory::physical::physical_range;
 
 pub(super) const proof_window_base: u64 = 0xffff_9000_0000_0000;
@@ -27,22 +29,78 @@ pub(super) enum access_error {
     changed_root,
 }
 
-/// Non-copyable installation owner. There is deliberately no fallible Drop.
+pub(super) type bootstrap_physical_access = bootstrap_physical_access_group<2>;
+
+/// Non-copyable installation owner for two or three dependent roots. There is
+/// deliberately no fallible Drop; the legacy alias retains its two-root layout.
 #[must_use = "retain this owner until every dependent stage is cleaned and the alias is removed"]
-pub(super) struct bootstrap_physical_access {
+pub(super) struct bootstrap_physical_access_group<const task_count: usize> {
     root: u64,
     entry: u64,
     window: Option<planned_physical_window>,
-    borrowers: [u64; 2],
+    borrowers: [u64; task_count],
 }
 
-impl bootstrap_physical_access {
+#[cfg(any(test, feature = "application_profile_test"))]
+#[derive(Clone, Copy)]
+struct byte_span {
+    address: *mut u8,
+    length: usize,
+}
+
+/// A single-use, bounded byte-copy admission borrowing the live alias owner.
+/// Construction is unsafe because alias geometry alone grants no RAM access.
+/// The copying methods perform no fallible checks after their first byte.
+#[cfg(any(test, feature = "application_profile_test"))]
+pub(super) struct physical_byte_spans<'a, const task_count: usize> {
+    spans: [byte_span; copy_span_capacity],
+    count: usize,
+    length: usize,
+    direction: copy_direction,
+    _access: &'a mut bootstrap_physical_access_group<task_count>,
+}
+
+#[cfg(any(test, feature = "application_profile_test"))]
+impl<const task_count: usize> physical_byte_spans<'_, task_count> {
+    pub(super) fn read_into(self, destination: &mut [u8]) {
+        assert_eq!(self.direction, copy_direction::from_user);
+        assert_eq!(destination.len(), self.length);
+        let mut cursor = 0;
+        for span in &self.spans[..self.count] {
+            for (offset, target) in destination[cursor..cursor + span.length]
+                .iter_mut()
+                .enumerate()
+            {
+                // SAFETY: Construction admitted every byte in live owned RAM;
+                // the exclusive alias borrow excludes root/alias withdrawal.
+                *target = unsafe { ptr::read_volatile(span.address.add(offset)) };
+            }
+            cursor += span.length;
+        }
+    }
+
+    pub(super) fn write_from(self, source: &[u8]) {
+        assert_eq!(self.direction, copy_direction::to_user);
+        assert_eq!(source.len(), self.length);
+        let mut cursor = 0;
+        for span in &self.spans[..self.count] {
+            for (offset, value) in source[cursor..cursor + span.length].iter().enumerate() {
+                // SAFETY: Construction admitted exclusive writable RAM for
+                // all spans before any mutation. No fallible backend is used.
+                unsafe { ptr::write_volatile(span.address.add(offset), *value) };
+            }
+            cursor += span.length;
+        }
+    }
+}
+
+impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     pub(super) const fn new() -> Self {
         Self {
             root: 0,
             entry: 0,
             window: None,
-            borrowers: [0; 2],
+            borrowers: [0; task_count],
         }
     }
 
@@ -54,7 +112,9 @@ impl bootstrap_physical_access {
     /// and unmodified throughout this owner's lifetime. No other CPU runs or can
     /// retain translations. The caller must retain this owner on every error.
     pub(super) unsafe fn install(&mut self) -> Result<(), access_error> {
-        if self.window.is_some() {
+        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+            || self.window.is_some()
+        {
             return Err(access_error::invalid_state);
         }
         if !supported_cpu_state() || !paging::protections_are_enabled() {
@@ -95,7 +155,10 @@ impl bootstrap_physical_access {
     /// All dependent staging owners must be fully cleaned; no raw pointer or
     /// callback may outlive removal. The install exclusivity contract still holds.
     pub(super) unsafe fn remove(&mut self) -> Result<(), access_error> {
-        if !self.is_current() || paging::read_cr3() != self.root || self.borrowers != [0; 2] {
+        if !self.is_current()
+            || paging::read_cr3() != self.root
+            || self.borrowers != [0; task_count]
+        {
             return Err(access_error::changed_root);
         }
         // SAFETY: This owner is the sole writer of its exact installed slot.
@@ -154,20 +217,10 @@ impl bootstrap_physical_access {
     /// and its resident mappings until unregistration. Its alias entry and
     /// borrowed subtree cannot change; only the caller may select this root.
     pub(super) unsafe fn register_root(&mut self, root: u64) -> Result<(), access_error> {
-        if paging::read_cr3() != self.root
-            || !self.is_current()
-            || root == 0
-            || !root.is_multiple_of(page_size)
-            || root >= paging::identity_map_limit
-            || self.accepts_root(root)
-        {
+        if paging::read_cr3() != self.root || !self.is_current() {
             return Err(access_error::invalid_state);
         }
-        let slot = self
-            .borrowers
-            .iter()
-            .position(|value| *value == 0)
-            .ok_or(access_error::invalid_state)?;
+        let slot = self.registration_slot(root)?;
         // SAFETY: Registration's caller owns the root page, and the bootstrap
         // aperture is retained independently of the root under examination.
         if unsafe { self.read_word(root + window_slot as u64 * 8) }
@@ -177,6 +230,23 @@ impl bootstrap_physical_access {
         }
         self.borrowers[slot] = root;
         Ok(())
+    }
+
+    /// Inert capacity/identity preflight. The hardware/alias admission remains
+    /// in register_root and no borrower slot changes before its final readback.
+    fn registration_slot(&self, root: u64) -> Result<usize, access_error> {
+        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+            || root == 0
+            || !root.is_multiple_of(page_size)
+            || root >= paging::identity_map_limit
+            || self.accepts_root(root)
+        {
+            return Err(access_error::invalid_state);
+        }
+        self.borrowers
+            .iter()
+            .position(|value| *value == 0)
+            .ok_or(access_error::invalid_state)
     }
 
     /// # Safety
@@ -205,6 +275,49 @@ impl bootstrap_physical_access {
             .map(|extent| extent.base())
     }
 
+    /// Preflight all aliases before exposing the single-use copy operation.
+    ///
+    /// # Safety
+    /// The caller retains live owned RAM for every complete range, with read
+    /// authority for from_user and exclusive write authority for to_user. The
+    /// kernel slice passed to the returned operation must not alias this RAM.
+    /// Sole BSP, IF clear/NMI masked; owners, bindings and roots cannot change
+    /// before the operation is consumed. A privileged hardware fault is fatal,
+    /// not a recoverable copy error or a promise of rollback after mutation.
+    #[cfg(any(test, feature = "application_profile_test"))]
+    pub(super) unsafe fn prepare_byte_spans(
+        &mut self,
+        ranges: &[physical_range],
+        direction: copy_direction,
+    ) -> Result<physical_byte_spans<'_, task_count>, access_error> {
+        if ranges.is_empty() || ranges.len() > copy_span_capacity {
+            return Err(access_error::invalid_state);
+        }
+        let mut spans = [byte_span {
+            address: ptr::null_mut(),
+            length: 0,
+        }; copy_span_capacity];
+        let mut length = 0;
+        for (index, range) in ranges.iter().copied().enumerate() {
+            let count = usize::try_from(range.length).map_err(|_| access_error::invalid_state)?;
+            length = usize::checked_add(length, count)
+                .filter(|total| count > 0 && *total <= copy_byte_limit)
+                .ok_or(access_error::invalid_state)?;
+            let address = self.address(range).ok_or(access_error::changed_root)?;
+            spans[index] = byte_span {
+                address: address as *mut u8,
+                length: count,
+            };
+        }
+        Ok(physical_byte_spans {
+            spans,
+            count: ranges.len(),
+            length,
+            direction,
+            _access: self,
+        })
+    }
+
     /// # Safety
     /// The caller owns readable RAM covering this aligned word for the operation.
     pub(super) unsafe fn read_word(&self, physical: u64) -> Option<u64> {
@@ -215,6 +328,28 @@ impl bootstrap_physical_access {
         // SAFETY: The caller supplies read authority; the complete aligned word
         // is inside this still-installed checked alias.
         Some(unsafe { ptr::read_volatile(address as *const u64) })
+    }
+
+    /// Observe one complete private proof region without repeating privileged
+    /// control checks for every word. This exposes only a hash, never an alias.
+    ///
+    /// # Safety
+    /// The caller retains read authority over all 8192 bytes of owned RAM.
+    /// Sole BSP, IF clear and NMI masked throughout; roots, mapping leases and
+    /// alias tables remain unchanged until return. No callback or pointer escapes.
+    #[cfg(feature = "shared_veil_test")]
+    pub(super) unsafe fn proof_hash_range(&self, range: physical_range) -> Option<u64> {
+        if range.length != 8192 || !range.base.is_multiple_of(8) {
+            return None;
+        }
+        // address validates the complete range and retained current root/alias,
+        // including the IF-clear, NX and write-protection control requirements.
+        let address = self.address(range)?;
+        // SAFETY: Full readable aligned range is checked above and retained by
+        // the caller's exclusion contract through this nonescaping observation.
+        let words = unsafe { core::slice::from_raw_parts(address as *const u64, 1024) };
+        let hash = proof_hash_words(words);
+        self.is_current().then_some(hash)
     }
 
     /// # Safety
@@ -232,10 +367,29 @@ impl bootstrap_physical_access {
     }
 }
 
+// Volatile word reads retain full observation coverage even when other kernel
+// code owns the writable mapping. Little-endian byte order matches the existing
+// per-word proof and packet FNV hashes; this function has no privileged accesses.
+#[cfg(any(test, feature = "shared_veil_test"))]
+fn proof_hash_words(words: &[u64]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for word in words {
+        // SAFETY: The immutable slice covers this complete aligned word for the
+        // entire read; volatile enforces observation rather than cached reuse.
+        let value = unsafe { ptr::read_volatile(word) };
+        for byte in value.to_le_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    hash
+}
+
 // SAFETY: Every physical operation checks the whole range and current retained
 // alias. Its unsafe methods additionally require allocator/lease authority for
 // RAM; no references to the whole aperture or unowned physical data are created.
-unsafe impl mapping_memory for bootstrap_physical_access {
+unsafe impl<const task_count: usize> mapping_memory
+    for bootstrap_physical_access_group<task_count>
+{
     unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
         if range.length == 0
             || !range.base.is_multiple_of(page_size)
@@ -369,8 +523,118 @@ where
 mod tests {
     extern crate std;
     use super::*;
+
+    #[cfg(feature = "shared_veil_test")]
+    #[test]
+    fn five_roots_reject_duplicates_and_exhaustion_then_reuse_only_withdrawn_slot() {
+        let mut group = bootstrap_physical_access_group::<5>::new();
+        group.root = root;
+        for index in 0..5 {
+            let address = 0x100000 + index as u64 * page_size;
+            assert_eq!(group.registration_slot(address), Ok(index));
+            group.borrowers[index] = address;
+            assert!(group.accepts_root(address));
+            assert_eq!(
+                group.registration_slot(address),
+                Err(access_error::invalid_state)
+            );
+        }
+        let before = group.borrowers;
+        assert_eq!(
+            group.registration_slot(0x110000),
+            Err(access_error::invalid_state)
+        );
+        assert_eq!(group.borrowers, before);
+        group.borrowers[3] = 0;
+        assert!(!group.accepts_root(0x103000));
+        assert_eq!(group.registration_slot(0x110000), Ok(3));
+        for index in [0, 1, 2, 4] {
+            assert!(group.accepts_root(0x100000 + index * page_size));
+        }
+    }
+
+    #[test]
+    fn third_root_capacity_is_explicit_and_rejected_registration_is_inert() {
+        let mut pair = bootstrap_physical_access::new();
+        let mut triple = bootstrap_physical_access_group::<3>::new();
+        pair.root = root;
+        triple.root = root;
+        for (index, address) in [0x100000, 0x101000, 0x102000].into_iter().enumerate() {
+            assert_eq!(triple.registration_slot(address), Ok(index));
+            triple.borrowers[index] = address;
+            if index < 2 {
+                assert_eq!(pair.registration_slot(address), Ok(index));
+                pair.borrowers[index] = address;
+            } else {
+                assert_eq!(
+                    pair.registration_slot(address),
+                    Err(access_error::invalid_state)
+                );
+            }
+        }
+        let before = triple.borrowers;
+        for invalid in [
+            0,
+            1,
+            root,
+            0x100000,
+            0x103000,
+            paging::identity_map_limit,
+            u64::MAX,
+        ] {
+            assert_eq!(
+                triple.registration_slot(invalid),
+                Err(access_error::invalid_state)
+            );
+            assert_eq!(triple.borrowers, before);
+        }
+        triple.borrowers[1] = 0;
+        assert!(!triple.accepts_root(0x101000));
+        assert!(triple.accepts_root(0x100000));
+        assert!(triple.accepts_root(0x102000));
+        assert_eq!(triple.registration_slot(0x103000), Ok(1));
+        assert_eq!(
+            core::mem::size_of::<bootstrap_physical_access_group<3>>(),
+            core::mem::size_of::<bootstrap_physical_access>() + 8
+        );
+        // SAFETY: Unsupported capacity returns before any privileged access.
+        assert_eq!(
+            unsafe { bootstrap_physical_access_group::<1>::new().install() },
+            Err(access_error::invalid_state)
+        );
+    }
     use std::vec;
     use std::vec::Vec;
+
+    #[test]
+    fn private_region_hash_covers_endpoints_and_interior_without_neighbor_reads() {
+        let mut storage = [0u64; 1026];
+        for (index, word) in storage.iter_mut().enumerate() {
+            *word = (index as u64).wrapping_mul(0x1020_3040_5060_7081);
+        }
+        let original = storage;
+        let hash = proof_hash_words(&storage[1..1025]);
+        assert_eq!(storage, original);
+        storage[0] ^= u64::MAX;
+        storage[1025] ^= u64::MAX;
+        assert_eq!(proof_hash_words(&storage[1..1025]), hash);
+        for index in [1, 2, 511, 512, 513, 1023, 1024] {
+            storage[index] ^= 0x0101_0101_0101_0101;
+            assert_ne!(proof_hash_words(&storage[1..1025]), hash);
+            storage[index] ^= 0x0101_0101_0101_0101;
+        }
+        assert_eq!(proof_hash_words(&storage[1..1025]), hash);
+        // Explicit byte reference proves the word-based reader preserves the
+        // existing little-endian packet hash rather than host word arithmetic.
+        let mut expected = 0xcbf2_9ce4_8422_2325u64;
+        for word in &original[1..1025] {
+            for byte in word.to_le_bytes() {
+                expected ^= u64::from(byte);
+                expected = expected.wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        assert_eq!(hash, expected);
+    }
 
     const root: u64 = 0x20000;
     fn fixture() -> Vec<[u64; entries_per_table]> {
@@ -448,5 +712,67 @@ mod tests {
         assert_eq!(entry_offset(root, 511), Some(root + 4088));
         assert_eq!(entry_offset(root, 512), None);
         assert_eq!(entry_offset(root + 1, 0), None);
+    }
+
+    #[test]
+    fn admitted_byte_copy_handles_unaligned_disjoint_spans_without_touching_neighbors() {
+        let mut backing = [0xa5_u8; 64];
+        let mut access = bootstrap_physical_access::new();
+        // This commit-only model uses ordinary live RAM. Production admission
+        // constructs these pointers only after checking retained physical spans.
+        let spans = [
+            byte_span {
+                address: backing.as_mut_ptr().wrapping_add(3),
+                length: 7,
+            },
+            byte_span {
+                address: backing.as_mut_ptr().wrapping_add(35),
+                length: 12,
+            },
+        ];
+        let source = core::array::from_fn::<_, 19, _>(|index| index as u8 + 1);
+        physical_byte_spans {
+            spans,
+            count: 2,
+            length: 19,
+            direction: copy_direction::to_user,
+            _access: &mut access,
+        }
+        .write_from(&source);
+        assert_eq!(&backing[3..10], &source[..7]);
+        assert_eq!(&backing[35..47], &source[7..]);
+        for untouched in [&backing[..3], &backing[10..35], &backing[47..]] {
+            assert!(untouched.iter().all(|byte| *byte == 0xa5));
+        }
+        let mut destination = [0x5a; 21];
+        physical_byte_spans {
+            spans,
+            count: 2,
+            length: 19,
+            direction: copy_direction::from_user,
+            _access: &mut access,
+        }
+        .read_into(&mut destination[1..20]);
+        assert_eq!(&destination[1..20], &source);
+        assert_eq!(destination[0], 0x5a);
+        assert_eq!(destination[20], 0x5a);
+    }
+
+    #[test]
+    fn invalid_byte_span_shapes_reject_before_any_privileged_alias_access() {
+        let mut access = bootstrap_physical_access::new();
+        for ranges in [
+            &[][..],
+            &[physical_range::new(0, 0)][..],
+            &[physical_range::new(0, copy_byte_limit as u64 + 1)][..],
+            &[physical_range::new(0, 1); copy_span_capacity + 1][..],
+        ] {
+            // SAFETY: Each shape is rejected before any address inspection or
+            // dereference; no hardware register instruction can be reached.
+            assert_eq!(
+                unsafe { access.prepare_byte_spans(ranges, copy_direction::to_user) }.err(),
+                Some(access_error::invalid_state)
+            );
+        }
     }
 }

@@ -15,9 +15,140 @@ that transport with one isolated renderer, private full-frame staging,
 framebuffer presentation, and host-gated semantic publication. Proposed ADRs
 0041–0044 add inert memory planning, retained owned construction, bounded
 resident-root activation, and actual GPR-only user entry over low-address roots.
-All 24 validation targets passed for the latest increment, including two-size
+All 24 validation targets passed for the ADR 0044 increment, including two-size
 TCG/KVM memory proofs. The [Owned User Execution Log](../../notebook/Development/2026-09-27%20Owned%20User%20Execution%20Log.md)
 records the final evidence and limitations.
+Proposed [ADR 0046](../adr/0046-prove-retained-prepared-launch-ownership.md)
+adds retained preparation without a task, explicit ready-task publication at
+commit, and retryable cancellation/terminal cleanup for that same owned profile.
+The [Prepared Launch Ownership Log](../../notebook/Development/2026-10-03%20Prepared%20Launch%20Ownership%20Log.md)
+records its completed validation. `cancel_unstarted` permits only a ready task
+without an attached context to become terminal before resource reclamation;
+running/scheduled tasks retain their existing lifecycle rules.
+
+The preceding proposed
+[ADR 0047](../adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+composes two retained launches with sustained scheduling over those roots.
+The aggregate retains 36 frames (18 data, 18 tables), ten bound leases, two
+16 KiB supervisor high-alias privilege stacks, and activation/cleanup progress.
+A narrow unstarted admission rollback rejects any global current task or
+reservation, preserves survivor queue order and sequence cursors, then leaves
+task cancellation to the launch owner. Native evidence covers partial pair
+admission, two failed stack clears with retained retries, 64 real preemptions,
+one exact UD2 fault, and 16 survivor ticks. Nested user RSP is stack top minus
+24 bytes. The faulted owner remains retained until both tasks are terminal.
+Clear/release cleanup is retryable; failed mapping revalidation retains the
+owner fail-closed and does not promise recovery on another `finish` call.
+Focused tests, feature Clippy, and 96-MiB/320-MiB TCG/KVM proofs passed.
+All 26 targets qualified across documented phases, with 258 final frozen files
+unchanged after a narrow display-capture harness correction. The
+[Owned Sustained Dispatch Log](../../notebook/Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
+records the final evidence and interrupted-run diagnostic limit.
+That GPR-only fixture does not define a stable application ABI or general loader.
+
+The preceding proposed
+[ADR 0048](../adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+adds a separate internal application profile over those retained owners.
+Supervisor-only aligned images eagerly own x87/SSE2 state at every user
+transition, preserve the original kernel state and controls, and are cleared
+before their owner is released. CPU admission excludes unsupported AMD error
+pointer behavior, enabled XSAVE/TLS controls and unowned fast syscall entries.
+Copies bind the exact current task/circle generations, root, stack, permissions
+and retained page-table storage; each operation is limited to 4096 bytes and
+preflight completes before any destination byte changes. Selected CPL3
+#DE/#UD/#GP/#PF classification is separate from survivor return admission.
+The last current task may fault into the retained bootstrap continuation before
+its abandoned exception stack and mappings are reclaimed.
+
+All 28 validation targets passed on 265 unchanged frozen source files, including
+96-MiB/320-MiB TCG Intel-baseline and actual AMD-host KVM proofs. Each profile
+run accepted 16 records and restored 24,146/81,490 free frames; normal and
+workspace images match the preceding checkpoint. The
+[Application Profile Log](../../notebook/Development/2026-10-03%20Application%20Profile%20Log.md)
+records final evidence and limits.
+This does not qualify arbitrary untrusted applications, #MF/#XM recovery,
+TLS, AVX/XSAVE, permanent kernel placement, or global W^X.
+
+The preceding proposed
+[ADR 0049](../adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+qualifies one pinned Ny scalar object under that profile. Its inspected startup
+shim checks initialized data, zero-filled globals and stack alignment; the kernel
+requires timer observations inside generated code, checked result/message copies,
+and failure-to-peer continuity before complete owner and CPU-state cleanup.
+All 30 targets passed on 272 unchanged frozen files, including 96-MiB/320-MiB
+TCG and actual AMD-host KVM proofs. Each run accepted 13 records and restored
+24,149/81,493 free frames. The
+[Ny Object Log](../../notebook/Development/2026-10-03%20Ny%20Object%20Log.md)
+records final evidence and limits.
+This fixed composition supplies no general compiler target, hosted runtime or loader.
+
+Proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md)
+implements the preceding experimental application channel composition. Exact
+producer/service task generations bind two opposite copied channels; editor
+state and pixels remain opaque to the kernel. Copies preflight before channel
+commit, and close revokes delivery before terminal task transitions. A bounded
+Rust client and service retain separate roots, x87/SSE2 state and stacks. The
+service stages copied rows after the producer exits; framebuffer access occurs
+only after bootstrap restoration and both tasks retire. All 33 matrix jobs
+passed on 291 unchanged frozen files, including two-size TCG/KVM and capture
+proofs; see the [Native Application Log](../../notebook/Development/2026-10-03%20Native%20Application%20Log.md).
+That checkpoint supplies scripted input and deferred presentation, not a full
+editor, physical input routing or stable syscall contract.
+
+The completed checkpoint under proposed
+[ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md) adds a
+feature-private userspace ELF loader. The ring-3 vessel parses an immutable
+sectionless two-segment ELF64 image and offers a copied 96-byte plan. The kernel
+decodes only that plan, requires exact agreement with the trusted host manifest,
+and checks the current loader role; ELF headers and format policy stay outside
+the privileged path. Loader teardown precedes application allocation. Retained
+owners then populate and read back RX/initialized RW bytes, verify zero-fill,
+and run the same native editor/service scenarios through flat and ELF-derived
+spans. The routes must agree on service counters, surface hashes and final
+pixels while restoring their ownership. All 35 matrix jobs passed on
+2026-10-04 with 302 frozen source files unchanged, including two-size TCG/KVM
+ELF and native proofs plus captures. The
+[ELF Application Log](../../notebook/Development/2026-10-03%20ELF%20Application%20Log.md)
+records this bounded qualification; ADR 0051 remains Proposed.
+That checkpoint retains the native `int 0xf4` personality and does not admit
+arbitrary ELF files.
+
+The preceding proposed [ADR 0052](../adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+qualifies owned SYSCALL entry/MSR state for one inspected Linux producer while the peer service keeps native INT f4. A trusted supervisor
+stack is selected before any push; checked IRETQ and eager CPU ownership remain
+shared. All 37 matrix jobs and two restoration jobs passed on 313 unchanged
+frozen source files, including two-size TCG/KVM boots and matching captures.
+Generic channel consumption copies and releases a record atomically;
+the fixed read/write/poll adapter adds no editor or pixel policy. This narrowly
+scoped personality lives only in that feature-private proof controller; its
+qualified evidence remains independently reproducible.
+
+The preceding proposed [ADR 0053](../adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+implements raw-call forwarding to a third retained userspace task. A move-only
+scheduler authority binds owner, task generations, blocked caller, current veil
+and reserved reply dispatch while preserving the native service queue. Checked
+caller copies retain both roots and validate every span through supervisor
+aliases. The veil owns syscall/FD/errno/poll policy; the kernel exposes only
+native route snapshots, copied reads, staged submit/consume/copyout and exact
+completion. A rejected completion preserves its pending stage; a veil fault
+revokes authority, contains the dependent caller and dispatches the service.
+The old kernel policy adapter is excluded from this profile. All 39 matrix jobs and two restorations passed; the [Userspace Veil Log](../../notebook/Development/2026-10-04%20Userspace%20Veil%20Log.md)
+tracks the three scenarios. Fixed startup remains proof-controller policy,
+and one caller/veil relation does not establish a general Linux process ABI.
+ADR 0054 below extends this fixed caller relationship.
+
+The current proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+producers and two native services sharing one supervised veil. Exact sealed
+membership, per-caller routes and copied-memory isolation preserve the native
+baseline. A caller fault leaves its peer progressing; a veil fault revokes both
+dependents and discards its staged effect while both native services survive.
+All 41 qualification checks and two image restorations passed, including TCG/Intel and
+KVM/AMD at both guest sizes with capture comparison. All twelve preceding
+embedded artifact blobs remain unchanged and no OOM occurred. The
+[Shared Veil Log](../../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
+This is a fixed two-member serial service, not full Antimatter/Electron or a
+general process/runtime service. Native runtime facilities remain the next gate.
+
 General address spaces, production scheduling, multitask circles, a stable external control
 ABI, authenticated principals, production vessel supervision, and a semantic
 desktop remain designs.

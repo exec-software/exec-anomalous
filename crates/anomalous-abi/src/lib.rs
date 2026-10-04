@@ -9,6 +9,7 @@
 
 use core::mem::size_of;
 
+pub mod application;
 mod physical_input;
 pub use physical_input::{rite_physical_input_v1, rite_physical_input_v1_size};
 

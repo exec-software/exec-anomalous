@@ -1,0 +1,698 @@
+#![cfg_attr(not(test), allow(dead_code))]
+#![forbid(unsafe_code)]
+
+//! Inert bounded user-copy geometry and exact live task binding.
+//! Plans grant no memory access. A retained mapping owner must check every
+//! touched translation and keep its physical alias live for the whole copy.
+
+use super::mapping_plan::{mapping_plan, user_address_limit};
+use super::paging::page_size;
+use crate::circle::circle_table;
+use crate::identity::task_identity;
+use crate::scheduler::scheduler_table;
+#[cfg(any(test, feature = "veil_application_test"))]
+use crate::scheduler::{scheduler_call_authorization, scheduler_context};
+use crate::task::{task_bounds, task_state, task_table};
+
+pub(super) const copy_byte_limit: usize = 4096;
+pub(super) const copy_span_capacity: usize = 2;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum copy_direction {
+    from_user,
+    to_user,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum user_copy_error {
+    empty,
+    too_large,
+    address_overflow,
+    non_user_address,
+    unmapped,
+    permission_denied,
+    owner_unavailable,
+    task_binding,
+    task_not_current,
+    circle_binding,
+    translation_mismatch,
+    access_unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct copy_span {
+    pub(super) region: usize,
+    pub(super) region_offset: u64,
+    pub(super) virtual_address: u64,
+    pub(super) length: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct copy_plan {
+    spans: [copy_span; copy_span_capacity],
+    count: usize,
+}
+
+impl copy_plan {
+    /// Empty requests are rejected, including when their pointer is otherwise
+    /// valid. Reads may include RX pages; writes require user writable pages.
+    pub(super) fn new(
+        mapping: &mapping_plan,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<Self, user_copy_error> {
+        if length == 0 {
+            return Err(user_copy_error::empty);
+        }
+        if length > copy_byte_limit {
+            return Err(user_copy_error::too_large);
+        }
+        let end = address
+            .checked_add(length as u64)
+            .ok_or(user_copy_error::address_overflow)?;
+        if address >= user_address_limit || end > user_address_limit {
+            return Err(user_copy_error::non_user_address);
+        }
+        let mut result = Self {
+            spans: [copy_span {
+                region: 0,
+                region_offset: 0,
+                virtual_address: 0,
+                length: 0,
+            }; copy_span_capacity],
+            count: 0,
+        };
+        let mut cursor = address;
+        while cursor < end {
+            let (index, region) = mapping
+                .regions()
+                .enumerate()
+                .find(|(_, region)| {
+                    cursor >= region.extent().start() && cursor < region.extent().end()
+                })
+                .ok_or(user_copy_error::unmapped)?;
+            let permissions = region.permissions();
+            if !permissions.user || (direction == copy_direction::to_user && !permissions.writable)
+            {
+                return Err(user_copy_error::permission_denied);
+            }
+            let page_end = (cursor & !(page_size - 1)) + page_size;
+            let next = end.min(region.extent().end()).min(page_end);
+            let span = result
+                .spans
+                .get_mut(result.count)
+                .ok_or(user_copy_error::too_large)?;
+            *span = copy_span {
+                region: index,
+                region_offset: cursor - region.extent().start(),
+                virtual_address: cursor,
+                length: (next - cursor) as usize,
+            };
+            result.count += 1;
+            cursor = next;
+        }
+        Ok(result)
+    }
+
+    pub(super) fn spans(&self) -> &[copy_span] {
+        &self.spans[..self.count]
+    }
+}
+
+/// Validate identities and lifecycle under one caller-owned exclusion interval.
+/// No copied identity or inert bounds value is an independently usable grant.
+pub(super) fn validate_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    if retained != identity {
+        return Err(user_copy_error::task_binding);
+    }
+    let task = tasks
+        .snapshot(identity)
+        .map_err(|_| user_copy_error::task_binding)?;
+    if task.state() != task_state::running || !task.context_attached() || task.bounds() != bounds {
+        return Err(user_copy_error::task_binding);
+    }
+    let scheduled = scheduler
+        .snapshot(tasks)
+        .map_err(|_| user_copy_error::task_not_current)?;
+    if scheduled.current() != Some(identity) || scheduled.reservation().is_some() {
+        return Err(user_copy_error::task_not_current);
+    }
+    validate_circle_binding(circles, identity)
+}
+
+fn validate_circle_binding(
+    circles: &circle_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    let children = circles
+        .snapshot(identity.circle())
+        .map_err(|_| user_copy_error::circle_binding)?
+        .children();
+    if children.tasks() != 1
+        || children.task_contexts() != 1
+        || children.address_spaces() != 1
+        || children.mappings() != 3
+        || children.total() != 6
+    {
+        return Err(user_copy_error::circle_binding);
+    }
+    Ok(())
+}
+
+/// Inert lifecycle check for the one caller bound to a sealed live call. The
+/// activation owner must still verify both retained roots, the current veil's
+/// privileged stack and the caller's saved frame before any memory access.
+#[cfg(any(test, feature = "veil_application_test"))]
+pub(super) fn validate_suspended_copy_binding(
+    retained_caller: (task_identity, task_bounds),
+    retained_veil: (task_identity, task_bounds),
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    authorization: &scheduler_call_authorization,
+) -> Result<(), user_copy_error> {
+    scheduler
+        .validate_call_authorization(tasks, authorization)
+        .map_err(|_| user_copy_error::task_binding)?;
+    if retained_caller.0 != authorization.caller()
+        || retained_veil.0 != authorization.veil()
+        || retained_caller.0 == retained_veil.0
+    {
+        return Err(user_copy_error::task_binding);
+    }
+    validate_copy_binding(
+        retained_veil.0,
+        retained_veil.1,
+        tasks,
+        circles,
+        scheduler,
+        authorization.veil(),
+    )?;
+    let caller = tasks
+        .snapshot(authorization.caller())
+        .map_err(|_| user_copy_error::task_binding)?;
+    if caller.state() != task_state::blocked
+        || !caller.context_attached()
+        || caller.bounds() != retained_caller.1
+        || scheduler.context(tasks, authorization.caller()).ok() != Some(scheduler_context::saved)
+    {
+        return Err(user_copy_error::task_binding);
+    }
+    validate_circle_binding(circles, authorization.caller())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};
+    use crate::arch::x86_64::paging::page_permissions;
+    use crate::circle::circle_child_kind;
+    use crate::identity::{fixture_principal_id, task_id};
+    use crate::task::{synthetic_origin_metadata, task_binding};
+
+    const code: u64 = 0x400000;
+    const data: u64 = 0x800000;
+    const stack: u64 = user_address_limit - 4 * page_size;
+
+    fn mapping() -> mapping_plan {
+        mapping_plan::new(
+            &[
+                (code, 1, false, true),
+                (data, 2, true, false),
+                (stack, 2, true, false),
+            ]
+            .map(|(virtual_address, page_count, writable, executable)| {
+                mapping_request {
+                    virtual_address,
+                    page_count,
+                    permissions: page_permissions {
+                        user: true,
+                        writable,
+                        executable,
+                    },
+                }
+            }),
+            &[
+                reserved_request {
+                    virtual_address: stack - page_size,
+                    page_count: 1,
+                },
+                reserved_request {
+                    virtual_address: stack + 2 * page_size,
+                    page_count: 1,
+                },
+            ],
+            mapping_budget {
+                data_pages: 5,
+                table_frames: 8,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn copy_plan_covers_unaligned_cross_page_data_and_stack_exactly() {
+        let mapping = mapping();
+        for (region, base) in [(1, data), (2, stack)] {
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                let plan = copy_plan::new(&mapping, direction, base + page_size - 7, 19).unwrap();
+                assert_eq!(
+                    plan.spans(),
+                    &[
+                        copy_span {
+                            region,
+                            region_offset: page_size - 7,
+                            virtual_address: base + page_size - 7,
+                            length: 7
+                        },
+                        copy_span {
+                            region,
+                            region_offset: page_size,
+                            virtual_address: base + page_size,
+                            length: 12
+                        },
+                    ]
+                );
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, base, copy_byte_limit)
+                        .unwrap()
+                        .spans()
+                        .len(),
+                    1
+                );
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, base + 1, copy_byte_limit)
+                        .unwrap()
+                        .spans()
+                        .len(),
+                    2
+                );
+                assert!(copy_plan::new(&mapping, direction, base + 2 * page_size - 1, 1).is_ok());
+            }
+        }
+        assert!(copy_plan::new(&mapping, copy_direction::from_user, code + 3, 11).is_ok());
+        assert_eq!(
+            copy_plan::new(&mapping, copy_direction::to_user, code, 1),
+            Err(user_copy_error::permission_denied)
+        );
+    }
+
+    #[test]
+    fn copy_plan_rejects_empty_overflow_ceiling_gaps_and_guards_including_invalid_tail() {
+        let mapping = mapping();
+        for (address, length, expected) in [
+            (data, 0, user_copy_error::empty),
+            (data, copy_byte_limit + 1, user_copy_error::too_large),
+            (u64::MAX - 2, 4, user_copy_error::address_overflow),
+            (user_address_limit - 1, 2, user_copy_error::non_user_address),
+            (user_address_limit, 1, user_copy_error::non_user_address),
+            (0xffff_9000_0000_0000, 1, user_copy_error::non_user_address),
+            (0x100000, 1, user_copy_error::unmapped),
+            (0, 1, user_copy_error::unmapped),
+            (data - 1, 2, user_copy_error::unmapped),
+            (data + 2 * page_size - 1, 2, user_copy_error::unmapped),
+            (stack - 1, 2, user_copy_error::unmapped),
+            (stack + 2 * page_size - 1, 2, user_copy_error::unmapped),
+        ] {
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, address, length),
+                    Err(expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copy_plan_checks_permissions_after_crossing_into_a_second_region() {
+        let mapping = mapping_plan::new(
+            &[
+                mapping_request {
+                    virtual_address: data,
+                    page_count: 1,
+                    permissions: page_permissions {
+                        user: true,
+                        writable: true,
+                        executable: false,
+                    },
+                },
+                mapping_request {
+                    virtual_address: data + page_size,
+                    page_count: 1,
+                    permissions: page_permissions {
+                        user: true,
+                        writable: false,
+                        executable: true,
+                    },
+                },
+            ],
+            &[],
+            mapping_budget {
+                data_pages: 2,
+                table_frames: 4,
+            },
+        )
+        .unwrap();
+        let address = data + page_size - 1;
+        assert_eq!(
+            copy_plan::new(&mapping, copy_direction::to_user, address, 2),
+            Err(user_copy_error::permission_denied)
+        );
+        let plan = copy_plan::new(&mapping, copy_direction::from_user, address, 2).unwrap();
+        assert_eq!(plan.spans()[0].region, 0);
+        assert_eq!(plan.spans()[1].region, 1);
+        assert_eq!(plan.spans()[1].region_offset, 0);
+    }
+
+    fn live_pair() -> (
+        task_table,
+        circle_table,
+        scheduler_table,
+        [task_identity; 2],
+        task_bounds,
+    ) {
+        live_group::<2>()
+    }
+
+    fn live_group<const count: usize>() -> (
+        task_table,
+        circle_table,
+        scheduler_table,
+        [task_identity; count],
+        task_bounds,
+    ) {
+        let mut tasks = task_table::new();
+        let mut circles = circle_table::new();
+        let mut scheduler = scheduler_table::new(count).unwrap();
+        let bounds = task_bounds::new(
+            code,
+            code + 128,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        let identities = core::array::from_fn(|index| {
+            let circle = circles.create().unwrap();
+            circles
+                .attach_child(circle, circle_child_kind::address_space)
+                .unwrap();
+            circles
+                .attach_children(circle, circle_child_kind::mapping, 3)
+                .unwrap();
+            let task = tasks
+                .create(
+                    &mut circles,
+                    task_binding::new(
+                        circle,
+                        fixture_principal_id::new(index as u64 + 1).unwrap(),
+                        synthetic_origin_metadata::machine_role_fixture,
+                        bounds,
+                    ),
+                )
+                .unwrap();
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+            task
+        });
+        scheduler.start_next(&mut tasks).unwrap();
+        (tasks, circles, scheduler, identities, bounds)
+    }
+
+    #[test]
+    fn suspended_copy_requires_sealed_call_and_both_retained_live_bindings() {
+        let (mut tasks, mut circles, mut scheduler, [caller, service, veil], bounds) = live_group();
+        let mut pending = None;
+        let mut waiting = None;
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let authorization = pending.as_ref().unwrap();
+        assert_eq!(
+            validate_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &tasks,
+                &circles,
+                &scheduler,
+                authorization,
+            ),
+            Ok(())
+        );
+        // The ordinary current-copy path still admits only the running veil.
+        assert!(
+            validate_copy_binding(caller, bounds, &tasks, &circles, &scheduler, caller).is_err()
+        );
+        assert!(validate_copy_binding(veil, bounds, &tasks, &circles, &scheduler, veil).is_ok());
+        for (retained_caller, retained_veil) in [(service, veil), (caller, service), (veil, caller)]
+        {
+            assert_eq!(
+                validate_suspended_copy_binding(
+                    (retained_caller, bounds),
+                    (retained_veil, bounds),
+                    &tasks,
+                    &circles,
+                    &scheduler,
+                    authorization,
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        let different = task_bounds::new(
+            code,
+            code + 64,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        for (caller_bounds, veil_bounds) in [(different, bounds), (bounds, different)] {
+            assert_eq!(
+                validate_suspended_copy_binding(
+                    (caller, caller_bounds),
+                    (veil, veil_bounds),
+                    &tasks,
+                    &circles,
+                    &scheduler,
+                    authorization,
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        for identity in [caller, veil] {
+            circles
+                .detach_child(identity.circle(), circle_child_kind::mapping)
+                .unwrap();
+            assert_eq!(
+                validate_suspended_copy_binding(
+                    (caller, bounds),
+                    (veil, bounds),
+                    &tasks,
+                    &circles,
+                    &scheduler,
+                    authorization,
+                ),
+                Err(user_copy_error::circle_binding)
+            );
+            circles
+                .attach_child(identity.circle(), circle_child_kind::mapping)
+                .unwrap();
+        }
+        // Preflighted reply holds the same immutable live authorization until
+        // the architecture has finished checked copy and commits the wake.
+        let reply = scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap();
+        assert_eq!(
+            validate_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                reply.tasks(),
+                &circles,
+                reply.scheduler(),
+                reply.authorization(),
+            ),
+            Ok(())
+        );
+        reply.commit();
+        assert!(pending.is_none());
+        assert!(
+            validate_copy_binding(caller, bounds, &tasks, &circles, &scheduler, caller).is_ok()
+        );
+    }
+
+    #[test]
+    fn suspended_copy_rejects_authority_from_recreated_tables_with_identical_task_ids() {
+        let (mut tasks, circles, mut scheduler, [caller, _, veil], bounds) = live_group();
+        let (mut other_tasks, other_circles, mut other_scheduler, [other_caller, _, other_veil], _) =
+            live_group();
+        assert_eq!((caller, veil), (other_caller, other_veil));
+        let (mut waiting, mut pending, mut other_waiting, mut other_pending) =
+            (None, None, None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        other_scheduler
+            .prepare_call_handoff(
+                &mut other_tasks,
+                other_caller,
+                other_veil,
+                &mut other_waiting,
+                &mut other_pending,
+            )
+            .unwrap()
+            .commit();
+        let authorization = pending.as_ref().unwrap();
+        assert_eq!(
+            validate_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &tasks,
+                &circles,
+                &scheduler,
+                authorization,
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &other_tasks,
+                &other_circles,
+                &other_scheduler,
+                authorization,
+            ),
+            Err(user_copy_error::task_binding)
+        );
+    }
+
+    #[test]
+    fn copy_binding_requires_exact_live_current_identity_bounds_and_circle_children() {
+        let (mut tasks, mut circles, mut scheduler, [first, second], bounds) = live_pair();
+        assert_eq!(
+            validate_copy_binding(first, bounds, &tasks, &circles, &scheduler, first),
+            Ok(())
+        );
+        for (retained, supplied) in [
+            (first, second),
+            (second, second),
+            (first, task_identity::new(first.task(), second.circle())),
+            (
+                first,
+                task_identity::new(
+                    task_id::try_from_parts(
+                        first.task().slot(),
+                        first.task().generation().get() + 1,
+                    )
+                    .unwrap(),
+                    first.circle(),
+                ),
+            ),
+        ] {
+            assert!(
+                validate_copy_binding(retained, bounds, &tasks, &circles, &scheduler, supplied)
+                    .is_err()
+            );
+        }
+        let different = task_bounds::new(
+            code,
+            code + 129,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_copy_binding(first, different, &tasks, &circles, &scheduler, first),
+            Err(user_copy_error::task_binding)
+        );
+        circles
+            .detach_child(first.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            validate_copy_binding(first, bounds, &tasks, &circles, &scheduler, first),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .attach_child(first.circle(), circle_child_kind::mapping)
+            .unwrap();
+        scheduler.fault_current(&mut tasks, first).unwrap();
+        assert!(validate_copy_binding(first, bounds, &tasks, &circles, &scheduler, first).is_err());
+        assert!(
+            validate_copy_binding(second, bounds, &tasks, &circles, &scheduler, second).is_ok()
+        );
+        scheduler.complete_current(&mut tasks, second).unwrap();
+        assert!(
+            validate_copy_binding(second, bounds, &tasks, &circles, &scheduler, second).is_err()
+        );
+    }
+
+    #[test]
+    fn copy_binding_rejects_retired_generations_after_task_and_circle_slot_reuse() {
+        let (mut tasks, mut circles, mut scheduler, [first, second], bounds) = live_pair();
+        scheduler.fault_current(&mut tasks, first).unwrap();
+        scheduler.complete_current(&mut tasks, second).unwrap();
+        for identity in [first, second] {
+            scheduler
+                .withdraw_terminal_context(&mut circles, &mut tasks, identity)
+                .unwrap();
+            circles
+                .detach_children(identity.circle(), circle_child_kind::mapping, 3)
+                .unwrap();
+            circles
+                .detach_child(identity.circle(), circle_child_kind::address_space)
+                .unwrap();
+            tasks.destroy(&mut circles, identity).unwrap();
+            circles.destroy(identity.circle()).unwrap();
+        }
+        let circle = circles.create().unwrap();
+        circles
+            .attach_child(circle, circle_child_kind::address_space)
+            .unwrap();
+        circles
+            .attach_children(circle, circle_child_kind::mapping, 3)
+            .unwrap();
+        let fresh = tasks
+            .create(
+                &mut circles,
+                task_binding::new(
+                    circle,
+                    fixture_principal_id::new(9).unwrap(),
+                    synthetic_origin_metadata::machine_role_fixture,
+                    bounds,
+                ),
+            )
+            .unwrap();
+        scheduler.admit(&mut circles, &mut tasks, fresh).unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        assert_eq!(fresh.task().slot(), first.task().slot());
+        assert_eq!(fresh.circle().slot(), first.circle().slot());
+        assert_ne!(fresh.task().generation(), first.task().generation());
+        assert_ne!(fresh.circle().generation(), first.circle().generation());
+        assert!(validate_copy_binding(fresh, bounds, &tasks, &circles, &scheduler, fresh).is_ok());
+        for (retained, supplied) in [
+            (first, first),
+            (first, fresh),
+            (fresh, first),
+            (fresh, task_identity::new(fresh.task(), first.circle())),
+        ] {
+            assert!(
+                validate_copy_binding(retained, bounds, &tasks, &circles, &scheduler, supplied)
+                    .is_err()
+            );
+        }
+    }
+}

@@ -32,6 +32,8 @@
 )]
 #![no_std]
 
+#[cfg(any(test, feature = "native_application_test"))]
+mod application_channel;
 mod arch;
 mod boot_omen;
 mod circle;
@@ -50,7 +52,8 @@ mod desktop_dev;
         feature = "supervised_renderer_test",
         not(feature = "semantic_surface_transport_test")
     ),
-    feature = "semantic_surface_presentation_test"
+    feature = "semantic_surface_presentation_test",
+    feature = "native_application_test"
 ))]
 mod display;
 mod event;

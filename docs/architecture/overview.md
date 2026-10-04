@@ -13,7 +13,7 @@ not the proposed Canticle runtime. The control-plane ABI and development tooling
 are early scaffolding; the higher-level components below remain designs unless a
 linked current-status document says otherwise.
 
-The preceding kernel increment is proposed
+The earlier sustained-dispatch checkpoint is proposed
 [ADR 0039](../adr/0039-prove-bounded-sustained-native-dispatch.md): a separate
 bounded proof of 64 real PIT switches, one exact task-local fault, and 16 timer
 ticks with one runnable survivor. All 23 validation targets passed, including
@@ -22,9 +22,11 @@ VirtualBox attempt was blocked by host KVM ownership of AMD-V and cleaned up.
 The [execution-readiness audit](execution-readiness.md) distinguishes the
 implemented experimental rite prefixes from the unimplemented native Reliquary
 format and open canonical invocation encoding. A versioned native launch
-contract and execution framing precede a separate Linux ELF adapter and syscall
-personality; macOS follows through an independent Mach-O/Darwin veil. This
-proof does not complete the remaining kernel execution prerequisites.
+contract supports the selected Ny/Antimatter userspace milestone; native
+execution framing remains open. ADRs 0051/0052 below subsequently qualify
+bounded userspace ELF loading and a Linux entry/device comparison. macOS
+uses an independent Mach-O/Darwin veil. This proof does not complete the
+remaining kernel execution prerequisites.
 
 Proposed [ADR 0041](../adr/0041-plan-bounded-user-mappings-and-physical-access.md)
 adds the next memory prerequisite: inert bounded user-mapping plans and checked
@@ -70,7 +72,107 @@ All 240 frozen source/configuration files remained unchanged. The
 records final evidence and the changed runtime-image hashes from the shared
 snapshot correction. The private handshake is not a syscall ABI, and this proof
 adds no general loader, asynchronous dispatch for these roots, or production
-user-copy.
+user-copy at that checkpoint.
+
+Proposed [ADR 0046](../adr/0046-prove-retained-prepared-launch-ownership.md)
+subsequently retained preparation without a task, explicit ready-task commit,
+and cancellation through mapping cleanup retries. All 24 regression targets
+passed for that increment. The preceding proposed
+[ADR 0047](../adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+composes two such owners with sustained dispatch, 36 retained frames and ten
+bound leases, including two 16 KiB supervisor stacks accessed through a high
+alias. It proves partial unstarted scheduler admission rollback and two stack
+clear/retry cases, then 64 real preemptions, one exact UD2 fault, and 16 survivor
+ticks. Both owners remain retained until both tasks are terminal. Focused
+checks, two-size TCG/KVM runs, and all 26 regression targets qualified across
+documented phases. The final 258-file freeze remained unchanged after a narrow
+display-capture harness correction; normal/workspace images match recovery.
+The [Owned Sustained Dispatch Log](../../notebook/Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
+records final evidence, the interrupted attempt, and its diagnostic limit.
+Clear/release retry preserves ownership; failed mapping revalidation stays
+retained fail-closed without a recovery guarantee.
+
+The preceding proposed
+[ADR 0048](../adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+adds eager x87/SSE2 context ownership, copies of at most 4096 bytes checked
+against the retained current-task owner, and selected #DE/#UD/#GP/#PF
+containment with last-current cleanup. All 28 validation targets passed,
+including two-size TCG Intel-baseline and actual AMD-host KVM proofs, on 265
+unchanged frozen source files. The
+[Application Profile Log](../../notebook/Development/2026-10-03%20Application%20Profile%20Log.md)
+records final evidence and limits.
+This internal profile excludes TLS and AVX/XSAVE and does not qualify all
+untrusted application faults, a stable ABI, or a general loader.
+
+The preceding proposed
+[ADR 0049](../adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+qualifies one actual Ny scalar object and inspected startup shim on that
+foundation. Copied initialized data, zero-filled globals, generated integer/f64
+work, timer returns and failure/peer contrast are part of the bounded contract.
+All 30 targets passed on 272 unchanged frozen files, including two-size TCG
+and actual AMD-host KVM proofs. The
+[Ny Object Log](../../notebook/Development/2026-10-03%20Ny%20Object%20Log.md)
+records final evidence and limits.
+The hosted runtime, a general Ny target and native Antimatter remain open.
+
+Proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md)
+implements a bounded Rust editor contract and independent surface/input service
+over exact task-bound copied channels. The seven-state Antimatter reference
+trace covers selection replacement, appearance preservation and undo; the
+service scales the retained final CPU frame for presentation after bootstrap
+restoration. All 33 matrix jobs passed on 291 unchanged frozen files, including
+two-size TCG/KVM and capture proofs, recorded in the
+[Native Application Log](../../notebook/Development/2026-10-03%20Native%20Application%20Log.md).
+That checkpoint used ELF only as a host build container and did not port
+Electron or the complete editor.
+
+The completed checkpoint under proposed
+[ADR 0051](../adr/0051-prove-userspace-elf-loading-against-native.md) introduces
+a bounded runtime ELF path in an independent ring-3 loader. It parses a compact
+sectionless ELF64 file and submits an inert plan through a checked copy. The
+kernel admits the exact trusted manifest, reclaims the loader, and runs the same
+client/service through native flat spans and ELF-derived spans. Both routes use
+the native `int 0xf4` personality; the comparison covers data initialization,
+zero-fill, service behavior, surface hashes, pixels and cleanup. All 35 matrix
+jobs passed on 2026-10-04 with 302 frozen source files unchanged, including
+two-size TCG/KVM proofs and captures. The
+[ELF Application Log](../../notebook/Development/2026-10-03%20ELF%20Application%20Log.md)
+records the bounded qualification; ADR 0051 remains Proposed.
+Proposed [ADR 0052](../adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+qualifies that separate Linux startup/SYSCALL experiment. All 37 matrix jobs
+and two restoration jobs passed on 313 unchanged frozen source files, including
+two-size TCG/KVM boots and captures. One Linux producer uses fixed nonblocking
+surface/input record devices; the independent peer remains a native INT f4 service. The comparison retains
+seven editor states, six input commands, copied ownership and exit/fault cleanup.
+This is a feature-private proof-controller bridge, not a production veil or
+Linux-pipe/Electron compatibility. The
+[Linux Application Log](../../notebook/Development/2026-10-04%20Linux%20Application%20Log.md)
+records this historical checkpoint.
+
+The preceding proposed [ADR 0053](../adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+implements the policy relocation in a third independent ring-3 vessel. Raw
+syscall arguments cross a copied 80-byte request; Linux numbers, descriptors,
+errno and poll rules execute in the veil. The kernel binds the blocked caller
+and current veil, checks retained caller-memory access, and commits one staged
+native effect only after validating the reply continuation. The native service
+stays queued. A veil fault revokes the request, discards the stage and contains
+both the veil and dependent caller while the service continues. Qualification
+passed 39 matrix jobs and two restorations, recorded in the [Userspace Veil Log](../../notebook/Development/2026-10-04%20Userspace%20Veil%20Log.md).
+The fixed startup fixture remains in the proof controller. This is one bounded
+caller relation; ADR 0054 below extends its membership. Application runtime
+services remain separately gated.
+
+The current proposed [ADR 0054](../adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+producers and two native services sharing one supervised veil. Exact sealed
+membership, per-caller routes and copied-memory isolation preserve the native
+baseline. A caller fault leaves its peer progressing; a veil fault revokes both
+dependents and discards its staged effect while both native services survive.
+All 41 qualification checks and two image restorations passed, including TCG/Intel and
+KVM/AMD at both guest sizes with capture comparison. All twelve preceding
+embedded artifact blobs remain unchanged and no OOM occurred. The
+[Shared Veil Log](../../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
+This is a fixed two-member serial service, not full Antimatter/Electron or a
+general process/runtime service. Native runtime facilities remain the next gate.
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of
@@ -145,10 +247,13 @@ scanout proof, compositor, stable ABI, window service, or normal-image desktop.
 ```mermaid
 flowchart TB
     person["Human surfaces"] --> control["Objects · rites · invocations"]
-    machine["AI · exec-hag · automation"] --> control
+    machine["AI clients · automation"] --> control
     control --> policy["Identity · policy · sigils"]
     policy --> vessels["Supervised vessels"]
     vessels --> familiars["Device familiars"]
+    vessels --> models["Model and agent services"]
+    models --> hag["HAG compute runtime"]
+    hag --> familiars
     vessels --> covenant["Covenant · Reliquary"]
     vessels --> veils["Compatibility veils"]
     vessels <--> kernel["Capability-oriented kernel"]
@@ -216,8 +321,8 @@ The desired sequence for a mutating operation is:
 7. return a typed result; and
 8. record audit and compensation information.
 
-The graphical shell, command environment, and exec-hag are clients of this same
-model. None receives an implicit authorization bypass.
+The graphical shell, command environment, and model and agent services are
+clients of this same model. None receives an implicit authorization bypass.
 
 ## Open device control
 
@@ -232,10 +337,13 @@ The protocols and schemas of the open-source core are intended to remain open
 and implementable independently. Hardware-specific or enterprise integrations
 can extend them without creating a privileged private control plane.
 
-## AI execution data plane
+## Compute execution data plane
 
-exec-hag is the intended semantic API for AI work, not a replacement for kernel
-mechanisms. Efficient accelerator access will be built from explicit primitives:
+HAG is the compute runtime intended to replace Vulkan. Model and agent semantics
+belong in services above it, as selected by
+[ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
+HAG is not the semantic AI API and does not replace kernel mechanisms.
+Efficient accelerator access will be built from explicit primitives:
 memory placement and pinning, bounded zero-copy sharing, asynchronous work
 queues, scheduling and accounting, interruption, IOMMU-confined DMA, and
 accelerator familiars. Model weights, kernels, provenance, and context can be
@@ -245,6 +353,39 @@ This separation keeps high-level agent and model semantics evolvable while the
 kernel exposes small, measurable primitives. “Bare metal” means avoiding
 unnecessary copies and translation layers; it never means bypassing isolation,
 policy, attribution, or recovery.
+
+## Native development stack
+
+Antimatter is the official editor. Ny is the official language direction for
+Anomalous and HAG; existing verified Rust remains authoritative until a
+qualified replacement meets the relevant ownership, ABI, failure, and
+validation gates. ADR 0045 accepts product direction only. It does not qualify
+a freestanding Ny runtime, HAG integration, or native Antimatter execution.
+
+The next major userspace milestone after the kernel execution prerequisites is
+a native Antimatter frontend that launches in its own application boundary and
+renders through an explicit surface/presentation contract. Subsequent slices
+add text input, editing, and persistent local files. Antimatter's current
+Electron/React and CodeMirror renderer depends on browser facilities and needs
+an explicit native port. Its product behavior and service contracts can guide
+that port without requiring Chromium compatibility as the first milestone.
+
+Bounded CPU reference rendering can precede HAG acceleration. Text layout,
+rasterization, surface ownership, input, and presentation still need their own
+contracts and evidence; a compute runtime alone does not provide them. The
+preceding kernel increment qualified the bounded CPU/copy/fault profile over
+retained launch dispatch. ADR 0049 qualified one pinned Ny object and startup
+contract. ADR 0050 qualifies the first bounded Rust surface/input prototype.
+Proposed ADR 0051 now qualifies the selected bounded userspace ELF comparison.
+The Linux Antimatter copy outside the VM remains the behavioral
+reference; ADR 0052 separately qualifies bounded guest Linux startup and
+record-device syscalls. ADR 0053 implements a bounded independent userspace
+veil. ADR 0054 qualifies a fixed two-caller shared service; production service
+discovery, asynchronous requests and application runtime capabilities remain open. Windows and macOS comparisons follow later. Full native frontend and
+workspace persistence remain open. Antimatter is the intended first real
+multi-ABI application test. The
+[Native Antimatter Direction Log](../../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+records the current source audit and measurable milestone boundaries.
 
 ## Protection and identity
 

@@ -193,14 +193,36 @@ pub fn initialize() -> descriptor_state {
 /// The initialized BSP exclusively owns descriptor state, with IF clear and
 /// NMI masked. `start..end` is independently admitted supervisor RW resident
 /// storage in both roots; no descriptor/stack update may race this inspection.
-#[cfg(all(
-    feature = "memory_test",
-    not(test),
-    not(any(
-        feature = "input_wait_test",
-        feature = "supervised_renderer_test",
-        feature = "semantic_surface_transport_test"
-    ))
+#[cfg(any(
+    all(
+        feature = "memory_test",
+        not(test),
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    ),
+    all(
+        feature = "owned_dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    )
 ))]
 pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
     use core::arch::asm;
@@ -293,13 +315,35 @@ pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
 }
 
 #[cfg(any(
-    test,
+    any(
+        test,
+        all(
+            feature = "memory_test",
+            not(any(
+                feature = "input_wait_test",
+                feature = "supervised_renderer_test",
+                feature = "semantic_surface_transport_test"
+            ))
+        )
+    ),
     all(
-        feature = "memory_test",
+        feature = "owned_dispatcher_test",
+        not(test),
         not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
             feature = "input_wait_test",
+            feature = "display_vessel_test",
             feature = "supervised_renderer_test",
-            feature = "semantic_surface_transport_test"
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
         ))
     )
 ))]

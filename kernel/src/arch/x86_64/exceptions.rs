@@ -732,6 +732,42 @@ unsafe extern "C" fn x86_64_exception_dispatch(
         super::workspace_runtime::fault(frame, snapshot);
     }
     #[cfg(all(
+        feature = "application_profile_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active() {
+        // The runtime proves current-task frame provenance separately from
+        // selected survivor returnability. Clear the common exception latch
+        // before a terminal nonlocal return to the retained bootstrap stack.
+        if let Some(selected) = super::dispatcher_runtime::fault(frame, snapshot) {
+            if exception_frame_address_is_valid(selected)
+                && user_return_frame_is_valid(&unsafe { ptr::read(selected) })
+            {
+                exception_active.store(false, Ordering::Release);
+                return selected;
+            }
+            super::scheduler_test::reject_unexpected_exception();
+        }
+        exception_active.store(false, Ordering::Release);
+        super::dispatcher_runtime::resume_kernel_after_fault();
+    }
+    #[cfg(all(
         any(
             feature = "scheduler_test",
             feature = "supervision_test",

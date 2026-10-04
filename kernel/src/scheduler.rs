@@ -14,11 +14,17 @@ use crate::session_input::{
     session_input_prepared_wake, session_input_readiness_identity, session_input_wait_identity,
     session_input_wake_correlation,
 };
+#[cfg(any(test, feature = "input_wait_test", feature = "veil_application_test"))]
+use crate::task::task_wake_authorization;
 #[cfg(any(test, feature = "input_wait_test"))]
+use crate::task::{prepared_task_block, prepared_task_switch, prepared_task_wake};
+#[cfg(any(test, feature = "veil_application_test"))]
 use crate::task::{
-    prepared_task_block, prepared_task_switch, prepared_task_wake, task_wake_authorization,
+    prepared_task_call_exchange, prepared_task_call_fault, prepared_task_service_fault,
 };
 use crate::task::{task_capacity, task_error, task_state, task_table};
+#[cfg(any(test, feature = "veil_application_test"))]
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const scheduler_capacity: usize = task_capacity;
 
@@ -69,6 +75,8 @@ pub(crate) enum scheduler_error {
     authorization_missing,
     authorization_slot_occupied,
     wrong_endpoint_wake,
+    #[cfg(any(test, feature = "veil_application_test"))]
+    call_owner_exhausted,
     corrupt_state,
     task(task_error),
 }
@@ -287,6 +295,12 @@ pub(crate) struct scheduler_table {
     reservation: Option<dispatch_reservation>,
     next_preemption_sequence: u64,
     preemption_sequence_exhausted: bool,
+    #[cfg(any(test, feature = "veil_application_test"))]
+    call_owner: u64,
+    #[cfg(any(test, feature = "veil_application_test"))]
+    call_service: u64,
+    #[cfg(any(test, feature = "veil_application_test"))]
+    call: Option<call_reservation>,
 }
 
 /// Non-executable structural evidence used only for failure-atomic unit tests.
@@ -307,6 +321,256 @@ pub(crate) struct scheduler_test_snapshot {
     reservation: Option<dispatch_reservation>,
     next_preemption_sequence: u64,
     preemption_sequence_exhausted: bool,
+    call_owner: u64,
+    call_service: u64,
+    call: Option<call_reservation>,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+static next_call_owner: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct call_reservation {
+    owner: u64,
+    service: u64,
+    sequence: u64,
+    return_sequence: u64,
+    caller: task_identity,
+    veil: task_identity,
+}
+
+/// Single-use authority for one suspended caller. Numbers alone do not confer
+/// access: every copy/reply must validate this against its original scheduler.
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "retain through exact reply or dependency-fault containment"]
+pub(crate) struct scheduler_call_authorization {
+    reservation: call_reservation,
+    wake: task_wake_authorization,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl scheduler_call_authorization {
+    pub(crate) const fn caller(&self) -> task_identity {
+        self.reservation.caller
+    }
+    pub(crate) const fn veil(&self) -> task_identity {
+        self.reservation.veil
+    }
+    pub(crate) const fn sequence(&self) -> u64 {
+        self.reservation.sequence
+    }
+}
+
+/// The veil is blocked between calls; only its original caller relation can
+/// wake it again. Terminal dependency cleanup consumes this value instead.
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "retain until the next call or explicit waiting-veil retirement"]
+pub(crate) struct scheduler_veil_wait_authorization {
+    owner: u64,
+    service: u64,
+    caller: task_identity,
+    veil: task_identity,
+    wake: task_wake_authorization,
+}
+
+/// Controller-held membership authority for one fixed shared native service.
+/// The scheduler retains only its globally unique nonce. This move-only value
+/// retains the exact task generations and cannot be reconstructed from wire IDs.
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "retain until explicit retirement or shared-service containment"]
+pub(crate) struct scheduler_call_service {
+    owner: u64,
+    nonce: u64,
+    veil: task_identity,
+    callers: [Option<task_identity>; 2],
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl scheduler_call_service {
+    pub(crate) fn contains(&self, caller: task_identity) -> bool {
+        self.nonce != 0 && self.callers.contains(&Some(caller))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.callers.iter().all(Option::is_none)
+    }
+
+    pub(crate) const fn is_revoked(&self) -> bool {
+        self.nonce == 0
+    }
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "dropping preparation leaves caller, veil and service queue unchanged"]
+pub(crate) struct prepared_scheduler_call<'a> {
+    scheduler: &'a mut scheduler_table,
+    tasks: prepared_task_call_exchange<'a>,
+    waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+    pending: &'a mut Option<scheduler_call_authorization>,
+    queue: [Option<task_identity>; scheduler_capacity],
+    queue_depth: usize,
+    reservation: call_reservation,
+    next_sequence: sequence_issue,
+    context: scheduler_context,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_scheduler_call<'_> {
+    pub(crate) const fn transition(&self) -> scheduler_dispatch {
+        scheduler_dispatch {
+            task: self.reservation.veil,
+            sequence: self.reservation.sequence,
+            context: self.context,
+        }
+    }
+
+    pub(crate) fn commit(self) -> scheduler_dispatch {
+        let transition = self.transition();
+        let wake = self
+            .tasks
+            .commit(self.waiting.take().map(|value| value.wake));
+        self.scheduler.queue = self.queue;
+        self.scheduler.queue_depth = self.queue_depth;
+        self.scheduler
+            .record_mut(self.reservation.caller)
+            .unwrap()
+            .context = saved_context;
+        self.scheduler.current = Some(self.reservation.veil);
+        self.scheduler.call = Some(self.reservation);
+        self.scheduler.commit_dispatch_sequence(self.next_sequence);
+        *self.pending = Some(scheduler_call_authorization {
+            reservation: self.reservation,
+            wake,
+        });
+        transition
+    }
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "commit only after all caller effects are fully prepared"]
+pub(crate) struct prepared_scheduler_call_reply<'a> {
+    scheduler: &'a mut scheduler_table,
+    tasks: prepared_task_call_exchange<'a>,
+    pending: &'a mut Option<scheduler_call_authorization>,
+    waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+    reservation: call_reservation,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_scheduler_call_reply<'_> {
+    pub(crate) fn scheduler(&self) -> &scheduler_table {
+        self.scheduler
+    }
+    pub(crate) fn tasks(&self) -> &task_table {
+        self.tasks.tasks()
+    }
+    pub(crate) fn authorization(&self) -> &scheduler_call_authorization {
+        self.pending.as_ref().expect("preflighted call authority")
+    }
+    pub(crate) const fn transition(&self) -> scheduler_dispatch {
+        scheduler_dispatch {
+            task: self.reservation.caller,
+            sequence: self.reservation.return_sequence,
+            context: scheduler_context::saved,
+        }
+    }
+    /// Exclusive preparation borrows prevent task/scheduler/token mutation;
+    /// every fallible check precedes this effect-publication boundary.
+    pub(crate) fn commit(self) -> scheduler_dispatch {
+        let transition = self.transition();
+        let pending = self.pending.take().expect("preflighted call authority");
+        let wake = self.tasks.commit(Some(pending.wake));
+        self.scheduler
+            .record_mut(self.reservation.veil)
+            .unwrap()
+            .context = saved_context;
+        self.scheduler.current = Some(self.reservation.caller);
+        self.scheduler.call = None;
+        *self.waiting = Some(scheduler_veil_wait_authorization {
+            owner: self.reservation.owner,
+            service: self.reservation.service,
+            caller: self.reservation.caller,
+            veil: self.reservation.veil,
+            wake,
+        });
+        transition
+    }
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "abort staged effects before committing dependent-task containment"]
+pub(crate) struct prepared_scheduler_call_fault<'a> {
+    scheduler: &'a mut scheduler_table,
+    tasks: prepared_task_call_fault<'a>,
+    pending: &'a mut Option<scheduler_call_authorization>,
+    reservation: call_reservation,
+    transition: scheduler_dispatch,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_scheduler_call_fault<'_> {
+    pub(crate) const fn transition(&self) -> scheduler_dispatch {
+        self.transition
+    }
+    pub(crate) fn commit(self) -> scheduler_dispatch {
+        let pending = self.pending.take().expect("preflighted call authority");
+        self.tasks.commit(pending.wake);
+        self.scheduler
+            .record_mut(self.reservation.veil)
+            .unwrap()
+            .context = saved_context;
+        self.scheduler.pop_queue();
+        self.scheduler.current = Some(self.transition.task);
+        self.scheduler.call = None;
+        self.transition
+    }
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "abort staged effects before committing shared-service containment"]
+pub(crate) struct prepared_scheduler_service_fault<'a> {
+    scheduler: &'a mut scheduler_table,
+    tasks: prepared_task_service_fault<'a>,
+    service: &'a mut scheduler_call_service,
+    pending: &'a mut Option<scheduler_call_authorization>,
+    queue: [Option<task_identity>; scheduler_capacity],
+    queue_depth: usize,
+    transition: scheduler_dispatch,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_scheduler_service_fault<'_> {
+    pub(crate) const fn transition(&self) -> scheduler_dispatch {
+        self.transition
+    }
+
+    pub(crate) fn commit(self) -> scheduler_dispatch {
+        let pending = self
+            .pending
+            .take()
+            .expect("preflighted shared call authority");
+        self.tasks.commit(pending.wake);
+        self.scheduler
+            .record_mut(self.service.veil)
+            .unwrap()
+            .context = saved_context;
+        // A never-dispatched dependent also leaves the initial-ready class.
+        // Its retained context is terminal and can only be withdrawn, never
+        // dispatched as an initial context after the service has failed.
+        for caller in self.service.callers.iter().flatten() {
+            self.scheduler.record_mut(*caller).unwrap().context = saved_context;
+        }
+        self.scheduler.queue = self.queue;
+        self.scheduler.queue_depth = self.queue_depth;
+        self.scheduler.pop_queue();
+        self.scheduler.current = Some(self.transition.task);
+        self.scheduler.call = None;
+        self.scheduler.call_service = 0;
+        self.service.nonce = 0;
+        self.service.callers = [None; 2];
+        self.transition
+    }
 }
 
 /// Single-use authority returned only by a committed reserved block.
@@ -714,6 +978,9 @@ impl scheduler_table {
             reservation: self.reservation,
             next_preemption_sequence: self.next_preemption_sequence,
             preemption_sequence_exhausted: self.preemption_sequence_exhausted,
+            call_owner: self.call_owner,
+            call_service: self.call_service,
+            call: self.call,
         }
     }
 
@@ -730,6 +997,9 @@ impl scheduler_table {
         self.reservation = snapshot.reservation;
         self.next_preemption_sequence = snapshot.next_preemption_sequence;
         self.preemption_sequence_exhausted = snapshot.preemption_sequence_exhausted;
+        self.call_owner = snapshot.call_owner;
+        self.call_service = snapshot.call_service;
+        self.call = snapshot.call;
     }
 
     pub(crate) fn new(capacity: usize) -> Result<Self, scheduler_error> {
@@ -748,7 +1018,498 @@ impl scheduler_table {
             reservation: None,
             next_preemption_sequence: 0,
             preemption_sequence_exhausted: false,
+            #[cfg(any(test, feature = "veil_application_test"))]
+            call_owner: next_call_owner
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                    if value == 0 {
+                        None
+                    } else {
+                        value.checked_add(1)
+                    }
+                })
+                .map_err(|_| scheduler_error::call_owner_exhausted)?,
+            #[cfg(any(test, feature = "veil_application_test"))]
+            call_service: 0,
+            #[cfg(any(test, feature = "veil_application_test"))]
+            call: None,
         })
+    }
+
+    /// Suspend the current caller and enter its exact veil, preserving every
+    /// unrelated queued peer. The first veil must be initially ready; later
+    /// entries require the sealed authority produced by its preceding reply.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_call_handoff<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        caller: task_identity,
+        veil: task_identity,
+        waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+        pending: &'a mut Option<scheduler_call_authorization>,
+    ) -> Result<prepared_scheduler_call<'a>, scheduler_error> {
+        if self.call_service != 0 {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        self.prepare_bound_call_handoff(tasks, caller, veil, 0, waiting, pending)
+    }
+
+    /// Register an exact two-caller relationship before the first dispatch.
+    /// A second registration cannot mint another usable membership authority.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn register_call_service(
+        &mut self,
+        tasks: &task_table,
+        veil: task_identity,
+        callers: [task_identity; 2],
+    ) -> Result<scheduler_call_service, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        if self.call_service != 0 || self.current.is_some() {
+            return Err(scheduler_error::authorization_slot_occupied);
+        }
+        if callers[0] == callers[1] || callers.contains(&veil) {
+            return Err(scheduler_error::task(task_error::same_task));
+        }
+        for identity in [veil, callers[0], callers[1]] {
+            if self.record(identity).and_then(scheduler_record::context)
+                != Some(scheduler_context::initial)
+                || !tasks.snapshot(identity).is_ok_and(|snapshot| {
+                    snapshot.state() == task_state::ready && snapshot.context_attached()
+                })
+            {
+                return Err(scheduler_error::task_not_admitted);
+            }
+        }
+        let nonce = next_call_owner
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                if value == 0 {
+                    None
+                } else {
+                    value.checked_add(1)
+                }
+            })
+            .map_err(|_| scheduler_error::call_owner_exhausted)?;
+        self.call_service = nonce;
+        Ok(scheduler_call_service {
+            owner: self.call_owner,
+            nonce,
+            veil,
+            callers: callers.map(Some),
+        })
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    fn validate_call_service(
+        &self,
+        tasks: &task_table,
+        service: &scheduler_call_service,
+    ) -> Result<(), scheduler_error> {
+        self.validate(tasks)?;
+        if service.owner != self.call_owner
+            || service.nonce == 0
+            || service.nonce != self.call_service
+            || self.record(service.veil).is_none()
+            || tasks.snapshot(service.veil).is_err()
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        for caller in service.callers.iter().flatten() {
+            if *caller == service.veil
+                || self.record(*caller).is_none()
+                || tasks.snapshot(*caller).is_err()
+            {
+                return Err(scheduler_error::wrong_dispatch_reservation);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_service_call_handoff<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        caller: task_identity,
+        service: &scheduler_call_service,
+        waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+        pending: &'a mut Option<scheduler_call_authorization>,
+    ) -> Result<prepared_scheduler_call<'a>, scheduler_error> {
+        self.validate_call_service(tasks, service)?;
+        if !service.contains(caller) {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        self.prepare_bound_call_handoff(
+            tasks,
+            caller,
+            service.veil,
+            service.nonce,
+            waiting,
+            pending,
+        )
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    fn prepare_bound_call_handoff<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        caller: task_identity,
+        veil: task_identity,
+        service: u64,
+        waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+        pending: &'a mut Option<scheduler_call_authorization>,
+    ) -> Result<prepared_scheduler_call<'a>, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        self.require_current(caller)?;
+        if pending.is_some() {
+            return Err(scheduler_error::authorization_slot_occupied);
+        }
+        if caller == veil {
+            return Err(scheduler_error::task(task_error::same_task));
+        }
+        let context = self
+            .record(veil)
+            .and_then(scheduler_record::context)
+            .ok_or(scheduler_error::task_not_admitted)?;
+        let mut queue = self.queue;
+        let mut queue_depth = self.queue_depth;
+        if let Some(authority) = waiting.as_ref() {
+            self.validate_veil_wait(tasks, authority)?;
+            if authority.veil != veil
+                || authority.service != service
+                || (service == 0 && authority.caller != caller)
+            {
+                return Err(scheduler_error::wrong_dispatch_reservation);
+            }
+        } else {
+            let snapshot = tasks.snapshot(veil).map_err(scheduler_error::task)?;
+            if snapshot.state() != task_state::ready || context != scheduler_context::initial {
+                return Err(scheduler_error::authorization_missing);
+            }
+            let offset = (0..self.queue_depth)
+                .find(|offset| {
+                    self.queue_index(*offset)
+                        .is_some_and(|index| queue[index] == Some(veil))
+                })
+                .ok_or(scheduler_error::wrong_runnable_task)?;
+            for index in offset..self.queue_depth - 1 {
+                queue[self.queue_index(index).unwrap()] =
+                    queue[self.queue_index(index + 1).unwrap()];
+            }
+            queue[self.queue_index(self.queue_depth - 1).unwrap()] = None;
+            queue_depth -= 1;
+        }
+        let (dispatch, reply) = issued_sequence_pair(
+            self.next_dispatch_sequence,
+            self.dispatch_sequence_exhausted,
+        )
+        .ok_or(scheduler_error::dispatch_sequence_exhausted)?;
+        let reservation = call_reservation {
+            owner: self.call_owner,
+            service,
+            sequence: dispatch.issued,
+            return_sequence: reply.issued,
+            caller,
+            veil,
+        };
+        let transition = tasks
+            .prepare_call_exchange(caller, veil, waiting.as_ref().map(|value| &value.wake))
+            .map_err(scheduler_error::task)?;
+        Ok(prepared_scheduler_call {
+            scheduler: self,
+            tasks: transition,
+            waiting,
+            pending,
+            queue,
+            queue_depth,
+            reservation,
+            next_sequence: reply,
+            context,
+        })
+    }
+
+    /// Copy authority applies only while this exact veil runs for this exact
+    /// blocked caller. Architecture code must additionally validate retained
+    /// frames, roots, aliases, bounds and complete memory permissions.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn validate_call_authorization(
+        &self,
+        tasks: &task_table,
+        authority: &scheduler_call_authorization,
+    ) -> Result<(), scheduler_error> {
+        self.validate(tasks)?;
+        if authority.reservation.owner != self.call_owner
+            || self.call != Some(authority.reservation)
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        self.require_current(authority.veil())?;
+        if tasks
+            .validate_scheduled_wake_authorization(&authority.wake)
+            .map_err(scheduler_error::task)?
+            != authority.caller()
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_call_reply<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        pending: &'a mut Option<scheduler_call_authorization>,
+        waiting: &'a mut Option<scheduler_veil_wait_authorization>,
+    ) -> Result<prepared_scheduler_call_reply<'a>, scheduler_error> {
+        let authority = pending
+            .as_ref()
+            .ok_or(scheduler_error::authorization_missing)?;
+        self.validate_call_authorization(tasks, authority)?;
+        if waiting.is_some() {
+            return Err(scheduler_error::authorization_slot_occupied);
+        }
+        let reservation = authority.reservation;
+        let transition = tasks
+            .prepare_call_exchange(reservation.veil, reservation.caller, Some(&authority.wake))
+            .map_err(scheduler_error::task)?;
+        Ok(prepared_scheduler_call_reply {
+            scheduler: self,
+            tasks: transition,
+            pending,
+            waiting,
+            reservation,
+        })
+    }
+
+    /// Contain the failed veil and its suspended dependent caller, then select
+    /// the unchanged runnable queue head. No caller wake authority survives.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_call_fault<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        pending: &'a mut Option<scheduler_call_authorization>,
+    ) -> Result<prepared_scheduler_call_fault<'a>, scheduler_error> {
+        let authority = pending
+            .as_ref()
+            .ok_or(scheduler_error::authorization_missing)?;
+        self.validate_call_authorization(tasks, authority)?;
+        let reservation = authority.reservation;
+        if reservation.service != 0 {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        let next = self
+            .queue_front()
+            .ok_or(scheduler_error::no_runnable_peer)?;
+        let context = self
+            .record(next)
+            .and_then(scheduler_record::context)
+            .ok_or(scheduler_error::corrupt_state)?;
+        let transition = tasks
+            .prepare_call_fault(reservation.veil, &authority.wake, next)
+            .map_err(scheduler_error::task)?;
+        Ok(prepared_scheduler_call_fault {
+            scheduler: self,
+            tasks: transition,
+            pending,
+            reservation,
+            transition: scheduler_dispatch {
+                task: next,
+                sequence: reservation.return_sequence,
+                context,
+            },
+        })
+    }
+
+    /// Retire only the exact terminal member. The other member retains its
+    /// relationship and can reuse the same blocked veil on a later call.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn retire_service_caller(
+        &mut self,
+        tasks: &task_table,
+        service: &mut scheduler_call_service,
+        caller: task_identity,
+    ) -> Result<(), scheduler_error> {
+        self.validate_call_service(tasks, service)?;
+        self.require_no_reservation()?;
+        let index = service
+            .callers
+            .iter()
+            .position(|member| *member == Some(caller))
+            .ok_or(scheduler_error::wrong_dispatch_reservation)?;
+        if !tasks
+            .snapshot(caller)
+            .map_err(scheduler_error::task)?
+            .state()
+            .is_terminal()
+        {
+            return Err(scheduler_error::task(task_error::invalid_state));
+        }
+        service.callers[index] = None;
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn retire_call_service(
+        &mut self,
+        tasks: &task_table,
+        service: &mut scheduler_call_service,
+    ) -> Result<(), scheduler_error> {
+        self.validate_call_service(tasks, service)?;
+        self.require_no_reservation()?;
+        if !service.is_empty()
+            || !tasks
+                .snapshot(service.veil)
+                .map_err(scheduler_error::task)?
+                .state()
+                .is_terminal()
+        {
+            return Err(scheduler_error::task(task_error::invalid_state));
+        }
+        self.call_service = 0;
+        service.nonce = 0;
+        Ok(())
+    }
+
+    /// Fault every live dependent of this bounded service before selecting any
+    /// unrelated queue peer. A merely queued caller cannot later enter a dead
+    /// veil; no reply or membership authority survives commit.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_service_call_fault<'a>(
+        &'a mut self,
+        tasks: &'a mut task_table,
+        service: &'a mut scheduler_call_service,
+        pending: &'a mut Option<scheduler_call_authorization>,
+    ) -> Result<prepared_scheduler_service_fault<'a>, scheduler_error> {
+        self.validate_call_service(tasks, service)?;
+        let authority = pending
+            .as_ref()
+            .ok_or(scheduler_error::authorization_missing)?;
+        self.validate_call_authorization(tasks, authority)?;
+        let reservation = authority.reservation;
+        if reservation.service != service.nonce
+            || reservation.veil != service.veil
+            || !service.contains(reservation.caller)
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        let peer = service
+            .callers
+            .iter()
+            .flatten()
+            .copied()
+            .find(|caller| *caller != reservation.caller);
+        let mut queue = self.queue;
+        let mut queue_depth = self.queue_depth;
+        if let Some(peer) = peer {
+            let offset = (0..queue_depth)
+                .find(|offset| {
+                    self.queue_index(*offset)
+                        .is_some_and(|index| queue[index] == Some(peer))
+                })
+                .ok_or(scheduler_error::wrong_runnable_task)?;
+            for index in offset..queue_depth - 1 {
+                queue[self.queue_index(index).unwrap()] =
+                    queue[self.queue_index(index + 1).unwrap()];
+            }
+            queue[self.queue_index(queue_depth - 1).unwrap()] = None;
+            queue_depth -= 1;
+        }
+        let next = if queue_depth == 0 {
+            return Err(scheduler_error::no_runnable_peer);
+        } else {
+            queue[self.queue_head].ok_or(scheduler_error::corrupt_state)?
+        };
+        let context = self
+            .record(next)
+            .and_then(scheduler_record::context)
+            .ok_or(scheduler_error::corrupt_state)?;
+        let transition = tasks
+            .prepare_service_fault(reservation.veil, &authority.wake, peer, next)
+            .map_err(scheduler_error::task)?;
+        Ok(prepared_scheduler_service_fault {
+            scheduler: self,
+            tasks: transition,
+            service,
+            pending,
+            queue,
+            queue_depth,
+            transition: scheduler_dispatch {
+                task: next,
+                sequence: reservation.return_sequence,
+                context,
+            },
+        })
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    fn validate_veil_wait(
+        &self,
+        tasks: &task_table,
+        authority: &scheduler_veil_wait_authorization,
+    ) -> Result<(), scheduler_error> {
+        if authority.owner != self.call_owner
+            || authority.service != self.call_service
+            || tasks
+                .validate_scheduled_wake_authorization(&authority.wake)
+                .map_err(scheduler_error::task)?
+                != authority.veil
+            || self
+                .record(authority.veil)
+                .and_then(scheduler_record::context)
+                != Some(scheduler_context::saved)
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn retire_waiting_veil(
+        &mut self,
+        tasks: &mut task_table,
+        waiting: &mut Option<scheduler_veil_wait_authorization>,
+    ) -> Result<(), scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        let authority = waiting
+            .as_ref()
+            .ok_or(scheduler_error::authorization_missing)?;
+        self.validate_veil_wait(tasks, authority)?;
+        if authority.service != 0 {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        tasks
+            .retire_authorized_wait(&authority.wake)
+            .map_err(scheduler_error::task)?;
+        waiting.take();
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn retire_service_veil(
+        &mut self,
+        tasks: &mut task_table,
+        service: &scheduler_call_service,
+        waiting: &mut Option<scheduler_veil_wait_authorization>,
+    ) -> Result<(), scheduler_error> {
+        self.validate_call_service(tasks, service)?;
+        self.require_no_reservation()?;
+        let authority = waiting
+            .as_ref()
+            .ok_or(scheduler_error::authorization_missing)?;
+        self.validate_veil_wait(tasks, authority)?;
+        if !service.is_empty()
+            || authority.service != service.nonce
+            || authority.veil != service.veil
+        {
+            return Err(scheduler_error::wrong_dispatch_reservation);
+        }
+        tasks
+            .retire_authorized_wait(&authority.wake)
+            .map_err(scheduler_error::task)?;
+        waiting.take();
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(())
     }
 
     pub(crate) fn validate(&self, tasks: &task_table) -> Result<(), scheduler_error> {
@@ -1252,6 +2013,49 @@ impl scheduler_table {
         })
     }
 
+    /// Complete one exact current task while a runnable peer keeps progressing.
+    #[cfg(any(test, feature = "native_application_test"))]
+    pub(crate) fn complete_current_and_dispatch(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+    ) -> Result<scheduler_completion, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        self.require_current(current)?;
+        let next = self
+            .queue_front()
+            .ok_or(scheduler_error::no_runnable_peer)?;
+        let next_context = self
+            .record(next)
+            .and_then(scheduler_record::context)
+            .ok_or(scheduler_error::corrupt_state)?;
+        let dispatch_sequence = issued_sequence(
+            self.next_dispatch_sequence,
+            self.dispatch_sequence_exhausted,
+        )
+        .ok_or(scheduler_error::dispatch_sequence_exhausted)?;
+
+        tasks
+            .complete_and_dispatch(current, next)
+            .map_err(scheduler_error::task)?;
+        self.pop_queue();
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = Some(next);
+        self.commit_dispatch_sequence(dispatch_sequence);
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(scheduler_completion {
+            task: current,
+            dispatch: scheduler_dispatch {
+                task: next,
+                sequence: dispatch_sequence.issued,
+                context: next_context,
+            },
+        })
+    }
+
     /// Fault the exact current task and directly wake one exact blocked task.
     pub(crate) fn fault_current_and_wake(
         &mut self,
@@ -1347,6 +2151,94 @@ impl scheduler_table {
         Ok(())
     }
 
+    /// Fault the sole current task without fabricating a dispatch. Its saved
+    /// context stays attached until architecture code resumes the bootstrap
+    /// continuation and can safely withdraw the abandoned exception stack.
+    #[cfg(any(test, feature = "application_profile_test"))]
+    pub(crate) fn fault_last_current(
+        &mut self,
+        tasks: &mut task_table,
+        current: task_identity,
+    ) -> Result<(), scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        self.require_current(current)?;
+        if self.queue_depth != 0 {
+            return Err(scheduler_error::runnable_peer_present);
+        }
+        tasks
+            .fault_scheduled(current)
+            .map_err(scheduler_error::task)?;
+        self.record_mut(current)
+            .expect("validated current scheduler record")
+            .context = scheduler_context::saved.encode();
+        self.current = None;
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(())
+    }
+
+    /// Roll back one initial queued context before this scheduler has a current
+    /// task. A dispatch reservation or any evidence of prior task execution is
+    /// rejected. The architecture caller retains and clears its actual initial
+    /// context; this transition only withdraws scheduler/task/circle ownership.
+    ///
+    /// Every rejection leaves all three tables unchanged. Queue survivors keep
+    /// their relative order and dispatch/preemption sequences are not consumed.
+    pub(crate) fn withdraw_unstarted_context(
+        &mut self,
+        circles: &mut circle_table,
+        tasks: &mut task_table,
+        identity: task_identity,
+    ) -> Result<scheduler_context, scheduler_error> {
+        self.validate(tasks)?;
+        self.require_no_reservation()?;
+        if self.current.is_some() {
+            return Err(scheduler_error::wrong_current_task);
+        }
+        let record_slot = self
+            .record_index(identity)
+            .ok_or(scheduler_error::task_not_admitted)?;
+        let context = self.records[record_slot]
+            .context()
+            .ok_or(scheduler_error::corrupt_state)?;
+        let snapshot = tasks.snapshot(identity).map_err(scheduler_error::task)?;
+        if snapshot.state() != task_state::ready || context != scheduler_context::initial {
+            return Err(scheduler_error::task(task_error::invalid_state));
+        }
+        let queue_offset = (0..self.queue_depth)
+            .find(|offset| {
+                self.queue_index(*offset)
+                    .is_some_and(|index| self.queue[index] == Some(identity))
+            })
+            .ok_or(scheduler_error::corrupt_state)?;
+        // Precompute the complete ring update before the final fallible task
+        // transition. The validated topology guarantees exactly one occurrence,
+        // a nonzero capacity, and an initialized entry at every shifted offset.
+        let mut queue = self.queue;
+        for offset in queue_offset..self.queue_depth - 1 {
+            let destination = self
+                .queue_index(offset)
+                .ok_or(scheduler_error::corrupt_state)?;
+            let source = self
+                .queue_index(offset + 1)
+                .ok_or(scheduler_error::corrupt_state)?;
+            queue[destination] = self.queue[source];
+        }
+        let tail = self
+            .queue_index(self.queue_depth - 1)
+            .ok_or(scheduler_error::corrupt_state)?;
+        queue[tail] = None;
+
+        tasks
+            .withdraw_unstarted_context(circles, identity)
+            .map_err(scheduler_error::task)?;
+        self.queue = queue;
+        self.queue_depth -= 1;
+        self.records[record_slot] = scheduler_record::empty();
+        debug_assert!(self.is_structurally_valid(tasks));
+        Ok(context)
+    }
+
     pub(crate) fn withdraw_terminal_context(
         &mut self,
         circles: &mut circle_table,
@@ -1375,6 +2267,30 @@ impl scheduler_table {
     }
 
     fn is_structurally_valid(&self, tasks: &task_table) -> bool {
+        #[cfg(any(test, feature = "veil_application_test"))]
+        if let Some(call) = self.call {
+            let cursor_matches = if call.return_sequence == u64::MAX {
+                self.dispatch_sequence_exhausted && self.next_dispatch_sequence == u64::MAX
+            } else {
+                !self.dispatch_sequence_exhausted
+                    && self.next_dispatch_sequence == call.return_sequence + 1
+            };
+            if call.owner != self.call_owner
+                || call.service != self.call_service
+                || call.caller == call.veil
+                || call.sequence.checked_add(1) != Some(call.return_sequence)
+                || self.reservation.is_some()
+                || self.current != Some(call.veil)
+                || !cursor_matches
+                || self.record(call.caller).and_then(scheduler_record::context)
+                    != Some(scheduler_context::saved)
+                || !tasks.snapshot(call.caller).is_ok_and(|value| {
+                    value.state() == task_state::blocked && value.context_attached()
+                })
+            {
+                return false;
+            }
+        }
         if self.capacity > scheduler_capacity
             || self.queue_depth > self.capacity
             || (self.capacity == 0 && (self.queue_head != 0 || self.queue_depth != 0))
@@ -1493,6 +2409,10 @@ impl scheduler_table {
     }
 
     fn require_no_reservation(&self) -> Result<(), scheduler_error> {
+        #[cfg(any(test, feature = "veil_application_test"))]
+        if self.call.is_some() {
+            return Err(scheduler_error::dispatch_reservation_pending);
+        }
         if self.reservation.is_some() {
             Err(scheduler_error::dispatch_reservation_pending)
         } else {
@@ -1711,7 +2631,7 @@ const fn available_sequence(next: u64, exhausted: bool) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::circle::circle_table;
+    use crate::circle::{circle_child_kind, circle_table};
     use crate::identity::{fixture_principal_id, task_id};
     use crate::session_input::{
         session_input_action, session_input_binding, session_input_consumer_identity,
@@ -1720,6 +2640,815 @@ mod tests {
         session_input_route_epoch, session_input_session_identity, session_input_wait_commit,
     };
     use crate::task::{synthetic_origin_metadata, task_binding, task_bounds};
+
+    fn call_fixture() -> (
+        circle_table,
+        task_table,
+        scheduler_table,
+        [task_identity; 3],
+    ) {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let identities =
+            core::array::from_fn(|index| create_task(&mut circles, &mut tasks, index as u64 + 1));
+        let mut scheduler = scheduler_table::new(3).unwrap();
+        // The service deliberately precedes the veil in FIFO order.
+        for identity in identities {
+            scheduler.admit(&mut circles, &mut tasks, identity).unwrap();
+        }
+        scheduler.start_next(&mut tasks).unwrap();
+        (circles, tasks, scheduler, identities)
+    }
+
+    fn shared_call_fixture() -> (
+        circle_table,
+        task_table,
+        scheduler_table,
+        [task_identity; 5],
+        scheduler_call_service,
+    ) {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let identities =
+            core::array::from_fn(|index| create_task(&mut circles, &mut tasks, index as u64 + 1));
+        let mut scheduler = scheduler_table::new(5).unwrap();
+        for identity in identities {
+            scheduler.admit(&mut circles, &mut tasks, identity).unwrap();
+        }
+        let service = scheduler
+            .register_call_service(&tasks, identities[4], [identities[0], identities[2]])
+            .unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        (circles, tasks, scheduler, identities, service)
+    }
+
+    #[test]
+    fn shared_service_alternates_exact_callers_preserving_unrelated_fifo_and_rejecting_replay() {
+        let (_, mut tasks, mut scheduler, [a, a_service, b, b_service, veil], service) =
+            shared_call_fixture();
+        let mut waiting = None;
+        let mut pending = None;
+        scheduler
+            .prepare_service_call_handoff(&mut tasks, a, &service, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let first = pending.as_ref().unwrap().reservation;
+        assert_eq!(scheduler.queue_front(), Some(a_service));
+        assert_eq!(scheduler.queue_depth, 3);
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, a)
+                .unwrap()
+                .dispatch()
+                .task(),
+            a_service
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, a_service)
+                .unwrap()
+                .dispatch()
+                .task(),
+            b
+        );
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        {
+            let prepared = scheduler
+                .prepare_service_call_handoff(&mut tasks, b, &service, &mut waiting, &mut pending)
+                .unwrap();
+            assert_eq!(prepared.transition().task(), veil);
+        }
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(waiting.is_some() && pending.is_none());
+        scheduler
+            .prepare_service_call_handoff(&mut tasks, b, &service, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        assert_eq!(scheduler.queue_front(), Some(b_service));
+        assert_eq!(scheduler.queue_depth, 3);
+        assert_eq!(pending.as_ref().unwrap().caller(), b);
+        let second = pending.as_ref().unwrap().reservation;
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        pending.as_mut().unwrap().reservation = first;
+        assert!(
+            scheduler
+                .validate_call_authorization(&tasks, pending.as_ref().unwrap())
+                .is_err()
+        );
+        assert!(
+            scheduler
+                .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                .is_err()
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        pending.as_mut().unwrap().reservation = second;
+        assert_eq!(
+            scheduler
+                .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                .unwrap()
+                .commit()
+                .task(),
+            b
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, b)
+                .unwrap()
+                .dispatch()
+                .task(),
+            b_service
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, b_service)
+                .unwrap()
+                .dispatch()
+                .task(),
+            a
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, a)
+                .unwrap()
+                .dispatch()
+                .task(),
+            a_service
+        );
+        scheduler.validate(&tasks).unwrap();
+    }
+
+    #[test]
+    fn shared_service_rejects_foreign_membership_stale_generation_and_legacy_bypass_atomically() {
+        let (_, mut tasks, mut scheduler, [a, native, b, _, veil], mut service) =
+            shared_call_fixture();
+        let (_, _, _, _, foreign) = shared_call_fixture();
+        let mut pending = None;
+        let mut waiting = None;
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(
+            scheduler
+                .prepare_service_call_handoff(&mut tasks, a, &foreign, &mut waiting, &mut pending)
+                .is_err()
+        );
+        assert!(
+            scheduler
+                .prepare_call_handoff(&mut tasks, a, veil, &mut waiting, &mut pending)
+                .is_err()
+        );
+        assert!(
+            scheduler
+                .register_call_service(&tasks, veil, [a, b])
+                .is_err()
+        );
+        let stale = task_identity::new(
+            task_id::try_from_parts(a.task().slot(), a.task().generation().get() + 1).unwrap(),
+            a.circle(),
+        );
+        assert!(
+            scheduler
+                .prepare_service_call_handoff(
+                    &mut tasks,
+                    stale,
+                    &service,
+                    &mut waiting,
+                    &mut pending
+                )
+                .is_err()
+        );
+        let original = service.callers;
+        service.callers[0] = Some(stale);
+        assert!(
+            scheduler
+                .prepare_service_call_handoff(
+                    &mut tasks,
+                    stale,
+                    &service,
+                    &mut waiting,
+                    &mut pending
+                )
+                .is_err()
+        );
+        service.callers = original;
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(pending.is_none() && waiting.is_none());
+        scheduler.preempt_current(&mut tasks, a).unwrap();
+        let before = scheduler.test_snapshot();
+        assert!(
+            scheduler
+                .prepare_service_call_handoff(
+                    &mut tasks,
+                    native,
+                    &service,
+                    &mut waiting,
+                    &mut pending
+                )
+                .is_err()
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+    }
+
+    #[test]
+    fn shared_service_member_retirement_preserves_survivor_and_finally_revokes_membership() {
+        let (_, mut tasks, mut scheduler, [a, a_service, b, b_service, veil], mut service) =
+            shared_call_fixture();
+        let mut waiting = None;
+        let mut pending = None;
+        scheduler
+            .prepare_service_call_handoff(&mut tasks, a, &service, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(
+            scheduler
+                .retire_service_caller(&tasks, &mut service, a)
+                .is_err()
+        );
+        assert!(
+            scheduler
+                .retire_service_veil(&mut tasks, &service, &mut waiting)
+                .is_err()
+        );
+        assert!(
+            scheduler
+                .retire_waiting_veil(&mut tasks, &mut waiting)
+                .is_err()
+        );
+        assert!(scheduler.retire_call_service(&tasks, &mut service).is_err());
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        scheduler.fault_current(&mut tasks, a).unwrap();
+        scheduler
+            .retire_service_caller(&tasks, &mut service, a)
+            .unwrap();
+        assert!(!service.contains(a) && service.contains(b) && !service.is_empty());
+        assert!(
+            scheduler
+                .retire_service_caller(&tasks, &mut service, a)
+                .is_err()
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, a_service)
+                .unwrap()
+                .dispatch()
+                .task(),
+            b
+        );
+        scheduler
+            .prepare_service_call_handoff(&mut tasks, b, &service, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        assert_eq!(
+            scheduler
+                .complete_current_and_dispatch(&mut tasks, b)
+                .unwrap()
+                .dispatch()
+                .task(),
+            b_service
+        );
+        scheduler
+            .retire_service_caller(&tasks, &mut service, b)
+            .unwrap();
+        assert!(service.is_empty() && !service.is_revoked());
+        scheduler
+            .retire_service_veil(&mut tasks, &service, &mut waiting)
+            .unwrap();
+        assert_eq!(tasks.snapshot(veil).unwrap().state(), task_state::exited);
+        scheduler.retire_call_service(&tasks, &mut service).unwrap();
+        assert!(service.is_revoked() && waiting.is_none() && pending.is_none());
+        assert!(scheduler.retire_call_service(&tasks, &mut service).is_err());
+        scheduler.validate(&tasks).unwrap();
+    }
+
+    #[test]
+    fn shared_service_fault_revokes_both_dependents_and_preserves_survivor_fifo() {
+        for peer_has_run in [false, true] {
+            let (_, mut tasks, mut scheduler, [a, a_service, b, b_service, veil], mut service) =
+                shared_call_fixture();
+            let mut waiting = None;
+            let mut pending = None;
+            if peer_has_run {
+                scheduler
+                    .prepare_service_call_handoff(
+                        &mut tasks,
+                        a,
+                        &service,
+                        &mut waiting,
+                        &mut pending,
+                    )
+                    .unwrap()
+                    .commit();
+                scheduler
+                    .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                    .unwrap()
+                    .commit();
+                for current in [a, a_service, b, b_service] {
+                    scheduler.preempt_current(&mut tasks, current).unwrap();
+                }
+                assert_eq!(tasks.snapshot(b).unwrap().state(), task_state::suspended);
+            }
+            scheduler
+                .prepare_service_call_handoff(&mut tasks, a, &service, &mut waiting, &mut pending)
+                .unwrap()
+                .commit();
+            let before = scheduler.test_snapshot();
+            let tasks_before = tasks.test_snapshot();
+            assert!(
+                scheduler
+                    .prepare_call_fault(&mut tasks, &mut pending)
+                    .is_err()
+            );
+            {
+                let prepared = scheduler
+                    .prepare_service_call_fault(&mut tasks, &mut service, &mut pending)
+                    .unwrap();
+                assert_eq!(prepared.transition().task(), a_service);
+            }
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+            assert!(pending.is_some() && service.contains(a) && service.contains(b));
+            let dispatch = scheduler
+                .prepare_service_call_fault(&mut tasks, &mut service, &mut pending)
+                .unwrap()
+                .commit();
+            assert_eq!(dispatch.task(), a_service);
+            for identity in [a, b, veil] {
+                assert_eq!(
+                    tasks.snapshot(identity).unwrap().state(),
+                    task_state::faulted
+                );
+            }
+            assert_eq!(scheduler.queue_front(), Some(b_service));
+            assert_eq!(scheduler.queue_depth, 1);
+            assert!(
+                pending.is_none()
+                    && waiting.is_none()
+                    && service.is_revoked()
+                    && service.is_empty()
+            );
+            assert!(
+                scheduler
+                    .prepare_service_call_fault(&mut tasks, &mut service, &mut pending)
+                    .is_err()
+            );
+            scheduler.validate(&tasks).unwrap();
+            assert_eq!(
+                scheduler
+                    .complete_current_and_dispatch(&mut tasks, a_service)
+                    .unwrap()
+                    .dispatch()
+                    .task(),
+                b_service
+            );
+            scheduler.complete_current(&mut tasks, b_service).unwrap();
+            scheduler.validate(&tasks).unwrap();
+        }
+    }
+
+    #[test]
+    fn shared_service_registration_rejects_aliases_and_stale_tasks_before_minting_authority() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let [a, b, veil] =
+            core::array::from_fn(|index| create_task(&mut circles, &mut tasks, index as u64 + 1));
+        let mut scheduler = scheduler_table::new(3).unwrap();
+        for identity in [a, b, veil] {
+            scheduler.admit(&mut circles, &mut tasks, identity).unwrap();
+        }
+        let stale = task_identity::new(
+            task_id::try_from_parts(b.task().slot(), b.task().generation().get() + 1).unwrap(),
+            b.circle(),
+        );
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        for (selected_veil, members) in [
+            (veil, [a, a]),
+            (veil, [a, veil]),
+            (veil, [a, stale]),
+            (stale, [a, b]),
+        ] {
+            assert!(
+                scheduler
+                    .register_call_service(&tasks, selected_veil, members)
+                    .is_err()
+            );
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+        }
+        let service = scheduler
+            .register_call_service(&tasks, veil, [a, b])
+            .unwrap();
+        let before = scheduler.test_snapshot();
+        assert!(
+            scheduler
+                .register_call_service(&tasks, veil, [a, b])
+                .is_err()
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(service.contains(a) && service.contains(b) && !service.contains(veil));
+    }
+
+    #[test]
+    fn shared_service_fault_without_unrelated_survivor_is_failure_atomic() {
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let [a, b, veil] =
+            core::array::from_fn(|index| create_task(&mut circles, &mut tasks, index as u64 + 1));
+        let mut scheduler = scheduler_table::new(3).unwrap();
+        for identity in [a, b, veil] {
+            scheduler.admit(&mut circles, &mut tasks, identity).unwrap();
+        }
+        let mut service = scheduler
+            .register_call_service(&tasks, veil, [a, b])
+            .unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        let mut waiting = None;
+        let mut pending = None;
+        scheduler
+            .prepare_service_call_handoff(&mut tasks, a, &service, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(matches!(
+            scheduler.prepare_service_call_fault(&mut tasks, &mut service, &mut pending),
+            Err(scheduler_error::no_runnable_peer)
+        ));
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(
+            pending.is_some() && waiting.is_none() && service.contains(a) && service.contains(b)
+        );
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        scheduler.validate(&tasks).unwrap();
+    }
+
+    #[test]
+    fn call_reply_preserves_service_queue_and_reuses_only_sealed_waiting_veil() {
+        let (_circles, mut tasks, mut scheduler, [caller, service, veil]) = call_fixture();
+        let mut pending = None;
+        let mut waiting = None;
+        let mut last_sequence = 0;
+        for turn in 0..3 {
+            let before = scheduler.test_snapshot();
+            let tasks_before = tasks.test_snapshot();
+            {
+                let prepared = scheduler
+                    .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+                    .unwrap();
+                assert_eq!(prepared.transition().task(), veil);
+            }
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+            assert!(pending.is_none());
+            assert_eq!(waiting.is_some(), turn != 0);
+            let dispatch = scheduler
+                .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+                .unwrap()
+                .commit();
+            assert_eq!(
+                dispatch.context(),
+                if turn == 0 {
+                    scheduler_context::initial
+                } else {
+                    scheduler_context::saved
+                }
+            );
+            let authority = pending.as_ref().unwrap();
+            assert_eq!(authority.caller(), caller);
+            assert_eq!(authority.veil(), veil);
+            assert!(authority.sequence() > last_sequence);
+            last_sequence = authority.sequence();
+            scheduler
+                .validate_call_authorization(&tasks, authority)
+                .unwrap();
+            assert_eq!(scheduler.queue_front(), Some(service));
+            assert_eq!(scheduler.queue_depth, 1);
+            assert_eq!(tasks.snapshot(caller).unwrap().state(), task_state::blocked);
+            assert!(waiting.is_none());
+            let before = scheduler.test_snapshot();
+            let tasks_before = tasks.test_snapshot();
+            assert_eq!(
+                scheduler.preempt_current(&mut tasks, veil),
+                Err(scheduler_error::dispatch_reservation_pending)
+            );
+            {
+                let prepared = scheduler
+                    .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                    .unwrap();
+                prepared
+                    .scheduler()
+                    .validate_call_authorization(prepared.tasks(), prepared.authorization())
+                    .unwrap();
+                assert_eq!(prepared.transition().task(), caller);
+                assert_eq!(prepared.transition().sequence(), last_sequence + 1);
+            }
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+            assert!(pending.is_some());
+            assert!(waiting.is_none());
+            scheduler
+                .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                .unwrap()
+                .commit();
+            assert!(pending.is_none());
+            assert!(waiting.is_some());
+            assert_eq!(scheduler.queue_front(), Some(service));
+            assert_eq!(scheduler.queue_depth, 1);
+            assert_eq!(tasks.snapshot(caller).unwrap().state(), task_state::running);
+            assert_eq!(tasks.snapshot(veil).unwrap().state(), task_state::blocked);
+            let before = scheduler.test_snapshot();
+            assert!(matches!(
+                scheduler.prepare_call_reply(&mut tasks, &mut pending, &mut waiting,),
+                Err(scheduler_error::authorization_missing)
+            ));
+            assert_eq!(scheduler.test_snapshot(), before);
+        }
+        // Ordinary application yield still selects the untouched native service.
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, caller)
+                .unwrap()
+                .dispatch()
+                .task(),
+            service
+        );
+        assert_eq!(
+            scheduler
+                .preempt_current(&mut tasks, service)
+                .unwrap()
+                .dispatch()
+                .task(),
+            caller
+        );
+        scheduler
+            .complete_current_and_dispatch(&mut tasks, caller)
+            .unwrap();
+        scheduler
+            .retire_waiting_veil(&mut tasks, &mut waiting)
+            .unwrap();
+        assert_eq!(tasks.snapshot(veil).unwrap().state(), task_state::exited);
+        assert!(waiting.is_none());
+        scheduler.validate(&tasks).unwrap();
+    }
+
+    #[test]
+    fn call_authority_rejects_foreign_owner_and_every_binding_mutation_without_changes() {
+        let (_, mut tasks, mut scheduler, [caller, _, veil]) = call_fixture();
+        let (_, mut other_tasks, mut other, [other_caller, _, other_veil]) = call_fixture();
+        assert_eq!(caller, other_caller);
+        assert_eq!(veil, other_veil);
+        let (mut pending, mut waiting, mut foreign, mut foreign_wait) = (None, None, None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        other
+            .prepare_call_handoff(
+                &mut other_tasks,
+                other_caller,
+                other_veil,
+                &mut foreign_wait,
+                &mut foreign,
+            )
+            .unwrap()
+            .commit();
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert_eq!(
+            scheduler.validate_call_authorization(&tasks, foreign.as_ref().unwrap()),
+            Err(scheduler_error::wrong_dispatch_reservation)
+        );
+        assert!(matches!(
+            scheduler.prepare_call_reply(&mut tasks, &mut foreign, &mut waiting),
+            Err(scheduler_error::wrong_dispatch_reservation)
+        ));
+        let original = pending.as_ref().unwrap().reservation;
+        let changed_caller = task_identity::new(
+            crate::identity::task_id::try_from_parts(
+                caller.task().slot(),
+                caller.task().generation().get() + 1,
+            )
+            .unwrap(),
+            caller.circle(),
+        );
+        let variants = [
+            call_reservation {
+                owner: original.owner.wrapping_add(1),
+                ..original
+            },
+            call_reservation {
+                sequence: original.sequence.wrapping_add(1),
+                ..original
+            },
+            call_reservation {
+                return_sequence: original.return_sequence.wrapping_add(1),
+                ..original
+            },
+            call_reservation {
+                caller: changed_caller,
+                ..original
+            },
+            call_reservation {
+                caller: veil,
+                ..original
+            },
+            call_reservation {
+                veil: caller,
+                ..original
+            },
+        ];
+        for changed in variants {
+            pending.as_mut().unwrap().reservation = changed;
+            assert!(
+                scheduler
+                    .validate_call_authorization(&tasks, pending.as_ref().unwrap())
+                    .is_err()
+            );
+            assert!(
+                scheduler
+                    .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+                    .is_err()
+            );
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+            assert!(waiting.is_none());
+            assert!(pending.is_some());
+        }
+        pending.as_mut().unwrap().reservation = original;
+        scheduler
+            .validate_call_authorization(&tasks, pending.as_ref().unwrap())
+            .unwrap();
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        // A matching numeric veil identity from a different owner cannot wake it.
+        other
+            .prepare_call_reply(&mut other_tasks, &mut foreign, &mut foreign_wait)
+            .unwrap()
+            .commit();
+        let before = scheduler.test_snapshot();
+        assert!(
+            scheduler
+                .prepare_call_handoff(&mut tasks, caller, veil, &mut foreign_wait, &mut pending)
+                .is_err()
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(foreign_wait.is_some());
+        assert!(pending.is_none());
+        // Losing the sealed waiting token never turns a blocked veil into ready.
+        let mut absent = None;
+        assert!(matches!(
+            scheduler.prepare_call_handoff(&mut tasks, caller, veil, &mut absent, &mut pending),
+            Err(scheduler_error::authorization_missing)
+        ));
+    }
+
+    #[test]
+    fn call_fault_contains_both_dependencies_and_preserves_service_progress() {
+        let (mut circles, mut tasks, mut scheduler, [caller, service, veil]) = call_fixture();
+        let (mut pending, mut waiting) = (None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        {
+            let prepared = scheduler
+                .prepare_call_fault(&mut tasks, &mut pending)
+                .unwrap();
+            assert_eq!(prepared.transition().task(), service);
+        }
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(pending.is_some());
+        let transition = scheduler
+            .prepare_call_fault(&mut tasks, &mut pending)
+            .unwrap()
+            .commit();
+        assert_eq!(transition.task(), service);
+        assert_eq!(transition.context(), scheduler_context::initial);
+        assert_eq!(tasks.snapshot(caller).unwrap().state(), task_state::faulted);
+        assert_eq!(tasks.snapshot(veil).unwrap().state(), task_state::faulted);
+        assert_eq!(
+            tasks.snapshot(service).unwrap().state(),
+            task_state::running
+        );
+        assert!(pending.is_none() && waiting.is_none());
+        assert_eq!(scheduler.queue_depth, 0);
+        assert!(scheduler.call.is_none());
+        scheduler.complete_current(&mut tasks, service).unwrap();
+        for task in [caller, service, veil] {
+            scheduler
+                .withdraw_terminal_context(&mut circles, &mut tasks, task)
+                .unwrap();
+            tasks.destroy(&mut circles, task).unwrap();
+            circles.destroy(task.circle()).unwrap();
+        }
+        assert_eq!(tasks.attached_context_count(), 0);
+        assert_eq!(scheduler.active_count(), 0);
+    }
+
+    #[test]
+    fn call_reserves_last_dispatch_for_reply_and_rejects_overflow_atomically() {
+        let (_, mut tasks, mut scheduler, [caller, service, veil]) = call_fixture();
+        let (mut pending, mut waiting) = (None, None);
+        scheduler.next_dispatch_sequence = u64::MAX;
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(matches!(
+            scheduler.prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending),
+            Err(scheduler_error::dispatch_sequence_exhausted)
+        ));
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(pending.is_none() && waiting.is_none());
+        scheduler.next_dispatch_sequence = u64::MAX - 1;
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        assert!(scheduler.dispatch_sequence_exhausted);
+        let reply = scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        assert_eq!(reply.sequence(), u64::MAX);
+        assert_eq!(scheduler.queue_front(), Some(service));
+        let before = scheduler.test_snapshot();
+        assert!(matches!(
+            scheduler.prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending),
+            Err(scheduler_error::dispatch_sequence_exhausted)
+        ));
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(waiting.is_some() && pending.is_none());
+    }
+
+    #[test]
+    fn call_handoff_rejects_wrong_current_generation_and_occupied_slot_atomically() {
+        let (_, mut tasks, mut scheduler, [caller, service, veil]) = call_fixture();
+        let (mut pending, mut waiting) = (None, None);
+        let stale = task_identity::new(
+            crate::identity::task_id::try_from_parts(
+                veil.task().slot(),
+                veil.task().generation().get() + 1,
+            )
+            .unwrap(),
+            veil.circle(),
+        );
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        for (source, target) in [(service, veil), (caller, caller), (caller, stale)] {
+            assert!(
+                scheduler
+                    .prepare_call_handoff(&mut tasks, source, target, &mut waiting, &mut pending)
+                    .is_err()
+            );
+            assert_eq!(scheduler.test_snapshot(), before);
+            assert!(tasks.test_snapshot() == tasks_before);
+        }
+        let (_, mut other_tasks, mut other, [other_caller, _, other_veil]) = call_fixture();
+        other
+            .prepare_call_handoff(
+                &mut other_tasks,
+                other_caller,
+                other_veil,
+                &mut waiting,
+                &mut pending,
+            )
+            .unwrap()
+            .commit();
+        assert!(matches!(
+            scheduler.prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending),
+            Err(scheduler_error::authorization_slot_occupied)
+        ));
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+    }
 
     fn bounds() -> task_bounds {
         task_bounds::new(0x1000, 0x2000, 0x1000, 0x3000, 0x4000, 0x4000).expect("task bounds")
@@ -1900,6 +3629,77 @@ mod tests {
         tasks
             .destroy(&mut circles, first)
             .expect("ordinary destroy");
+    }
+
+    #[test]
+    fn completion_dispatch_preserves_peer_context_and_terminal_owner() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, second).unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        scheduler.preempt_current(&mut tasks, first).unwrap();
+        let transition = scheduler
+            .complete_current_and_dispatch(&mut tasks, second)
+            .unwrap();
+        assert_eq!(transition.task(), second);
+        assert_eq!(transition.dispatch().task(), first);
+        assert_eq!(transition.dispatch().context(), scheduler_context::saved);
+        assert_eq!(transition.dispatch().sequence(), 2);
+        assert_eq!(tasks.snapshot(second).unwrap().state(), task_state::exited);
+        assert!(tasks.snapshot(second).unwrap().context_attached());
+        assert_eq!(tasks.snapshot(first).unwrap().state(), task_state::running);
+        assert_eq!(scheduler.snapshot(&tasks).unwrap().runnable(), 0);
+        scheduler.complete_current(&mut tasks, first).unwrap();
+        for identity in [first, second] {
+            scheduler
+                .withdraw_terminal_context(&mut circles, &mut tasks, identity)
+                .unwrap();
+            tasks.destroy(&mut circles, identity).unwrap();
+        }
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(tasks.attached_context_count(), 0);
+    }
+
+    #[test]
+    fn completion_dispatch_rejections_preserve_tasks_and_sequences() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, second).unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        let before = scheduler.test_snapshot();
+        let first_before = tasks.snapshot(first).unwrap();
+        let second_before = tasks.snapshot(second).unwrap();
+        assert!(
+            scheduler
+                .complete_current_and_dispatch(&mut tasks, second)
+                .is_err()
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert_eq!(tasks.snapshot(first).unwrap(), first_before);
+        assert_eq!(tasks.snapshot(second).unwrap(), second_before);
+        scheduler.next_dispatch_sequence = u64::MAX;
+        scheduler.dispatch_sequence_exhausted = true;
+        let before = scheduler.test_snapshot();
+        assert_eq!(
+            scheduler.complete_current_and_dispatch(&mut tasks, first),
+            Err(scheduler_error::dispatch_sequence_exhausted)
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert_eq!(tasks.snapshot(first).unwrap(), first_before);
+        assert_eq!(tasks.snapshot(second).unwrap(), second_before);
+        scheduler.dispatch_sequence_exhausted = false;
+        scheduler
+            .complete_current_and_dispatch(&mut tasks, first)
+            .unwrap();
+        let before = scheduler.test_snapshot();
+        assert_eq!(
+            scheduler.complete_current_and_dispatch(&mut tasks, second),
+            Err(scheduler_error::no_runnable_peer)
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert_eq!(tasks.snapshot(second).unwrap().state(), task_state::running);
     }
 
     #[test]
@@ -2223,6 +4023,474 @@ mod tests {
             scheduler.validate(&tasks),
             Err(scheduler_error::corrupt_state)
         );
+    }
+
+    #[test]
+    fn last_current_fault_retains_context_and_never_consumes_sequences() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        for task in [first, second] {
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+        }
+        scheduler.start_next(&mut tasks).unwrap();
+        scheduler.fault_current(&mut tasks, first).unwrap();
+        let before = scheduler.snapshot(&tasks).unwrap();
+        let children = circles.accounting();
+        scheduler.fault_last_current(&mut tasks, second).unwrap();
+        let after = scheduler.snapshot(&tasks).unwrap();
+        assert_eq!(after.current(), None);
+        assert_eq!(after.runnable(), 0);
+        assert_eq!(after.admitted(), 2);
+        assert_eq!(
+            after.next_dispatch_sequence(),
+            before.next_dispatch_sequence()
+        );
+        assert_eq!(
+            after.next_preemption_sequence(),
+            before.next_preemption_sequence()
+        );
+        assert_eq!(circles.accounting(), children);
+        for task in [first, second] {
+            assert_eq!(tasks.snapshot(task).unwrap().state(), task_state::faulted);
+            assert_eq!(
+                scheduler.context(&tasks, task),
+                Ok(scheduler_context::saved)
+            );
+            scheduler
+                .withdraw_terminal_context(&mut circles, &mut tasks, task)
+                .unwrap();
+            tasks.destroy(&mut circles, task).unwrap();
+            circles.destroy(task.circle()).unwrap();
+        }
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+    }
+
+    #[test]
+    fn last_current_fault_rejects_peer_wrong_stale_and_terminal_without_mutation() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        for task in [first, second] {
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+        }
+        let stale = task_identity::new(
+            task_id::try_from_parts(first.task().slot(), first.task().generation().get() + 1)
+                .unwrap(),
+            first.circle(),
+        );
+        for started in [false, true] {
+            if started {
+                scheduler.start_next(&mut tasks).unwrap();
+            }
+            for identity in [
+                first,
+                second,
+                stale,
+                task_identity::new(first.task(), second.circle()),
+            ] {
+                let scheduler_before = scheduler.test_snapshot();
+                let tasks_before = tasks.test_snapshot();
+                let circles_before = circles.accounting();
+                assert!(scheduler.fault_last_current(&mut tasks, identity).is_err());
+                assert_eq!(scheduler.test_snapshot(), scheduler_before);
+                assert!(tasks.test_snapshot() == tasks_before);
+                assert_eq!(circles.accounting(), circles_before);
+            }
+        }
+        scheduler.fault_current(&mut tasks, first).unwrap();
+        // Terminal retirement itself needs no new sequence, even at exhaustion.
+        scheduler.next_dispatch_sequence = u64::MAX;
+        scheduler.dispatch_sequence_exhausted = true;
+        scheduler.fault_last_current(&mut tasks, second).unwrap();
+        let scheduler_before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(scheduler.fault_last_current(&mut tasks, second).is_err());
+        assert_eq!(scheduler.test_snapshot(), scheduler_before);
+        assert!(tasks.test_snapshot() == tasks_before);
+    }
+
+    #[test]
+    fn last_current_fault_rejects_corrupt_topology_before_task_mutation() {
+        let (mut circles, mut tasks, first, _) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        scheduler.queue_depth = 3;
+        let before = scheduler.test_snapshot();
+        let task_before = tasks.test_snapshot();
+        assert_eq!(
+            scheduler.fault_last_current(&mut tasks, first),
+            Err(scheduler_error::corrupt_state)
+        );
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == task_before);
+    }
+
+    #[test]
+    fn last_current_fault_rejects_outstanding_dispatch_reservation() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        for task in [first, second] {
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+        }
+        scheduler.start_next(&mut tasks).unwrap();
+        let (_, _, wait, readiness) = prepare_endpoint_publication(first, 71);
+        let (_, authorization) =
+            commit_reserved_block(&mut scheduler, &mut tasks, first, second, wait, readiness);
+        let before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        assert!(scheduler.fault_last_current(&mut tasks, second).is_err());
+        assert_eq!(scheduler.test_snapshot(), before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert!(authorization.is_some());
+    }
+
+    fn assert_unstarted_withdrawal_rejected(
+        scheduler: &mut scheduler_table,
+        circles: &mut circle_table,
+        tasks: &mut task_table,
+        identity: task_identity,
+        error: scheduler_error,
+    ) {
+        let scheduler_before = scheduler.test_snapshot();
+        let tasks_before = tasks.test_snapshot();
+        let children = circles.accounting();
+        assert_eq!(
+            scheduler.withdraw_unstarted_context(circles, tasks, identity),
+            Err(error)
+        );
+        assert_eq!(scheduler.test_snapshot(), scheduler_before);
+        assert!(tasks.test_snapshot() == tasks_before);
+        assert_eq!(circles.accounting(), children);
+    }
+
+    #[test]
+    fn unstarted_withdrawal_rolls_back_partial_pair_admission_exactly() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        for identity in [first, second] {
+            circles
+                .attach_child(identity.circle(), circle_child_kind::address_space)
+                .unwrap();
+            circles
+                .attach_children(identity.circle(), circle_child_kind::mapping, 3)
+                .unwrap();
+        }
+        let mut scheduler = scheduler_table::new(1).unwrap();
+        let original_scheduler = scheduler.test_snapshot();
+        let original_tasks = tasks.test_snapshot();
+        let original_children = circles.accounting();
+        scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+        let partial = scheduler.test_snapshot();
+        let attached = tasks.test_snapshot();
+        let children = circles.accounting();
+        assert_eq!(
+            scheduler.admit(&mut circles, &mut tasks, second),
+            Err(scheduler_error::capacity_exhausted)
+        );
+        assert_eq!(scheduler.test_snapshot(), partial);
+        assert!(tasks.test_snapshot() == attached);
+        assert_eq!(circles.accounting(), children);
+        assert_eq!(
+            scheduler.withdraw_unstarted_context(&mut circles, &mut tasks, first),
+            Ok(scheduler_context::initial)
+        );
+        assert_eq!(scheduler.test_snapshot(), original_scheduler);
+        assert!(tasks.test_snapshot() == original_tasks);
+        assert_eq!(circles.accounting(), original_children);
+        for identity in [first, second] {
+            tasks.cancel_unstarted(identity).unwrap();
+            circles
+                .detach_children(identity.circle(), circle_child_kind::mapping, 3)
+                .unwrap();
+            circles
+                .detach_child(identity.circle(), circle_child_kind::address_space)
+                .unwrap();
+            tasks.destroy(&mut circles, identity).unwrap();
+            circles.destroy(identity.circle()).unwrap();
+        }
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(circles.accounting(), circle_table::new().accounting());
+    }
+
+    #[test]
+    fn unstarted_withdrawal_preserves_head_middle_tail_and_wrapped_queue_order() {
+        for wrapped in [false, true] {
+            for removed_index in 0..4 {
+                let mut circles = circle_table::new();
+                let mut tasks = task_table::new();
+                let mut scheduler = scheduler_table::new(4).unwrap();
+                if wrapped {
+                    // Advance the head through real dispatch/terminal withdrawal
+                    // before admitting the untouched four-task initial queue.
+                    for _ in 0..3 {
+                        let task = create_task(&mut circles, &mut tasks, 99);
+                        scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+                        scheduler.start_next(&mut tasks).unwrap();
+                        scheduler.complete_current(&mut tasks, task).unwrap();
+                        scheduler
+                            .withdraw_terminal_context(&mut circles, &mut tasks, task)
+                            .unwrap();
+                        tasks.destroy(&mut circles, task).unwrap();
+                        circles.destroy(task.circle()).unwrap();
+                    }
+                    assert_eq!(scheduler.queue_head, 3);
+                }
+                let identities = core::array::from_fn::<_, 4, _>(|index| {
+                    create_task(&mut circles, &mut tasks, index as u64 + 1)
+                });
+                for identity in identities {
+                    scheduler.admit(&mut circles, &mut tasks, identity).unwrap();
+                }
+                let before = scheduler.test_snapshot();
+                let task_snapshots = identities.map(|task| tasks.snapshot(task).unwrap());
+                let removed = identities[removed_index];
+                assert_eq!(
+                    scheduler.withdraw_unstarted_context(&mut circles, &mut tasks, removed),
+                    Ok(scheduler_context::initial)
+                );
+                assert_eq!(scheduler.queue_head, before.queue_head);
+                assert_eq!(scheduler.queue_depth, 3);
+                assert_eq!(
+                    scheduler.next_dispatch_sequence,
+                    before.next_dispatch_sequence
+                );
+                assert_eq!(
+                    scheduler.dispatch_sequence_exhausted,
+                    before.dispatch_sequence_exhausted
+                );
+                assert_eq!(
+                    scheduler.next_preemption_sequence,
+                    before.next_preemption_sequence
+                );
+                assert_eq!(
+                    scheduler.preemption_sequence_exhausted,
+                    before.preemption_sequence_exhausted
+                );
+                assert!(scheduler.validate(&tasks).is_ok());
+                assert_eq!(scheduler.active_count(), 3);
+                assert_eq!(circles.accounting().task_contexts, 3);
+                let survivors =
+                    identities.map(|identity| (identity != removed).then_some(identity));
+                for (offset, survivor) in survivors.into_iter().flatten().enumerate() {
+                    assert_eq!(
+                        scheduler.queue[scheduler.queue_index(offset).unwrap()],
+                        Some(survivor)
+                    );
+                }
+                for (index, identity) in identities.into_iter().enumerate() {
+                    let snapshot = tasks.snapshot(identity).unwrap();
+                    if identity == removed {
+                        assert_eq!(snapshot.state(), task_state::ready);
+                        assert!(!snapshot.context_attached());
+                        assert_eq!(snapshot.bounds(), task_snapshots[index].bounds());
+                        assert_eq!(snapshot.principal(), task_snapshots[index].principal());
+                    } else {
+                        assert_eq!(snapshot, task_snapshots[index]);
+                    }
+                }
+                // A rejected repeated withdrawal cannot disturb survivors.
+                assert_unstarted_withdrawal_rejected(
+                    &mut scheduler,
+                    &mut circles,
+                    &mut tasks,
+                    removed,
+                    scheduler_error::task_not_admitted,
+                );
+                let mut dispatch = scheduler.start_next(&mut tasks).unwrap();
+                for (index, expected) in survivors.into_iter().flatten().enumerate() {
+                    assert_eq!(dispatch.task(), expected);
+                    assert_eq!(dispatch.context(), scheduler_context::initial);
+                    assert_eq!(
+                        dispatch.sequence(),
+                        before.next_dispatch_sequence + index as u64
+                    );
+                    if index < 2 {
+                        dispatch = scheduler
+                            .fault_current(&mut tasks, expected)
+                            .unwrap()
+                            .dispatch();
+                    } else {
+                        scheduler.complete_current(&mut tasks, expected).unwrap();
+                    }
+                }
+                for survivor in survivors.into_iter().flatten() {
+                    scheduler
+                        .withdraw_terminal_context(&mut circles, &mut tasks, survivor)
+                        .unwrap();
+                    tasks.destroy(&mut circles, survivor).unwrap();
+                    circles.destroy(survivor.circle()).unwrap();
+                }
+                tasks.cancel_unstarted(removed).unwrap();
+                tasks.destroy(&mut circles, removed).unwrap();
+                circles.destroy(removed.circle()).unwrap();
+                assert_eq!(scheduler.active_count(), 0);
+                assert_eq!(scheduler.queue_depth, 0);
+                assert_eq!(tasks.active_count(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn unstarted_withdrawal_rejects_unadmitted_stale_and_wrong_circle_identities() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+        let stale = task_identity::new(
+            task_id::try_from_parts(first.task().slot(), 2).unwrap(),
+            first.circle(),
+        );
+        let wrong_circle = task_identity::new(first.task(), second.circle());
+        let invalid = task_identity::new(
+            task_id::try_from_parts(task_capacity, 1).unwrap(),
+            first.circle(),
+        );
+        for candidate in [second, stale, wrong_circle, invalid] {
+            assert_unstarted_withdrawal_rejected(
+                &mut scheduler,
+                &mut circles,
+                &mut tasks,
+                candidate,
+                scheduler_error::task_not_admitted,
+            );
+        }
+    }
+
+    #[test]
+    fn unstarted_withdrawal_rejects_current_or_previously_executed_contexts() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        for task in [first, second] {
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+        }
+        scheduler.start_next(&mut tasks).unwrap();
+        for identity in [first, second] {
+            assert_unstarted_withdrawal_rejected(
+                &mut scheduler,
+                &mut circles,
+                &mut tasks,
+                identity,
+                scheduler_error::wrong_current_task,
+            );
+        }
+        scheduler.preempt_current(&mut tasks, first).unwrap();
+        assert_eq!(
+            tasks.snapshot(first).unwrap().state(),
+            task_state::suspended
+        );
+        assert_unstarted_withdrawal_rejected(
+            &mut scheduler,
+            &mut circles,
+            &mut tasks,
+            first,
+            scheduler_error::wrong_current_task,
+        );
+
+        for terminal in [false, true] {
+            let (mut circles, mut tasks, first, _) = two_tasks();
+            let mut scheduler = scheduler_table::new(1).unwrap();
+            scheduler.admit(&mut circles, &mut tasks, first).unwrap();
+            scheduler.start_next(&mut tasks).unwrap();
+            if terminal {
+                scheduler.complete_current(&mut tasks, first).unwrap();
+            } else {
+                scheduler.park_current(&mut tasks, first).unwrap();
+            }
+            assert!(scheduler.current.is_none());
+            assert_unstarted_withdrawal_rejected(
+                &mut scheduler,
+                &mut circles,
+                &mut tasks,
+                first,
+                scheduler_error::task(task_error::invalid_state),
+            );
+        }
+    }
+
+    #[test]
+    fn unstarted_withdrawal_rejects_pending_reservation_without_consuming_it() {
+        let (mut circles, mut tasks, first, second) = two_tasks();
+        let mut scheduler = scheduler_table::new(2).unwrap();
+        for task in [first, second] {
+            scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+        }
+        scheduler.start_next(&mut tasks).unwrap();
+        let (_endpoint, _publication, wait, readiness) = prepare_endpoint_publication(first, 101);
+        let (_transition, authorization) =
+            commit_reserved_block(&mut scheduler, &mut tasks, first, second, wait, readiness);
+        let reservation = authorization.as_ref().unwrap().reservation;
+        for identity in [first, second] {
+            assert_unstarted_withdrawal_rejected(
+                &mut scheduler,
+                &mut circles,
+                &mut tasks,
+                identity,
+                scheduler_error::dispatch_reservation_pending,
+            );
+            assert_eq!(scheduler.reservation, Some(reservation));
+        }
+    }
+
+    #[test]
+    fn unstarted_withdrawal_rejects_corrupt_topology_and_attachment_bookkeeping() {
+        for mutation in 0..9 {
+            let (mut circles, mut tasks, first, second) = two_tasks();
+            let mut scheduler = scheduler_table::new(2).unwrap();
+            for task in [first, second] {
+                scheduler.admit(&mut circles, &mut tasks, task).unwrap();
+            }
+            let error = match mutation {
+                0 => {
+                    scheduler.queue[0] = None;
+                    scheduler_error::corrupt_state
+                }
+                1 => {
+                    scheduler.queue[1] = Some(first);
+                    scheduler_error::corrupt_state
+                }
+                2 => {
+                    scheduler.records[0].context = saved_context;
+                    scheduler_error::corrupt_state
+                }
+                3 => {
+                    scheduler.records[0].context = 7;
+                    scheduler_error::corrupt_state
+                }
+                4 => {
+                    scheduler.queue_head = 2;
+                    scheduler_error::corrupt_state
+                }
+                5 => {
+                    scheduler.queue_depth = 3;
+                    scheduler_error::corrupt_state
+                }
+                6 => {
+                    tasks
+                        .withdraw_unstarted_context(&mut circles, first)
+                        .unwrap();
+                    scheduler_error::corrupt_state
+                }
+                7 => {
+                    circles
+                        .detach_child(first.circle(), circle_child_kind::task_context)
+                        .unwrap();
+                    scheduler_error::task(task_error::circle_accounting_mismatch)
+                }
+                8 => {
+                    circles
+                        .detach_child(first.circle(), circle_child_kind::task)
+                        .unwrap();
+                    scheduler_error::task(task_error::circle_accounting_mismatch)
+                }
+                _ => unreachable!(),
+            };
+            assert_unstarted_withdrawal_rejected(
+                &mut scheduler,
+                &mut circles,
+                &mut tasks,
+                first,
+                error,
+            );
+        }
     }
 
     #[test]

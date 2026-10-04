@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-09-27
+date: 2026-10-04
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,397 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Owned user execution — current kernel increment
+## Selected next major slice — native Antimatter userspace
+
+As of 2026-10-04, Antimatter is the official editor, Ny is the official language
+direction for Anomalous and HAG, and HAG is the compute runtime intended to
+replace Vulkan. Accepted
+[ADR 0045](../../docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md)
+records this destination without claiming its implementation gates are met.
+Existing verified Rust remains authoritative pending qualified replacements.
+
+The native application ABI baseline is qualified. The selected userspace ELF
+loading comparison is now qualified as a bounded proof under proposed
+[ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md).
+The Linux Antimatter copy on the host outside the VM remains the behavioral
+reference; explicit guest Linux startup and a bounded syscall personality are
+now qualified in proposed ADR 0052's fixed record-device proof. ADR 0053
+implements that policy in a separate userspace veil. ADR 0054 qualifies a
+shared two-caller service; native application runtime capabilities are next. Windows and macOS comparisons follow later. Antimatter is largely Electron today; the qualified bounded native service proof uses a
+bounded independent Rust client under
+[ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
+It establishes no full Antimatter, Electron, or Ny runtime port. Ny still needs
+a broader Anomalous target/runtime, and HAG needs a separate native device
+transport. A software reference path can prove rendering; useful editing later
+requires open/edit/save/relaunch with exact byte verification. The
+[direction log](../Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+records the source audit, dependencies, memory limits, and proposed acceptance.
+Eventual comparisons cover Windows PE/COFF with a Windows personality, macOS
+Mach-O with a Darwin personality, and ELF with an explicitly chosen personality.
+They compare application behavior, ownership, service results, and cleanup to
+the native baseline. A container is not an execution/service ABI, and the
+native Ny ELF-object proof does not establish Linux compatibility. The
+qualified ELF adapter uses the native personality. The new Linux entry/device
+subset is separately qualified; no production foreign veil or Electron port
+is implemented. The bounded Rust frontend prototype
+does not constitute the complete native Antimatter editor.
+
+Displacer is a future desktop/customization integration direction, with the
+existing theme carried forward and useful changes potentially contributed
+upstream. The user explicitly deferred action: no inspection or implementation
+is part of this slice. The [direction log](../Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+retains that intent for later work.
+
+The retained-launch dispatch checkpoint qualified all 26 regression targets
+across documented phases, including two-size TCG/KVM proofs. The new internal
+application CPU/copy/fault profile passed all 28 validation targets on unchanged
+frozen source. Proposed ADR 0049 qualified a pinned Ny scalar object and
+inspected startup shim with all 30 targets passing on 272 unchanged frozen files.
+Task-bound surface/input now supplies the qualified native baseline; workspace
+persistence and full Antimatter integration need their own proofs. Antimatter remains
+the first intended actual application test of the ABI; the fixture is not a
+general launcher.
+
+## Shared two-caller userspace veil — current increment
+
+The current proposed [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+producers and two native services sharing one supervised veil. Exact sealed
+membership, per-caller routes and copied-memory isolation preserve the native
+baseline. A caller fault leaves its peer progressing; a veil fault revokes both
+dependents and discards its staged effect while both native services survive.
+All 41 qualification checks and two image restorations passed, including TCG/Intel and
+KVM/AMD at both guest sizes with capture comparison. All twelve preceding
+embedded artifact blobs remain unchanged and no OOM occurred. The
+[Shared Veil Log](../Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
+This is a fixed two-member serial service, not full Antimatter/Electron or a
+general process/runtime service. Native runtime facilities remain the next gate.
+
+## Supervised userspace syscall veil — preceding increment
+
+Proposed [ADR 0053](../../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md) adds an independent
+native-entry veil beside the unchanged Linux producer and native service.
+Syscall-number normalization, FD routing, errno and poll policy move out of the
+kernel adapter. The kernel forwards raw arguments in a copied 80-byte request,
+blocks the exact caller and selects its sealed veil while keeping the service
+queued. Three independent roots, transition stacks and eager CPU images remain
+owned through terminal cleanup.
+
+The veil can request bounded checked reads from its suspended caller and one
+inert submit, consume or copyout stage. Completion checks the request, stage,
+return frame and prepared scheduler reply before any effect. Rejected replies
+leave the original stage usable. A veil fault discards the stage, revokes the
+call authority and contains its dependent caller while the native service
+continues. The three qualified scenarios preserve the seven-state native editor
+comparison and cover queued producer fault and unpublished staged-veil fault.
+
+TCG and KVM runs at 96/320 MiB and separate captures passed the exact 26-record
+oracle, including restoration of all 75 frames and unpublished-stage abort.
+All 39 matrix jobs and two restorations passed on 325 unchanged frozen source files, with zero OOM events. The
+[Userspace Veil Log](../Development/2026-10-04%20Userspace%20Veil%20Log.md)
+records the final regression matrix, TCG/KVM comparison, emitted stack
+review, artifact identity and restoration evidence. ADR 0053 remains Proposed.
+This is one fixed caller/veil relation; initial Linux stack construction remains
+in the proof controller, and this profile does not rerun the separately
+qualified ELF loader. Multi-caller supervision and the runtime/service
+capabilities needed for Antimatter come next. Full Electron, libc, signals,
+TLS and general process admission remain open.
+
+## Linux startup and record devices — completed checkpoint
+
+Proposed [ADR 0052](../../docs/adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+adds a real Linux x86-64 startup/SYSCALL producer paired with the existing native
+INT f4 service. Its minimal owned stack carries two arguments, empty envp and
+only AT_PAGESZ/AT_ENTRY auxiliary metadata. An owned entry session captures and
+restores EFER/STAR/LSTAR/FMASK, selects the trusted supervisor stack before any
+push and enables SCE only for the Linux producer.
+
+The fixed read/write/poll/yield/exit subset exposes FD3 surface output and FD4
+input as nonblocking Anomalous record devices, explicitly not Linux pipes.
+Generic atomic channel consumption avoids a fallible acknowledgement after a
+visible read; complete copy preflight preserves records and poll-array outputs
+on failure. Editor semantics remain in userspace. The normal and queued-UD2
+routes reproduce the same seven states, six commands, pixels and resource cleanup
+as the qualified native baseline.
+
+Qualification completed on 2026-10-04: all 37 matrix jobs and two restoration
+jobs passed on 313 unchanged frozen source files. The full check passed 469
+Linux-profile kernel tests, 503 all-feature kernel tests, 149 xtask tests and
+nine shared ELF parser tests. TCG and actual AMD-host KVM passed at 96/320 MiB,
+with identical kernel/image bytes and exact whole-frame captures. Each boot
+verified 25 records, normal/fault call counts of 132/12, and restoration of
+24,113/81,457 free frames. Normal and workspace images were restored unchanged.
+The final matrix peaked at 2.310 GiB; available host memory stayed above
+20.222 GiB, all scope events remained zero and there were no OOM kills.
+The [Linux Application Log](../Development/2026-10-04%20Linux%20Application%20Log.md)
+records the exact subset, artifacts, emitted-code review and final evidence. This
+feature-private proof-controller bridge is not a production userspace veil;
+its next policy-placement gate is the ADR 0053 follow-up above. It
+establishes no stock libc, signals, TLS, arbitrary Linux execution or Electron compatibility.
+The preceding ELF qualification below remains completed historical evidence.
+
+## Userspace ELF loading — completed checkpoint
+
+Proposed [ADR 0051](../../docs/adr/0051-prove-userspace-elf-loading-against-native.md)
+adds an independent ring-3 loader for a canonical sectionless ELF64 image. The
+allocation-free, unsafe-free parser emits a 96-byte inert plan for fixed RX/RW
+extents. The loader submits that plan through the checked-copy boundary; the
+kernel validates its geometry, exact trusted-manifest equality and current
+loader role. ELF headers are parsed only in userspace. Wrong roles, bad copies,
+malformed or unauthorized plans and duplicate offers must leave admission
+unchanged. Loader tasks and all resources retire before application allocation.
+
+The same inspected editor/service client then runs through native flat spans
+and the ELF-derived spans. Both routes use native `int 0xf4` startup/services,
+the retained CPU/copy/ownership profile, and the normal and queued-packet fault
+scenarios. Initialized writable bytes are copied and read back, a nonzero canary
+is read by each client, and BSS, page slack and stacks are checked zero. The
+comparison covers service counters, seven surface hashes, final framebuffer
+bytes, fault-preserved presentation and complete cleanup. Timer counts are not
+required to match. Two loader tasks and eight application tasks run in
+successive pairs, with one final-frame presentation per application route.
+
+Qualification completed on 2026-10-04. All 35 matrix jobs and both image
+restoration jobs passed with 302 frozen source files unchanged. This includes
+`make check` and the ELF/native proofs at 96 MiB and 320 MiB under TCG and
+actual-host KVM, plus separate captures. Proof kernel/image bytes are identical
+across backends, and the editor pixel bytes match exactly. Normal and workspace
+images were restored unchanged from the preceding native checkpoint.
+
+Final-matrix peak scope memory was 2,045,624,320 bytes (1.905 GiB); the host
+retained at least 21,207,310,336 bytes (19.751 GiB) available. All monitored
+scope event counters remained zero, and the host OOM counter stayed at zero.
+ADR 0051 remains Proposed. The [ELF Application Log](../Development/2026-10-03%20ELF%20Application%20Log.md)
+records the implementation, initial failures, memory limits and final evidence.
+Use `make elf-application-inspect`,
+`make elf-application-image` and `make elf-application-smoke` for this separate
+profile. It does not admit arbitrary files or implement Linux/Electron.
+The separate Linux startup/syscall proof under ADR 0052 is now qualified
+above; Ny, HAG and full Antimatter integration retain their separate gates.
+
+## Native application contract — preceding increment
+
+Proposed [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md)
+implements a bounded Rust editor client and independent surface/input service.
+The allocation-free model ports Antimatter's actual selection replacement,
+theme preservation and undo behavior, with 31 printable ASCII bytes and a
+128×8 RGB8 renderer. Six scripted commands produce seven copied surfaces.
+Channels bind exact task generations, preserve failed-copy retries and revoke
+before terminal transitions. The service retains its final copy after producer
+exit; both tasks retire before one verified bootstrap framebuffer commit.
+A separate producer-fault scenario discards its queued surface and preserves
+the earlier frame. That checkpoint did not parse ELF at runtime and does not
+provide physical input, an interactive compositor or a full Electron/Ny frontend port.
+
+All 33 matrix jobs and both restoration jobs passed on 291 unchanged frozen
+files. Native TCG/KVM passed both memory sizes and captures with identical
+images and editor pixels. Peak scope memory was 4.002 GiB under the 6 GiB cap,
+with no OOM event. Normal boot is byte-identical; the shared presenter changed
+the workspace image, whose TCG/KVM smoke tests passed. The
+[Native Application Log](../Development/2026-10-03%20Native%20Application%20Log.md)
+records final evidence, scope and remaining gates. The host command
+`node scripts/native-application-reference.cjs /path/to/exec-antimatter`
+compares the checked trace with that checkout's actual CodeMirror state and
+production editor bridge; its result does not imply guest Linux compatibility.
+
+## Ny object — preceding increment
+
+Proposed
+[ADR 0049](../../docs/adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+uses the immutable pinned Ny SDK to compile one scalar fixture, preserving the
+generated object and inspecting its instructions, imports, relocations and linked
+extents. A narrow assembly shim calls the generated C entry and supplies its
+four observed runtime hooks. Unused string-helper imports receive fatal trap
+stubs; the hosted runtime is not linked.
+
+The fixture completed two pairs of private owners. One first task takes Ny's
+generated ABI-mismatch branch; another completes its computation before an
+injected context-end failure. Each surviving peer computes successfully. The
+source checks initialized integer/f64 globals and 50,000,000 exact iterations;
+startup checks copied nonzero header data, BSS zero-fill and stack alignment.
+Actual timer observations fell inside generated code. Messages/results
+cross current-task checked copies, and owners remain live through terminal
+cleanup and kernel CPU restoration.
+
+All 30 final targets passed in 1,293.38 seconds of summed target time, with all
+272 frozen non-documentation files unchanged through image restoration.
+`make check` took 270.07 seconds and passed 440 default, 449 Ny-feature and 483
+all-feature kernel tests, plus 119 xtask tests. TCG Intel-baseline and actual
+AMD-host KVM runs at 96 MiB and 320 MiB each accepted 13 records, with four tasks,
+four dispatches, two faults, two normal exits and no scheduler preemptions.
+Every run restored exactly 24,149/81,493 free frames. Timer observations vary
+by backend and are not benchmarks.
+
+Peak scope memory was 4,297,084,928 bytes (about 4.002 GiB) under the 6 GiB cap;
+host available memory stayed at or above 21,109,440,512 bytes. There were 323
+soft-limit reclaim events, no hard-limit or OOM events, and no host OOM kill.
+Normal/workspace images were restored byte-identically; no VM was left running.
+VirtualBox was not attempted in this slice, and Threshold is unchanged. The
+[Ny Object Log](../Development/2026-10-03%20Ny%20Object%20Log.md)
+records final evidence and hashes. This qualifies one inspected source/object/startup composition,
+not a general Ny target, hosted runtime, loader, application-service ABI or
+native Antimatter. The native application prototype is described above; full Antimatter
+runtime integration and workspace persistence remain separate gates.
+
+## Application profile — preceding kernel increment
+
+Proposed
+[ADR 0048](../../docs/adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+adds the separate `application_profile_test` feature over retained launch and
+dispatch ownership. Its CPU session eagerly captures user x87/SSE2 state into
+aligned supervisor-only images, loads clean handler state, and restores the
+selected task before every return. It admits an explicit Intel baseline or
+AMD/Hygon with unconditional x87 error-pointer save/restore, excludes enabled
+XSAVE/TLS and unowned fast syscall entries, and restores the original kernel
+FP state and control registers before a verified storage wipe.
+
+Copies are limited to 4096 bytes and bind the exact live current task and circle
+generations, selected root/stack, mapping permissions, and retained page-table
+storage. Full preflight precedes any copying; returned rejections preserve the
+destination. Selected CPL3 #DE/#UD/#GP/#PF faults are classified separately from
+returnable instruction/stack bounds. A runnable peer continues; when the last
+current task faults, common exception bookkeeping is closed and the retained
+bootstrap continuation resumes before resources are reclaimed.
+
+The fixture completed four sequential pairs (eight tasks): 64 preemptions and
+80 timer ticks per pair, totaling 256 preemptions and 320 ticks per VM. It
+checks clean initial state, distinct XMM/x87/MXCSR state, 20 successful and
+40 rejected copies, and terminal fault cases with an invalid RIP or RSP.
+All 28 final targets passed in 1,153.82 seconds of summed target time on 265
+unchanged frozen non-documentation files. The fresh full `make check` took
+227.05 seconds and passed 440 default, 483 all-feature, and 449 application-feature
+kernel tests plus 106 xtask tests. The new profile passed at 96 MiB and 320 MiB
+under TCG's Nehalem `GenuineIntel` baseline and KVM's actual `AuthenticAMD` host
+profile. Each run accepted 16 records and restored 24,146/81,490 free frames;
+the eight feature events differed only in `cpu_vendor`. Normal and workspace
+images were restored and remain byte-identical to the preceding checkpoint.
+
+An initial full check failed on a redundant-return lint in the new host harness.
+That single host file was corrected before a fresh complete 28-target matrix;
+no earlier partial matrix is counted. The final matrix peaked at 1.984 GiB of
+scope memory, with at least 21.6004 GiB host memory available and no soft-limit
+reclaims, hard-limit events or OOM events. Across all phases, peak scope use was
+4.002 GiB; the failed initial check recorded 501 soft-limit reclaims, with no
+OOM kills in any phase. No new VirtualBox proof was run while host KVM was in use.
+The
+[Application Profile Log](../Development/2026-10-03%20Application%20Profile%20Log.md)
+records the completed runs, source freeze, terminal fixture windows and limits.
+
+This is an internal profile, not complete untrusted-program admission. TLS,
+AVX/XSAVE, #MF/#XM recovery, a general loader, stable application ABI, permanent
+kernel placement and global W^X remain outside its claims. That checkpoint
+selected the Ny object/startup qualification completed by ADR 0049 above.
+
+## Owned sustained dispatch — preceding kernel increment
+
+Proposed
+[ADR 0047](../../docs/adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+retains two prepared-launch owners, two 16 KiB supervisor high-alias privilege
+stacks, and activation/cleanup progress through sustained user execution.
+Together they own 36 frames (18 data, 18 tables) and ten active/bound leases.
+Preparation still publishes no task; explicit commit retains each ready task.
+
+The new scheduler withdrawal accepts only an exact ready, queued initial
+context. It rejects any global current task or reservation, stale/wrong
+identities, other contexts/states, and corrupt attachments before mutation.
+It preserves queue order and sequence cursors, leaving the ready task for the
+launch owner's cancellation. A partial pair admission and two privilege-stack
+clear failures prove retained rollback and cleanup retries. Clear/release
+failure is retryable; failed mapping revalidation remains retained fail-closed,
+without a recovery guarantee on repeated `finish`.
+
+Both users complete 64 real PIT preemptions, 32 each, with independent progress,
+intact canaries, and nested user RSP at stack top minus 24 bytes. Task 0's exact
+armed UD2 faults only that task; task 1 continues for 16 ticks without
+artificial redispatch, then exits. Both launch/stack owners remain retained
+until both tasks are terminal. Teardown restores bootstrap CR3, TSS.RSP0,
+CR0.TS, and the kernel continuation before reclaiming storage and the alias.
+
+Six scheduler-withdrawal tests, four task-withdrawal tests, six strict verifier
+groups, and freestanding feature Clippy passed. TCG/KVM runs at 96 MiB and
+320 MiB each passed 15 records (seven identical feature events), restoring
+exactly 24,150 and 81,494 free frames. All 26 targets qualified in 1,491.42
+seconds of selected target time across phases: 14 unchanged earlier native
+passes plus 12 final-phase targets, including a fresh full host check.
+The final check passed 420 default, 463 all-feature, and 429 owned-feature
+kernel tests plus 100 xtask tests in 300.59 seconds. The two new capture tests
+also passed their focused run.
+
+A narrow host display-capture correction separates the phases; the initial
+transcript rejection's cause remains unconfirmed because the failed artifact
+was deleted. An intermediate positive-test mismatch was fixed and revalidated.
+All 258 final frozen files remained unchanged, and kernel/other source files
+were unchanged between phases. Normal and workspace images match both recovery
+and the prepared-launch checkpoint. Scope peak was 4.002 GiB under a 6 GiB cap;
+host available memory stayed at or above 10.697 GiB. No scope or host OOM event
+was observed. The existing KVM workspace remains active. The
+[Owned Sustained Dispatch Log](../Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
+records the complete evidence, image hashes, and diagnostic limits.
+`make owned-dispatcher-smoke` runs both RAM sizes using the separate proof image.
+This bounded GPR-only composition supplies no stable ABI, general loader,
+FPU/SIMD/TLS ownership, or complete application CPU/copy/fault profile.
+
+## Retained prepared launch — preceding kernel increment
+
+Proposed
+[ADR 0046](../../docs/adr/0046-prove-retained-prepared-launch-ownership.md)
+adds `prepared_launch` around the existing three-region GPR-only mapping,
+entry, circle, and task lifetime. Preparation verifies the admitted geometry,
+builds/populates and reads back the payload/mappings, and attaches circle
+resources without creating a task. Explicit commit publishes the ready task
+only after preparation succeeds. The load plan remains inert; synthetic
+fixture identity metadata is supplied separately.
+
+`task_table::cancel_unstarted` accepts only a ready task without an attached
+context and makes it terminal before cleanup. The launch owner also handles
+partial preparation and terminal execution. It rejects running tasks and
+unexpected attachments, records each release/detachment before continuing,
+and retains unreleased leases for retry after a mapping-clear failure. Existing
+task/circle tombstone-clearing failures remain terminal, with poisoned retained
+provenance. Root registrations and continuations must be withdrawn before
+ownership is reclaimed.
+
+The native memory proof now covers thirteen failure/cancellation cases: four
+allocation-clear failures, table-write and payload failures, circle exhaustion,
+cancellation before task publication, and five cleanup-clear failures followed
+by successful retries after cancellation of unstarted tasks. It then prepares
+and commits the original two users: B produces its reports and contained fault,
+then A continues through its reports and exit. The strict transcript preserves
+the preceding evidence and adds `kernel.memory_test.launch.verified`.
+
+Four focused task-transition tests, eight owner tests, seven memory-verifier
+tests, freestanding Clippy, and 96-MiB/320-MiB TCG/KVM memory proofs passed.
+All 24 regression targets passed in 1,059.31 seconds of combined target time,
+with 254 frozen non-documentation files unchanged. The memory proofs restored
+24,148/81,492 free frames, and normal/workspace images match recovery. Peak
+scope memory was 4.00 GiB under a 6 GiB cap; no OOM event occurred.
+The [Prepared Launch Ownership Log](../Development/2026-10-03%20Prepared%20Launch%20Ownership%20Log.md)
+records the checkpoint's evidence and resource measurements.
+
+ADR 0047 subsequently composed retained launch and sustained dispatch;
+ADR 0048 added the internal CPU/copy/fault profile, and ADR 0049 qualified one
+Ny object/startup composition above. Surface/input and workspace services stay open.
+The ADR 0046 bounded implementation
+does not establish Antimatter execution, an artifact ABI, arbitrary user-copy,
+TLS/FPU ownership, permanent kernel placement, or global W^X.
+
+## Development environment — 2026-10-03 recovery
+
+The replacement-machine checkout is
+`/Incubator/Execute/Projects/exec-anomalous`. The pinned Rust toolchain and
+local Eidolon/Ny SDK are restored. All 24 fresh validation targets passed:
+21 TCG targets plus KVM memory, dispatcher, and workspace repeats. Corrections
+are limited to QEMU proof shutdown policy and two exact saved-RF fixture
+predicates; all 370 frozen files remained unchanged through validation.
+The accelerated repeats used two build jobs and an 8 GiB scope limit; peak
+scope use was 1.54 GiB with no recorded OOM event. A KVM workspace launch also
+reached service/frame readiness under a separate 2 GiB limit.
+The [Development Environment Recovery Log](../Development/2026-10-03%20Development%20Environment%20Recovery%20Log.md)
+records setup, evidence, memory measurements, interactive commands, and the
+prepared-launch owner selected at recovery as the next kernel slice. The
+historical kernel milestones and their validation evidence below remain
+unchanged.
+
+## Owned user execution — previous kernel increment
 
 Proposed [ADR 0044](../../docs/adr/0044-prove-owned-low-address-user-execution.md)
 connects the retained low-address mapping owner to two real GPR-only ring-3
@@ -37,10 +427,11 @@ records final evidence. Normal, dispatcher, and workspace image hashes changed
 with the shared snapshot correction; direct feature exclusion and both TCG/KVM
 dispatcher/workspace regressions passed. This fixture defines no syscall
 ABI, general loader, FPU/TLS ownership, asynchronous dispatch for these roots,
-permanent placement, or global W^X. The next slice is a retained prepared-launch
-owner for this same profile, with explicit commit, retryable cancellation of
-partial preparation or an unstarted ready task, and per-failure restoration
-before another successful user exit.
+permanent placement, or global W^X. That checkpoint selected retained launch
+preparation, explicit commit, retryable cancellation, and per-failure restoration
+as its next slice; ADR 0046 implemented that bounded follow-up, ADR 0047 added
+sustained dispatch, and ADR 0048 added the application profile. The current
+ADR 0049 Ny object qualification is recorded above.
 
 ## Resident mapping activation — previous memory increment
 
@@ -133,9 +524,10 @@ open. This increment documents the direction and source audit; it changes no
 kernel code, authenticator, token format, or native ABI. See the
 [identity design](../../docs/architecture/identity-and-authority.md) and
 [Passwordless Identity Log](../Development/2026-09-26%20Passwordless%20Identity%20Log.md).
-The bounded memory and user-entry increments above supply separate execution
-evidence. General launch ownership, checked user-copy, and fault policy remain
-gates before the native launch contract and Linux ELF work.
+At that checkpoint, general launch ownership, checked user-copy, and fault
+policy remained gates before the native launch contract and Linux ELF work.
+ADRs 0046–0048 above subsequently add retained launch ownership and the bounded
+internal application profile; broader application admission remains open.
 
 ## Sustained native dispatch — validated kernel increment
 
@@ -157,12 +549,14 @@ existing VMs or host settings. ADR 0039 remains Proposed.
 Source audit corrects the native-format assumption: experimental native rite
 prefixes exist, but the canonical semantic invocation encoding, general
 versioned launch contract, and Reliquary artifact format are not finished.
-No runtime Linux ELF loader or foreign syscall personality exists. The
-[execution-readiness audit](../../docs/architecture/execution-readiness.md)
+At that checkpoint no runtime Linux ELF loader or foreign syscall personality
+existed. The [execution-readiness audit](../../docs/architecture/execution-readiness.md)
 records the implemented boundaries and remaining address-space, mapping,
-CPU-state, user-copy, fault, and launch prerequisites. The ordered follow-up is
-native launch contract, Reliquary execution framing, Linux ELF admission and
-execution personality, then an independent Mach-O/Darwin veil. The
+CPU-state, user-copy, fault, and launch prerequisites. At that checkpoint, the
+ordered follow-up was native launch contract, Reliquary execution framing,
+Linux ELF admission and execution personality, then an independent Mach-O/Darwin
+veil. ADR 0045 subsequently selected native Antimatter before foreign execution,
+as recorded in the current direction above. The
 [Sustained Native Dispatch Log](../Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)
 records the proof and regression outcomes. This slice does not mark all
 kernel foundations complete or freeze a stable ABI.

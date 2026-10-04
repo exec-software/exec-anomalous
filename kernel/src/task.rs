@@ -285,6 +285,80 @@ pub(crate) struct task_wake_authorization {
     identity: task_identity,
 }
 
+/// A native call exchanges one running context with either a ready peer or an
+/// exactly authorized blocked peer. Dropping preparation changes neither task.
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "commit only after all call effects and continuation checks are prepared"]
+pub(crate) struct prepared_task_call_exchange<'a> {
+    tasks: &'a mut task_table,
+    current_slot: usize,
+    next_slot: usize,
+    current: task_identity,
+    wake: Option<task_identity>,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_task_call_exchange<'_> {
+    pub(crate) fn tasks(&self) -> &task_table {
+        self.tasks
+    }
+
+    pub(crate) fn commit(self, wake: Option<task_wake_authorization>) -> task_wake_authorization {
+        assert_eq!(wake.as_ref().map(|value| value.identity), self.wake);
+        self.tasks.records[self.current_slot].state = task_state::blocked;
+        self.tasks.records[self.next_slot].state = task_state::running;
+        task_wake_authorization {
+            identity: self.current,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "dropping fault preparation retains both contexts unchanged"]
+pub(crate) struct prepared_task_call_fault<'a> {
+    tasks: &'a mut task_table,
+    current_slot: usize,
+    caller_slot: usize,
+    next_slot: usize,
+    caller: task_identity,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_task_call_fault<'_> {
+    pub(crate) fn commit(self, authority: task_wake_authorization) {
+        assert_eq!(authority.identity, self.caller);
+        self.tasks.records[self.current_slot].state = task_state::faulted;
+        self.tasks.records[self.caller_slot].state = task_state::faulted;
+        self.tasks.records[self.next_slot].state = task_state::running;
+    }
+}
+
+/// Atomic containment of a failed service, its blocked caller and an optional
+/// second dispatchable dependent. Unrelated runnable tasks remain unchanged.
+#[cfg(any(test, feature = "veil_application_test"))]
+#[must_use = "dropping preparation leaves every dependent task unchanged"]
+pub(crate) struct prepared_task_service_fault<'a> {
+    tasks: &'a mut task_table,
+    current_slot: usize,
+    caller_slot: usize,
+    peer_slot: Option<usize>,
+    next_slot: usize,
+    caller: task_identity,
+}
+
+#[cfg(any(test, feature = "veil_application_test"))]
+impl prepared_task_service_fault<'_> {
+    pub(crate) fn commit(self, authority: task_wake_authorization) {
+        assert_eq!(authority.identity, self.caller);
+        self.tasks.records[self.current_slot].state = task_state::faulted;
+        self.tasks.records[self.caller_slot].state = task_state::faulted;
+        if let Some(peer_slot) = self.peer_slot {
+            self.tasks.records[peer_slot].state = task_state::faulted;
+        }
+        self.tasks.records[self.next_slot].state = task_state::running;
+    }
+}
+
 #[must_use = "dropping a prepared task block leaves every task unchanged"]
 pub(crate) struct prepared_task_block<'a> {
     tasks: &'a mut task_table,
@@ -441,6 +515,21 @@ impl task_table {
         Ok(())
     }
 
+    /// Cancel an unstarted, unscheduled task without entering `running`.
+    ///
+    /// Only an exact ready task with no scheduler context may become terminal
+    /// here. Identity or state rejection changes nothing. The terminal record
+    /// retains its circle attachment and all binding metadata until ordinary
+    /// destruction; the launch owner must first withdraw its other resources.
+    pub(crate) fn cancel_unstarted(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let record = self.record_mut(identity)?;
+        if record.state != task_state::ready || record.context_attached {
+            return Err(task_error::invalid_state);
+        }
+        record.state = task_state::exited;
+        Ok(())
+    }
+
     /// Terminate the single, kernel-resumed native service without pretending
     /// that a peer scheduler context was selected.
     #[cfg(any(test, feature = "workspace_dev", feature = "memory_test"))]
@@ -533,6 +622,18 @@ impl task_table {
         Ok(())
     }
 
+    /// Complete a current task and enter its already runnable peer atomically.
+    #[cfg(any(test, feature = "native_application_test"))]
+    pub(crate) fn complete_and_dispatch(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+    ) -> Result<(), task_error> {
+        self.prepare_switch(current, next, task_state::exited)?
+            .commit();
+        Ok(())
+    }
+
     pub(crate) fn prepare_suspend_and_dispatch(
         &mut self,
         current: task_identity,
@@ -553,6 +654,98 @@ impl task_table {
             next_slot,
             current,
         })
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_call_exchange(
+        &mut self,
+        current: task_identity,
+        next: task_identity,
+        wake: Option<&task_wake_authorization>,
+    ) -> Result<prepared_task_call_exchange<'_>, task_error> {
+        let (current_slot, next_slot) = if let Some(authority) = wake {
+            if self.validate_scheduled_wake_authorization(authority)? != next {
+                return Err(task_error::invalid_identity);
+            }
+            self.preflight_wake(current, next)?
+        } else {
+            self.preflight_switch(current, next)?
+        };
+        Ok(prepared_task_call_exchange {
+            tasks: self,
+            current_slot,
+            next_slot,
+            current,
+            wake: wake.map(|value| value.identity),
+        })
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_call_fault(
+        &mut self,
+        current: task_identity,
+        caller: &task_wake_authorization,
+        next: task_identity,
+    ) -> Result<prepared_task_call_fault<'_>, task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        let (caller, caller_slot) = self.scheduled_wake_slot(caller)?;
+        if caller_slot == current_slot || caller_slot == next_slot {
+            return Err(task_error::same_task);
+        }
+        Ok(prepared_task_call_fault {
+            tasks: self,
+            current_slot,
+            caller_slot,
+            next_slot,
+            caller,
+        })
+    }
+
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn prepare_service_fault(
+        &mut self,
+        current: task_identity,
+        caller: &task_wake_authorization,
+        peer: Option<task_identity>,
+        next: task_identity,
+    ) -> Result<prepared_task_service_fault<'_>, task_error> {
+        let (current_slot, next_slot) = self.preflight_switch(current, next)?;
+        let (caller, caller_slot) = self.scheduled_wake_slot(caller)?;
+        if caller_slot == current_slot || caller_slot == next_slot {
+            return Err(task_error::same_task);
+        }
+        let peer_slot = if let Some(peer) = peer {
+            let slot = self.record_index(peer)?;
+            if slot == current_slot || slot == caller_slot || slot == next_slot {
+                return Err(task_error::same_task);
+            }
+            if !self.records[slot].state.is_dispatchable() || !self.records[slot].context_attached {
+                return Err(task_error::invalid_state);
+            }
+            Some(slot)
+        } else {
+            None
+        };
+        Ok(prepared_task_service_fault {
+            tasks: self,
+            current_slot,
+            caller_slot,
+            peer_slot,
+            next_slot,
+            caller,
+        })
+    }
+
+    /// Controller retirement of a blocked dependency never makes it runnable.
+    /// The enclosing scheduler consumes the same sealed authority on success.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(crate) fn retire_authorized_wait(
+        &mut self,
+        authority: &task_wake_authorization,
+    ) -> Result<(), task_error> {
+        let (_, slot) = self.scheduled_wake_slot(authority)?;
+        self.records[slot].state = task_state::exited;
+        Ok(())
     }
 
     pub(crate) fn prepare_fault_and_dispatch(
@@ -632,6 +825,53 @@ impl task_table {
             return Err(task_error::invalid_state);
         }
         record.state = task_state::exited;
+        Ok(())
+    }
+
+    /// Fault a scheduled task while retaining its context for later withdrawal.
+    #[cfg(any(test, feature = "application_profile_test"))]
+    pub(crate) fn fault_scheduled(&mut self, identity: task_identity) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::running || !self.records[slot].context_attached {
+            return Err(task_error::invalid_state);
+        }
+        if self.has_running_task_other_than(slot) {
+            return Err(task_error::another_task_running);
+        }
+        self.records[slot].state = task_state::faulted;
+        Ok(())
+    }
+
+    /// Roll back context admission for a task that has never been dispatched.
+    ///
+    /// The scheduler must first preflight withdrawal from its initial runnable
+    /// queue and commit that removal in the same exclusion interval. This hook
+    /// changes only context ownership: task identity, binding, ready state, and
+    /// other circle children survive for the retained launch owner's cancellation.
+    pub(crate) fn withdraw_unstarted_context(
+        &mut self,
+        circles: &mut circle_table,
+        identity: task_identity,
+    ) -> Result<(), task_error> {
+        let slot = self.record_index(identity)?;
+        if self.records[slot].state != task_state::ready {
+            return Err(task_error::invalid_state);
+        }
+        if !self.records[slot].context_attached {
+            return Err(task_error::context_missing);
+        }
+        let circle = self.records[slot].binding().circle;
+        let children = circles
+            .snapshot(circle)
+            .map_err(task_error::circle)?
+            .children();
+        if children.tasks() != 1 || children.task_contexts() != 1 {
+            return Err(task_error::circle_accounting_mismatch);
+        }
+        circles
+            .detach_child(circle, circle_child_kind::task_context)
+            .map_err(task_error::circle)?;
+        self.records[slot].context_attached = false;
         Ok(())
     }
 
@@ -886,6 +1126,166 @@ mod tests {
             .destroy(&mut circles, identity)
             .expect("destroy exited task");
         circles.destroy(circle).expect("task child removed");
+    }
+
+    #[test]
+    fn unstarted_cancellation_retains_binding_and_children_until_destruction() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let peer_circle = circles.create().expect("peer circle");
+        circles
+            .attach_child(circle, circle_child_kind::address_space)
+            .expect("address space");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        let peer = tasks
+            .create(&mut circles, binding(peer_circle))
+            .expect("peer");
+        tasks.start(peer).expect("running peer");
+        let before = tasks.snapshot(identity).expect("ready task");
+        let peer_before = tasks.snapshot(peer).expect("peer state");
+        let accounting = circles.accounting();
+
+        tasks.cancel_unstarted(identity).expect("cancel ready task");
+        assert_eq!(
+            tasks.snapshot(identity),
+            Ok(task_snapshot {
+                state: task_state::exited,
+                ..before
+            })
+        );
+        assert_eq!(tasks.snapshot(peer), Ok(peer_before));
+        assert_eq!(circles.accounting(), accounting);
+        assert_eq!(tasks.start(identity), Err(task_error::invalid_state));
+        assert_eq!(
+            tasks.destroy(&mut circles, identity),
+            Err(task_error::children_live)
+        );
+        let terminal = tasks.test_snapshot();
+        assert_eq!(
+            tasks.cancel_unstarted(identity),
+            Err(task_error::invalid_state)
+        );
+        assert!(tasks.test_snapshot() == terminal);
+        assert_eq!(circles.accounting(), accounting);
+        circles
+            .detach_child(circle, circle_child_kind::address_space)
+            .expect("withdraw address space");
+        tasks.destroy(&mut circles, identity).expect("destroy task");
+        circles.destroy(circle).expect("destroy circle");
+        tasks.exit(peer).expect("exit peer");
+        tasks.destroy(&mut circles, peer).expect("destroy peer");
+        circles.destroy(peer_circle).expect("destroy peer circle");
+    }
+
+    #[test]
+    fn unstarted_cancellation_rejects_every_started_state_atomically() {
+        for state in [
+            task_state::running,
+            task_state::suspended,
+            task_state::blocked,
+            task_state::faulted,
+            task_state::exited,
+        ] {
+            let mut circles = circle_table::new();
+            let circle = circles.create().expect("circle");
+            let peer_circle = circles.create().expect("peer circle");
+            let mut tasks = task_table::new();
+            let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+            let peer = tasks
+                .create(&mut circles, binding(peer_circle))
+                .expect("peer");
+            match state {
+                task_state::suspended | task_state::blocked => {
+                    for task in [identity, peer] {
+                        tasks.attach_context(&mut circles, task).expect("context");
+                    }
+                    tasks.dispatch(identity).expect("dispatch");
+                    if state == task_state::suspended {
+                        tasks.suspend_and_dispatch(identity, peer).expect("suspend");
+                    } else {
+                        tasks.block_and_dispatch(identity, peer).expect("block");
+                    }
+                }
+                _ => {
+                    tasks.start(identity).expect("start");
+                    if state == task_state::faulted {
+                        tasks.fault_unscheduled(identity).expect("fault");
+                    } else if state == task_state::exited {
+                        tasks.exit(identity).expect("exit");
+                    }
+                }
+            }
+            assert_eq!(tasks.snapshot(identity).expect("task").state(), state);
+            let before = tasks.test_snapshot();
+            let accounting = circles.accounting();
+            assert_eq!(
+                tasks.cancel_unstarted(identity),
+                Err(task_error::invalid_state)
+            );
+            assert!(tasks.test_snapshot() == before);
+            assert_eq!(circles.accounting(), accounting);
+        }
+    }
+
+    #[test]
+    fn unstarted_cancellation_rejects_attached_ready_context_atomically() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        tasks
+            .attach_context(&mut circles, identity)
+            .expect("context");
+        let before = tasks.test_snapshot();
+        let accounting = circles.accounting();
+        assert_eq!(
+            tasks.cancel_unstarted(identity),
+            Err(task_error::invalid_state)
+        );
+        assert!(tasks.test_snapshot() == before);
+        assert_eq!(circles.accounting(), accounting);
+        tasks
+            .dispatch(identity)
+            .expect("ready context still dispatches");
+    }
+
+    #[test]
+    fn unstarted_cancellation_rejects_invalid_stale_and_wrong_circle_identities() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        let other_circle = circles.create().expect("other circle");
+        let mut tasks = task_table::new();
+        let stale = tasks.create(&mut circles, binding(circle)).expect("task");
+        tasks
+            .cancel_unstarted(stale)
+            .expect("cancel first generation");
+        tasks
+            .destroy(&mut circles, stale)
+            .expect("destroy first generation");
+        let identity = tasks
+            .create(&mut circles, binding(circle))
+            .expect("replacement");
+        assert_ne!(identity, stale);
+        let invalid = task_identity::new(
+            task_id::try_from_parts(task_capacity, 1).expect("invalid slot identity"),
+            circle,
+        );
+        let wrong_circle = task_identity::new(identity.task(), other_circle);
+        let before = tasks.test_snapshot();
+        let accounting = circles.accounting();
+        for (rejected, error) in [
+            (invalid, task_error::invalid_identity),
+            (stale, task_error::stale_identity),
+            (wrong_circle, task_error::stale_identity),
+        ] {
+            assert_eq!(tasks.cancel_unstarted(rejected), Err(error));
+            assert!(tasks.test_snapshot() == before);
+            assert_eq!(circles.accounting(), accounting);
+        }
+        tasks
+            .start(identity)
+            .expect("replacement remains startable");
     }
 
     #[test]
@@ -1270,6 +1670,158 @@ mod tests {
         tasks
             .destroy(&mut circles, second)
             .expect("destroy exited task");
+    }
+
+    #[test]
+    fn unstarted_context_withdrawal_preserves_ready_binding_and_other_children() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().expect("circle");
+        circles
+            .attach_child(circle, circle_child_kind::address_space)
+            .unwrap();
+        circles
+            .attach_children(circle, circle_child_kind::mapping, 3)
+            .unwrap();
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).expect("task");
+        let ready = tasks.snapshot(identity).unwrap();
+        let original_children = circles.accounting();
+        tasks.attach_context(&mut circles, identity).unwrap();
+        assert_eq!(tasks.attached_context_count(), 1);
+
+        tasks
+            .withdraw_unstarted_context(&mut circles, identity)
+            .unwrap();
+        assert_eq!(tasks.snapshot(identity), Ok(ready));
+        assert_eq!(circles.accounting(), original_children);
+        assert_eq!(tasks.attached_context_count(), 0);
+        // Withdrawal alone does not cancel the launch or manufacture execution.
+        tasks.cancel_unstarted(identity).unwrap();
+        assert_eq!(
+            tasks.snapshot(identity).unwrap().state(),
+            task_state::exited
+        );
+        circles
+            .detach_children(circle, circle_child_kind::mapping, 3)
+            .unwrap();
+        circles
+            .detach_child(circle, circle_child_kind::address_space)
+            .unwrap();
+        tasks.destroy(&mut circles, identity).unwrap();
+        circles.destroy(circle).unwrap();
+    }
+
+    #[test]
+    fn unstarted_context_withdrawal_rejects_every_started_state_atomically() {
+        for state in [
+            task_state::running,
+            task_state::suspended,
+            task_state::blocked,
+            task_state::faulted,
+            task_state::exited,
+        ] {
+            let mut circles = circle_table::new();
+            let circle = circles.create().unwrap();
+            let peer_circle = circles.create().unwrap();
+            let mut tasks = task_table::new();
+            let identity = tasks.create(&mut circles, binding(circle)).unwrap();
+            let peer = tasks.create(&mut circles, binding(peer_circle)).unwrap();
+            for task in [identity, peer] {
+                tasks.attach_context(&mut circles, task).unwrap();
+            }
+            tasks.dispatch(identity).unwrap();
+            match state {
+                task_state::suspended => tasks.suspend_and_dispatch(identity, peer).unwrap(),
+                task_state::blocked => tasks.block_and_dispatch(identity, peer).unwrap(),
+                task_state::faulted => tasks.fault_and_dispatch(identity, peer).unwrap(),
+                task_state::exited => tasks.complete_scheduled(identity).unwrap(),
+                task_state::running => {}
+                task_state::ready => unreachable!(),
+            }
+            let before = tasks.test_snapshot();
+            let children = circles.accounting();
+            assert_eq!(
+                tasks.withdraw_unstarted_context(&mut circles, identity),
+                Err(task_error::invalid_state)
+            );
+            assert!(tasks.test_snapshot() == before);
+            assert_eq!(circles.accounting(), children);
+        }
+    }
+
+    #[test]
+    fn unstarted_context_withdrawal_rejects_missing_repeated_and_wrong_identities() {
+        let mut circles = circle_table::new();
+        let circle = circles.create().unwrap();
+        let other_circle = circles.create().unwrap();
+        let mut tasks = task_table::new();
+        let identity = tasks.create(&mut circles, binding(circle)).unwrap();
+        let unattached = tasks.test_snapshot();
+        let children = circles.accounting();
+        assert_eq!(
+            tasks.withdraw_unstarted_context(&mut circles, identity),
+            Err(task_error::context_missing)
+        );
+        assert!(tasks.test_snapshot() == unattached);
+        assert_eq!(circles.accounting(), children);
+        tasks.attach_context(&mut circles, identity).unwrap();
+        let attached = tasks.test_snapshot();
+        let children = circles.accounting();
+        let invalid =
+            task_identity::new(task_id::try_from_parts(task_capacity, 1).unwrap(), circle);
+        let stale = task_identity::new(
+            task_id::try_from_parts(identity.task().slot(), 2).unwrap(),
+            circle,
+        );
+        let wrong_circle = task_identity::new(identity.task(), other_circle);
+        for (candidate, error) in [
+            (invalid, task_error::invalid_identity),
+            (stale, task_error::stale_identity),
+            (wrong_circle, task_error::stale_identity),
+        ] {
+            assert_eq!(
+                tasks.withdraw_unstarted_context(&mut circles, candidate),
+                Err(error)
+            );
+            assert!(tasks.test_snapshot() == attached);
+            assert_eq!(circles.accounting(), children);
+        }
+        tasks
+            .withdraw_unstarted_context(&mut circles, identity)
+            .unwrap();
+        let withdrawn = tasks.test_snapshot();
+        let children = circles.accounting();
+        assert_eq!(
+            tasks.withdraw_unstarted_context(&mut circles, identity),
+            Err(task_error::context_missing)
+        );
+        assert!(tasks.test_snapshot() == withdrawn);
+        assert_eq!(circles.accounting(), children);
+    }
+
+    #[test]
+    fn unstarted_context_withdrawal_rejects_corrupt_circle_accounting_atomically() {
+        for kind in [circle_child_kind::task, circle_child_kind::task_context] {
+            let mut circles = circle_table::new();
+            let circle = circles.create().unwrap();
+            let mut tasks = task_table::new();
+            let identity = tasks.create(&mut circles, binding(circle)).unwrap();
+            tasks.attach_context(&mut circles, identity).unwrap();
+            circles.detach_child(circle, kind).unwrap();
+            let before = tasks.test_snapshot();
+            let children = circles.accounting();
+            assert_eq!(
+                tasks.withdraw_unstarted_context(&mut circles, identity),
+                Err(task_error::circle_accounting_mismatch)
+            );
+            assert!(tasks.test_snapshot() == before);
+            assert_eq!(circles.accounting(), children);
+            circles.attach_child(circle, kind).unwrap();
+            tasks
+                .withdraw_unstarted_context(&mut circles, identity)
+                .unwrap();
+            assert!(!tasks.snapshot(identity).unwrap().context_attached());
+        }
     }
 
     #[test]

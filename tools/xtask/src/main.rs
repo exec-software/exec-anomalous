@@ -14,9 +14,22 @@ use anomalous_desktop_transport::{
     retained_host_transaction_fixture, surface_snapshot_v1_byte_count,
 };
 
+mod application_profile_smoke;
 mod desktop_dev;
 mod dispatcher_smoke;
+mod elf_application_artifact;
+mod elf_application_smoke;
+mod linux_application_artifact;
+mod linux_application_smoke;
+mod native_application_artifact;
+mod native_application_smoke;
+mod ny_object_artifact;
+mod ny_object_smoke;
+mod owned_dispatcher_smoke;
+mod shared_veil_smoke;
 mod supervised_renderer_oracle;
+mod veil_application_artifact;
+mod veil_application_smoke;
 mod workspace_dev;
 
 const sector_size: u64 = 512;
@@ -636,7 +649,7 @@ const interrupt_expected_post_rearm_transitions: u64 = 2;
 const interrupt_post_rearm_probe: &str = "x";
 const display_vessel_event_prefix: &str = "kernel.display_vessel_test.";
 const display_vessel_failed_event: &str = "kernel.display_vessel_test.failed";
-const display_vessel_passed_event: &str = r#""event":"kernel.display_vessel_test.passed""#;
+const display_vessel_passed_event: &str = "kernel.display_vessel_test.passed";
 const display_vessel_fixture_marker: &[u8; 16] = b"ANOM-DISP-V1-X64";
 const display_vessel_width: usize = 1024;
 const display_vessel_height: usize = 768;
@@ -765,6 +778,14 @@ const all_kernel_features: &[&str] = &[
     desktop_dev::feature,
     workspace_dev::feature,
     dispatcher_smoke::feature,
+    owned_dispatcher_smoke::feature,
+    application_profile_smoke::feature,
+    ny_object_smoke::feature,
+    native_application_smoke::feature,
+    elf_application_smoke::feature,
+    linux_application_smoke::feature,
+    veil_application_smoke::feature,
+    shared_veil_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2272,6 +2293,171 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("shared-veil-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            veil_application_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-shared-veil" | "shared-veil-image") => {
+            reject_extra_arguments(arguments)?;
+            shared_veil_smoke::build().map(|_| ())
+        }
+        Some("smoke-shared-veil" | "shared-veil-smoke") => {
+            reject_extra_arguments(arguments)?;
+            shared_veil_smoke::smoke()
+        }
+        Some("verify-shared-veil-log" | "verify-shared-veil-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-shared-veil-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            shared_veil_smoke::verify_transcript(&transcript)
+        }
+        Some("veil-application-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            veil_application_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-veil-application" | "veil-application-image") => {
+            reject_extra_arguments(arguments)?;
+            veil_application_smoke::build().map(|_| ())
+        }
+        Some("smoke-veil-application" | "veil-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            veil_application_smoke::smoke()
+        }
+        Some("verify-veil-application-log" | "verify-veil-application-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-veil-application-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            veil_application_smoke::verify_transcript(&transcript)
+        }
+        Some("linux-application-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            linux_application_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-linux-application" | "linux-application-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_application_smoke::build().map(|_| ())
+        }
+        Some("smoke-linux-application" | "linux-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_application_smoke::smoke()
+        }
+        Some("verify-linux-application-log" | "verify-linux-application-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-application-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            linux_application_smoke::verify_transcript(&transcript)
+        }
+        Some("elf-application-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            elf_application_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("elf-application-image") => {
+            reject_extra_arguments(arguments)?;
+            elf_application_smoke::build().map(|_| ())
+        }
+        Some("elf-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            elf_application_smoke::smoke()
+        }
+        Some("verify-elf-application-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-elf-application-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            elf_application_smoke::verify_transcript(&transcript)
+        }
+        Some("native-application-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_application_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("native-application-image") => {
+            reject_extra_arguments(arguments)?;
+            native_application_smoke::build().map(|_| ())
+        }
+        Some("native-application-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_application_smoke::smoke()
+        }
+        Some("verify-native-application-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-native-application-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_application_smoke::verify_transcript(&transcript)
+        }
+        Some("ny-object-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            ny_object_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("ny-object-image") => {
+            reject_extra_arguments(arguments)?;
+            ny_object_smoke::build().map(|_| ())
+        }
+        Some("ny-object-smoke") => {
+            reject_extra_arguments(arguments)?;
+            ny_object_smoke::smoke()
+        }
+        Some("verify-ny-object-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-ny-object-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            ny_object_smoke::verify_transcript(&transcript)
+        }
+        Some("application-profile-image") => {
+            reject_extra_arguments(arguments)?;
+            application_profile_smoke::build().map(|_| ())
+        }
+        Some("application-profile-smoke") => {
+            reject_extra_arguments(arguments)?;
+            application_profile_smoke::smoke()
+        }
+        Some("verify-application-profile-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-application-profile-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            application_profile_smoke::verify_transcript(&transcript)
+        }
+        Some("owned-dispatcher-image") => {
+            reject_extra_arguments(arguments)?;
+            owned_dispatcher_smoke::build().map(|_| ())
+        }
+        Some("owned-dispatcher-smoke") => {
+            reject_extra_arguments(arguments)?;
+            owned_dispatcher_smoke::smoke()
+        }
+        Some("verify-owned-dispatcher-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-owned-dispatcher-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            owned_dispatcher_smoke::verify_transcript(&transcript)
+        }
         Some("dispatcher-image") => {
             reject_extra_arguments(arguments)?;
             dispatcher_smoke::build().map(|_| ())
@@ -2726,6 +2912,33 @@ fn build_image_with_context(
     } else {
         None
     };
+    let veil_payload = if veil_application_smoke::selected(kernel_features)
+        || shared_veil_smoke::selected(kernel_features)
+    {
+        Some(veil_application_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let linux_payload = if linux_application_smoke::selected(kernel_features) {
+        Some(linux_application_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let elf_payload = if elf_application_smoke::selected(kernel_features) {
+        Some(elf_application_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let native_payload = if native_application_smoke::selected(kernel_features) {
+        Some(native_application_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let ny_payload = if ny_object_smoke::selected(kernel_features) {
+        Some(ny_object_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     build_kernel(&root, kernel_features)?;
     let kernel_elf = link_kernel(
         &root,
@@ -2737,7 +2950,46 @@ fn build_image_with_context(
         workspace_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path()),
+        veil_payload
+            .as_ref()
+            .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                linux_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
+                elf_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
+                native_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
+                ny_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            }),
+        shared_veil_smoke::selected(kernel_features),
     )?;
+    if let Some(artifact) = veil_payload.as_ref() {
+        veil_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = linux_payload.as_ref() {
+        linux_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = elf_payload.as_ref() {
+        elf_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_payload.as_ref() {
+        native_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = ny_payload.as_ref() {
+        ny_object_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = workspace_payload.as_ref() {
         workspace_dev::inspect_linked(&root, &kernel_elf, artifact)?;
     }
@@ -2825,7 +3077,23 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if dispatcher_smoke::selected(kernel_features) {
+    let image = build.join(if shared_veil_smoke::selected(kernel_features) {
+        "shared-veil-test.img"
+    } else if veil_application_smoke::selected(kernel_features) {
+        "veil-application-test.img"
+    } else if linux_application_smoke::selected(kernel_features) {
+        "linux-application-test.img"
+    } else if elf_application_smoke::selected(kernel_features) {
+        "elf-application-test.img"
+    } else if native_application_smoke::selected(kernel_features) {
+        "native-application-test.img"
+    } else if ny_object_smoke::selected(kernel_features) {
+        "ny-object-test.img"
+    } else if application_profile_smoke::selected(kernel_features) {
+        "application-profile-test.img"
+    } else if owned_dispatcher_smoke::selected(kernel_features) {
+        "owned-dispatcher-test.img"
+    } else if dispatcher_smoke::selected(kernel_features) {
         "dispatcher-test.img"
     } else if workspace_dev::selected(kernel_features) {
         "workspace-dev.img"
@@ -2902,6 +3170,8 @@ fn link_kernel(
     supervised_renderer_payload: Option<&Path>,
     semantic_surface_payloads: Option<&semantic_surface_artifacts>,
     workspace_payload: Option<&Path>,
+    application_payload: Option<&Path>,
+    discard_unreferenced_sections: bool,
 ) -> Result<PathBuf, String> {
     let kernel_archive = root.join("target/x86_64-unknown-none/release/libanomalous_kernel.a");
     let kernel_linker = root.join("boot/threshold/x86_64/kernel.ld");
@@ -2919,6 +3189,16 @@ fn link_kernel(
         kernel_elf.clone().into_os_string(),
         kernel_archive.into_os_string(),
     ];
+    // The five-task proof otherwise retains unused archive libm sections and
+    // exceeds Threshold's existing 384 KiB staging bound. Remove only sections
+    // unreachable from kernel_main/entry relocations; keep every old profile's
+    // link unchanged. Post-link payload inspection still requires all 12 blobs.
+    if discard_unreferenced_sections {
+        arguments.push(OsString::from("--gc-sections"));
+    }
+    if let Some(payload) = application_payload {
+        arguments.push(payload.to_path_buf().into_os_string());
+    }
     if let Some(payload) = workspace_payload {
         arguments.push(payload.to_path_buf().into_os_string());
     }
@@ -5646,6 +5926,13 @@ fn inspect_normal_feature_exclusion(
     desktop_dev::verify_bytes_absent(&bytes)?;
     workspace_dev::verify_absent(&symbol_listing, &bytes)?;
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
+    owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
+    application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
+    ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
+    veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -6477,6 +6764,7 @@ fn run_qemu(image: &Path, smoke_test: bool) -> Result<(), String> {
         run_qemu_smoke(command, smoke_timeout, &[ready_event])
     } else {
         command
+            .arg("-no-shutdown")
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
@@ -6540,7 +6828,6 @@ fn run_qemu_semantic_surface_transport_smoke(image: &Path) -> Result<(), String>
     let mut command = qemu_command(image)?;
     command
         .arg("-no-reboot")
-        .arg("-no-shutdown")
         .arg("-display")
         .arg("none")
         .arg("-device")
@@ -7116,7 +7403,7 @@ fn wait_for_display_vessel_serial_event(
     loop {
         let transcript =
             read_bounded_optional_utf8_file(serial_log, display_vessel_transcript_limit)?;
-        if transcript.contains(event) {
+        if display_vessel_serial_event_is_complete(&transcript, event) {
             return Ok(());
         }
         if let Some(status) = child
@@ -7135,6 +7422,26 @@ fn wait_for_display_vessel_serial_event(
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn display_vessel_serial_event_is_complete(transcript: &str, event: &str) -> bool {
+    // Serial output arrives a byte at a time. Matching the event name before
+    // its record finishes can let monitor quit truncate the final evidence.
+    if !transcript.ends_with('\n') {
+        return false;
+    }
+    let Some(line) = transcript
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+    else {
+        return false;
+    };
+    let Ok(record) = json_parser::new(line.trim()).parse_record() else {
+        return false;
+    };
+    record_string(&record, "event") == Some(event)
+        && verify_display_vessel_transcript(transcript).is_ok()
 }
 
 fn wait_for_display_vessel_exit(
@@ -7164,6 +7471,7 @@ fn run_qemu_display_demo(image: &Path) -> Result<(), String> {
     println!("display demo will retain the completed public frame until the QEMU window is closed");
     let mut command = qemu_command(image)?;
     command
+        .arg("-no-shutdown")
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
@@ -7664,6 +7972,7 @@ fn run_qemu_supervised_renderer_demo(image: &Path) -> Result<(), String> {
     );
     let mut command = qemu_command(image)?;
     command
+        .arg("-no-shutdown")
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
@@ -7814,7 +8123,7 @@ fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<()
     let large = run_qemu_memory_size(image, "320M", bounds)?;
     verify_memory_size_evidence(small, large)?;
     println!(
-        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
+        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, prepared launch/cancellation, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
         small.initial_free_frames, large.initial_free_frames
     );
     Ok(())
@@ -7866,7 +8175,6 @@ fn run_qemu_interrupt_smoke(image: &Path) -> Result<(), String> {
         .arg("-drive")
         .arg(format!("format=raw,file={}", image.display()))
         .arg("-no-reboot")
-        .arg("-no-shutdown")
         .arg("-display")
         .arg("none")
         .arg("-serial")
@@ -8019,6 +8327,8 @@ fn qemu_command(image: &Path) -> Result<Command, String> {
 fn qemu_command_with_memory(image: &Path, memory_size: &str) -> Result<Command, String> {
     let root = repository_root()?;
     let mut command = Command::new("qemu-system-x86_64");
+    // Proofs using isa-debug-exit must exit on guest shutdown. Interactive
+    // callers opt into -no-shutdown separately to retain their final frame.
     command
         .current_dir(root)
         .arg("-machine")
@@ -8028,7 +8338,6 @@ fn qemu_command_with_memory(image: &Path, memory_size: &str) -> Result<Command, 
         .arg("-drive")
         .arg(format!("format=raw,file={}", image.display()))
         .arg("-no-reboot")
-        .arg("-no-shutdown")
         .arg("-serial")
         .arg("stdio");
     Ok(command)
@@ -8578,6 +8887,7 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.user.ready",
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
+    "kernel.memory_test.launch.verified",
     "kernel.memory_test.passed",
 ];
 
@@ -8601,6 +8911,7 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.user.ready",
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
+    "kernel.memory_test.launch.verified",
     "kernel.memory_test.passed",
 ];
 
@@ -9148,6 +9459,7 @@ fn verify_memory_transcript(
         &lifecycle_records[17],
         &lifecycle_records[18],
         &lifecycle_records[19],
+        &lifecycle_records[20],
     ];
     let observed_memory_events = memory_records
         .iter()
@@ -9800,17 +10112,60 @@ fn verify_memory_transcript(
         require_bool(user_released, expected_memory_events[15], field, true)?;
     }
 
-    let passed = memory_records[16];
+    let launch = memory_records[16];
+    let launch_event = expected_memory_events[16];
+    require_memory_header(
+        launch,
+        launch_event,
+        &[
+            "allocation_failures",
+            "table_write_failures",
+            "payload_failures",
+            "circle_failures",
+            "prepared_cancellations",
+            "unstarted_cancellations",
+            "cleanup_failures",
+            "cleanup_retries",
+            "successful_commits",
+            "prepared_without_tasks",
+            "cancelled_before_cleanup",
+            "commit_before_entry",
+            "retry_restored",
+        ],
+    )?;
+    for (field, expected) in [
+        ("allocation_failures", 4),
+        ("table_write_failures", 1),
+        ("payload_failures", 1),
+        ("circle_failures", 1),
+        ("prepared_cancellations", 1),
+        ("unstarted_cancellations", 5),
+        ("cleanup_failures", 5),
+        ("cleanup_retries", 5),
+        ("successful_commits", 2),
+    ] {
+        require_number(launch, launch_event, field, expected)?;
+    }
+    for field in [
+        "prepared_without_tasks",
+        "cancelled_before_cleanup",
+        "commit_before_entry",
+        "retry_restored",
+    ] {
+        require_bool(launch, launch_event, field, true)?;
+    }
+
+    let passed = memory_records[17];
     require_memory_header(
         passed,
-        expected_memory_events[16],
+        expected_memory_events[17],
         &["roots", "switches", "reused_frames"],
     )?;
-    require_number(passed, expected_memory_events[16], "roots", 2)?;
-    require_number(passed, expected_memory_events[16], "switches", 3)?;
+    require_number(passed, expected_memory_events[17], "roots", 2)?;
+    require_number(passed, expected_memory_events[17], "switches", 3)?;
     require_number(
         passed,
-        expected_memory_events[16],
+        expected_memory_events[17],
         "reused_frames",
         memory_test_data_frames,
     )?;
@@ -14947,6 +15302,37 @@ Usage:\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
+  cargo xtask shared-veil-inspect inspect the unchanged shared veil and client artifacts\n\
+  cargo xtask build-shared-veil build the two-caller supervised veil image\n\
+  cargo xtask smoke-shared-veil prove shared veil ownership and fault isolation\n\
+  cargo xtask verify-shared-veil-log <log> validate shared veil comparison evidence\n\
+  cargo xtask veil-application-inspect inspect the standalone userspace veil and retained clients\n\
+  cargo xtask build-veil-application build the supervised userspace veil comparison image\n\
+  cargo xtask smoke-veil-application prove the userspace veil and dependency-fault comparison\n\
+  cargo xtask verify-veil-application-log <log> validate userspace veil comparison evidence\n\
+  cargo xtask native-application-inspect inspect the bounded native client artifact\n\
+  cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
+  cargo xtask build-linux-application build the bounded Linux SYSCALL comparison image\n\
+  cargo xtask smoke-linux-application prove the Linux producer/native service comparison\n\
+  cargo xtask verify-linux-application-log <log> validate Linux comparison evidence\n\
+  cargo xtask native-application-inspect inspect the bounded native client artifact\n\
+  cargo xtask elf-application-inspect inspect the userspace ELF loader and deployment image\n\
+  cargo xtask elf-application-image build the native-personality ELF comparison image\n\
+  cargo xtask elf-application-smoke prove userspace ELF admission and native parity\n\
+  cargo xtask verify-elf-application-transcript <log> validate ELF loader and comparison evidence\n\
+  cargo xtask native-application-image build the native application service proof image\n\
+  cargo xtask native-application-smoke prove task-owned channels, input and cleanup\n\
+  cargo xtask verify-native-application-transcript <log> validate native service evidence\n\
+  cargo xtask ny-object-inspect qualify the pinned Ny object and freestanding startup\n\
+  cargo xtask ny-object-image build the bounded Ny userspace proof image\n\
+  cargo xtask ny-object-smoke prove Ny startup, computation, faults and cleanup\n\
+  cargo xtask verify-ny-object-transcript <log> validate Ny proof evidence\n\
+  cargo xtask application-profile-image build the bounded x87/SSE2 application proof image\n\
+  cargo xtask application-profile-smoke prove CPU isolation, checked copy and task faults\n\
+  cargo xtask verify-application-profile-transcript <log> validate application-profile evidence\n\
+  cargo xtask owned-dispatcher-image build the owned-root sustained dispatch proof image\n\
+  cargo xtask owned-dispatcher-smoke prove owned-root scheduling and cleanup at two RAM sizes\n\
+  cargo xtask verify-owned-dispatcher-transcript <log> validate owned-root scheduling evidence\n\
   cargo xtask scheduler-smoke prove bounded preemption and user-fault containment\n\
   cargo xtask verify-scheduler-transcript LOG verify a captured scheduler log\n\
   cargo xtask supervision-smoke prove one bounded vessel restart\n\
@@ -15352,6 +15738,7 @@ mod tests {
             r#"{"schema":1,"event":"kernel.memory_test.user.ready","level":"info","roots":2,"tasks":2,"circles":2,"regions_per_root":3,"data_frames":10,"table_frames":18,"active_leases":8,"bound_leases":8,"code_base":"0x0000000000400000","guarded_stack":true,"entry_admitted":true,"privilege_stack_resident":true,"gpr_only":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.user.verified","level":"info","entries":2,"resumed_reports":4,"root_switches":3,"faulted_tasks":1,"exited_tasks":1,"supervisor_read_denied":true,"peer_continued":true,"private_data_isolated":true,"noninitial_stack_return":true,"bootstrap_restored":true,"ts_restored":true,"tss_restored":true,"continuations_cleared":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.user.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_tasks":0,"active_circles":0,"attached_contexts":0,"generations_retired":true,"window_removed":true,"kernel_cr3_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.launch.verified","level":"info","allocation_failures":4,"table_write_failures":1,"payload_failures":1,"circle_failures":1,"prepared_cancellations":1,"unstarted_cancellations":5,"cleanup_failures":5,"cleanup_retries":5,"successful_commits":2,"prepared_without_tasks":true,"cancelled_before_cleanup":true,"commit_before_entry":true,"retry_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
@@ -15533,6 +15920,86 @@ mod tests {
             .replacen(bounds, malformed, 1)
             .replacen("__malformed__", bounds, 1);
         assert!(verify_display_vessel_transcript(&reordered).is_err());
+    }
+
+    #[test]
+    fn display_vessel_capture_waits_for_every_byte_of_the_final_record_and_newline() {
+        let transcript = valid_display_vessel_transcript();
+        let final_start = transcript.rfind('\n').expect("preceding records") + 1;
+        let prefix = &transcript[..final_start];
+        let final_record = &transcript[final_start..];
+        assert!(final_record.contains(display_vessel_passed_event));
+        for end in 0..=final_record.len() {
+            let partial = format!("{prefix}{}", &final_record[..end]);
+            assert!(
+                !display_vessel_serial_event_is_complete(&partial, display_vessel_passed_event),
+                "accepted unterminated final record at byte {end}"
+            );
+            if end < final_record.len() {
+                assert!(
+                    !display_vessel_serial_event_is_complete(
+                        &format!("{partial}\n"),
+                        display_vessel_passed_event
+                    ),
+                    "accepted truncated final record at byte {end}"
+                );
+            }
+        }
+        assert!(!display_vessel_serial_event_is_complete(
+            &format!("{transcript}\r"),
+            display_vessel_passed_event
+        ));
+        for complete in [
+            format!("{transcript}\n"),
+            format!("{}\r\n", transcript.replace('\n', "\r\n")),
+            format!("{transcript}\n\n"),
+        ] {
+            assert!(display_vessel_serial_event_is_complete(
+                &complete,
+                display_vessel_passed_event
+            ));
+        }
+    }
+
+    #[test]
+    fn display_vessel_capture_rejects_forged_malformed_and_unverified_completion() {
+        let transcript = valid_display_vessel_transcript();
+        let final_start = transcript.rfind('\n').expect("preceding records") + 1;
+        let prefix = &transcript[..final_start];
+        let final_record = &transcript[final_start..];
+        for record in [
+            final_record.replace(
+                display_vessel_passed_event,
+                &format!("{display_vessel_passed_event}.forged"),
+            ),
+            format!(
+                r#"{{"schema":1,"event":"unrelated","level":"info","note":"{display_vessel_passed_event}"}}"#
+            ),
+            final_record.replace(
+                r#""terminal":true"#,
+                &format!(r#""terminal":true,"unknown":"{display_vessel_passed_event}""#),
+            ),
+            final_record.replace(r#""calls":772"#, r#""calls":771"#),
+            final_record.replace(r#""terminal":true"#, r#""terminal":true,"terminal":true"#),
+            final_record.replace(r#""terminal":true"#, r#""terminal":"#),
+        ] {
+            let forged = format!("{prefix}{record}\n");
+            assert!(forged.contains(display_vessel_passed_event));
+            assert!(!display_vessel_serial_event_is_complete(
+                &forged,
+                display_vessel_passed_event
+            ));
+        }
+        // A complete final event alone cannot authorize capture without the
+        // preceding verified boot, admission, rendering and release lifecycle.
+        assert!(!display_vessel_serial_event_is_complete(
+            &format!("{final_record}\n"),
+            display_vessel_passed_event
+        ));
+        assert!(!display_vessel_serial_event_is_complete(
+            &format!("{transcript}\n"),
+            "unrelated"
+        ));
     }
 
     #[test]
@@ -17038,6 +17505,7 @@ mod tests {
             "kernel.memory_test.user.ready",
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
+            "kernel.memory_test.launch.verified",
         ] {
             let index = lines
                 .iter()
@@ -17082,6 +17550,7 @@ mod tests {
             "kernel.memory_test.user.ready",
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
+            "kernel.memory_test.launch.verified",
         ] {
             let line = valid
                 .lines()
@@ -17161,6 +17630,7 @@ mod tests {
             "kernel.memory_test.user.ready",
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
+            "kernel.memory_test.launch.verified",
         ] {
             let line = valid
                 .lines()
@@ -17451,6 +17921,7 @@ mod tests {
             "kernel.memory_test.user.ready",
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
+            "kernel.memory_test.launch.verified",
         ] {
             assert!(verify_memory_bytes_absent(event.as_bytes()).is_err());
         }
@@ -17839,6 +18310,14 @@ mod tests {
             desktop_dev::feature,
             workspace_dev::feature,
             dispatcher_smoke::feature,
+            owned_dispatcher_smoke::feature,
+            application_profile_smoke::feature,
+            ny_object_smoke::feature,
+            native_application_smoke::feature,
+            elf_application_smoke::feature,
+            linux_application_smoke::feature,
+            veil_application_smoke::feature,
+            shared_veil_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

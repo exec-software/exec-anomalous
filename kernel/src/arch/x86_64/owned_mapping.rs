@@ -13,11 +13,15 @@ use super::paging::{
     user_accessible, writable,
 };
 use super::resident_plan::{resident_error, resident_plan};
+#[cfg(any(test, feature = "application_profile_test"))]
+use super::user_copy::{copy_direction, copy_plan, copy_span_capacity, user_copy_error};
 use crate::memory::physical::{
     frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
 };
 
-/// Independently live privileged access used while the staged root is inactive.
+/// Independently live privileged access for retained page-table owners.
+/// Construction and mutation require an inactive root; bounded live-copy
+/// preflight additionally permits read-only access to retained active tables.
 ///
 /// # Safety
 ///
@@ -93,6 +97,23 @@ pub(super) struct staged_mapping {
     hardware_used: bool,
 }
 
+/// Checked geometry borrowed from a live owner, still not a dereference grant.
+/// The physical-access owner must independently admit every alias span before
+/// committing bytes, and neither owner may be changed during that operation.
+#[cfg(any(test, feature = "application_profile_test"))]
+pub(super) struct checked_copy_spans<'a> {
+    ranges: [physical_range; copy_span_capacity],
+    count: usize,
+    _owner: &'a staged_mapping,
+}
+
+#[cfg(any(test, feature = "application_profile_test"))]
+impl checked_copy_spans<'_> {
+    pub(super) fn ranges(&self) -> &[physical_range] {
+        &self.ranges[..self.count]
+    }
+}
+
 impl staged_mapping {
     pub(super) fn new(plan: mapping_plan) -> Self {
         Self {
@@ -139,6 +160,169 @@ impl staged_mapping {
     /// Physical geometry of the sorted plan region, not an access grant.
     pub(super) fn data_range(&self, region_index: usize) -> Option<physical_range> {
         self.data.get(region_index)?.as_ref()?.lease.range()
+    }
+
+    /// Check every touched path without changing readiness or the active tree.
+    /// Unlike inactive full-tree validation, this admits the retained current
+    /// root and reads only owned expected table pages, never a PTE-provided
+    /// address. Geometry/permission rejection cannot modify a payload prefix.
+    ///
+    /// # Safety
+    /// The activation owner retains this root, all bound leases, and an
+    /// independent physical alias. The sole BSP has IF clear/NMI masked; no
+    /// allocator, table, task or alias mutation can occur until the copy ends.
+    #[cfg(any(test, feature = "application_profile_test"))]
+    pub(super) unsafe fn preflight_user_copy<'a>(
+        &'a self,
+        memory: &mut impl mapping_memory,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<checked_copy_spans<'a>, user_copy_error> {
+        if self.root_address() != Some(memory.active_root()) {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        // SAFETY: The current-root check preserves this entry point's contract.
+        unsafe { self.preflight_owned_user_copy(memory, direction, address, length) }
+    }
+
+    /// Check an inactive suspended caller's retained tree through the current
+    /// veil's independent physical alias. This is not a cross-task grant.
+    ///
+    /// # Safety
+    /// The activation owner has authenticated a sealed scheduler call authority,
+    /// the exact blocked caller and its frame/root, and the running veil's root
+    /// and privileged stack. `current_root` is that veil root. All owners remain
+    /// live, IF is clear and NMI masked, until the entire copy finishes.
+    #[cfg(any(test, feature = "veil_application_test"))]
+    pub(super) unsafe fn preflight_inactive_user_copy<'a>(
+        &'a self,
+        memory: &mut impl mapping_memory,
+        current_root: u64,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<checked_copy_spans<'a>, user_copy_error> {
+        if current_root == 0
+            || memory.active_root() != current_root
+            || self.root_address() == Some(current_root)
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        // SAFETY: The caller retains both authenticated roots and excludes any
+        // concurrent caller execution, tree change or alias withdrawal.
+        unsafe { self.preflight_owned_user_copy(memory, direction, address, length) }
+    }
+
+    #[cfg(any(test, feature = "application_profile_test"))]
+    unsafe fn preflight_owned_user_copy<'a>(
+        &'a self,
+        memory: &mut impl mapping_memory,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<checked_copy_spans<'a>, user_copy_error> {
+        if !self.is_ready() || !self.hardware_used || self.tables_cleared {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        let plan = copy_plan::new(&self.plan, direction, address, length)?;
+        let tables = self
+            .tables
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?;
+        checked_range(&tables.lease, frame_purpose::page_table, self.table_count())
+            .map_err(|_| user_copy_error::owner_unavailable)?;
+        if !tables.bound {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        let mut result = checked_copy_spans {
+            ranges: [physical_range::new(0, 0); copy_span_capacity],
+            count: 0,
+            _owner: self,
+        };
+        for span in plan.spans() {
+            let region = self
+                .plan
+                .regions()
+                .nth(span.region)
+                .ok_or(user_copy_error::owner_unavailable)?;
+            let owner = self
+                .data
+                .get(span.region)
+                .and_then(Option::as_ref)
+                .ok_or(user_copy_error::owner_unavailable)?;
+            let range = checked_range(
+                &owner.lease,
+                frame_purpose::data,
+                region.extent().page_count() as usize,
+            )
+            .map_err(|_| user_copy_error::owner_unavailable)?;
+            if !owner.bound
+                || span
+                    .region_offset
+                    .checked_add(span.length as u64)
+                    .is_none_or(|end| end > range.length)
+            {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            let physical = range
+                .base
+                .checked_add(span.region_offset)
+                .ok_or(user_copy_error::owner_unavailable)?;
+            let indexes = paging::indexes(span.virtual_address);
+            let mut path = [0; 4];
+            for (depth, (level, prefix, entry_index)) in [
+                (table_level::root, 0, indexes.pml4),
+                (
+                    table_level::directory_pointer,
+                    span.virtual_address >> 39,
+                    indexes.directory_pointer,
+                ),
+                (
+                    table_level::directory,
+                    span.virtual_address >> 30,
+                    indexes.directory,
+                ),
+                (table_level::leaf, span.virtual_address >> 21, indexes.table),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let table_index = self
+                    .plan
+                    .tables()
+                    .iter()
+                    .position(|node| node.level() == level && node.prefix() == prefix)
+                    .ok_or(user_copy_error::translation_mismatch)?;
+                let table = self
+                    .table_address(table_index)
+                    .map_err(|_| user_copy_error::owner_unavailable)?;
+                let expected = self
+                    .expected_entry(table_index, entry_index)
+                    .map_err(|_| user_copy_error::owner_unavailable)?;
+                // SAFETY: This address is derived from our retained table
+                // lease, not from the actual (possibly corrupt) parent entry.
+                let actual = unsafe { memory.read_entry(table, entry_index) }
+                    .ok_or(user_copy_error::access_unavailable)?;
+                if expected & present == 0
+                    || actual & !self.permitted_runtime_bits(table_index, expected) != expected
+                {
+                    return Err(user_copy_error::translation_mismatch);
+                }
+                path[depth] = actual;
+            }
+            let permissions = paging::effective_permissions_from_path(&path);
+            if !permissions.present
+                || !permissions.user
+                || (direction == copy_direction::to_user && !permissions.writable)
+                || paging::entry_address(path[3]) != physical & !(page_size - 1)
+            {
+                return Err(user_copy_error::translation_mismatch);
+            }
+            result.ranges[result.count] = physical_range::new(physical, span.length as u64);
+            result.count += 1;
+        }
+        Ok(result)
     }
 
     pub(super) fn is_ready(&self) -> bool {
@@ -1337,6 +1521,392 @@ mod tests {
             assert_retained(&owner, &allocator);
             finish(&mut owner, &mut allocator, &mut memory);
         }
+    }
+
+    #[test]
+    fn user_copy_preflight_accepts_active_cross_page_ranges_and_hardware_bits() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        let mut owner = mixed_owner();
+        // SAFETY: All physical accesses use the isolated allocator RAM model.
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        let root = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+        memory.active = root;
+        for base in [0x800000, distant_stack] {
+            for address in [base, base + page_size] {
+                let path = memory.path(root, address).unwrap();
+                let indexes = paging::indexes(address);
+                for (table, index, bits) in [
+                    (root, indexes.pml4, 1 << 5),
+                    (
+                        paging::entry_address(path[0]),
+                        indexes.directory_pointer,
+                        1 << 5,
+                    ),
+                    (paging::entry_address(path[1]), indexes.directory, 1 << 5),
+                    (
+                        paging::entry_address(path[2]),
+                        indexes.table,
+                        (1 << 5) | (1 << 6),
+                    ),
+                ] {
+                    let slot = memory.word(table, index).unwrap();
+                    memory.words[slot] |= bits;
+                }
+            }
+        }
+        let accounting = allocator.accounting();
+        let words = memory.words.clone();
+        let writes = memory.writes;
+        let clears = memory.clears;
+        for (region, base) in [(2, 0x800000), (3, distant_stack)] {
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                let spans = unsafe {
+                    owner.preflight_user_copy(&mut memory, direction, base + page_size - 7, 19)
+                }
+                .unwrap();
+                let range = owner.data_range(region).unwrap();
+                assert_eq!(
+                    spans.ranges(),
+                    &[
+                        physical_range::new(range.base + page_size - 7, 7),
+                        physical_range::new(range.base + page_size, 12),
+                    ]
+                );
+            }
+        }
+        // User-readable RX and RO regions are accepted for reads only.
+        for address in [0x400003, 0x5ffffd] {
+            assert!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::from_user, address, 11)
+                }
+                .is_ok()
+            );
+            assert_eq!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::to_user, address, 11)
+                }
+                .err(),
+                Some(user_copy_error::permission_denied)
+            );
+        }
+        assert_eq!(memory.words, words);
+        assert_eq!(memory.writes, writes);
+        assert_eq!(memory.clears, clears);
+        assert_eq!(allocator.accounting(), accounting);
+        assert!(owner.is_ready());
+        memory.active = 0;
+        finish(&mut owner, &mut allocator, &mut memory);
+    }
+
+    #[test]
+    fn user_copy_rejects_invalid_complete_ranges_before_reading_any_translation() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        let mut owner = mixed_owner();
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        memory.active = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+        let before = memory.words.clone();
+        let reads = memory.reads;
+        for (address, length, expected) in [
+            (0x800000, 0, user_copy_error::empty),
+            (0x800000, 4097, user_copy_error::too_large),
+            (0x801fff, 2, user_copy_error::unmapped),
+            (
+                distant_stack + 2 * page_size - 1,
+                2,
+                user_copy_error::unmapped,
+            ),
+            (0x100000, 8, user_copy_error::unmapped),
+            (0xffff_9000_0000_0000, 8, user_copy_error::non_user_address),
+            (u64::MAX - 3, 8, user_copy_error::address_overflow),
+        ] {
+            assert_eq!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::to_user, address, length)
+                }
+                .err(),
+                Some(expected)
+            );
+        }
+        assert_eq!(memory.reads, reads);
+        assert_eq!(memory.words, before);
+        assert!(owner.is_ready());
+        memory.active = 0;
+        finish(&mut owner, &mut allocator, &mut memory);
+    }
+
+    #[test]
+    fn user_copy_rejects_mutated_paths_without_following_unowned_parent_addresses() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        let mut owner = mixed_owner();
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        let root = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+        memory.active = root;
+        let address = 0x800003;
+        let path = memory.path(root, address).unwrap();
+        let indexes = paging::indexes(address);
+        let locations = [
+            (root, indexes.pml4),
+            (paging::entry_address(path[0]), indexes.directory_pointer),
+            (paging::entry_address(path[1]), indexes.directory),
+            (paging::entry_address(path[2]), indexes.table),
+        ];
+        for (depth, (table, index)) in locations.into_iter().enumerate() {
+            let slot = memory.word(table, index).unwrap();
+            let original = memory.words[slot];
+            for mask in [
+                present,
+                user_accessible,
+                writable,
+                paging::huge_page,
+                paging::no_execute,
+                1 << 40,
+            ] {
+                memory.words[slot] = original ^ mask;
+                let before = memory.words.clone();
+                let reads = memory.reads;
+                assert_eq!(
+                    unsafe {
+                        owner.preflight_user_copy(&mut memory, copy_direction::to_user, address, 17)
+                    }
+                    .err(),
+                    Some(user_copy_error::translation_mismatch)
+                );
+                assert_eq!(memory.reads - reads, depth + 1);
+                assert_eq!(memory.words, before);
+                assert!(owner.is_ready());
+                memory.words[slot] = original;
+            }
+        }
+        // A valid first page cannot hide an invalid final page or permit a
+        // prefix write: the whole request still produces no usable spans.
+        let tail = memory
+            .word(paging::entry_address(path[2]), indexes.table + 1)
+            .unwrap();
+        let original = memory.words[tail];
+        memory.words[tail] &= !writable;
+        let before = memory.words.clone();
+        assert_eq!(
+            unsafe {
+                owner.preflight_user_copy(&mut memory, copy_direction::to_user, 0x800ff9, 19)
+            }
+            .err(),
+            Some(user_copy_error::translation_mismatch)
+        );
+        assert_eq!(memory.words, before);
+        memory.words[tail] = original;
+        memory.active = 0;
+        finish(&mut owner, &mut allocator, &mut memory);
+    }
+
+    #[test]
+    fn user_copy_read_failures_and_owner_state_reject_without_withdrawing_readiness() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        let mut owner = mixed_owner();
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(
+            unsafe {
+                owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x800ff9, 19)
+            }
+            .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        let root = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+        memory.active = root;
+        let before = memory.words.clone();
+        for read in 1..=8 {
+            memory.fail_read = Some(memory.reads + read);
+            assert_eq!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x800ff9, 19)
+                }
+                .err(),
+                Some(user_copy_error::access_unavailable)
+            );
+            assert_eq!(memory.words, before);
+            assert!(owner.is_ready());
+        }
+        memory.reset_faults();
+        for mutation in 0..5 {
+            match mutation {
+                0 => memory.active = 0,
+                1 => owner.tables.as_mut().unwrap().bound = false,
+                2 => owner.data[2].as_mut().unwrap().bound = false,
+                3 => owner.tables_cleared = true,
+                4 => owner.stage = stage::withdrawing,
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                unsafe {
+                    owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x800ff9, 19)
+                }
+                .err(),
+                Some(user_copy_error::owner_unavailable)
+            );
+            memory.active = root;
+            owner.tables.as_mut().unwrap().bound = true;
+            owner.data[2].as_mut().unwrap().bound = true;
+            owner.tables_cleared = false;
+            owner.stage = stage::ready;
+        }
+        assert_eq!(memory.words, before);
+        memory.active = 0;
+        finish(&mut owner, &mut allocator, &mut memory);
+        assert_eq!(
+            unsafe {
+                owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x800000, 1)
+            }
+            .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+    }
+
+    #[test]
+    fn inactive_copy_requires_distinct_live_root_and_checks_every_touched_caller_page() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut memory = fake_memory::new();
+        let mut owner = mixed_owner();
+        // SAFETY: The isolated model owns all table/data storage. The unrelated
+        // active root is inert test metadata; every read uses modeled RAM.
+        unsafe { owner.build(&mut allocator, &mut memory) }.unwrap();
+        let root = unsafe { owner.prepare_activation(&allocator, &mut memory) }.unwrap();
+        let current_root = 0x9000000;
+        memory.active = current_root;
+        let before = memory.words.clone();
+        let accounting = allocator.accounting();
+        for (region, base) in [(2, 0x800000), (3, distant_stack)] {
+            for direction in [copy_direction::from_user, copy_direction::to_user] {
+                let spans = unsafe {
+                    owner.preflight_inactive_user_copy(
+                        &mut memory,
+                        current_root,
+                        direction,
+                        base + page_size - 7,
+                        19,
+                    )
+                }
+                .unwrap();
+                let range = owner.data_range(region).unwrap();
+                assert_eq!(
+                    spans.ranges(),
+                    &[
+                        physical_range::new(range.base + page_size - 7, 7),
+                        physical_range::new(range.base + page_size, 12),
+                    ]
+                );
+            }
+        }
+        // The old entry point still refuses to copy a noncurrent root.
+        assert_eq!(
+            unsafe {
+                owner.preflight_user_copy(&mut memory, copy_direction::from_user, 0x800000, 1)
+            }
+            .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        for (address, length, error) in [
+            (0x400000, 8, user_copy_error::permission_denied),
+            (0x801fff, 2, user_copy_error::unmapped),
+            (
+                distant_stack + 2 * page_size - 1,
+                2,
+                user_copy_error::unmapped,
+            ),
+            (0xffff_9000_0000_0000, 8, user_copy_error::non_user_address),
+            (u64::MAX - 3, 8, user_copy_error::address_overflow),
+            (0x800000, 0, user_copy_error::empty),
+            (0x800000, 4097, user_copy_error::too_large),
+        ] {
+            let reads = memory.reads;
+            assert_eq!(
+                unsafe {
+                    owner.preflight_inactive_user_copy(
+                        &mut memory,
+                        current_root,
+                        copy_direction::to_user,
+                        address,
+                        length,
+                    )
+                }
+                .err(),
+                Some(error)
+            );
+            assert_eq!(memory.reads, reads);
+        }
+        for (active, expected) in [(0, 0), (current_root, root), (root, root)] {
+            memory.active = active;
+            let reads = memory.reads;
+            assert_eq!(
+                unsafe {
+                    owner.preflight_inactive_user_copy(
+                        &mut memory,
+                        expected,
+                        copy_direction::to_user,
+                        0x800ff9,
+                        19,
+                    )
+                }
+                .err(),
+                Some(user_copy_error::owner_unavailable)
+            );
+            assert_eq!(memory.reads, reads);
+        }
+        memory.active = current_root;
+        for read in 1..=8 {
+            memory.fail_read = Some(memory.reads + read);
+            assert_eq!(
+                unsafe {
+                    owner.preflight_inactive_user_copy(
+                        &mut memory,
+                        current_root,
+                        copy_direction::to_user,
+                        0x800ff9,
+                        19,
+                    )
+                }
+                .err(),
+                Some(user_copy_error::access_unavailable)
+            );
+        }
+        memory.reset_faults();
+        let path = memory.path(root, 0x801000).unwrap();
+        let leaf = memory
+            .word(
+                paging::entry_address(path[2]),
+                paging::indexes(0x801000).table,
+            )
+            .unwrap();
+        memory.words[leaf] &= !writable;
+        let corrupted = memory.words.clone();
+        assert_eq!(
+            unsafe {
+                owner.preflight_inactive_user_copy(
+                    &mut memory,
+                    current_root,
+                    copy_direction::to_user,
+                    0x800ff9,
+                    19,
+                )
+            }
+            .err(),
+            Some(user_copy_error::translation_mismatch)
+        );
+        assert_eq!(memory.words, corrupted);
+        memory.words[leaf] = before[leaf];
+        assert_eq!(memory.words, before);
+        assert_eq!(allocator.accounting(), accounting);
+        assert!(owner.is_ready());
+        memory.active = 0;
+        finish(&mut owner, &mut allocator, &mut memory);
     }
 
     #[test]

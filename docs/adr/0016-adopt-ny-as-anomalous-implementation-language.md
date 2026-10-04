@@ -3,6 +3,11 @@
 - Status: Proposed
 - Date: 2026-09-09
 
+Update, 2026-10-03: [ADR 0045](0045-select-native-antimatter-ny-and-hag-direction.md)
+accepts Ny as the official language direction. This proposal's technical
+adoption and privileged-migration gates remain open; the capability inventory
+below describes the September 9 checkpoint, not the current host toolchain.
+
 If accepted, this record supersedes only the primary-language portion of
 [ADR 0003](0003-rust-assembly-and-code-style.md). Its requirements for narrow,
 documented assembly and uniform project style remain in force. Existing

@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-09-27
+date: 2026-10-04
 tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
@@ -18,6 +18,17 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md) | Independent three-task syscall-policy boundary and staged dependency-fault containment; bounded qualification complete |
+| [Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md) | Qualified Linux startup/SYSCALL and bounded record-device comparison; 37 matrix jobs plus two restorations |
+| [ELF Application Log](Development/2026-10-03%20ELF%20Application%20Log.md) | Qualified userspace ELF/native loading comparison; 35 matrix jobs and two restoration jobs passed |
+| [Shared Veil Log](Development/2026-10-04%20Shared%20Veil%20Log.md) | Two callers share a supervised userspace veil with independent routes, caller survival and shared-fault revocation; all 41 qualification checks and two restorations passed, no OOM |
+| [Native Application Log](Development/2026-10-03%20Native%20Application%20Log.md) | Independent bounded Rust editor/service tasks, real Antimatter reference behavior, copied surface/input and deferred presentation; all 33 matrix jobs passed on 291 unchanged frozen files |
+| [Ny Object Log](Development/2026-10-03%20Ny%20Object%20Log.md) | Pinned Ny scalar object, inspected startup/runtime shim, initialized-data and timer-return proof, and failure/peer contrast; all 30 targets passed on 272 unchanged frozen files |
+| [Application Profile Log](Development/2026-10-03%20Application%20Profile%20Log.md) | Internal eager x87/SSE2 state, bounded owner-checked copies and selected user faults through last-current cleanup; all 28 targets passed on 265 unchanged frozen files, including TCG/AMD KVM |
+| [Owned Sustained Dispatch Log](Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md) | Two retained launches through 64 preemptions and 16 survivor ticks, admission rollback and stack cleanup retries; all 26 targets qualified across documented phases, with TCG/KVM evidence |
+| [Prepared Launch Ownership Log](Development/2026-10-03%20Prepared%20Launch%20Ownership%20Log.md) | Retained preparation, explicit task publication, cancellation and cleanup retries toward the native Antimatter ABI workload |
+| [Native Antimatter Direction Log](Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md) | Official Antimatter/Ny/HAG direction, sibling source audit, and proposed native editor acceptance after kernel gates |
+| [Development Environment Recovery Log](Development/2026-10-03%20Development%20Environment%20Recovery%20Log.md) | Replacement host setup, QEMU corrections, all 24 passed targets, memory limits, and workspace launch |
 | [Owned User Execution Log](Development/2026-09-27%20Owned%20User%20Execution%20Log.md) | Two real low-address ring-3 tasks, exact resumed-stack/terminal proofs, complete restoration, and all 24 passed validation targets including TCG/KVM |
 | [User Mapping Plan Log](Development/2026-09-26%20User%20Mapping%20Plan%20Log.md) | Inert multi-region geometry, checked physical/kernel address domains, 19 new tests, and 23 passed regression targets |
 | [Owned Mapping Construction Log](Development/2026-09-26%20Owned%20Mapping%20Construction%20Log.md) | Real inactive user trees, a temporary supervisor physical alias, retained failure ownership, cleanup retry, and 24 passed regression targets |
@@ -25,7 +36,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | [Passwordless Identity Log](Development/2026-09-26%20Passwordless%20Identity%20Log.md) | Ethereal comparison and proposed entity, authenticator, authority, administration, recovery, and future biometric boundaries |
 | [Identity and Authority](../docs/architecture/identity-and-authority.md) | Proposed modular passwordless architecture; implemented kernel identity remains distinct from authentication |
 | [Sustained Native Dispatch Log](Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md) | Validated sustained-dispatch proof, final TCG/KVM and full-matrix evidence, VirtualBox limit, and native ABI readiness correction |
-| [Execution Readiness](../docs/architecture/execution-readiness.md) | Source-backed native ABI/artifact audit and modular launch, Reliquary, Linux, and macOS gates |
+| [Execution Readiness](../docs/architecture/execution-readiness.md) | Source-backed native ABI/artifact audit and launch, Ny/Antimatter, Reliquary, Linux, and macOS gates |
 | [Window Content Surfaces Log](Development/2026-09-26%20Window%20Content%20Surfaces%20Log.md) | Bounded caller-rendered window content, granted ownership, Graphics Lab, and final native/regression evidence |
 | [Mouse Responsiveness Log](Development/2026-09-26%20Mouse%20Responsiveness%20Log.md) | Measured pointer improvement, bounded batching, exact compositor/transfer optimizations, and final native/regression evidence |
 | [Desktop Click Lifecycle Log](Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md) | Cancellable release activation, canonical pressed feedback, and the checkpoint before further kernel work |
@@ -256,10 +267,11 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > [Sustained Native Dispatch Log](Development/2026-09-26%20Sustained%20Native%20Dispatch%20Log.md)
 > records the new increment. The native format is not done: experimental rites
 > exist, but canonical invocation encoding, a general versioned launch
-> contract, and Reliquary framing remain open. Linux ELF/syscall work follows
-> those gates, then an independent Mach-O/Darwin veil for macOS.
+> contract, and Reliquary framing remained open at that checkpoint. Its planned
+> Linux ELF/syscall follow-up is now bounded by ADRs 0051/0052; the independent
+> Mach-O/Darwin veil remains open.
 >
-> **Current kernel increment:** Proposed
+> **Owned-user checkpoint:** Proposed
 > [ADR 0044](../docs/adr/0044-prove-owned-low-address-user-execution.md) executes
 > two real GPR-only ring-3 tasks over owned low-address roots. Four exact private
 > reports resume at noninitial stack pointers; B's denied supervisor read faults
@@ -271,6 +283,61 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > records final results and measured runtime-image changes. This does not define a syscall ABI, loader, general user-copy, or permanent
 > kernel layout.
 >
+> **Preceding kernel increment:** Proposed
+> [ADR 0047](../docs/adr/0047-prove-sustained-dispatch-over-retained-launches.md)
+> composes two retained prepared launches with 64 timer preemptions, an exact
+> UD2 fault, and 16 survivor ticks. Both owners remain live until both tasks are
+> terminal; partial admission withdrawal and two failed stack clears preserve
+> cleanup ownership. Focused tests, 96-MiB/320-MiB TCG/KVM proofs, and all 26
+> regression targets qualified across documented phases. The final 258-file
+> freeze remained unchanged after a narrow display-capture harness correction.
+> The
+> [Owned Sustained Dispatch Log](Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
+> records that checkpoint's evidence.
+>
+> **Preceding kernel increment:** Proposed
+> [ADR 0048](../docs/adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+> adds eager x87/SSE2 ownership, bounded current-task copies and selected user
+> faults through last-current cleanup. All 28 targets passed on 265 unchanged
+> frozen files, including both RAM sizes under TCG and actual AMD-host KVM.
+> The [Application Profile Log](Development/2026-10-03%20Application%20Profile%20Log.md)
+> records final evidence and limits. TLS, AVX/XSAVE and full untrusted-program
+> admission remain open; Antimatter is the first intended actual application ABI test.
+>
+> **Preceding increment:** Proposed
+> [ADR 0049](../docs/adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+> qualifies one pinned Ny object and inspected startup shim, with real generated
+> integer/f64 work, copied initialized data and failure/peer contrast. All 30 targets
+> passed on 272 unchanged frozen files, including two-size TCG/AMD KVM proofs.
+> The [Ny Object Log](Development/2026-10-03%20Ny%20Object%20Log.md) records final evidence.
+> Task-bound surface/input and a native Antimatter frontend follow; the hosted Ny
+> runtime, general executable admission and workspace persistence remain open.
+>
+> **Completed native application checkpoint:** Proposed
+> [ADR 0050](../docs/adr/0050-prove-a-bounded-native-application-contract.md)
+> implements independent Rust editor/service tasks, copied surface/input, a
+> seven-state real Antimatter reference trace and deferred final presentation.
+> All 33 matrix jobs passed on 291 unchanged frozen files, including two-size
+> TCG/KVM and capture proofs. Final evidence is in the
+> [Native Application Log](Development/2026-10-03%20Native%20Application%20Log.md).
+> ADRs 0051/0052 subsequently qualify bounded ELF and Linux entry/device
+> comparisons. This is no full editor port.
+>
+> **Completed Linux checkpoint:** Proposed
+> [ADR 0052](../docs/adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+> qualifies the Linux producer/native service comparison with 37 matrix jobs
+> and two restorations on 313 unchanged frozen files. TCG/KVM two-size boots
+> and captures match; its next userspace-policy gate is implemented by ADR 0053.
+> The [Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md)
+> records the fixed device subset and limits.
+>
+> **Current increment:** Proposed [ADR 0053](../docs/adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+> implements a third userspace policy task, sealed blocked-caller transactions,
+> inert effects and dependency-fault containment. All 39 matrix jobs and two restorations passed; evidence is
+> in the [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md). Fixed startup
+> remains a controller fixture; multi-caller supervision and application
+> runtime/service capabilities are the next gates.
+>
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable
 > configuration, scanout/page-flip/GPU completion, and a normal-image desktop.
@@ -280,3 +347,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 >
 > **Blocking:** no project blocker; many required kernel and user-space
 > facilities are not yet implemented.
+
+- [2026-10-03 ELF Application Log](Development/2026-10-03%20ELF%20Application%20Log.md): completed userspace loader and native/ELF comparison qualification.
+- [2026-10-04 Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md): qualified bounded Linux startup/SYSCALL and record-device comparison; historical gate followed by ADR 0053.
+- [2026-10-04 Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md): implemented userspace syscall policy and dependency-fault containment; bounded qualification complete.

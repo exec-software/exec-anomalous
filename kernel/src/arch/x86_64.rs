@@ -9,6 +9,10 @@ use core::arch::{asm, global_asm};
 ))]
 mod active_mapping_test;
 mod address_space;
+#[cfg(any(test, feature = "application_profile_test"))]
+mod application_cpu;
+#[cfg(any(test, feature = "application_profile_test"))]
+mod application_fault;
 #[cfg(all(
     feature = "circle_test",
     not(feature = "input_wait_test"),
@@ -27,6 +31,7 @@ mod control_test;
 mod descriptors;
 #[cfg(all(
     feature = "dispatcher_test",
+    not(feature = "owned_dispatcher_test"),
     not(test),
     not(any(
         feature = "fault_test",
@@ -47,6 +52,98 @@ mod descriptors;
 ))]
 mod dispatcher_runtime;
 #[cfg(all(
+    feature = "owned_dispatcher_test",
+    not(feature = "application_profile_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[path = "x86_64/owned_dispatcher_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
+    feature = "application_profile_test",
+    not(feature = "ny_object_test"),
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[path = "x86_64/application_profile_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
+    feature = "ny_object_test",
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[path = "x86_64/ny_object_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
+    feature = "native_application_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[path = "x86_64/native_application_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
     feature = "display_vessel_test",
     not(feature = "supervised_renderer_test"),
     not(feature = "semantic_surface_transport_test"),
@@ -63,7 +160,33 @@ mod idt;
 ))]
 mod input_wait_test;
 mod interrupts;
+#[cfg(test)]
+mod linux_application_calls;
+#[cfg(feature = "linux_application_test")]
+mod linux_syscall;
 mod mapping_plan;
+#[cfg(all(
+    feature = "owned_dispatcher_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+mod owned_execution;
+mod user_copy;
 mod user_entry_plan;
 #[cfg(any(
     test,
@@ -118,9 +241,10 @@ mod owned_mapping;
 ))]
 mod owned_mapping_test;
 mod paging;
-#[cfg(any(test, feature = "memory_test"))]
+#[cfg(any(test, feature = "memory_test", feature = "owned_dispatcher_test"))]
 mod physical_access;
 mod physical_window;
+mod prepared_launch;
 mod resident_plan;
 #[cfg(any(
     test,
@@ -722,6 +846,7 @@ pub fn run_dispatcher_test() {
 
 #[cfg(all(
     feature = "dispatcher_test",
+    not(feature = "owned_dispatcher_test"),
     not(test),
     not(any(
         feature = "fault_test",
@@ -742,5 +867,105 @@ pub fn run_dispatcher_test() {
 ))]
 global_asm!(
     include_str!("x86_64/dispatcher_runtime_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "owned_dispatcher_test",
+    not(feature = "application_profile_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/owned_dispatcher_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "application_profile_test",
+    not(feature = "ny_object_test"),
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/application_profile_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "ny_object_test",
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/ny_object_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "native_application_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/native_application_entry.S"),
     options(att_syntax)
 );

@@ -11,16 +11,17 @@ use super::mapping_plan::{
     mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
 };
 use super::memory_test::fail;
-use super::owned_mapping::staged_mapping;
+use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::paging::{self, page_permissions, page_size};
 use super::physical_access::bootstrap_physical_access;
+use super::prepared_launch::prepared_launch;
 use super::user_entry_plan::user_entry_plan;
 use super::user_fault_gate::{self, user_action, user_expectation, user_observation, user_phase};
-use crate::circle::{circle_child_kind, circle_table};
+use crate::circle::circle_table;
 use crate::console::serial_port;
 use crate::identity::{fixture_principal_id, task_identity};
 use crate::memory::physical::{frame_allocator, physical_range};
-use crate::task::{synthetic_origin_metadata, task_binding, task_state, task_table};
+use crate::task::{synthetic_origin_metadata, task_state, task_table};
 
 const code_base: u64 = 0x400000;
 const data_base: u64 = 0x800000;
@@ -88,28 +89,43 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
     let kernel_stack = access
         .bootstrap_stack()
         .unwrap_or_else(|| fail("user_kernel_stack"));
-    let mut first = make_resident_stage(plan(), &access, kernel_stack);
-    let mut second = make_resident_stage(plan(), &access, kernel_stack);
-    for owner in [&mut first, &mut second] {
-        // SAFETY: Inactive private leases and reserved resident storage remain
-        // exclusively retained; access uses the independent high alias.
-        require(
-            unsafe { owner.build(allocator, &mut access) }.is_ok(),
-            "user_build",
-        );
-    }
     let source = symbol_address!(owned_user_payload_start);
     let length = symbol_address!(owned_user_payload_end)
         .checked_sub(source)
         .filter(|length| *length > 0 && *length <= page_size)
         .unwrap_or_else(|| fail("user_payload_length"));
-    let admissions = [&first, &second].map(|owner| {
-        user_entry_plan::new(owner.plan(), 0, length, code_base, 2, stack_top)
-            .unwrap_or_else(|_| fail("user_entry_admission"))
-    });
-    for (index, owner) in [&first, &second].into_iter().enumerate() {
-        populate(owner, &access, source, length, index as u64);
+    let mut circles = circle_table::new();
+    let empty_circles = circles.accounting();
+    let mut tasks = task_table::new();
+    prove_cancellation(
+        allocator,
+        &mut access,
+        &mut circles,
+        &mut tasks,
+        kernel_stack,
+        source,
+        length,
+    );
+    let mut first = launch(&access, kernel_stack, length);
+    let mut second = launch(&access, kernel_stack, length);
+    for (index, owner) in [&mut first, &mut second].into_iter().enumerate() {
+        // SAFETY: Every private lease and the independent high alias remain
+        // retained. Successful population copies and verifies the whole payload.
+        require(
+            unsafe {
+                owner.prepare(allocator, &mut access, &mut circles, |mapping, access| {
+                    populate(mapping, access, source, length, index as u64)
+                })
+            }
+            .is_ok(),
+            "user_prepare",
+        );
+        require(
+            owner.is_prepared() && owner.task().is_none() && tasks.active_count() == 0,
+            "user_preparation_published_task",
+        );
     }
+    let admissions = [first.admission(), second.admission()];
     let (privilege_start, privilege_end) = descriptors::bootstrap_privilege_stack_range();
     // SAFETY: Resident admission verified the initialized private TSS and all
     // selected stacks. This proof never replaces the RSP0 selection.
@@ -118,15 +134,12 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
             && descriptors::wipe_privilege_stack(),
         "user_privilege_stack",
     );
-    let mut circles = circle_table::new();
-    let empty_circles = circles.accounting();
-    let identities = [
-        circles.create().unwrap_or_else(|_| fail("user_circle_a")),
-        circles.create().unwrap_or_else(|_| fail("user_circle_b")),
-    ];
+    let identities =
+        [&first, &second].map(|owner| owner.circle().unwrap_or_else(|| fail("user_circle")));
     let expected = expectation(
         admissions[0],
         first
+            .mapping()
             .root_address()
             .unwrap_or_else(|| fail("user_first_root")),
         0,
@@ -135,7 +148,7 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         source,
     );
     let mut context = user_context {
-        tasks: task_table::new(),
+        tasks,
         active: None,
         expected,
         phase: None,
@@ -146,33 +159,20 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         completion: 0,
         reports: 0,
     };
-    let tasks = core::array::from_fn::<_, 2, _>(|index| {
-        let circle = identities[index];
-        require(
-            circles
-                .attach_child(circle, circle_child_kind::address_space)
-                .is_ok(),
-            "user_root_attachment",
-        );
-        require(
-            circles
-                .attach_children(circle, circle_child_kind::mapping, 3)
-                .is_ok(),
-            "user_mapping_attachment",
-        );
-        context
-            .tasks
-            .create(
+    let tasks = [&mut first, &mut second].map(|owner| {
+        owner
+            .commit(
+                &mut context.tasks,
                 &mut circles,
-                task_binding::new(
-                    circle,
-                    fixture_principal_id::new(index as u64 + 1)
-                        .unwrap_or_else(|| fail("user_fixture_identity")),
-                    synthetic_origin_metadata::machine_role_fixture,
-                    admissions[index].bounds(),
-                ),
+                fixture_principal_id::new(if owner.circle() == Some(identities[0]) {
+                    1
+                } else {
+                    2
+                })
+                .unwrap_or_else(|| fail("user_fixture_identity")),
+                synthetic_origin_metadata::machine_role_fixture,
             )
-            .unwrap_or_else(|_| fail("user_task_create"))
+            .unwrap_or_else(|_| fail("user_task_commit"))
     });
     let owned = allocator.accounting();
     require(
@@ -192,7 +192,19 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         r#"{{"schema":1,"event":"kernel.memory_test.user.ready","level":"info","roots":2,"tasks":2,"circles":2,"regions_per_root":3,"data_frames":10,"table_frames":18,"active_leases":8,"bound_leases":8,"code_base":"0x0000000000400000","guarded_stack":true,"entry_admitted":true,"privilege_stack_resident":true,"gpr_only":true}}"#
     );
     {
-        let mut session = root_session::new([&mut first, &mut second], &mut access, kernel_stack);
+        // SAFETY: Committed owners remain live and cannot be cancelled while
+        // their mappings are borrowed by the retained activation session.
+        let stages = unsafe {
+            [
+                first
+                    .committed_mapping_mut()
+                    .unwrap_or_else(|_| fail("user_first_commit")),
+                second
+                    .committed_mapping_mut()
+                    .unwrap_or_else(|_| fail("user_second_commit")),
+            ]
+        };
+        let mut session = root_session::new(stages, &mut access, kernel_stack);
         // SAFETY: Both resident profiles and every descriptor/stack were checked;
         // no owner or bootstrap alias can be withdrawn during this borrow.
         require(
@@ -253,13 +265,19 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         "user_continuation_restoration",
     );
     for (index, owner) in [&first, &second].into_iter().enumerate() {
-        inspect_data(owner, &access, index as u64, 2);
+        inspect_data(owner.mapping(), &access, index as u64, 2);
     }
     for owner in [&mut first, &mut second] {
         // SAFETY: Roots are detached and flushed; only hardware A/D changes are
         // admitted by the exact retained owner's post-execution verification.
         require(
-            unsafe { owner.validate(allocator, &mut access) }.is_ok(),
+            unsafe {
+                owner
+                    .committed_mapping_mut()
+                    .unwrap_or_else(|_| fail("user_committed_validation"))
+                    .validate(allocator, &mut access)
+            }
+            .is_ok(),
             "user_hardware_validation",
         );
     }
@@ -271,28 +289,13 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         // SAFETY: Bootstrap restoration and session withdrawal completed; task
         // records remain terminal and retain their circle attachments meanwhile.
         require(
-            unsafe { owner.cleanup(allocator, &mut access) }.is_ok(),
+            unsafe { owner.cancel(allocator, &mut access, &mut context.tasks, &mut circles) }
+                .is_ok(),
             "user_owner_cleanup",
         );
         require(
-            circles
-                .detach_children(identities[index], circle_child_kind::mapping, 3)
-                .is_ok()
-                && circles
-                    .detach_child(identities[index], circle_child_kind::address_space)
-                    .is_ok(),
-            "user_mapping_detach",
-        );
-        require(
-            context.tasks.destroy(&mut circles, tasks[index]).is_ok(),
-            "user_task_destroy",
-        );
-        require(
-            circles.destroy(identities[index]).is_ok(),
-            "user_circle_destroy",
-        );
-        require(
-            context.tasks.validate(tasks[index]).is_err()
+            owner.is_released()
+                && context.tasks.validate(tasks[index]).is_err()
                 && circles.validate(identities[index]).is_err(),
             "user_retired_identity_accepted",
         );
@@ -313,6 +316,10 @@ pub(super) fn run(allocator: &mut frame_allocator<'_>, kernel_cr3: u64) {
         serial,
         r#"{{"schema":1,"event":"kernel.memory_test.user.released","level":"info","free_frames":{},"initial_free_frames":{},"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_tasks":0,"active_circles":0,"attached_contexts":0,"generations_retired":true,"window_removed":true,"kernel_cr3_restored":true}}"#,
         initial.free, initial.free
+    );
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.memory_test.launch.verified","level":"info","allocation_failures":4,"table_write_failures":1,"payload_failures":1,"circle_failures":1,"prepared_cancellations":1,"unstarted_cancellations":5,"cleanup_failures":5,"cleanup_retries":5,"successful_commits":2,"prepared_without_tasks":true,"cancelled_before_cleanup":true,"commit_before_entry":true,"retry_restored":true}}"#
     );
 }
 
@@ -354,19 +361,186 @@ fn marker(mode: u64) -> u64 {
     0x517a_0000_0000_0100 | mode
 }
 
+fn launch(
+    access: &bootstrap_physical_access,
+    stack: physical_range,
+    length: u64,
+) -> prepared_launch {
+    let mapping = make_resident_stage(plan(), access, stack);
+    let admission = user_entry_plan::new(mapping.plan(), 0, length, code_base, 2, stack_top)
+        .unwrap_or_else(|_| fail("launch_admission"));
+    prepared_launch::new(mapping, admission)
+}
+
+fn prove_cancellation(
+    allocator: &mut frame_allocator<'_>,
+    access: &mut bootstrap_physical_access,
+    circles: &mut circle_table,
+    tasks: &mut task_table,
+    stack: physical_range,
+    source: u64,
+    length: u64,
+) {
+    let initial = allocator.accounting();
+    let empty_circles = circles.accounting();
+    let root = paging::read_cr3();
+    let principal = fixture_principal_id::new(1).unwrap_or_else(|| fail("launch_principal"));
+    // Four allocation clears, one table write, one partial payload, circle
+    // exhaustion, prepared cancellation, then every cleanup clear after commit.
+    for case in 0..13 {
+        let mut owner = launch(access, stack, length);
+        require(
+            owner
+                .commit(
+                    tasks,
+                    circles,
+                    principal,
+                    synthetic_origin_metadata::machine_role_fixture,
+                )
+                .is_err(),
+            "launch_early_commit",
+        );
+        let full_circles: [_; 16] = core::array::from_fn(|_| {
+            if case == 6 {
+                Some(
+                    circles
+                        .create()
+                        .unwrap_or_else(|_| fail("launch_fill_circles")),
+                )
+            } else {
+                None
+            }
+        });
+        let mut injected = launch_fault_access::new(access);
+        if case < 4 {
+            injected.fail_clear = Some(case);
+        }
+        if case == 4 {
+            injected.fail_write = Some(3);
+        }
+        // SAFETY: Every fault denies an authorized operation; successful access
+        // uses the retained alias. A false population result grants no commit.
+        let prepared = unsafe {
+            owner.prepare(allocator, &mut injected, circles, |mapping, memory| {
+                if case == 5 {
+                    let data = mapping
+                        .data_range(1)
+                        .unwrap_or_else(|| fail("launch_partial_data"));
+                    let _ = memory.access.write_word(data.base, 0xa11c);
+                    false
+                } else {
+                    populate(mapping, memory.access, source, length, 0)
+                }
+            })
+        };
+        require(
+            prepared.is_ok() == (case >= 7) && tasks.active_count() == 0 && owner.task().is_none(),
+            "launch_prepare_fault",
+        );
+        let mut cancelled_task = None;
+        if case < 7 {
+            require(
+                owner
+                    .commit(
+                        tasks,
+                        circles,
+                        principal,
+                        synthetic_origin_metadata::machine_role_fixture,
+                    )
+                    .is_err(),
+                "launch_failed_commit",
+            );
+        } else if case >= 8 {
+            let task = owner
+                .commit(
+                    tasks,
+                    circles,
+                    principal,
+                    synthetic_origin_metadata::machine_role_fixture,
+                )
+                .unwrap_or_else(|_| fail("launch_cancel_commit"));
+            require(
+                tasks
+                    .snapshot(task)
+                    .is_ok_and(|task| task.state() == task_state::ready)
+                    && tasks.attached_context_count() == 0,
+                "launch_cancel_ready",
+            );
+            require(
+                owner
+                    .commit(
+                        tasks,
+                        circles,
+                        principal,
+                        synthetic_origin_metadata::machine_role_fixture,
+                    )
+                    .is_err(),
+                "launch_duplicate_commit",
+            );
+            cancelled_task = Some(task);
+        }
+        injected.fail_write = None;
+        injected.fail_clear = None;
+        if case >= 8 {
+            injected.clears = 0;
+            injected.fail_clear = Some(case - 8);
+            // SAFETY: No root has been registered or selected and no task has
+            // started. Failed cleanup must retain all unreleased leases.
+            require(
+                unsafe { owner.cancel(allocator, &mut injected, tasks, circles) }.is_err(),
+                "launch_cleanup_injection",
+            );
+            let task = cancelled_task.unwrap_or_else(|| fail("launch_cancel_identity"));
+            require(
+                tasks
+                    .snapshot(task)
+                    .is_ok_and(|task| task.state() == task_state::exited)
+                    && tasks.start(task).is_err()
+                    && !owner.is_committed()
+                    && owner.mapping().retained_leases() > 0
+                    && allocator.accounting().active_leases == owner.mapping().retained_leases(),
+                "launch_cancel_ownership",
+            );
+            injected.fail_clear = None;
+        }
+        // SAFETY: Same inactive retained owner; earlier failures kept ownership.
+        require(
+            unsafe { owner.cancel(allocator, &mut injected, tasks, circles) }.is_ok(),
+            "launch_cancel_retry",
+        );
+        for circle in full_circles.into_iter().flatten() {
+            require(
+                circles.destroy(circle).is_ok(),
+                "launch_empty_circle_destroy",
+            );
+        }
+        require(
+            owner.is_released()
+                && owner.mapping().retained_leases() == 0
+                && allocator.accounting() == initial
+                && circles.accounting() == empty_circles
+                && tasks.active_count() == 0
+                && tasks.attached_context_count() == 0
+                && cancelled_task.is_none_or(|task| tasks.validate(task).is_err())
+                && paging::read_cr3() == root,
+            "launch_cancel_restoration",
+        );
+    }
+}
+
 fn populate(
     owner: &staged_mapping,
     access: &bootstrap_physical_access,
     source: u64,
     length: u64,
     mode: u64,
-) {
-    let code = owner
-        .data_range(0)
-        .unwrap_or_else(|| fail("user_code_lease"));
-    let data = owner
-        .data_range(1)
-        .unwrap_or_else(|| fail("user_data_lease"));
+) -> bool {
+    let Some(code) = owner.data_range(0) else {
+        return false;
+    };
+    let Some(data) = owner.data_range(1) else {
+        return false;
+    };
     for offset in (0..length.div_ceil(8) * 8).step_by(8) {
         let mut bytes = [0; 8];
         for (index, byte) in bytes.iter_mut().enumerate() {
@@ -379,22 +553,74 @@ fn populate(
         let word = u64::from_le_bytes(bytes);
         // SAFETY: The checked code lease owns this aligned whole word. Its root
         // is inactive; zero padding keeps the final partial word initialized.
-        require(
-            unsafe {
-                access.write_word(code.base + offset, word)
-                    && access.read_word(code.base + offset) == Some(word)
-            },
-            "user_payload_copy",
-        );
+        if !unsafe {
+            access.write_word(code.base + offset, word)
+                && access.read_word(code.base + offset) == Some(word)
+        } {
+            return false;
+        }
     }
     // SAFETY: Both words belong to the retained writable data lease.
-    require(
-        unsafe {
-            access.write_word(data.base, mode) && access.write_word(data.base + 8, marker(mode))
-        },
-        "user_data_initialize",
-    );
-    inspect_data(owner, access, mode, 0);
+    unsafe {
+        access.write_word(data.base, mode)
+            && access.write_word(data.base + 8, marker(mode))
+            && access.read_word(data.base) == Some(mode)
+            && access.read_word(data.base + 8) == Some(marker(mode))
+            && access.read_word(data.base + 16) == Some(0)
+            && access.read_word(data.base + data.length - 8) == Some(0)
+    }
+}
+
+struct launch_fault_access<'a> {
+    access: &'a mut bootstrap_physical_access,
+    clears: usize,
+    writes: usize,
+    fail_clear: Option<usize>,
+    fail_write: Option<usize>,
+}
+
+impl<'a> launch_fault_access<'a> {
+    fn new(access: &'a mut bootstrap_physical_access) -> Self {
+        Self {
+            access,
+            clears: 0,
+            writes: 0,
+            fail_clear: None,
+            fail_write: None,
+        }
+    }
+}
+
+// SAFETY: Faults only deny operations or partially clear authorized storage.
+// Successful operations delegate to the independently live privileged alias.
+unsafe impl mapping_memory for launch_fault_access<'_> {
+    unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
+        let ordinal = self.clears;
+        self.clears += 1;
+        if self.fail_clear == Some(ordinal) {
+            // SAFETY: The caller exclusively owns the complete clear range.
+            let _ = unsafe { self.access.write_word(range.base, 0) };
+            return false;
+        }
+        // SAFETY: Forward the caller's exclusive clearing authority.
+        unsafe { self.access.clear_and_verify(range) }
+    }
+    unsafe fn read_entry(&mut self, table: u64, index: usize) -> Option<u64> {
+        // SAFETY: Forward the caller's retained-table authority and bounds.
+        unsafe { self.access.read_entry(table, index) }
+    }
+    unsafe fn write_entry(&mut self, table: u64, index: usize, value: u64) -> bool {
+        let ordinal = self.writes;
+        self.writes += 1;
+        if self.fail_write == Some(ordinal) {
+            return false;
+        }
+        // SAFETY: Forward the caller's exclusive inactive-table authority.
+        unsafe { self.access.write_entry(table, index, value) }
+    }
+    fn active_root(&self) -> u64 {
+        self.access.active_root()
+    }
 }
 
 fn inspect_data(

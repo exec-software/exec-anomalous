@@ -57,7 +57,12 @@ impl interrupt_failure_surface {
     /// # Safety
     ///
     /// No other execution context may read, write, or withdraw this cell.
-    #[cfg(any(test, feature = "supervised_renderer_test", feature = "workspace_dev"))]
+    #[cfg(any(
+        test,
+        feature = "supervised_renderer_test",
+        feature = "workspace_dev",
+        feature = "native_application_test"
+    ))]
     unsafe fn withdraw(&self) -> Option<framebuffer_info> {
         // SAFETY: The caller grants exclusive access to the cell.
         unsafe { (&mut *self.framebuffer.get()).take() }
@@ -150,7 +155,11 @@ pub unsafe fn restore_retired_interrupt_failure_surface(info: framebuffer_info) 
 /// exists. The desktop's separate pre-interrupt restoration operation requires
 /// complete destruction of the presenter before starting a new lifetime.
 #[cfg(all(
-    any(feature = "supervised_renderer_test", feature = "workspace_dev"),
+    any(
+        feature = "supervised_renderer_test",
+        feature = "workspace_dev",
+        feature = "native_application_test"
+    ),
     not(test)
 ))]
 pub unsafe fn withdraw_interrupt_failure_surface() -> Option<framebuffer_info> {

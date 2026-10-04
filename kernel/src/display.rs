@@ -120,7 +120,7 @@ impl<'storage> rgb8_frame_stage<'storage> {
 
     /// Consume one completed generation and create a cleared next generation.
     /// The caller binds its own monotonic frame sequence to each returned owner.
-    #[cfg(any(test, feature = "workspace_dev"))]
+    #[cfg(any(test, feature = "workspace_dev", feature = "native_application_test"))]
     pub(crate) fn recycle(mut self) -> Result<Self, frame_stage_error> {
         if !self.is_complete() || !self.completion_issued {
             return Err(frame_stage_error::incomplete);
@@ -288,8 +288,25 @@ impl framebuffer_presenter {
         let y = usize::try_from(patch.y()).map_err(|_| display_error::invalid_patch)?;
         let width = usize::try_from(patch.width()).map_err(|_| display_error::invalid_patch)?;
         let height = usize::try_from(patch.height()).map_err(|_| display_error::invalid_patch)?;
-        let row_bytes =
-            usize::try_from(patch.row_bytes()).map_err(|_| display_error::invalid_patch)?;
+        self.prepare_rgb8_region(x, y, width, height, pixels)
+    }
+
+    /// Preflight one complete immutable kernel-owned RGB8 region. Unlike the
+    /// per-Rite wire prefix, a retained stage can exceed one copied packet.
+    /// The caller supplies its already completed stage; no user mapping is
+    /// borrowed and every size/extent is checked before the first pixel write.
+    pub(crate) fn prepare_rgb8_region<'presenter, 'pixels>(
+        &'presenter mut self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        pixels: &'pixels [u8],
+    ) -> Result<prepared_framebuffer_patch<'presenter, 'pixels>, display_error> {
+        if width == 0 || height == 0 {
+            return Err(display_error::invalid_patch);
+        }
+        let row_bytes = width.checked_mul(3).ok_or(display_error::invalid_patch)?;
         let end_x = x.checked_add(width).ok_or(display_error::out_of_bounds)?;
         let end_y = y.checked_add(height).ok_or(display_error::out_of_bounds)?;
         if end_x > self.width || end_y > self.height {
@@ -425,14 +442,14 @@ impl prepared_framebuffer_patch<'_, '_> {
 
     /// Copy and compare through the same borrow-scoped source and aperture
     /// owners. This verifies software readback, not hardware scanout timing.
-    #[cfg(any(test, feature = "workspace_dev"))]
+    #[cfg(any(test, feature = "workspace_dev", feature = "native_application_test"))]
     pub(crate) fn commit_and_verify(mut self) -> bool {
         self.write();
         self.matches_pixels()
     }
 
-    #[cfg(any(test, feature = "workspace_dev"))]
-    fn matches_pixels(&self) -> bool {
+    #[cfg(any(test, feature = "workspace_dev", feature = "native_application_test"))]
+    pub(crate) fn matches_pixels(&self) -> bool {
         for (row_index, row) in self.pixels.chunks_exact(self.row_bytes).enumerate() {
             for (column_index, rgb) in row.chunks_exact(3).enumerate() {
                 let index = (self.y + row_index) * self.presenter.pitch
@@ -744,6 +761,54 @@ mod tests {
             Err(display_error::invalid_framebuffer)
         );
         assert_eq!(aperture, original);
+    }
+
+    #[test]
+    fn retained_rgb_region_preflights_large_stages_and_preserves_borders() {
+        let mut aperture = vec![0x5a; 400 * 32 * 4];
+        let mut info = info_for(
+            &mut aperture,
+            400,
+            32,
+            1600,
+            red_low,
+            green_middle,
+            blue_high,
+        );
+        info.bits_per_pixel = 32;
+        let pixels = vec![0x23; 384 * 24 * 3];
+        // SAFETY: This presenter exclusively owns the complete live host array.
+        let mut presenter = unsafe { framebuffer_presenter::try_new(info) }.unwrap();
+        for (x, y, width, height, bytes) in [
+            (0, 0, 0, 1, pixels.as_slice()),
+            (usize::MAX, 0, 384, 24, pixels.as_slice()),
+            (17, 0, 384, 24, pixels.as_slice()),
+            (0, 9, 384, 24, pixels.as_slice()),
+            (8, 4, 384, 24, &pixels[..pixels.len() - 1]),
+        ] {
+            assert!(
+                presenter
+                    .prepare_rgb8_region(x, y, width, height, bytes)
+                    .is_err()
+            );
+        }
+        assert!(aperture.iter().all(|byte| *byte == 0x5a));
+        assert!(
+            presenter
+                .prepare_rgb8_region(8, 4, 384, 24, &pixels)
+                .unwrap()
+                .commit_and_verify()
+        );
+        for y in 0..32 {
+            for x in 0..400 {
+                let start = y * 1600 + x * 4;
+                if (4..28).contains(&y) && (8..392).contains(&x) {
+                    assert_eq!(&aperture[start..start + 4], &[0x23, 0x23, 0x23, 0]);
+                } else {
+                    assert_eq!(&aperture[start..start + 4], &[0x5a; 4]);
+                }
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,11 @@
 - Status: Accepted
 - Date: 2026-09-08
 
+The primary-language designation below is superseded by
+[ADR 0045](0045-select-native-antimatter-ny-and-hag-direction.md) as of 2026-10-03.
+The contained-assembly, unsafe-boundary, and style decisions remain accepted;
+existing verified Rust remains authoritative pending qualified replacements.
+
 ## Context
 
 Kernel development needs low-level control, explicit invariants, and code that

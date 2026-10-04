@@ -7,7 +7,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | --- | --- | --- |
 | [0001](0001-people-and-machines-are-coequal-clients.md) | Accepted | People and machines are coequal clients |
 | [0002](0002-threshold-owned-modular-boot.md) | Accepted | Own a modular boot path with Threshold |
-| [0003](0003-rust-assembly-and-code-style.md) | Accepted | Use Rust, contained assembly, and a uniform style |
+| [0003](0003-rust-assembly-and-code-style.md) | Accepted; language designation superseded by 0045 | Preserve contained assembly and a uniform style |
 | [0004](0004-capability-oriented-hybrid-kernel.md) | Proposed | Start with a capability-oriented hybrid kernel |
 | [0005](0005-shared-semantic-control-plane.md) | Proposed | Use one typed semantic control plane |
 | [0006](0006-reliquary-and-covenant.md) | Proposed | Make artifacts and environments native concepts |
@@ -20,7 +20,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0013](0013-prove-bounded-interrupt-time-and-input-delivery.md) | Accepted | Prove bounded interrupt, time, and physical-input delivery |
 | [0014](0014-prove-fixed-attributable-sigil-gated-ipc.md) | Accepted | Prove fixed attributable sigil-gated IPC |
 | [0015](0015-prove-bounded-preemption-and-user-fault-containment.md) | Accepted | Prove bounded preemption and user-fault containment |
-| [0016](0016-adopt-ny-as-anomalous-implementation-language.md) | Proposed | Adopt Ny as the Anomalous implementation language |
+| [0016](0016-adopt-ny-as-anomalous-implementation-language.md) | Proposed | Qualify Ny adoption; official language direction accepted in 0045 |
 | [0017](0017-eidolon-lossless-framebuffer-traces.md) | Proposed | Build Eidolon lossless framebuffer traces |
 | [0018](0018-prove-bounded-vessel-supervision-and-restart.md) | Accepted | Prove bounded vessel supervision and restart |
 | [0019](0019-define-first-supervised-vessel-rite-abi.md) | Accepted | Define the first supervised-vessel rite ABI |
@@ -47,3 +47,16 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 | [0040](0040-separate-entity-identity-authentication-and-authority.md) | Proposed | Separate entity identity, passwordless authentication, and scoped authority with local biometric verification as a future option |
 | [0041](0041-plan-bounded-user-mappings-and-physical-access.md) | Proposed | Validate bounded user mapping geometry and distinct physical/kernel address plans before owned construction |
 | [0042](0042-prove-inactive-owned-user-mapping-construction.md) | Proposed | Prove retained ownership, temporary privileged physical access, and retryable cleanup for inactive user trees |
+| [0043](0043-prove-resident-mapping-activation.md) | Proposed | Prove bounded resident mapping activation and restoration |
+| [0044](0044-prove-owned-low-address-user-execution.md) | Proposed | Prove owned low-address user execution and lifetime cleanup |
+| [0045](0045-select-native-antimatter-ny-and-hag-direction.md) | Accepted direction; implementation gated | Select Antimatter, Ny, and HAG for the next native userspace milestone |
+| [0046](0046-prove-retained-prepared-launch-ownership.md) | Proposed | Retain prepared launch ownership, publish only at commit, and prove cancellation/cleanup retries |
+| [0047](0047-prove-sustained-dispatch-over-retained-launches.md) | Proposed | Retain prepared launches through sustained dispatch, unstarted admission rollback, and terminal cleanup |
+| [0048](0048-prove-bounded-application-cpu-copy-and-fault-profile.md) | Proposed | Own an internal x87/SSE2 profile, bounded current-task copies, and selected user faults through last-current cleanup; all 28 targets passed |
+| [0049](0049-qualify-a-bounded-freestanding-ny-object.md) | Proposed | Qualify one pinned Ny scalar object and freestanding startup with copied initialized data, generated-code timer returns, failure contrast and retained cleanup; all 30 targets passed |
+
+- [0051: Prove userspace ELF loading against native](0051-prove-userspace-elf-loading-against-native.md) — Proposed; bounded loading comparison qualified, native personality retained.
+- [0052: Prove Linux startup and record-device syscalls](0052-prove-linux-startup-and-record-device-syscalls.md) — Proposed; bounded Linux producer/native service comparison qualified by 37 matrix and two restoration jobs; historical policy-placement gate followed by ADR 0053.
+- [0053: Prove a supervised userspace syscall veil](0053-prove-a-supervised-userspace-syscall-veil.md) — Proposed; independent three-task runtime policy boundary implemented, bounded qualification complete.
+
+- [0054: Prove a shared multi-caller userspace veil](0054-prove-a-shared-multi-caller-userspace-veil.md) — Proposed; fixed two-caller serial service qualified by 41 qualification checks and two restorations.

@@ -65,6 +65,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-editor-contract"
+version = "0.1.0"
+
+[[package]]
+name = "anomalous-elf-adapter"
+version = "0.1.0"
+
+[[package]]
+name = "anomalous-elf-loader"
+version = "0.1.0"
+dependencies = [
+ "anomalous-elf-adapter",
+]
+
+[[package]]
+name = "anomalous-linux-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-editor-contract",
+]
+
+[[package]]
+name = "anomalous-linux-veil"
+version = "0.1.0"
+dependencies = [
+ "anomalous-veil-protocol",
+]
+
+[[package]]
+name = "anomalous-native-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-editor-contract",
+]
+
+[[package]]
 name = "anomalous-semantic-surface-consumer"
 version = "0.1.0"
 dependencies = [
@@ -109,6 +147,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-veil-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "anomalous-window-surface"
 version = "0.1.0"
 
@@ -128,16 +170,21 @@ version = "0.1.0"
 dependencies = [
  "anomalous-abi",
  "anomalous-desktop-transport",
+ "anomalous-elf-adapter",
  "anomalous-session",
+ "anomalous-veil-protocol",
 ]
 
 [[package]]
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "anomalous-abi",
  "anomalous-desktop-compositor",
  "anomalous-desktop-renderer",
  "anomalous-desktop-transport",
  "anomalous-desktop-workspace",
+ "anomalous-editor-contract",
+ "anomalous-elf-adapter",
  "anomalous-window-surface",
 ]

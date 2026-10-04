@@ -15,9 +15,9 @@ It is not a present compatibility claim.
 ## One world model, multiple projections
 
 A person may press a control. A shell may issue a command. An AI may submit a
-structured request through exec-hag. All three should resolve to the same
-versioned rite and authorization path, producing the same preview, audit event,
-result, and recovery options.
+structured request through a model or agent service. All three should resolve
+to the same versioned rite and authorization path, producing the same preview,
+audit event, result, and recovery options.
 
 No important state should exist only in pixels. No machine interface should
 silently possess authority unavailable for inspection by the user.
@@ -38,9 +38,32 @@ Machine clients must be able to ask what will happen before it happens.
 Irreversible or high-impact work must have explicit policy gates independent of
 model confidence.
 
-exec-hag is intended to become the native high-level API for AI workloads and
-agent interaction. It remains above stable kernel mechanisms and cannot mint
-authority.
+HAG is the compute runtime intended to replace Vulkan. Model and agent services
+carry the higher-level semantics above HAG and use the same governed control
+plane as human clients. HAG remains above stable kernel mechanisms and cannot
+mint authority.
+
+## Native development experience
+
+Antimatter is the official editor, and Ny is the official language direction
+for Anomalous and HAG. The immediate priority is the native application ABI
+baseline: execution, ownership, and task-bound services that can support
+Antimatter running and rendering in userspace, then editing and persisting
+local files. Antimatter is largely Electron today, using React and CodeMirror.
+The selected first proof uses a bounded independent Rust client to establish
+the experimental native service contract; it is not a full Antimatter,
+Electron, or Ny runtime port. A separately qualified ELF path follows, then
+behavioral comparison with the Linux Antimatter copy running on the host
+outside the VM. Windows and macOS comparisons come later. Bounded CPU reference
+rendering can precede HAG acceleration.
+
+[ADR 0045](docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md)
+accepts the product direction. Existing verified Rust remains authoritative
+until independently qualified replacements meet each component's requirements.
+This direction does not establish native Antimatter, freestanding Ny runtime,
+or HAG readiness. The
+[Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+records the current source evidence and planned progression.
 
 ## Native execution and governed context
 
@@ -81,6 +104,14 @@ Linux, Windows, and macOS compatibility will be explored in separate veils.
 Each veil may use ABI translation, API reimplementation, containers, virtual
 machines, or remote execution. The kernel will not become three foreign kernels
 interleaved together.
+
+The native ABI supplies the first behavioral baseline for eventual Windows
+PE/COFF, macOS Mach-O, and ELF profiles. Each executable container needs an
+explicit execution and service personality; ELF alone does not imply Linux,
+and a native Ny ELF build input does not prove Linux compatibility. Antimatter
+is the intended first real multi-ABI application test, comparing behavior,
+ownership, surface/input and workspace services, and cleanup while documenting
+each profile's limits. Reading a format alone cannot establish that result.
 
 Legal feasibility is a gate equal to technical feasibility, particularly for
 macOS.

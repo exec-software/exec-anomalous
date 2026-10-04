@@ -126,14 +126,36 @@ pub(super) unsafe fn load() {
 /// # Safety
 /// The BSP owns the initialized IDT with IF clear and NMI masked. Kernel linker
 /// symbols and this private table remain live and unmodified during inspection.
-#[cfg(all(
-    feature = "memory_test",
-    not(test),
-    not(any(
-        feature = "input_wait_test",
-        feature = "supervised_renderer_test",
-        feature = "semantic_surface_transport_test"
-    ))
+#[cfg(any(
+    all(
+        feature = "memory_test",
+        not(test),
+        not(any(
+            feature = "input_wait_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test"
+        ))
+    ),
+    all(
+        feature = "owned_dispatcher_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    )
 ))]
 pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
     unsafe extern "C" {

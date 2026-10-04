@@ -1,4 +1,4 @@
-.PHONY: dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
+.PHONY: shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -26,6 +26,72 @@ dispatcher-image:
 
 dispatcher-smoke:
 	cargo xtask dispatcher-smoke
+
+shared-veil-inspect:
+	cargo xtask shared-veil-inspect
+
+shared-veil-image:
+	cargo xtask build-shared-veil
+
+shared-veil-smoke:
+	cargo xtask smoke-shared-veil
+
+veil-application-inspect:
+	cargo xtask veil-application-inspect
+
+veil-application-image:
+	cargo xtask build-veil-application
+
+veil-application-smoke:
+	cargo xtask smoke-veil-application
+
+linux-application-inspect:
+	cargo xtask linux-application-inspect
+
+linux-application-image:
+	cargo xtask build-linux-application
+
+linux-application-smoke:
+	cargo xtask smoke-linux-application
+
+elf-application-inspect:
+	cargo xtask elf-application-inspect
+
+elf-application-image:
+	cargo xtask elf-application-image
+
+elf-application-smoke:
+	cargo xtask elf-application-smoke
+
+native-application-inspect:
+	cargo xtask native-application-inspect
+
+native-application-image:
+	cargo xtask native-application-image
+
+native-application-smoke:
+	cargo xtask native-application-smoke
+
+ny-object-inspect:
+	cargo xtask ny-object-inspect
+
+ny-object-image:
+	cargo xtask ny-object-image
+
+ny-object-smoke:
+	cargo xtask ny-object-smoke
+
+application-profile-image:
+	cargo xtask application-profile-image
+
+application-profile-smoke:
+	cargo xtask application-profile-smoke
+
+owned-dispatcher-image:
+	cargo xtask owned-dispatcher-image
+
+owned-dispatcher-smoke:
+	cargo xtask owned-dispatcher-smoke
 
 scheduler-smoke:
 	cargo xtask scheduler-smoke
@@ -117,6 +183,10 @@ workspace-virtualbox: workspace-image
 check:
 	cargo fmt --all -- --check
 	cargo test --package anomalous-abi
+	cargo test --package anomalous-editor-contract
+	cargo test --package anomalous-elf-adapter
+	cargo test --package anomalous-veil-protocol
+	cargo test --package anomalous-veil-protocol --features linux-policy
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
@@ -142,6 +212,14 @@ check:
 	cargo test --package kernel --lib --features rite_test
 	cargo test --package kernel --lib --features scheduler_test
 	cargo test --package kernel --lib --features dispatcher_test
+	cargo test --package kernel --lib --features native_application_test
+	cargo test --package kernel --lib --features elf_application_test
+	cargo test --package kernel --lib --features linux_application_test
+	cargo test --package kernel --lib --features shared_veil_test
+	cargo test --package kernel --lib --features veil_application_test
+	cargo test --package kernel --lib --features ny_object_test
+	cargo test --package kernel --lib --features application_profile_test
+	cargo test --package kernel --lib --features owned_dispatcher_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
 	cargo test --package kernel --lib --features memory_test
@@ -164,7 +242,23 @@ check:
 	cargo xtask normal-exclusion
 	cargo xtask workspace-image
 	cargo xtask dispatcher-image
+	cargo xtask owned-dispatcher-image
+	cargo xtask application-profile-image
+	cargo xtask native-application-image
+	cargo xtask elf-application-image
+	cargo xtask build-linux-application
+	cargo xtask build-shared-veil
+	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
+	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
+	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
+	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings
@@ -235,6 +329,22 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_application_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_application_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features elf_application_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features elf_application_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features shared_veil_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features shared_veil_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features veil_application_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features veil_application_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features ny_object_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features ny_object_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 
 clean:

@@ -28,6 +28,14 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "interrupt_test"
                     | "scheduler_test"
                     | dispatcher_smoke::feature
+                    | owned_dispatcher_smoke::feature
+                    | application_profile_smoke::feature
+                    | ny_object_smoke::feature
+                    | native_application_smoke::feature
+                    | "elf_application_test"
+                    | "linux_application_test"
+                    | "veil_application_test"
+                    | "shared_veil_test"
                     | "supervision_test"
                     | "shell_vessel_test"
                     | "input_wait_test"
@@ -818,6 +826,7 @@ mod tests {
             "interrupt_test",
             "scheduler_test",
             dispatcher_smoke::feature,
+            owned_dispatcher_smoke::feature,
             "supervision_test",
             "shell_vessel_test",
             "input_wait_test",

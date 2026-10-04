@@ -7,7 +7,10 @@ Anomalous is pre-alpha operating-system research for people and machines. Read
 ## Non-negotiable project decisions
 
 - Threshold is the Anomalous-owned modular boot loader. Do not introduce GRUB.
-- Rust is primary; assembly and unsafe Rust stay narrow and document invariants.
+- Ny is the official language direction under ADR 0045. Existing verified Rust
+  remains authoritative until qualified Ny replacements exist; ADR 0016's
+  adoption gates and a separate privileged-migration ADR still apply. Assembly
+  and unsafe Rust stay narrow and document invariants.
 - Project-defined code identifiers use `snake_case`, including types, variants,
   constants, labels, and test names.
 - Rust and C-family code use K&R brace placement and four-space indentation.

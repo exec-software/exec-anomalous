@@ -4,10 +4,30 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — kernel foundations before compatibility
+## Current selected sequence — kernel foundations, then native Antimatter
 
-The user has returned from native window content to kernel execution
-foundations, then the native execution contract, Linux ELF, and macOS afterward.
+The user selected kernel execution foundations, then native Antimatter running
+and rendering as the next major userspace slice. Antimatter is the official
+editor, Ny is the official language direction for Anomalous and HAG, and HAG is
+the compute runtime intended to replace Vulkan. Accepted
+[ADR 0045](adr/0045-select-native-antimatter-ny-and-hag-direction.md) records
+the direction while keeping implementation gates open. The native ABI baseline
+and the selected bounded ELF loading comparison are qualified. Explicit Linux
+startup and a bounded record-device syscall personality are qualified in
+ADR 0052. ADR 0053 implements that foreign policy in an independent userspace
+veil; qualification passed 39 matrix jobs and two restorations. ADR 0054 now
+qualifies a shared two-caller veil through 41 qualification checks and two restorations.
+The native runtime capabilities needed for Antimatter are the next gate. The Linux Antimatter copy outside the VM remains the
+behavioral reference. Windows and macOS comparisons come later, each with its
+own named execution/service personality.
+
+The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+audits the sibling projects and proposes the application gates. Ny's host target,
+Antimatter's Electron renderer, and HAG's Linux transport require explicit native
+port work. Software reference rendering can precede HAG acceleration; existing
+verified Rust remains authoritative until independently qualified replacements.
+
+The completed foundation checkpoints remain the starting evidence:
 Proposed [ADR 0039](adr/0039-prove-bounded-sustained-native-dispatch.md) selects a
 separate sustained-dispatch proof: 64 real PIT switches between two private
 GPR-only tasks, one exact known fault, and 16 further timer ticks with measured
@@ -50,7 +70,7 @@ records all 24 passed regression targets, the two-size TCG/KVM memory proof, and
 matching normal/dispatcher/workspace images at that checkpoint. Durable kernel
 placement remains a separate gate.
 
-The current increment, proposed
+The preceding increment, proposed
 [ADR 0044](adr/0044-prove-owned-low-address-user-execution.md), enters two real
 GPR-only ring-3 tasks over those retained owned mappings. It admits initialized
 code and guarded stack bounds, resumes four exact reports at noninitial stack
@@ -63,13 +83,123 @@ under TCG and KVM, with 240 frozen source/configuration files unchanged. The
 records the exact 23-record native evidence and changed runtime-image hashes
 from the shared diagnostic correction. This closes a bounded user-entry experiment, not a general native launcher.
 
-The next bounded slice is a retained prepared-launch owner for the same
-three-region GPR-only profile: build/populate mappings and attach task/circle
-identity, explicitly commit, or cancel with retained ownership and retries.
-Cancellation must also handle an unstarted ready task. Inject each preparation
-failure, require no runnable task leak and exact restoration, then run the same
-successful ring-3 exit fixture. Keep the input inert and format-neutral, with
-authority supplied separately, before selecting serialized ABI or ELF fields.
+The preceding increment, proposed
+[ADR 0046](adr/0046-prove-retained-prepared-launch-ownership.md), retains launch
+ownership for that same three-region GPR-only profile. Preparation builds and
+verifies mappings/payloads and attaches circle resources without publishing a
+task. Explicit commit creates the ready task; `cancel_unstarted` makes an
+unstarted ready task terminal before retryable mapping cleanup. Thirteen native
+failure/cancellation cases restore ownership before the original two users are
+prepared, committed, and executed through this owner. Input stays inert and
+format-neutral; separately supplied fixture identity is not authority derived
+from an artifact.
+
+Four task-transition tests, eight owner tests, seven memory-verifier tests,
+freestanding Clippy, and 96-MiB/320-MiB TCG/KVM memory proofs passed. All 24
+regression targets passed with 254 frozen non-documentation files unchanged.
+Normal and workspace images match the recovery checkpoint. The
+[Prepared Launch Ownership Log](../notebook/Development/2026-10-03%20Prepared%20Launch%20Ownership%20Log.md)
+records validation. This is retained fixture ownership, not a general launcher
+or application ABI.
+
+The preceding increment, proposed
+[ADR 0047](adr/0047-prove-sustained-dispatch-over-retained-launches.md), composes
+two retained launches with sustained scheduling over owned low-address roots.
+The aggregate keeps 36 frames (18 data, 18 tables), ten bound leases, and two
+16 KiB supervisor privilege stacks reached through the high alias. Partial
+scheduler admission rolls back without changing survivor order or sequence
+cursors; two failed stack clears retain ownership through cleanup retries.
+Native users complete 64 preemptions, one exact UD2 fault, and 16 survivor ticks
+with nested RSP at stack top minus 24 bytes. The faulted owner stays retained
+until both tasks are terminal. Mapping revalidation failures remain retained
+fail-closed, distinct from retryable clear/release failures.
+
+Six scheduler tests, four task tests, six verifier groups, freestanding feature
+Clippy, and 96-MiB/320-MiB TCG/KVM proofs passed. All 26 regression targets
+qualified across documented phases in 1,491.42 seconds of selected target time.
+The final 258-file freeze remained unchanged after a narrow display-capture
+harness correction; normal/workspace images match recovery. The
+[Owned Sustained Dispatch Log](../notebook/Development/2026-10-03%20Owned%20Sustained%20Dispatch%20Log.md)
+records final evidence and the original interrupted-run diagnostic limit.
+Use `make owned-dispatcher-smoke` for that separate two-size proof; the
+previous dispatcher and memory proofs remain regression targets.
+
+The preceding proposed
+[ADR 0048](adr/0048-prove-bounded-application-cpu-copy-and-fault-profile.md)
+implements an internal x87/SSE2 owner, bounded 4096-byte current-task copies,
+and selected #DE/#UD/#GP/#PF containment with last-current fault cleanup.
+Its separate fixture completed eight tasks across four scenarios, 64 preemptions
+and 80 timer ticks per pair, and 20 successful/40 rejected copies per VM.
+All 28 targets passed on 265 unchanged frozen source files, including the
+96-MiB/320-MiB TCG Intel-baseline and actual AMD-host KVM proofs. Normal and
+workspace images remain byte-identical to the preceding checkpoint. The
+[Application Profile Log](../notebook/Development/2026-10-03%20Application%20Profile%20Log.md)
+records final evidence and limits.
+TLS, AVX/XSAVE, #MF/#XM recovery and full untrusted-program admission remain
+outside this internal profile.
+
+The preceding proposed
+[ADR 0049](adr/0049-qualify-a-bounded-freestanding-ny-object.md)
+qualifies one pinned Ny object and inspected startup/runtime shim. It proves
+initialized-data and zero-fill evidence, 50,000,000 integer/f64 iterations,
+timer returns inside generated code, two failure paths with successful peers,
+and retained cleanup. All 30 targets passed on 272 unchanged frozen files,
+including two-size TCG/AMD-host KVM proofs and unchanged normal/workspace images.
+The [Ny Object Log](../notebook/Development/2026-10-03%20Ny%20Object%20Log.md)
+records final evidence and limits.
+It does not port the hosted runtime or establish a general compiler target.
+
+Proposed [ADR 0050](adr/0050-prove-a-bounded-native-application-contract.md)
+implements the preceding bounded Rust application/service prototype. Its real
+Antimatter selection, theme and undo trace crosses two copied task-bound
+channels, with independent software rendering, terminal revocation and deferred
+presentation. All 33 matrix jobs passed on 291 unchanged frozen files, including
+two-size TCG/KVM and capture proofs. The
+[Native Application Log](../notebook/Development/2026-10-03%20Native%20Application%20Log.md)
+records the reference harness, implementation and remaining limits.
+
+The completed checkpoint under proposed
+[ADR 0051](adr/0051-prove-userspace-elf-loading-against-native.md) implements a
+bounded ELF loader in an independent ring-3 vessel. It parses the compact file,
+submits a copied inert plan, and retires before native/ELF application routes
+run. Exact manifest admission, initialized RW/BSS handling, service behavior,
+surface hashes, pixels and cleanup form the comparison. Both routes retain the
+native `int 0xf4` personality. All 35 matrix jobs passed on 2026-10-04 with 302
+frozen source files unchanged, including two-size TCG/KVM proofs and captures.
+ADR 0051 remains Proposed. The
+[ELF Application Log](../notebook/Development/2026-10-03%20ELF%20Application%20Log.md)
+records the evidence; this does not establish Linux or Electron compatibility.
+
+The preceding qualified [ADR 0052](adr/0052-prove-linux-startup-and-record-device-syscalls.md)
+implements a Linux startup/SYSCALL producer paired with that native service.
+The same editor trace, task-owned nonblocking record devices, atomic input
+consumption/poll copies, fault cleanup and restored entry controls passed
+qualification on 2026-10-04. All 37 matrix jobs and two restoration jobs passed
+on 313 unchanged frozen files, including two-size TCG/KVM proofs and captures.
+The [Linux Application Log](../notebook/Development/2026-10-04%20Linux%20Application%20Log.md)
+records the evidence. That feature-private proof controller is not general
+Linux or Electron support.
+
+The preceding proposed [ADR 0053](adr/0053-prove-a-supervised-userspace-syscall-veil.md)
+implements a separate userspace policy vessel beside the unchanged producer and
+native service. Sealed blocked-call ownership, inactive-caller checked copies,
+inert staging and reply preflight keep publication inside native authority.
+Normal exchange, queued producer fault and staged veil fault are the three
+qualification scenarios. All 39 matrix jobs and two restorations passed; evidence is in the
+[Userspace Veil Log](../notebook/Development/2026-10-04%20Userspace%20Veil%20Log.md);
+fixed startup remains a controller fixture.
+
+The current proposed [ADR 0054](adr/0054-prove-a-shared-multi-caller-userspace-veil.md) qualifies two independent Linux editor
+producers and two native services sharing one supervised veil. Exact sealed
+membership, per-caller routes and copied-memory isolation preserve the native
+baseline. A caller fault leaves its peer progressing; a veil fault revokes both
+dependents and discards its staged effect while both native services survive.
+All 41 qualification checks and two image restorations passed, including TCG/Intel and
+KVM/AMD at both guest sizes with capture comparison. All twelve preceding
+embedded artifact blobs remain unchanged and no OOM occurred. The
+[Shared Veil Log](../notebook/Development/2026-10-04%20Shared%20Veil%20Log.md) records the frozen-source and compiled-code evidence.
+This is a fixed two-member serial service, not full Antimatter/Electron or a
+general process/runtime service. Native runtime facilities remain the next gate.
 
 The native ABI/artifact format is not done. Experimental rite prefixes are
 implemented, while canonical semantic invocation encoding, a versioned general
@@ -77,20 +207,27 @@ launch contract, and Reliquary execution framing remain open. The
 [execution-readiness audit](architecture/execution-readiness.md) records these
 boundaries and the source evidence. The next gates are:
 
-1. Carry the bounded dispatch, retained mapping, and user-entry evidence into
-   the first promised execution profile: failure-atomic launch ownership,
-   explicit CPU-state limits, checked user-copy, and task-local fault handling.
-   Permanent kernel placement and migration of legacy runtime owners remain
-   separate from the feature proofs.
-2. Define and validate one format-neutral native launch contract, then a native
-   Reliquary execution envelope. Neither requested rights nor parsed metadata
-   confer authority; the kernel independently admits the compact launch.
-3. Implement an isolated bounded Linux ELF adapter, then a Linux startup and
-   syscall personality with published fixture and coverage limits.
-4. Develop a separate Mach-O/Darwin veil for macOS after the Linux target,
-   sharing native mechanisms without importing Linux policy into the kernel.
+1. Preserve ADR 0050's qualified native baseline: real Antimatter state behavior,
+   retained ownership, exact copied frames and exit/fault cleanup. This bounded
+   proof uses Rust; Ny's broader frontend/runtime requirements
+   remain independently gated.
+2. Expand native runtime capabilities above ADR 0054's qualified two-caller
+   supervised service. Memory/thread/TLS ownership, events and filesystem
+   services need independent evidence; asynchronous request queues and restart
+   remain separate gates. Preserve the
+   qualified Linux entry/device subset, ADR 0051 loader boundary and exact
+   native comparison. Move remaining startup policy into userspace before
+   general process admission; ELF parsing confers no execution authority.
+3. Extend the qualified editor-state comparison with the Linux Antimatter copy
+   on the host outside the VM, then add Windows and macOS comparisons. Foreign
+   startup, syscalls and runtime dependencies require separate coverage evidence.
+4. Expand the frontend and scoped workspace service toward open/edit/save/relaunch
+   of a `.ny` fixture with exact-byte verification. Reliquary framing, full
+   packaging, inference and HAG acceleration remain separate follow-ups.
 
-Rich parsers and foreign-platform policy stay outside the kernel. A passing
+Permanent kernel placement, unsupported CPU/fault classes, and migration of
+legacy runtime owners remain separate gates. Rich parsers and foreign-platform
+policy stay outside the kernel. A passing
 dispatcher experiment, a parsed ELF, or a visible native graphics buffer alone
 does not establish arbitrary application execution or complete compatibility.
 
@@ -547,8 +684,9 @@ not prevent supervised recovery.
   invocations, plans, progress, results, and audit events.
 - Implement discovery, preview, authorization, cancellation, idempotency, and
   compensation semantics.
-- Deliver a command client, an accessible shell projection, and an exec-hag
-  prototype over the same API and policy path.
+- Deliver a command client, an accessible shell projection, and a machine
+  client over the same API and policy path. HAG compute services obey the same
+  authority model; HAG is not the semantic API for agents.
 - Establish the oracle trace and crash-artifact pipeline.
 
 Gate: the same state-changing rite yields the same plan digest, sigil decision,
@@ -597,7 +735,10 @@ tier, known deviations, provenance, and recovery behavior.
 - Add IOMMU-confined accelerator familiars, memory placement, bounded zero-copy
   buffers, asynchronous queues, scheduling, accounting, and cancellation.
 - Treat models, kernels, context, and provenance as governed artifacts.
-- Measure exec-hag paths against direct workloads and remove avoidable overhead.
+- Qualify HAG's native Anomalous transport and measure its compute paths against
+  direct workloads. Its intended Vulkan replacement remains gated on device,
+  lifetime, correctness, and workload evidence; it is not required for the first
+  software-rendered Antimatter surface.
 
 Gate: representative AI workloads reach measured hardware-efficiency targets
 without bypassing sigils, isolation, attribution, or operator controls.

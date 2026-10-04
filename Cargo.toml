@@ -2,6 +2,9 @@
 resolver = "3"
 members = [
     "crates/anomalous-abi",
+    "crates/anomalous-editor-contract",
+    "crates/anomalous-elf-adapter",
+    "crates/anomalous-veil-protocol",
     "crates/anomalous-desktop-renderer",
     "crates/anomalous-desktop-theme",
     "crates/anomalous-window-surface",
@@ -20,6 +23,10 @@ members = [
     "vessels/anomalous-semantic-surface-source",
     "vessels/anomalous-supervised-renderer",
     "vessels/anomalous-workspace-service",
+    "vessels/anomalous-native-client",
+    "vessels/anomalous-elf-loader",
+    "vessels/anomalous-linux-client",
+    "vessels/anomalous-linux-veil",
 ]
 
 [workspace.package]
@@ -29,6 +36,8 @@ repository = "https://github.com/exec-software/exec-anomalous"
 rust-version = "1.88"
 
 [workspace.dependencies]
+anomalous-veil-protocol = { path = "crates/anomalous-veil-protocol", default-features = false }
+anomalous-elf-adapter = { path = "crates/anomalous-elf-adapter" }
 anomalous-abi = { path = "crates/anomalous-abi" }
 anomalous-desktop-theme = { path = "crates/anomalous-desktop-theme" }
 anomalous-window-surface = { path = "crates/anomalous-window-surface" }

@@ -50,8 +50,8 @@ use super::scheduler_test::{
     all_general_registers_zero, attach_task_space, cr0_task_switched, create_task,
     frame_address_matches_stack, initial_user_flags, invalid_opcode_vector, mailbox_is_zero,
     prepare_task_space, privilege_stack_pages, release_task_space, relocated_user_address,
-    scheduler_frame, scheduler_gate_vector, user_mailbox_address, user_return_fields_are_valid,
-    user_stack_top,
+    resume_flag, scheduler_frame, scheduler_gate_vector, user_mailbox_address,
+    user_return_fields_are_valid, user_stack_top,
 };
 use super::{descriptors, exceptions, interrupts, paging};
 
@@ -2274,7 +2274,9 @@ fn expected_invalid_opcode_matches(
         && snapshot.error_code == 0
         && snapshot.instruction_pointer == instruction_pointer
         && snapshot.code_segment == u64::from(descriptors::user_code_selector)
-        && snapshot.flags == initial_user_flags
+        // Fault-class exceptions may set RF in the saved return flags.
+        && (snapshot.flags == initial_user_flags
+            || snapshot.flags == initial_user_flags | resume_flag)
         && snapshot.stack_pointer == user_stack_top
         && snapshot.stack_segment == Some(u64::from(descriptors::user_data_selector))
         && snapshot.fault_address.is_none()

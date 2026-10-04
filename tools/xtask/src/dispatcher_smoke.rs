@@ -31,6 +31,14 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "fault_test"
+                    | "ny_object_test"
+                    | "native_application_test"
+                    | "elf_application_test"
+                    | "linux_application_test"
+                    | "veil_application_test"
+                    | "shared_veil_test"
+                    | "application_profile_test"
+                    | "owned_dispatcher_test"
                     | "circle_test"
                     | "control_test"
                     | "rite_test"
