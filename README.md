@@ -931,12 +931,17 @@ licensing, signing, and intellectual-property constraints.
 ## Native artifacts and packages
 
 Anomalous will define its own artifact format for code plus governed context and
-metadata. The first design step is the **Reliquary**: a versioned, signed native
+metadata. The first design step is the **Reliquary** (`.re`): a versioned, signed native
 executable and package format capable of carrying execution entry records, code,
 semantic schemas, governed context, requested sigils, provenance, SBOM data,
 resource intent, and debug maps. Its first revision may embed conventional
 machine code, but the framing and execution contract are Anomalous-native and
 evolvable. Rich format parsing remains outside the kernel.
+
+The `.re` extension and absence of fixed global native path-length/depth limits
+are recorded in [ADR 0061](docs/adr/0061-select-re-extension-and-path-policy.md).
+The serialized Reliquary format and parser are still design work; current
+native proofs load inspected segments, not `.re` files.
 
 **Covenant** is the planned package and environment manager. Its contract is
 declarative desired state, content-addressed storage, explicit capability

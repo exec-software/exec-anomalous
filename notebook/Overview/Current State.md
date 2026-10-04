@@ -10,6 +10,14 @@ domain: foundations
 
 ## Selected next major slice — native Antimatter userspace
 
+The user named native Antimatter running and rendering **product Milestone 1**
+on 2026-10-04, allowing smaller applications to validate the path. The launcher
+and bottom-panel cleanup are the immediate desktop slice. Reliquary's selected
+extension is `.re`; native paths must avoid fixed global length/depth ceilings
+while retaining explicit resource accounting. Accepted
+[ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) records
+that policy without claiming a serialized format or filesystem implementation.
+
 As of 2026-10-04, Antimatter is the official editor, Ny is the official language
 direction for Anomalous and HAG, and HAG is the compute runtime intended to
 replace Vulkan. Accepted

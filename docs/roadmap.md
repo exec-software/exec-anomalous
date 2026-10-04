@@ -6,6 +6,19 @@ failure modes, and expose equivalent truth to human and machine clients.
 
 ## Current selected sequence — kernel foundations, then native Antimatter
 
+**Current product Milestone 1 is native Antimatter running and rendering on
+Anomalous.** Smaller native applications may prove launch, input, surfaces,
+storage, and recovery along the way. The same application through an explicitly
+named ELF personality supplies the next comparison; Windows and macOS follow
+later. A fixed ABI fixture does not itself meet the Antimatter milestone. The
+numbered capability milestones farther below retain their historical names.
+
+The immediate desktop slice adds a truthful launcher for available built-ins
+and simplifies the bottom panel. It does not imply general artifact loading or
+an Antimatter port. Reliquary uses `.re`; accepted
+[ADR 0061](adr/0061-select-re-extension-and-path-policy.md) also requires native
+path handling without a fixed global length/depth ceiling.
+
 The user selected kernel execution foundations, then native Antimatter running
 and rendering as the next major userspace slice. Antimatter is the official
 editor, Ny is the official language direction for Anomalous and HAG, and HAG is
