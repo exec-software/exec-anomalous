@@ -150,7 +150,9 @@ impl opened_editor_state {
         self.inner.undo_depth()
     }
     pub fn is_dirty(&self) -> bool {
-        self.text() != self.saved_text()
+        // A lost reply may hide a committed snapshot different from both the
+        // current buffer and its last acknowledged baseline.
+        self.outcome == save_outcome::unknown || self.text() != self.saved_text()
     }
     pub const fn save_outcome(&self) -> save_outcome {
         self.outcome
@@ -259,6 +261,9 @@ impl opened_editor_state {
 
     /// A correlated definitive negative response leaves the saved baseline
     /// unchanged. The consumed request ID is never reused by another snapshot.
+    /// The caller must know this attempt did not commit. A stale-request reply
+    /// is not such proof: the original may already have committed, even while
+    /// this model still says awaiting; use mark_save_unknown in that case.
     pub fn reject_save(
         &mut self,
         document: u64,
@@ -507,6 +512,31 @@ mod tests {
         let metadata = render_opened(&state, &mut pixels);
         assert!(!metadata.dirty);
         assert_eq!(metadata.revision, 3);
+    }
+
+    #[test]
+    fn undo_before_unknown_stays_unsynchronized_until_positive_resolution() {
+        let mut state = opened();
+        edit(&mut state);
+        let snapshot = state.begin_save().unwrap();
+        state.undo().unwrap();
+        assert!(!state.is_dirty());
+        state.mark_save_unknown(11, 7, 1, 3).unwrap();
+        assert!(state.is_dirty());
+        assert_eq!(state.pending_save(), Some(&snapshot));
+        let mut pixels = [0; frame_byte_count];
+        assert!(render_opened(&state, &mut pixels).dirty);
+        let stable = observed(&state);
+        assert_eq!(
+            state.reject_save(11, 7, 1, 3),
+            Err(opened_editor_error::outcome_unknown)
+        );
+        assert_eq!(observed(&state), stable);
+        state.acknowledge_save(reply(&snapshot)).unwrap();
+        assert_eq!(state.save_outcome(), save_outcome::idle);
+        assert_eq!(state.text(), b"const before = 1;");
+        assert_eq!(state.saved_text(), b"const after = 1;");
+        assert!(state.is_dirty());
     }
 
     #[test]

@@ -100,7 +100,11 @@ mod linux_profile;
 mod veil_profile;
 
 #[cfg(all(feature = "native_runtime_test", not(feature = "elf_application_test")))]
-#[path = "native_runtime_profile.rs"]
+#[cfg_attr(feature = "native_document_test", path = "native_document_profile.rs")]
+#[cfg_attr(
+    not(feature = "native_document_test"),
+    path = "native_runtime_profile.rs"
+)]
 mod native_runtime_profile;
 
 #[derive(Clone, Copy)]

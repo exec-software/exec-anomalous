@@ -59,12 +59,16 @@ It retains one immutable pending snapshot and an exact saved-byte baseline.
 Only a reply matching the pending document, generation, request, base version,
 editor revision, next version and bytes updates that baseline. The current
 buffer is independent: an edit or undo after submission remains dirty if it
-differs from the acknowledged snapshot. Dirty state compares bytes with that
-baseline, not just revision numbers. A matching rejection can clear a pending
-request without marking anything saved. A service failure preserves the pending
-snapshot as an unknown outcome, so a lost reply never produces a false clean
-state. A later exact success may resolve that uncertainty; a rejection cannot
-undo a possibly committed save.
+differs from the acknowledged snapshot. Dirty state compares bytes with the
+last acknowledged baseline, not just revision numbers. An unknown save outcome
+additionally forces unsynchronized/dirty presentation, including when an undo
+returned the current buffer to the previously acknowledged bytes: the service
+may already hold the pending snapshot instead. A matching definitive rejection
+can clear a pending request without marking anything saved. A service failure
+preserves the pending snapshot as an unknown outcome. A later exact success may
+resolve that uncertainty; a rejection cannot undo a possibly committed save.
+A duplicate-save `stale_request` rejection is not a definitive negative result
+for the original attempt and must not be used to resolve its unknown outcome.
 
 The service commits a save before sending its reply. Failure between those
 steps can leave a committed RAM snapshot without a client acknowledgement.

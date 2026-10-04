@@ -107,6 +107,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-native-document-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-document-protocol",
+ "anomalous-editor-contract",
+ "anomalous-native-runtime",
+]
+
+[[package]]
 name = "anomalous-native-runtime"
 version = "0.1.0"
 
@@ -187,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "anomalous-abi",
  "anomalous-desktop-transport",
+ "anomalous-document-protocol",
  "anomalous-elf-adapter",
  "anomalous-native-runtime",
  "anomalous-session",
@@ -202,6 +213,7 @@ dependencies = [
  "anomalous-desktop-renderer",
  "anomalous-desktop-transport",
  "anomalous-desktop-workspace",
+ "anomalous-document-protocol",
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
  "anomalous-native-runtime",

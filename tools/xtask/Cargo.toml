@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+anomalous-document-protocol.workspace = true
 anomalous-native-runtime.workspace = true
 anomalous-elf-adapter.workspace = true
 anomalous-abi.workspace = true

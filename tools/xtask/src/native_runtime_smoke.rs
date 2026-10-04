@@ -20,6 +20,7 @@ const profile: smoke_profile = smoke_profile {
 };
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&native_document_smoke::feature)
         && native_application_smoke::selected(
             &features
                 .iter()

@@ -266,6 +266,20 @@ pub(super) fn inspect_native_runtime_vessel(
     )
 }
 
+pub(super) fn inspect_native_document_vessel(
+    root: &Path,
+    path: &Path,
+) -> Result<inspected_image, String> {
+    inspect_vessel_profile(
+        root,
+        path,
+        "anomalous_native_document_client",
+        false,
+        false,
+        true,
+    )
+}
+
 fn inspect_vessel_profile(
     root: &Path,
     path: &Path,

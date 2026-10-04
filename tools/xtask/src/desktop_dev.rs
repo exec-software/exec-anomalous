@@ -33,6 +33,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | ny_object_smoke::feature
                     | native_application_smoke::feature
                     | native_runtime_smoke::feature
+                    | native_document_smoke::feature
                     | "elf_application_test"
                     | "linux_application_test"
                     | "veil_application_test"

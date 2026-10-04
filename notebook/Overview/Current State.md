@@ -25,8 +25,9 @@ reference; explicit guest Linux startup and a bounded syscall personality are
 now qualified in proposed ADR 0052's fixed record-device proof. ADR 0053
 implements that policy in a separate userspace veil. ADR 0054 qualifies a
 shared two-caller service. ADR 0055 now implements copied native startup and
-private arenas, with bounded qualification complete. Native document services and
-their later ELF comparison are next; Windows and macOS follow later.
+private arenas, with bounded qualification complete. ADR 0056 implements a native
+RAM document service; full qualification is pending. Its ELF comparison, then
+owner replacement and filesystem persistence, are next; Windows/macOS follow later.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -62,6 +63,31 @@ persistence and full Antimatter integration need their own proofs. Antimatter re
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
 
+## Native document open/save — implemented, full qualification pending
+
+Proposed [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md) adds an independent
+RAM document/render service. The editor receives document bytes through open,
+submits an immutable save snapshot, makes newer edits before the reply, and
+closes/reopens the committed bytes under a fresh handle. Four task-bound copied
+routes separate surface, input, document requests and replies. Kernel code
+continues to own copying, identity, scheduling and fault containment; document
+records and save policy remain in userspace.
+
+A lost reply leaves the save unknown and the view unsynchronized/dirty, including
+when undo returned to the last acknowledged bytes. Negative retry replies do
+not prove that an earlier save failed to commit. Fault cases stop the service
+before commit and after commit but before reply; the surviving editor keeps
+its pending snapshot. A fresh pair starts a new RAM store and seed.
+
+Focused host checks and the actual host Antimatter save-store reference passed.
+Full native qualification and final memory/artifact receipts are pending in the
+[Native Document Log](../Development/2026-10-04%20Native%20Document%20Log.md). Commands are
+`make native-document-inspect`, `make native-document-image` and
+`make native-document-smoke`. Bytes survive close/reopen only inside the same
+live service. This does not prove saved data across editor/service destruction,
+a filesystem, durable storage or full Antimatter/Electron. The contract's ELF
+comparison precedes owner replacement and filesystem work.
+
 ## Native startup and private arenas — bounded qualification complete
 
 Proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements a copied,
@@ -80,10 +106,10 @@ in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.m
 `make native-runtime-inspect`, `make native-runtime-image` and
 `make native-runtime-smoke`.
 
-The next gate is a bounded native document open/save service with exact
-saved-snapshot acknowledgements, followed by an ELF comparison of the same
-contract. Filesystem persistence, a general runtime and full Antimatter/Electron
-remain unimplemented; Ny and HAG keep their separate qualification gates.
+ADR 0056 now implements the bounded native RAM document follow-up described
+above; full qualification is pending. An ELF comparison of the same contract
+comes before owner replacement and filesystem persistence. A general runtime
+and full Antimatter/Electron remain open; Ny/HAG retain their separate gates.
 
 ## Shared two-caller userspace veil — completed checkpoint
 

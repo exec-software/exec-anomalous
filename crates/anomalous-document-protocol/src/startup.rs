@@ -32,7 +32,7 @@ impl startup_descriptor {
             return Err(codec_error::fields);
         }
         if arena[0] == 0
-            || arena[0] % 4096 != 0
+            || !arena[0].is_multiple_of(4096)
             || arena[1] != arena_byte_count
             || arena[0]
                 .checked_add(arena[1])

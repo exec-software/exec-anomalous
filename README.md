@@ -230,16 +230,22 @@ embedded artifact blobs remain unchanged and no OOM occurred. The
 This is a fixed two-member serial service, not full Antimatter/Electron or a
 general process/runtime service.
 
-The current proposed [ADR 0055](docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
+The preceding proposed [ADR 0055](docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
 copied native startup data and a private, guarded 32 KiB arena per task.
 A bounded Rust editor allocates its state and transport/render buffers there,
 using supplied document bytes and task-bound opaque handles. The proof covers
 two documents/layouts, guard-write and NX faults, and fresh arena zeroing after
 cleanup. **All 43 qualification checks and two image restorations passed**; the
 [Native Runtime Log](notebook/Development/2026-10-04%20Native%20Runtime%20Log.md) tracks evidence.
-The next gate is a bounded native document service with exact saved-snapshot
-acknowledgements, followed by an ELF comparison of that same contract. Full
-Antimatter/Electron remains unimplemented.
+Proposed [ADR 0056](docs/adr/0056-prove-task-bound-native-document-open-and-save.md) now implements a bounded native
+RAM document service in a separate userspace task. The editor opens copied
+content, saves an exact snapshot while making newer edits, and closes/reopens
+committed bytes while that service survives. Lost replies retain an unknown,
+unsynchronized state. Focused host checks passed; full native qualification is
+pending in the [Native Document Log](notebook/Development/2026-10-04%20Native%20Document%20Log.md).
+An ELF comparison follows qualification, then owner replacement and filesystem
+persistence. No saved bytes survive destruction of this RAM service, and a full
+Antimatter/Electron port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -272,8 +278,9 @@ proposed ADR 0051. The Linux Antimatter copy outside the VM remains the
 behavioral reference; ADR 0052 qualifies the separate bounded guest Linux
 startup/syscall route. ADR 0053 implements the bounded userspace policy
 relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
-native startup and private arenas, with bounded qualification complete. Bounded
-document open/save services are the next architectural gate.
+native startup and private arenas, with bounded qualification complete. ADR 0056
+implements bounded RAM document open/save; its full qualification is pending.
+The same contract's ELF comparison precedes owner replacement and filesystem work.
 Windows and macOS comparisons follow later.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
@@ -504,6 +511,9 @@ make native-application-smoke # exercise copied editor/service tasks and final d
 make native-runtime-inspect # inspect the copied startup/arena client artifact
 make native-runtime-image # build the separate guarded native arena proof
 make native-runtime-smoke # qualify startup, arena copies, faults and reclamation
+make native-document-inspect # inspect the native document client/service artifact
+make native-document-image # build the bounded RAM document proof
+make native-document-smoke # exercise open/save/reopen and uncertain save outcomes
 make elf-application-inspect # inspect client, compact ELF, loader and inert plan
 make elf-application-image # build the separate userspace ELF loading comparison
 make elf-application-smoke # compare native/ELF loading, pixels and cleanup

@@ -20,9 +20,12 @@ qualifies a shared two-caller veil through 41 qualification checks and two resto
 Proposed [ADR 0055](adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements copied native
 startup and private arenas. All 43 checks and two image restorations passed;
 receipts are in the [Native Runtime Log](../notebook/Development/2026-10-04%20Native%20Runtime%20Log.md).
-A bounded native document service with exact save acknowledgements follows,
-then an ELF comparison of that contract. The Linux Antimatter copy outside the VM remains the
-behavioral reference. Windows and macOS comparisons come later, each with its
+Proposed [ADR 0056](adr/0056-prove-task-bound-native-document-open-and-save.md) implements bounded native RAM
+document open/save and close/reopen in a surviving service. Focused host checks
+passed; full qualification is pending in the
+[Native Document Log](../notebook/Development/2026-10-04%20Native%20Document%20Log.md).
+The same contract's ELF comparison follows, then owner replacement and filesystem
+persistence. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
 own named execution/service personality.
 
 The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
@@ -215,13 +218,13 @@ boundaries and the source evidence. The next gates are:
    retained ownership, exact copied frames and exit/fault cleanup. This bounded
    proof uses Rust; Ny's broader frontend/runtime requirements
    remain independently gated.
-2. Preserve ADR 0055's qualified native startup and private arena profile and
-   the qualified three-region and foreign comparison baselines. Add bounded
-   native document open/save services with
-   task-bound document authority and exact saved-snapshot acknowledgements;
-   compare that same contract through ELF after native qualification. Live
-   memory growth, threads/TLS, asynchronous events, queues and restart retain
-   independent gates. ELF parsing confers no execution authority.
+2. Preserve ADR 0055's qualified startup/arena profile and earlier ABI baselines.
+   Complete qualification of ADR 0056's implemented RAM document service, exact
+   snapshot acknowledgements and unknown-outcome handling, then compare the same
+   contract through ELF. Close/reopen keeps bytes only while that service lives;
+   editor owner replacement and filesystem-backed persistence require separate
+   evidence. Live growth, threads/TLS, asynchronous events, queues and restart
+   retain independent gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy
    on the host outside the VM, then add Windows and macOS comparisons. Foreign
    startup, syscalls and runtime dependencies require separate coverage evidence.

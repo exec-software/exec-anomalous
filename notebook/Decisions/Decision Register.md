@@ -122,13 +122,17 @@ embedded artifact blobs remain unchanged and no OOM occurred. The
 This is a fixed two-member serial service, not full Antimatter/Electron or a
 general process/runtime service.
 
-The current proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
+The preceding proposed [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements
 versioned copied startup and separately owned private arenas for a bounded
 native editor client. Kernel task/channel bindings remain authoritative; only
 the explicit arena launch/circle profile permits four mappings. All 43 qualification checks and two image restorations passed, recorded in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.md).
-The next gate is a bounded native document service with exact saved-snapshot
-acknowledgements, followed by an ELF comparison. No full Antimatter/Electron
-runtime is established.
+Proposed [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md) implements the current
+RAM document service increment. Exact saved-snapshot replies preserve newer
+edits; unknown outcomes stay dirty and retain the pending snapshot. Focused host
+checks passed; full native qualification is pending in the
+[Native Document Log](../Development/2026-10-04%20Native%20Document%20Log.md). Close/reopen retains bytes
+only while the same service lives. Its ELF comparison comes before owner
+replacement and filesystem persistence; no cross-destruction save is claimed.
 
 ## Accepted constraints
 
@@ -504,3 +508,5 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 - [ADR 0054](../../docs/adr/0054-prove-a-shared-multi-caller-userspace-veil.md): Proposed; shared two-caller userspace veil qualified by 41 qualification checks and two restorations; fixed serial membership, independent routes, caller survival and shared-loss containment.
 
 - [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md): Proposed; copied native startup, guarded private arenas and supplied document baselines implemented; bounded qualification complete.
+
+- [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md): Proposed; native RAM document open/save and exact snapshot acknowledgement implemented; full qualification pending.
