@@ -25,8 +25,11 @@ document open/save and close/reopen in a surviving service. Bounded native
 qualification passed; the
 [Native Document Log](../notebook/Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence.
-The same contract's ELF comparison follows, then owner replacement and filesystem
-persistence. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
+Proposed [ADR 0057](adr/0057-prove-elf-loading-of-the-native-document-contract.md)
+implements the same contract through ELF while preserving native client bytes
+and existing loader bounds. Focused host/artifact checks passed; full
+qualification is pending in the [ELF Document Log](../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
+Owner replacement and filesystem persistence follow. The Linux Antimatter copy outside the VM remains the behavioral reference. Windows and macOS comparisons come later, each with its
 own named execution/service personality.
 
 The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
@@ -221,8 +224,8 @@ boundaries and the source evidence. The next gates are:
    remain independently gated.
 2. Preserve ADR 0055's qualified startup/arena profile and earlier ABI baselines.
    Preserve ADR 0056's qualified RAM document service, exact snapshot
-   acknowledgements and unknown-outcome handling, then compare the same contract
-   through ELF. Close/reopen keeps bytes only while that service lives;
+   acknowledgements and unknown-outcome handling. Complete qualification of
+   ADR 0057's implemented ELF comparison. Close/reopen keeps bytes only while that service lives;
    editor owner replacement and filesystem-backed persistence require separate
    evidence. Live growth, threads/TLS, asynchronous events, queues and restart
    retain independent gates. ELF parsing confers no execution authority.

@@ -62,6 +62,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "shared_veil_test"
                     | "native_runtime_test"
                     | "native_document_test"
+                    | "elf_document_test"
             )
         })
 }

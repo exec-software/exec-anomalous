@@ -19,6 +19,8 @@ mod desktop_dev;
 mod dispatcher_smoke;
 mod elf_application_artifact;
 mod elf_application_smoke;
+mod elf_document_artifact;
+mod elf_document_smoke;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod native_application_artifact;
@@ -788,6 +790,7 @@ const all_kernel_features: &[&str] = &[
     native_application_smoke::feature,
     native_runtime_smoke::feature,
     native_document_smoke::feature,
+    elf_document_smoke::feature,
     elf_application_smoke::feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
@@ -2299,6 +2302,27 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("elf-document-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            elf_document_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-elf-document" | "elf-document-image") => {
+            reject_extra_arguments(arguments)?;
+            elf_document_smoke::build().map(|_| ())
+        }
+        Some("smoke-elf-document" | "elf-document-smoke") => {
+            reject_extra_arguments(arguments)?;
+            elf_document_smoke::smoke()
+        }
+        Some("verify-elf-document-log" | "verify-elf-document-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-elf-document-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            elf_document_smoke::verify_transcript(&transcript)
+        }
         Some("native-document-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -2972,6 +2996,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let elf_document_payload = if elf_document_smoke::selected(kernel_features) {
+        Some(elf_document_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let elf_payload = if elf_application_smoke::selected(kernel_features) {
         Some(elf_application_artifact::package_image(&root, &build)?)
     } else {
@@ -3017,6 +3046,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                elf_document_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 elf_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -3043,13 +3077,17 @@ fn build_image_with_context(
             }),
         shared_veil_smoke::selected(kernel_features)
             || native_runtime_smoke::selected(kernel_features)
-            || native_document_smoke::selected(kernel_features),
+            || native_document_smoke::selected(kernel_features)
+            || elf_document_smoke::selected(kernel_features),
     )?;
     if let Some(artifact) = veil_payload.as_ref() {
         veil_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = linux_payload.as_ref() {
         linux_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = elf_document_payload.as_ref() {
+        elf_document_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = elf_payload.as_ref() {
         elf_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3159,6 +3197,8 @@ fn build_image_with_context(
         "veil-application-test.img"
     } else if linux_application_smoke::selected(kernel_features) {
         "linux-application-test.img"
+    } else if elf_document_smoke::selected(kernel_features) {
+        "elf-document-test.img"
     } else if elf_application_smoke::selected(kernel_features) {
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
@@ -6012,6 +6052,7 @@ fn inspect_normal_feature_exclusion(
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_document_artifact::verify_absent(&symbol_listing, &bytes)?;
+    elf_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15384,6 +15425,10 @@ Usage:\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
+  cargo xtask elf-document-inspect inspect zero-fill ELF packaging and loader\n\
+  cargo xtask build-elf-document build the native/ELF document comparison image\n\
+  cargo xtask smoke-elf-document prove both document routes and exact rendering\n\
+  cargo xtask verify-elf-document-log <path> validate a retained comparison log\n\
   cargo xtask native-document-inspect inspect the native document client/service\n\
   cargo xtask build-native-document build the task-bound RAM document proof image\n\
   cargo xtask smoke-native-document prove open/save/reopen and uncertain save outcomes\n\
@@ -18365,6 +18410,83 @@ mod tests {
     }
 
     #[test]
+    fn elf_document_integration_selects_one_payload_and_preserves_higher_profiles() {
+        let document = elf_document_smoke::feature;
+        assert!(elf_document_smoke::selected(&[document]));
+        let lower = [
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (
+                native_runtime_smoke::feature,
+                native_runtime_smoke::selected,
+            ),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (workspace_dev::feature, workspace_dev::selected),
+        ];
+        for (feature, selected) in lower {
+            let features = [document, feature];
+            assert!(elf_document_smoke::selected(&features), "{feature}");
+            assert!(!selected(&features), "{feature}");
+        }
+        let mut combined = lower
+            .iter()
+            .map(|(feature, _)| *feature)
+            .collect::<Vec<_>>();
+        combined.push(document);
+        assert!(elf_document_smoke::selected(&combined));
+        for (_, selected) in lower {
+            assert!(!selected(&combined));
+        }
+        for (feature, selected) in [
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+        ] {
+            let mut features = combined.clone();
+            features.push(feature);
+            assert!(!elf_document_smoke::selected(&features), "{feature}");
+            assert!(selected(&features), "{feature}");
+            for (_, lower_selected) in lower {
+                assert!(!lower_selected(&features));
+            }
+        }
+        for higher in [
+            "fault_test",
+            "circle_test",
+            "desktop_dev",
+            "semantic_surface_presentation_test",
+        ] {
+            assert!(!elf_document_smoke::selected(&[document, higher]));
+        }
+        assert!(!elf_document_smoke::selected(all_kernel_features));
+    }
+
+    #[test]
     fn native_runtime_integration_keeps_each_application_profile_exclusive() {
         let runtime = native_runtime_smoke::feature;
         assert!(native_runtime_smoke::selected(&[runtime]));
@@ -18462,6 +18584,7 @@ mod tests {
             native_application_smoke::feature,
             native_runtime_smoke::feature,
             native_document_smoke::feature,
+            elf_document_smoke::feature,
             elf_application_smoke::feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,

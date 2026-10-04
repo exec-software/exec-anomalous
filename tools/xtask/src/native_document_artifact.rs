@@ -25,7 +25,7 @@ const transport_return: [u8; 14] = [
 
 /// Require one exact symbol; a duplicate or differently typed alias cannot
 /// silently win merely by appearing earlier in a tool's symbol listing.
-fn exact_symbol(symbols: &str, name: &str, kind: char) -> Result<u64, String> {
+pub(super) fn exact_symbol(symbols: &str, name: &str, kind: char) -> Result<u64, String> {
     let matches = symbols
         .lines()
         .filter_map(|line| {
@@ -172,6 +172,12 @@ pub(super) struct artifact {
     baseline: native_application_artifact::artifact,
     image: Vec<u8>,
     faults: [u64; 3],
+}
+
+impl artifact {
+    pub(super) fn image(&self) -> &[u8] {
+        &self.image
+    }
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
@@ -360,6 +366,17 @@ pub(super) fn inspect_linked(
     kernel: &Path,
     artifact: &artifact,
 ) -> Result<(), String> {
+    inspect_linked_with_copies(root, kernel, artifact, 1)
+}
+
+/// The ELF document wrapper separately attests every extra immutable copy.
+/// Ordinary native qualification still requires exactly one payload copy.
+pub(super) fn inspect_linked_with_copies(
+    root: &Path,
+    kernel: &Path,
+    artifact: &artifact,
+    expected_copies: usize,
+) -> Result<(), String> {
     native_application_artifact::inspect_linked(root, kernel, &artifact.baseline)?;
     let bytes = fs::read(kernel).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
@@ -403,7 +420,8 @@ pub(super) fn inspect_linked(
         || loads.len() != 1
         || loads[0].flags != 5
         || elf_virtual_bytes(&bytes, loads[0], start, artifact.image.len())? != artifact.image
-        || count_subslice(&bytes, &artifact.image) != 1
+        || expected_copies == 0
+        || count_subslice(&bytes, &artifact.image) != expected_copies
     {
         return Err("document linked payload changed or lost unique readonly backing".into());
     }

@@ -64,3 +64,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0055: Prove native startup and private userspace arenas](0055-prove-native-startup-and-private-userspace-arenas.md) — Proposed; copied startup and private arena profile implemented, bounded qualification complete.
 
 - [0056: Prove task-bound native document open and save](0056-prove-task-bound-native-document-open-and-save.md) — Proposed; native RAM document service implemented, bounded qualification complete.
+
+- [0057: Prove ELF loading of the native document contract](0057-prove-elf-loading-of-the-native-document-contract.md) — Proposed; comparison implemented, focused host/artifact checks passed and full qualification pending.

@@ -1,4 +1,4 @@
-.PHONY: native-runtime-inspect native-runtime-image native-runtime-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
+.PHONY: elf-document-inspect elf-document-image elf-document-smoke native-runtime-inspect native-runtime-image native-runtime-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
 	cargo xtask image
@@ -63,6 +63,15 @@ elf-application-image:
 elf-application-smoke:
 	cargo xtask elf-application-smoke
 
+elf-document-inspect:
+	cargo xtask elf-document-inspect
+
+elf-document-image:
+	cargo xtask elf-document-image
+
+elf-document-smoke:
+	cargo xtask elf-document-smoke
+
 native-document-inspect:
 	cargo xtask native-document-inspect
 
@@ -77,7 +86,6 @@ native-runtime-inspect:
 
 native-runtime-image:
 	cargo xtask build-native-runtime
-	cargo xtask build-native-document
 
 native-runtime-smoke:
 	cargo xtask smoke-native-runtime
@@ -236,6 +244,7 @@ check:
 	cargo test --package kernel --lib --features native_application_test
 	cargo test --package kernel --lib --features native_runtime_test
 	cargo test --package kernel --lib --features native_document_test
+	cargo test --package kernel --lib --features elf_document_test
 	cargo test --package kernel --lib --features elf_application_test
 	cargo test --package kernel --lib --features linux_application_test
 	cargo test --package kernel --lib --features shared_veil_test
@@ -269,6 +278,8 @@ check:
 	cargo xtask application-profile-image
 	cargo xtask native-application-image
 	cargo xtask build-native-runtime
+	cargo xtask build-native-document
+	cargo xtask build-elf-document
 	cargo xtask elf-application-image
 	cargo xtask build-linux-application
 	cargo xtask build-shared-veil
@@ -363,6 +374,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_document_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_document_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features elf_document_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features elf_document_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features elf_application_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features elf_application_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test -- -D warnings

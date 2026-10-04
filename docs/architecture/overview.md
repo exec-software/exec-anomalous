@@ -189,9 +189,16 @@ remain dirty even after undo to previously saved bytes. Bounded native
 qualification passed; the
 [Native Document Log](../../notebook/Development/2026-10-04%20Native%20Document%20Log.md)
 records the evidence.
-Close/reopen preserves RAM bytes only while the same service survives. An ELF
-comparison, owner replacement and filesystem persistence remain later gates;
-this is not a full Antimatter/Electron port.
+Close/reopen preserves RAM bytes only while the same service survives. Proposed
+[ADR 0057](../adr/0057-prove-elf-loading-of-the-native-document-contract.md) implements
+the ELF comparison using the unchanged native client and native personality.
+A document-specific compactor elides a verified-zero RW file tail and proves
+the reconstructed virtual image equal, preserving the existing parser, plan
+and loader bounds. Each route must independently match the document oracle.
+Focused host/artifact checks passed; full qualification is pending in the
+[ELF Document Log](../../notebook/Development/2026-10-04%20ELF%20Document%20Log.md).
+Owner replacement and filesystem persistence follow; full Antimatter/Electron
+remains open.
 
 [ADR 0021](../adr/0021-prove-bounded-private-shell-session-ingress.md)
 separately accepts an allocation-free, unsafe-free `no_std` host proof of
@@ -403,7 +410,8 @@ veil. ADR 0054 qualifies a fixed two-caller shared service; production service
 discovery and asynchronous requests remain open. ADR 0055 implements bounded
 native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies the bounded RAM document service.
-Its ELF comparison, owner replacement and filesystem persistence follow;
+ADR 0057 implements its ELF comparison, with qualification pending.
+Owner replacement and filesystem persistence follow;
 Windows and macOS comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real
 multi-ABI application test. The

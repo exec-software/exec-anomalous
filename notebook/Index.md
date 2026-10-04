@@ -18,6 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [ELF Document Log](Development/2026-10-04%20ELF%20Document%20Log.md) | Same document contract through native/ELF spans with verified zero-tail compaction; implemented, full qualification pending |
 | [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md) | Native RAM open/save/close/reopen, exact snapshot acknowledgements and uncertain outcomes; bounded qualification complete |
 | [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md) | Copied native startup, guarded private arenas and arena-backed editor state; implementation complete, bounded qualification complete |
 | [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md) | Independent three-task syscall-policy boundary and staged dependency-fault containment; bounded qualification complete |
@@ -347,9 +348,14 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > **Completed document checkpoint:** Proposed [ADR 0056](../docs/adr/0056-prove-task-bound-native-document-open-and-save.md)
 > implements native RAM open/save/close/reopen with exact snapshot replies and
 > unknown-outcome handling. Bounded native qualification passed; evidence is in
-> the [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md). Its ELF
-> comparison precedes owner replacement and filesystem persistence. No saved
+> the [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md). No saved
 > data survives this RAM service's destruction; full Antimatter/Electron is open.
+>
+> **Current comparison:** Proposed [ADR 0057](../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md)
+> implements the same contract through ELF without widening parser or loader
+> bounds. Focused host/artifact checks passed; full qualification is pending in
+> the [ELF Document Log](Development/2026-10-04%20ELF%20Document%20Log.md). Owner replacement
+> and filesystem persistence follow.
 >
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable

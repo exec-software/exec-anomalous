@@ -22,7 +22,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             &features
                 .iter()
                 .copied()
-                .filter(|value| *value != feature)
+                .filter(|value| *value != feature && *value != elf_document_smoke::feature)
                 .chain(core::iter::once(elf_application_smoke::feature))
                 .collect::<Vec<_>>(),
         )

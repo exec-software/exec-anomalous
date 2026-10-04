@@ -7,6 +7,10 @@ use anomalous_document_protocol::{
     arena_byte_count, client_identity, startup_descriptor, startup_size,
 };
 
+#[cfg(feature = "elf_document_test")]
+#[path = "elf_document_profile.rs"]
+mod elf_document_profile;
+
 const descriptor_offset: u64 = 4096;
 const descriptor_address: u64 = user_data_base + descriptor_offset;
 const arena_frames: usize = 66;
@@ -35,6 +39,8 @@ struct runtime_image {
     length: u64,
     before: u64,
     after: u64,
+    #[cfg(feature = "elf_document_test")]
+    data: (u64, u64),
 }
 impl runtime_image {
     fn inspect() -> Self {
@@ -73,11 +79,13 @@ impl runtime_image {
             length,
             before,
             after,
+            #[cfg(feature = "elf_document_test")]
+            data: (0, 0),
         }
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct document_evidence {
     calls: u64,
     switches: u64,
@@ -351,7 +359,7 @@ impl runtime {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct runtime_record {
     application: document_evidence,
     arena_copies: u64,
@@ -441,12 +449,16 @@ fn initialize(
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
         let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
+        #[cfg(feature = "elf_document_test")]
+        let data = [image.data; 2];
+        #[cfg(not(feature = "elf_document_test"))]
+        let data = [(0, 0); 2];
         execution
             .prepare_native_arenas(
                 allocator,
                 circles,
                 [(image.source, image.length); 2],
-                [(0, 0); 2],
+                data,
                 arena_bases,
             )
             .unwrap_or_else(|e| fail(e));
@@ -976,6 +988,12 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     leave_dispatch(state, selected)
 }
 
+#[cfg(feature = "elf_document_test")]
+pub(super) fn run() -> ! {
+    elf_document_profile::run()
+}
+
+#[cfg(not(feature = "elf_document_test"))]
 pub(super) fn run() -> ! {
     if super::is_active()
         || dispatch_active.load(Ordering::Acquire)

@@ -129,7 +129,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     require_string(&record, passed_event, "store_scope", "service_lifetime")?;
     Ok(evidence)
 }
-fn verify_numbers(
+pub(super) fn verify_numbers(
     record: &structured_record,
     event: &str,
     numbers: &[(&str, u64)],
@@ -143,7 +143,7 @@ fn verify_numbers(
     }
     Ok(())
 }
-fn ready_numbers() -> Vec<(&'static str, u64)> {
+pub(super) fn ready_numbers() -> Vec<(&'static str, u64)> {
     vec![
         ("tasks", 2),
         ("scenarios", 4),
@@ -165,14 +165,14 @@ fn passed_numbers() -> Vec<(&'static str, u64)> {
         ("zeroed_bytes", 262144),
     ]
 }
-fn fault_kind(scenario: usize) -> &'static str {
+pub(super) fn fault_kind(scenario: usize) -> &'static str {
     match scenario {
         1 => "before_commit",
         2 => "after_commit",
         _ => "none",
     }
 }
-fn scenario_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
+pub(super) fn scenario_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
     let normal = matches!(scenario, 0 | 3);
     let (surfaces, inputs, requests, replies) = if normal { (8, 4, 14, 13) } else { (3, 2, 6, 4) };
     vec![
@@ -204,7 +204,7 @@ fn scenario_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
         ("arena_copies", if normal { 102 } else { 30 }),
     ]
 }
-fn verify_frame(bytes: &[u8]) -> Result<(), String> {
+pub(super) fn verify_frame(bytes: &[u8]) -> Result<(), String> {
     let (_, pixels) = surface_reference(3)?;
     native_application_smoke::verify_frame_pixels(bytes, &pixels)
 }
@@ -213,7 +213,9 @@ fn hash(bytes: &[u8]) -> u64 {
         (value ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     })
 }
-fn surface_reference(scenario: usize) -> Result<(Vec<u64>, [u8; frame_byte_count]), String> {
+pub(super) fn surface_reference(
+    scenario: usize,
+) -> Result<(Vec<u64>, [u8; frame_byte_count]), String> {
     let (a, b, c): (&[u8], &[u8], &[u8]) = if scenario == 3 {
         (
             b"const before = 2;",
@@ -285,7 +287,7 @@ fn wire(kind: u8, status: u8, tuple: [u64; 6], text: &[u8]) -> [u8; 128] {
     bytes[65..65 + text.len()].copy_from_slice(text);
     bytes
 }
-fn packet_reference(scenario: usize) -> (Vec<u64>, Vec<u64>) {
+pub(super) fn packet_reference(scenario: usize) -> (Vec<u64>, Vec<u64>) {
     let d = 0xd001 + scenario as u64;
     let old = if scenario == 0 { d + 1 } else { d - 1 };
     let (a, b, c): (&[u8], &[u8], &[u8]) = if scenario == 3 {
