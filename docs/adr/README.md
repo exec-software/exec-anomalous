@@ -68,7 +68,7 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0057: Prove ELF loading of the native document contract](0057-prove-elf-loading-of-the-native-document-contract.md) — Proposed; bounded ELF/native document comparison with verified zero-tail compaction implemented and qualified.
 
 - [0058: Prove native editor replacement with a retained document service](0058-prove-native-editor-replacement-with-a-retained-document-service.md) — Proposed; bounded native editor replacement qualified through 50 checks and two development-image restorations.
-  Next: compare retained-service replacement through the userspace ELF loader
-  against the native baseline, then scoped filesystem durability.
+  ADR 0059 qualifies the corresponding bounded userspace ELF comparison.
+  Scoped filesystem durability remains the next separate gate.
 
-- [0059: Prove ELF editor replacement against the native baseline](0059-prove-elf-editor-replacement-against-the-native-baseline.md) — Proposed; implementation and qualification in progress, preserving native personality and known-byte lifecycle expectations.
+- [0059: Prove ELF editor replacement against the native baseline](0059-prove-elf-editor-replacement-against-the-native-baseline.md) — Proposed; bounded native/ELF editor replacement comparison qualified through 52 checks and two development-image restorations, preserving native personality and known-byte lifecycle expectations.

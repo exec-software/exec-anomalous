@@ -1,6 +1,6 @@
 # Native execution and compatibility readiness
 
-Date: 2026-10-04 (native replacement qualified; ELF replacement comparison in progress)
+Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
 This audit separates implemented mechanisms from proposed formats and the
 remaining execution prerequisites. It does not stabilize an ABI or select wire
@@ -21,8 +21,10 @@ a fixed two-caller shared service through 41 qualification checks and two restor
 ADR 0055 implements bounded native startup and private arenas; all 43 qualification checks and two image restorations passed. ADR 0056 qualifies the bounded native RAM document service. ADR 0057 qualifies its bounded ELF comparison; all 48 qualification checks and two development-image restorations passed.
 ADR 0058 qualifies native editor replacement with the same service retained;
 all 50 qualification checks and two development-image restorations passed.
-ADR 0059 implements the matching userspace ELF replacement comparison;
-qualification is pending. Windows and macOS comparisons follow later. Antimatter is largely Electron today. The first native contract proof uses a bounded Rust
+ADR 0059 qualifies the matching bounded userspace ELF replacement comparison;
+all 52 qualification checks and two development-image restorations passed.
+Windows and macOS comparisons follow later. Antimatter is largely Electron today.
+The first native contract proof uses a bounded Rust
 client under proposed [ADR 0050](../adr/0050-prove-a-bounded-native-application-contract.md);
 it does not attempt a full Electron, Antimatter, or Ny runtime port.
 
@@ -63,7 +65,7 @@ establishes foreign or Electron compatibility.
 | Native RAM document service | Proposed ADR 0056 implements independent editor/service tasks, copied open/read/save/close records, exact delayed-save acknowledgements, stale-handle rejection and uncertain service-loss outcomes. Bounded native qualification passed. | One bounded document; close/reopen retains bytes only in the same live service. No durable storage, owner-replacement recovery, general filesystem or full Antimatter/Electron. |
 | ELF document comparison | Proposed ADR 0057 implements the same document trace through native and guest-parsed ELF spans, with verified zero-tail compaction, an independent document wire oracle and compared final pixels. Bounded qualification complete. | Same native personality and fixed inspected client; parser, 96-byte plan and 32 KiB loader bound unchanged. No arbitrary ELF or new persistence claim. |
 | Native editor replacement | Proposed ADR 0058 adds destructive editor replacement while retaining the same RAM document service, with fresh authority and an independent 122-record oracle. Bounded qualification passed all 50 checks and two development-image restorations. | Three fixed cases, one replacement per service and unchanged native personality. No service restart, filesystem durability, general process manager or full Antimatter/Electron. |
-| ELF editor replacement comparison | Proposed ADR 0059 implements adjacent native/ELF versions of all three retained-service replacement scenarios with an independent 222-record oracle. Implementation and qualification are in progress. | Native personality, fixed inspected fixture and live RAM service only; no arbitrary ELF, service restart or filesystem durability. |
+| ELF editor replacement comparison | Proposed ADR 0059 implements adjacent native/ELF versions of all three retained-service replacement scenarios with an independent 222-record oracle. Bounded qualification passed all 52 checks and two development-image restorations. | Native personality, fixed inspected fixture and live RAM service only; no arbitrary ELF, service restart or filesystem durability. |
 
 The implementation anchors are
 [`anomalous-abi`](../../crates/anomalous-abi/src/lib.rs),
@@ -144,10 +146,10 @@ supervisor RW+NX alias can still write executable physical storage.
    startup and private arenas, with bounded qualification complete. ADR 0056
    qualifies bounded RAM document open/save. ADR 0057 qualifies its bounded ELF
    comparison. ADR 0058 adds native editor replacement while retaining the RAM
-   service; bounded qualification is complete. ADR 0059 implements that same
-   replacement through the userspace ELF loader against the native baseline,
-   with qualification pending. Then add scoped
-   filesystem persistence with explicit durability semantics. Signals, threads,
+   service; bounded qualification is complete. ADR 0059 qualifies that same
+   bounded replacement through the userspace ELF loader against the native
+   baseline. Next add scoped filesystem persistence with explicit durability
+   semantics. Signals, threads,
    dynamic linking and general runtime behavior remain exclusions.
 3. **Compare matching behavior against the host reference.** Run the Linux copy
    of Antimatter outside the VM as a reference for document, selection, undo,
@@ -221,9 +223,15 @@ and 18 each for the editor and document protocol. TCG/Intel and KVM/AMD passed a
 Proposed [ADR 0059](../adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
 implements adjacent native/ELF replacement scenarios against the same known-byte
 and semantic oracle. Loader ownership is reclaimed before any replacement run;
-each initial and replacement owner uses the selected route image. Implementation
-and qualification remain in progress in the
-[ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+each initial and replacement owner uses the selected route image. All 52
+qualification checks and two development-image restorations passed with 369
+frozen source files unchanged. The strict 222-record proof passed TCG/Intel and
+KVM/AMD at 96 MiB and 320 MiB with matching captures. Direct comparison also
+matched all 99 lifecycle, surface and packet records per route to the qualified
+native baseline in all six backend/size runs, excluding only the event prefix,
+route label and individually bounded timer counts. The
+[ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
+records the full evidence.
 Use `make elf-relaunch-inspect`, `make elf-relaunch-image` and
 `make elf-relaunch-smoke`. Scoped filesystem persistence with explicit durability
 semantics follows that comparison.

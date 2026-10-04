@@ -147,8 +147,9 @@ records completed bounded qualification.
 Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
 implements retained-service replacement through the userspace ELF loader against
 that native baseline. The 222-record oracle checks each route independently;
-implementation and qualification are in progress in the
-[ELF Relaunch Log](../Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+all 52 qualification checks and two development-image restorations passed. The
+[ELF Relaunch Log](../Development/2026-10-04%20ELF%20Relaunch%20Log.md)
+records completed bounded qualification.
 Scoped filesystem persistence with explicit durability semantics follows. No
 save across service destruction is claimed.
 
@@ -532,4 +533,4 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 - [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md): Proposed; bounded ELF/native document comparison with verified zero-tail compaction implemented; qualification complete.
 
 - [ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md): Proposed; bounded native editor replacement with retained service bytes and fresh authority is qualified through 50 checks and two development-image restorations.
-- [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md): Proposed; adjacent native/ELF retained-service replacement with an independent oracle; implementation and qualification in progress.
+- [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md): Proposed; bounded adjacent native/ELF retained-service replacement with an independent oracle is qualified through 52 checks and two development-image restorations.

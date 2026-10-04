@@ -219,8 +219,11 @@ scenario runs adjacent native and ELF routes, including every replacement
 construction attempt. One shared runtime retains the same lifecycle invariants;
 ELF parsing stays in userspace and grants no document or execution authority.
 The strict 222-record oracle checks each route independently against native
-bytes and semantic checkpoints. Implementation and qualification are in progress
-in the [ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+bytes and semantic checkpoints. All 52 qualification checks and two
+development-image restorations passed, including TCG/Intel and KVM/AMD at 96 MiB
+and 320 MiB with matching captures. The
+[ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
+records the completed bounded comparison.
 Scoped filesystem persistence with explicit durability semantics follows. This
 does not retain bytes across service destruction or implement full Antimatter/
 Electron.
@@ -437,9 +440,9 @@ native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies the bounded RAM document service.
 ADR 0057 qualifies its bounded ELF comparison. ADR 0058 adds native editor
 replacement with the RAM service retained; bounded qualification is complete.
-ADR 0059 implements the same retained-service replacement through the userspace
-ELF loader against that native baseline, with qualification pending. Scoped
-filesystem persistence with explicit durability semantics follows. Windows and
+ADR 0059 qualifies the same bounded retained-service replacement through the
+userspace ELF loader against that native baseline. Scoped filesystem persistence
+with explicit durability semantics is the next gate. Windows and
 macOS comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real
 multi-ABI application test. The

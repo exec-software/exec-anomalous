@@ -1,6 +1,6 @@
 # ADR 0059: Prove ELF editor replacement against the native baseline
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Proposed; bounded implementation and comparison qualified
 - Date: 2026-10-04
 - Related: ADR 0018, ADR 0045, ADR 0051, ADR 0055, ADR 0056, ADR 0057, ADR 0058
 
@@ -145,7 +145,26 @@ required repository checks, prior ABI/runtime/document/replacement regressions
 and restored development images. Serialize builds and QEMU under recorded
 memory/OOM limits. Final counts, hashes and measurements belong in the
 [ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
-only after the corresponding checks pass. Full qualification remains pending.
+only after the corresponding checks pass.
+
+## Bounded qualification
+
+All 52 qualification checks and two development-image restorations passed with
+369 frozen source files unchanged. The 222-record proof, including 48 surfaces
+and 138 document packets, passed TCG/Intel and KVM/AMD at 96 MiB and 320 MiB with
+matching captures. All 99 lifecycle, surface and packet records per route also
+matched the qualified native baseline in all six backend/size runs, excluding
+only the event prefix, route label and individually bounded timer counts.
+
+Each complete proof executed eighteen document task lifetimes across six
+retained services and six editor replacements. Six committed but unstarted candidates
+were cancelled, four editor faults were contained, and 589,824 arena bytes were
+freshly zeroed. Host checks passed 491 kernel tests for each replacement profile,
+531 all-features kernel tests and 221 xtask tests. Exact emitted kernel, client
+and loader reviews closed all admitted control paths within retained stack and
+CPU bounds. Prior baseline blobs, captures and ordinary/workspace images remain
+unchanged; detailed artifact identities and memory receipts are retained in the
+[ELF Relaunch Log](../../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md).
 
 ## Limits and follow-up
 

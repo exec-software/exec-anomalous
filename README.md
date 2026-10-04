@@ -265,11 +265,12 @@ implements the same three replacement scenarios through the userspace ELF loader
 against the native baseline. Its strict 222-record oracle checks both routes
 independently, including 48 surfaces, 138 document packets and retained-service
 maintenance. The native personality and mapping/loader bounds remain unchanged.
-Implementation and qualification are in progress in the
-[ELF Relaunch Log](notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md).
-Scoped filesystem persistence with explicit durability semantics follows this
-comparison. Saved bytes survive only while that RAM service remains alive; a
-full Antimatter/Electron port remains open.
+All 52 qualification checks and two development-image restorations passed,
+including TCG/Intel and KVM/AMD at 96 MiB and 320 MiB with matching captures. The
+[ELF Relaunch Log](notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
+records the completed bounded comparison. Scoped filesystem persistence with
+explicit durability semantics is the next gate. Saved bytes survive only while
+that RAM service remains alive; a full Antimatter/Electron port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -306,10 +307,10 @@ native startup and private arenas, with bounded qualification complete. ADR 0056
 qualifies bounded RAM document open/save within that fixed proof.
 ADR 0057 qualifies the same bounded contract's ELF comparison. ADR 0058 adds
 native editor replacement with the service retained; bounded qualification is complete.
-ADR 0059 implements the same retained-service replacement comparison through the
-userspace ELF loader; qualification is pending. Scoped filesystem persistence with explicit
-durability semantics follows that comparison. Windows and macOS comparisons
-remain later work.
+ADR 0059 qualifies the same bounded retained-service replacement comparison
+through the userspace ELF loader. Scoped filesystem persistence with explicit
+durability semantics is the next gate. Windows and macOS comparisons remain
+later work.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
