@@ -780,3 +780,5 @@ impl document_store {
         self.open
     }
 }
+
+pub mod relaunch;
