@@ -185,9 +185,10 @@ Proposed [ADR 0056](../adr/0056-prove-task-bound-native-document-open-and-save.m
 userspace contract: an editor and RAM document/render service, with four copied
 routes and exact open/read/save/close replies. A saved reply changes only the
 submitted snapshot's baseline; newer edits remain independent. Unknown outcomes
-remain dirty even after undo to previously saved bytes. Focused host checks
-passed; full native qualification is pending in the
-[Native Document Log](../../notebook/Development/2026-10-04%20Native%20Document%20Log.md).
+remain dirty even after undo to previously saved bytes. Bounded native
+qualification passed; the
+[Native Document Log](../../notebook/Development/2026-10-04%20Native%20Document%20Log.md)
+records the evidence.
 Close/reopen preserves RAM bytes only while the same service survives. An ELF
 comparison, owner replacement and filesystem persistence remain later gates;
 this is not a full Antimatter/Electron port.
@@ -401,7 +402,7 @@ record-device syscalls. ADR 0053 implements a bounded independent userspace
 veil. ADR 0054 qualifies a fixed two-caller shared service; production service
 discovery and asynchronous requests remain open. ADR 0055 implements bounded
 native startup and private arenas, with bounded qualification complete. ADR 0056
-implements a bounded RAM document service, with full qualification pending.
+qualifies the bounded RAM document service.
 Its ELF comparison, owner replacement and filesystem persistence follow;
 Windows and macOS comparisons remain later work. Full native frontend and
 workspace persistence remain open. Antimatter is the intended first real

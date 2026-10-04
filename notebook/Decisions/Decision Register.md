@@ -128,9 +128,10 @@ native editor client. Kernel task/channel bindings remain authoritative; only
 the explicit arena launch/circle profile permits four mappings. All 43 qualification checks and two image restorations passed, recorded in the [Native Runtime Log](../Development/2026-10-04%20Native%20Runtime%20Log.md).
 Proposed [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md) implements the current
 RAM document service increment. Exact saved-snapshot replies preserve newer
-edits; unknown outcomes stay dirty and retain the pending snapshot. Focused host
-checks passed; full native qualification is pending in the
-[Native Document Log](../Development/2026-10-04%20Native%20Document%20Log.md). Close/reopen retains bytes
+edits; unknown outcomes stay dirty and retain the pending snapshot. Bounded
+native qualification passed; the
+[Native Document Log](../Development/2026-10-04%20Native%20Document%20Log.md)
+records the evidence. Close/reopen retains bytes
 only while the same service lives. Its ELF comparison comes before owner
 replacement and filesystem persistence; no cross-destruction save is claimed.
 
@@ -509,4 +510,4 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 
 - [ADR 0055](../../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md): Proposed; copied native startup, guarded private arenas and supplied document baselines implemented; bounded qualification complete.
 
-- [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md): Proposed; native RAM document open/save and exact snapshot acknowledgement implemented; full qualification pending.
+- [ADR 0056](../../docs/adr/0056-prove-task-bound-native-document-open-and-save.md): Proposed; native RAM document open/save and exact snapshot acknowledgement implemented; bounded qualification complete.

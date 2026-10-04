@@ -18,7 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
-| [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md) | Native RAM open/save/close/reopen, exact snapshot acknowledgements and uncertain outcomes; implemented, full qualification pending |
+| [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md) | Native RAM open/save/close/reopen, exact snapshot acknowledgements and uncertain outcomes; bounded qualification complete |
 | [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md) | Copied native startup, guarded private arenas and arena-backed editor state; implementation complete, bounded qualification complete |
 | [Userspace Veil Log](Development/2026-10-04%20Userspace%20Veil%20Log.md) | Independent three-task syscall-policy boundary and staged dependency-fault containment; bounded qualification complete |
 | [Linux Application Log](Development/2026-10-04%20Linux%20Application%20Log.md) | Qualified Linux startup/SYSCALL and bounded record-device comparison; 37 matrix jobs plus two restorations |
@@ -344,10 +344,10 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > [ADR 0055](../docs/adr/0055-prove-native-startup-and-private-userspace-arenas.md) implements copied native startup
 > and private arena allocations for the bounded editor client. All 43 checks
 > and two image restorations passed; receipts are in the [Native Runtime Log](Development/2026-10-04%20Native%20Runtime%20Log.md).
-> **Current increment:** Proposed [ADR 0056](../docs/adr/0056-prove-task-bound-native-document-open-and-save.md)
+> **Completed document checkpoint:** Proposed [ADR 0056](../docs/adr/0056-prove-task-bound-native-document-open-and-save.md)
 > implements native RAM open/save/close/reopen with exact snapshot replies and
-> unknown-outcome handling. Focused host checks passed; full qualification is
-> pending in the [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md). Its ELF
+> unknown-outcome handling. Bounded native qualification passed; evidence is in
+> the [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md). Its ELF
 > comparison precedes owner replacement and filesystem persistence. No saved
 > data survives this RAM service's destruction; full Antimatter/Electron is open.
 >

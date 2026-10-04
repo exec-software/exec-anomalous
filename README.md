@@ -241,9 +241,9 @@ Proposed [ADR 0056](docs/adr/0056-prove-task-bound-native-document-open-and-save
 RAM document service in a separate userspace task. The editor opens copied
 content, saves an exact snapshot while making newer edits, and closes/reopens
 committed bytes while that service survives. Lost replies retain an unknown,
-unsynchronized state. Focused host checks passed; full native qualification is
-pending in the [Native Document Log](notebook/Development/2026-10-04%20Native%20Document%20Log.md).
-An ELF comparison follows qualification, then owner replacement and filesystem
+unsynchronized state. Bounded native qualification passed; the
+[Native Document Log](notebook/Development/2026-10-04%20Native%20Document%20Log.md)
+records the evidence. An ELF comparison is next, then owner replacement and filesystem
 persistence. No saved bytes survive destruction of this RAM service, and a full
 Antimatter/Electron port remains open.
 
@@ -279,7 +279,7 @@ behavioral reference; ADR 0052 qualifies the separate bounded guest Linux
 startup/syscall route. ADR 0053 implements the bounded userspace policy
 relocation. ADR 0054 qualifies a shared two-caller service. ADR 0055 implements
 native startup and private arenas, with bounded qualification complete. ADR 0056
-implements bounded RAM document open/save; its full qualification is pending.
+qualifies bounded RAM document open/save within that fixed proof.
 The same contract's ELF comparison precedes owner replacement and filesystem work.
 Windows and macOS comparisons follow later.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
