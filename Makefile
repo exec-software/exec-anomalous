@@ -194,6 +194,7 @@ check:
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-native-runtime
+	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-elf-adapter
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
@@ -264,6 +265,7 @@ check:
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
+	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings

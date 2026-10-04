@@ -4,6 +4,7 @@ members = [
     "crates/anomalous-abi",
     "crates/anomalous-editor-contract",
     "crates/anomalous-native-runtime",
+    "crates/anomalous-document-protocol",
     "crates/anomalous-elf-adapter",
     "crates/anomalous-veil-protocol",
     "crates/anomalous-desktop-renderer",
@@ -38,6 +39,7 @@ repository = "https://github.com/exec-software/exec-anomalous"
 rust-version = "1.88"
 
 [workspace.dependencies]
+anomalous-document-protocol = { path = "crates/anomalous-document-protocol" }
 anomalous-native-runtime = { path = "crates/anomalous-native-runtime" }
 anomalous-veil-protocol = { path = "crates/anomalous-veil-protocol", default-features = false }
 anomalous-elf-adapter = { path = "crates/anomalous-elf-adapter" }

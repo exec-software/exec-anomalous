@@ -65,6 +65,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-document-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "anomalous-editor-contract"
 version = "0.1.0"
 

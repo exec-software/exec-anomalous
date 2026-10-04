@@ -17,8 +17,13 @@
 
 mod font;
 mod loaded;
+mod opened;
 mod render;
 pub use loaded::{loaded_editor_state, render_loaded};
+pub use opened::{
+    opened_editor_error, opened_editor_state, render_opened, save_acknowledgement, save_outcome,
+    save_snapshot,
+};
 pub use render::{frame_byte_count, frame_height, frame_metadata, frame_width, render};
 
 pub const text_capacity: usize = 31;
