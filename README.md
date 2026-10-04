@@ -808,6 +808,33 @@ After `make control-smoke` leaves the feature image in `build/`, run
 run whose captured lifecycle is checked by the same strict transcript parser.
 Run `make image` afterward to restore the normal interactive disk image.
 
+For an isolated capture of an **already built** image, use the bounded proof
+runner. Its output directory must be new; its private VirtualBox registration
+does not adopt the interactive VM or replace its disk:
+
+~~~sh
+python3 scripts/virtualbox-proof.py --image build/anomalous.img \
+  --output build/virtualbox-normal-run --expect-event boot.ready
+~~~
+
+The runner uses one CPU and 512 MiB, disables network/USB/audio, retains the raw
+image, VDI, VM configuration, command receipts, serial log, PNG and process
+cgroups, then powers the VM off. Each CLI call and guest wait has a deadline.
+Run it inside the development memory limits and serialize it with QEMU/KVM.
+Seeing an event is only a capture trigger: `receipt.json` deliberately does not
+claim semantic verification. For application proofs, independently run the
+existing `cargo xtask verify-native-relaunch-log` or `verify-elf-relaunch-log`
+oracle. The corresponding `verify-*-relaunch-frame` command accepts a complete
+canonical `P6\n1024 768\n255\n` RGB capture and checks the editor patch. Full-frame
+comparison against a retained qualified capture is a separate check.
+
+The portable durable-document foundation is in
+`anomalous_document_protocol::durable`, under proposed
+[ADR 0060](docs/adr/0060-model-bounded-durable-document-recovery.md). It models
+flush-before-acknowledgement, restart epochs and two-slot recovery through a
+five-sector adapter. It is not yet connected to a guest block device; the
+qualified guest document service still retains content only in RAM.
+
 The image builder is a Rust xtask, so each step is inspectable:
 
 ~~~sh

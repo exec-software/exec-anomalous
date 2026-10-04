@@ -782,3 +782,5 @@ impl document_store {
 }
 
 pub mod relaunch;
+
+pub mod durable;

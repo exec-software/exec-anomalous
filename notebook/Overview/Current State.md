@@ -30,8 +30,9 @@ RAM document service, now qualified as a bounded proof. ADR 0057 qualifies its
 bounded ELF comparison. ADR 0058 adds native editor replacement while retaining
 the service; bounded qualification is complete. ADR 0059 qualifies the same
 bounded retained-service replacement through the userspace ELF loader against
-the native baseline. Scoped filesystem persistence with explicit durability
-semantics is the next gate. Windows/macOS remain later work.
+the native baseline. ADR 0060 starts scoped persistence with a portable durable
+record/recovery model; a native block-device path and cold-VM proof remain the
+next gate. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -66,6 +67,28 @@ Task-bound surface/input now supplies the qualified native baseline; workspace
 persistence and full Antimatter integration need their own proofs. Antimatter remains
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
+
+## Durable document foundation and VirtualBox — qualification in progress
+
+Proposed [ADR 0060](../../docs/adr/0060-model-bounded-durable-document-recovery.md)
+adds a separate safe `no_std` five-sector document store. It commits a fresh
+mount epoch before granting handles and acknowledges a save only after body and
+commit flushes. Uncertain I/O quarantines the store. Independent crash tests
+cover operation failures, torn writes, partial flushes and stale identities.
+This is portable policy over a sector adapter; the guest clients remain RAM-only
+until a device path and full restart proof are qualified.
+
+Actual VirtualBox 7.2.6 probes booted and rendered the normal shell and workspace
+desktop. The earlier direct `/dev/vboxdrv` permission check was insufficient:
+the installed launcher starts correctly without host permission changes.
+The native replacement proof safely rejects VirtualBox's masked AMD
+`XSaveErPtr` capability. The kernel guard is preserved; newer native/ELF
+application tests continue through QEMU pending separate VirtualBox CPU-state
+qualification. `make workspace-virtualbox` remains the interactive desktop
+entry point. The isolated proof runner retains captures and diagnostics without
+adopting the development VM. See the
+[Persistence Foundation and VirtualBox Log](../Development/2026-10-04%20Persistence%20Foundation%20and%20VirtualBox%20Log.md)
+for exact scope, evidence, host limits and the CPU-mask investigation.
 
 ## ELF editor replacement comparison — bounded qualification complete
 
@@ -159,9 +182,9 @@ records the final receipts. Use `make elf-document-inspect`,
 `make elf-document-image` and `make elf-document-smoke`. This introduces no
 Linux personality, arbitrary ELF admission or persistence beyond a live RAM
 service. ADR 0058 adds native editor replacement with the service retained,
-with bounded qualification complete. The next follow-up compares retained-service
-replacement through the userspace ELF loader against the native baseline, before
-scoped filesystem persistence with explicit durability semantics.
+with bounded qualification complete. ADR 0059 now qualifies retained-service
+replacement through the userspace ELF loader against the native baseline. Scoped
+filesystem persistence with explicit durability semantics follows.
 
 ## Native document open/save — bounded qualification complete
 
@@ -188,9 +211,9 @@ records the qualification and memory/artifact receipts. Commands are
 live service. This does not prove saved data across editor/service destruction,
 a filesystem, durable storage or full Antimatter/Electron. ADR 0057 qualifies
 the contract's bounded ELF comparison. ADR 0058 adds native editor replacement
-with the service retained, with bounded qualification complete. Repeat that replacement
-through the userspace ELF loader against the native baseline next, then add
-scoped filesystem persistence with explicit durability semantics.
+with the service retained, with bounded qualification complete. ADR 0059 qualifies
+that replacement through the userspace ELF loader against the native baseline.
+Scoped filesystem persistence with explicit durability semantics follows.
 
 ## Native startup and private arenas — bounded qualification complete
 
@@ -214,8 +237,8 @@ ADR 0056 now implements the bounded native RAM document follow-up described
 above, now qualified. ADR 0057 also qualifies the bounded contract through ELF.
 ADR 0058 qualifies native editor replacement with the service retained. The
 same retained-service replacement through the userspace ELF
-loader is the next comparison against the native baseline; scoped filesystem
-persistence with explicit durability semantics follows. A general runtime and
+loader is qualified by ADR 0059; scoped filesystem persistence with explicit
+durability semantics follows. A general runtime and
 full Antimatter/Electron remain open; Ny/HAG retain
 their separate gates.
 

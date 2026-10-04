@@ -2350,6 +2350,21 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_relaunch_smoke::verify_transcript(&transcript)
         }
+        Some("verify-native-relaunch-frame" | "verify-elf-relaunch-frame") => {
+            let path = arguments
+                .next()
+                .ok_or("relaunch frame verification requires one canonical P6 path")?;
+            reject_extra_arguments(arguments)?;
+            if fs::metadata(&path)
+                .map_err(|error| error.to_string())?
+                .len()
+                != (b"P6\n1024 768\n255\n".len() + 1024 * 768 * 3) as u64
+            {
+                return Err("relaunch frame must be a complete 1024x768 RGB P6 capture".into());
+            }
+            let bytes = fs::read(path).map_err(|error| error.to_string())?;
+            native_relaunch_smoke::verify_frame(&bytes)
+        }
         Some("elf-document-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -15511,6 +15526,7 @@ Usage:\n\
   cargo xtask build-elf-relaunch build the native/ELF retained-service comparison image\n\
   cargo xtask smoke-elf-relaunch prove both editor-replacement routes and rendering\n\
   cargo xtask verify-elf-relaunch-log <path> validate a retained comparison log\n\
+  cargo xtask verify-elf-relaunch-frame <path> validate a retained RGB P6 capture\n\
   cargo xtask elf-document-inspect inspect zero-fill ELF packaging and loader\n\
   cargo xtask build-elf-document build the native/ELF document comparison image\n\
   cargo xtask smoke-elf-document prove both document routes and exact rendering\n\
