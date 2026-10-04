@@ -1109,6 +1109,17 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 }
 
+// Feature-selected immutable image input; the qualified flat-native method
+// retains its exact argument geometry when ELF comparison is not selected.
+#[cfg(all(
+    feature = "native_relaunch_test",
+    not(feature = "linux_application_test"),
+    not(feature = "elf_relaunch_test")
+))]
+type native_editor_image = ((u64, u64), u64);
+#[cfg(all(feature = "elf_relaunch_test", not(feature = "linux_application_test")))]
+type native_editor_image = ((u64, u64), (u64, u64), u64);
+
 #[cfg(all(
     feature = "native_relaunch_test",
     not(feature = "linux_application_test")
@@ -1299,7 +1310,7 @@ impl owned_execution_group<2> {
         circles: &mut circle_table,
         tasks: &task_table,
         scheduler: &scheduler_table,
-        image: ((u64, u64), u64),
+        image: native_editor_image,
         fail_population: bool,
     ) -> Result<(), &'static str> {
         if !self.native_maintenance_valid(tasks, scheduler)
@@ -1314,7 +1325,10 @@ impl owned_execution_group<2> {
         {
             return Err("native_editor_prepare_state");
         }
+        #[cfg(not(feature = "elf_relaunch_test"))]
         let ((source, length), arena_base) = image;
+        #[cfg(feature = "elf_relaunch_test")]
+        let ((source, length), data, arena_base) = image;
         if source < linker_address!(kernel_rodata_start)
             || length == 0
             || length > 8 * page_size
@@ -1323,6 +1337,17 @@ impl owned_execution_group<2> {
                 .is_none_or(|end| end > linker_address!(kernel_rodata_end))
         {
             return Err("native_editor_payload_extent");
+        }
+        #[cfg(feature = "elf_relaunch_test")]
+        if data.1 == 0
+            || data.1 > 2 * page_size
+            || data.0 < linker_address!(kernel_rodata_start)
+            || data
+                .0
+                .checked_add(data.1)
+                .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+        {
+            return Err("native_editor_data_extent");
         }
         let mapping = make_native_arena_stage(&self.access, self.bootstrap_stack, arena_base)?;
         let admission =
@@ -1336,8 +1361,12 @@ impl owned_execution_group<2> {
             .ok_or("native_editor_prepare_missing")?;
         unsafe {
             launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                #[cfg(not(feature = "elf_relaunch_test"))]
+                let data = (0, 0);
+                // Populate verifies every initialized byte and the whole zero
+                // tail before the intentional failure can retain this owner.
                 populate(mapping, access, 0, source, length)
-                    && populate(mapping, access, 1, 0, 0)
+                    && populate(mapping, access, 1, data.0, data.1)
                     && !fail_population
             })
         }

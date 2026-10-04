@@ -28,10 +28,10 @@ shared two-caller service. ADR 0055 now implements copied native startup and
 private arenas, with bounded qualification complete. ADR 0056 implements a native
 RAM document service, now qualified as a bounded proof. ADR 0057 qualifies its
 bounded ELF comparison. ADR 0058 adds native editor replacement while retaining
-the service; bounded qualification is complete. Next, compare
-the same retained-service replacement through the userspace ELF loader against
-the native baseline, then add scoped filesystem persistence with explicit
-durability semantics. Windows/macOS remain later work.
+the service; bounded qualification is complete. ADR 0059 implements the same
+retained-service replacement through the userspace ELF loader against the native
+baseline, with qualification pending. Scoped filesystem persistence with explicit
+durability semantics follows. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -66,6 +66,27 @@ Task-bound surface/input now supplies the qualified native baseline; workspace
 persistence and full Antimatter integration need their own proofs. Antimatter remains
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
+
+## ELF editor replacement comparison — implementation and qualification in progress
+
+Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+adds `elf_relaunch_test` around the qualified native replacement client and one
+shared retained runtime. Two loader tasks offer one inspected inert plan and
+retire completely before adjacent native/ELF runs of all three replacement
+scenarios. Each initial and replacement construction uses its selected image.
+Verified zero-tail compaction preserves the native virtual RW bytes and existing
+loader bounds; the native `int 0xf4` personality remains unchanged.
+
+The independent oracle requires 222 ordered records, including 48 surfaces and
+138 document packet hashes, plus exact maintenance continuity, resource counts
+and fresh authority. Both routes must match known native checkpoints; agreement
+between two wrong routes is insufficient. Implementation and full qualification
+are in progress in the
+[ELF Relaunch Log](../Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+Commands are `make elf-relaunch-inspect`, `make elf-relaunch-image` and
+`make elf-relaunch-smoke`. This introduces no foreign personality, arbitrary ELF
+admission or persistence beyond the retained RAM service. Scoped filesystem
+durability follows the comparison.
 
 ## Native editor replacement — bounded qualification complete
 
@@ -105,10 +126,9 @@ records final receipts and emitted-code reviews. Commands are `make native-relau
 
 This retains the native `int 0xf4` personality and fixed mapping bounds. It adds
 no filesystem, durability across service/machine restart, general process
-manager or full Antimatter/Electron port. Next, repeat
-retained-service editor replacement through the userspace ELF loader against the
-native baseline. Scoped filesystem persistence with explicit durability semantics
-follows that comparison.
+manager or full Antimatter/Electron port. ADR 0059 now implements the matching
+userspace ELF replacement comparison above, with qualification pending. Scoped
+filesystem persistence with explicit durability semantics follows that comparison.
 
 ## ELF document comparison — bounded qualification complete
 

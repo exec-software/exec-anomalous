@@ -16,7 +16,7 @@ const scenario_event: &str = "kernel.native_relaunch_test.scenario";
 const surface_event: &str = "kernel.native_relaunch_test.surface";
 const packet_event: &str = "kernel.native_relaunch_test.packet";
 const passed_event: &str = "kernel.native_relaunch_test.passed";
-const maintenance_flags: [&str; 5] = [
+pub(super) const maintenance_flags: [&str; 5] = [
     "old_identity_revoked",
     "cancelled_identity_revoked",
     "service_preserved",
@@ -33,6 +33,7 @@ const profile: smoke_profile = smoke_profile {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&"elf_relaunch_test")
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -182,7 +183,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     Ok(evidence)
 }
 
-fn ready_numbers() -> Vec<(&'static str, u64)> {
+pub(super) fn ready_numbers() -> Vec<(&'static str, u64)> {
     vec![
         ("tasks", 2),
         ("scenarios", 3),
@@ -196,7 +197,7 @@ fn ready_numbers() -> Vec<(&'static str, u64)> {
     ]
 }
 
-fn maintenance_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
+pub(super) fn maintenance_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
     vec![
         ("scenario", scenario as u64),
         ("frames_before", 66),
@@ -216,7 +217,7 @@ fn maintenance_numbers(scenario: usize) -> Vec<(&'static str, u64)> {
     ]
 }
 
-fn scenario_numbers(scenario: usize) -> Result<Vec<(&'static str, u64)>, String> {
+pub(super) fn scenario_numbers(scenario: usize) -> Result<Vec<(&'static str, u64)>, String> {
     let Some(
         [
             calls,
@@ -279,7 +280,7 @@ fn mechanism_counts(scenario: usize) -> Option<[u64; 7]> {
     }
 }
 
-fn fault_kind(scenario: usize) -> &'static str {
+pub(super) fn fault_kind(scenario: usize) -> &'static str {
     match scenario {
         0 => "none",
         1 => "before_commit",
@@ -298,7 +299,7 @@ fn passed_numbers() -> Vec<(&'static str, u64)> {
     ]
 }
 
-fn verify_frame(bytes: &[u8]) -> Result<(), String> {
+pub(super) fn verify_frame(bytes: &[u8]) -> Result<(), String> {
     let (_, pixels) = surface_reference(2, 1)?;
     native_application_smoke::verify_frame_pixels(bytes, &pixels)
 }
@@ -311,7 +312,7 @@ fn hash(bytes: &[u8]) -> u64 {
 
 // These checkpoints do not invoke the opened-editor save implementation. The
 // portable renderer supplies cross-build pixel evidence, not another font.
-fn surface_reference(
+pub(super) fn surface_reference(
     scenario: usize,
     incarnation: usize,
 ) -> Result<(Vec<u64>, [u8; frame_byte_count]), String> {
@@ -382,7 +383,11 @@ fn wire(kind: u8, status: u8, tuple: [u64; 6], text: &[u8]) -> [u8; 128] {
     bytes
 }
 
-fn packet_reference(scenario: usize, incarnation: usize, document: u64) -> (Vec<u64>, Vec<u64>) {
+pub(super) fn packet_reference(
+    scenario: usize,
+    incarnation: usize,
+    document: u64,
+) -> (Vec<u64>, Vec<u64>) {
     let a = b"const before = 1;".as_slice();
     let b = b"const after = 1;".as_slice();
     let c = b"const later = 1;".as_slice();

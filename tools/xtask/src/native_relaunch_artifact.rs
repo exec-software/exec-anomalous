@@ -174,6 +174,12 @@ pub(super) struct artifact {
     faults: [u64; 3],
 }
 
+impl artifact {
+    pub(super) fn image(&self) -> &[u8] {
+        &self.image
+    }
+}
+
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
     let baseline = native_application_artifact::package_image(root, build)?;
     let output = build.join("native-relaunch");

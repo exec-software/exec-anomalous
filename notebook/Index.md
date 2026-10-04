@@ -18,6 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [ELF Relaunch Log](Development/2026-10-04%20ELF%20Relaunch%20Log.md) | Userspace ELF retained-service replacement comparison against the native baseline; implementation and qualification in progress |
 | [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md) | Native editor replacement with a retained RAM document service and fresh authority; all 50 qualification checks and two restorations passed |
 | [ELF Document Log](Development/2026-10-04%20ELF%20Document%20Log.md) | Same bounded document contract through native/ELF spans with verified zero-tail compaction; qualification complete |
 | [Native Document Log](Development/2026-10-04%20Native%20Document%20Log.md) | Native RAM open/save/close/reopen, exact snapshot acknowledgements and uncertain outcomes; bounded qualification complete |
@@ -363,9 +364,11 @@ the notebook may contain incomplete ideas and must label them accordingly.
 > lost replies. All 50 qualification checks and two development-image restorations
 > passed; the [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md)
 > records completed bounded qualification.
-> Next, compare retained-service replacement through the userspace ELF loader
-> against the native baseline. Scoped filesystem persistence with explicit
-> durability semantics follows that comparison.
+> Proposed [ADR 0059](../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+> now implements the matching userspace ELF replacement comparison with an
+> independent 222-record oracle; qualification is pending in the
+> [ELF Relaunch Log](Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+> Scoped filesystem persistence with explicit durability semantics follows.
 >
 > **Open:** Independent application producers, private-content policy, an authenticated
 > external agent IPC API, service-loss recovery, text input, durable

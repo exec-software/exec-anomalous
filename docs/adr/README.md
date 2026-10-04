@@ -70,3 +70,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0058: Prove native editor replacement with a retained document service](0058-prove-native-editor-replacement-with-a-retained-document-service.md) — Proposed; bounded native editor replacement qualified through 50 checks and two development-image restorations.
   Next: compare retained-service replacement through the userspace ELF loader
   against the native baseline, then scoped filesystem durability.
+
+- [0059: Prove ELF editor replacement against the native baseline](0059-prove-elf-editor-replacement-against-the-native-baseline.md) — Proposed; implementation and qualification in progress, preserving native personality and known-byte lifecycle expectations.

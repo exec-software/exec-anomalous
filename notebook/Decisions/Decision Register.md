@@ -144,9 +144,13 @@ successor metadata; copied document records cannot select their own authority.
 All 50 qualification checks and two development-image restorations passed; the
 [Native Relaunch Log](../Development/2026-10-04%20Native%20Relaunch%20Log.md)
 records completed bounded qualification.
-Next, repeat retained-service editor replacement through the userspace ELF
-loader against the native baseline, then add scoped filesystem persistence with
-explicit durability semantics. No save across service destruction is claimed.
+Proposed [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+implements retained-service replacement through the userspace ELF loader against
+that native baseline. The 222-record oracle checks each route independently;
+implementation and qualification are in progress in the
+[ELF Relaunch Log](../Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+Scoped filesystem persistence with explicit durability semantics follows. No
+save across service destruction is claimed.
 
 ## Accepted constraints
 
@@ -528,3 +532,4 @@ global W^X, and native artifact/foreign ABI work remain separate gates.
 - [ADR 0057](../../docs/adr/0057-prove-elf-loading-of-the-native-document-contract.md): Proposed; bounded ELF/native document comparison with verified zero-tail compaction implemented; qualification complete.
 
 - [ADR 0058](../../docs/adr/0058-prove-native-editor-replacement-with-a-retained-document-service.md): Proposed; bounded native editor replacement with retained service bytes and fresh authority is qualified through 50 checks and two development-image restorations.
+- [ADR 0059](../../docs/adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md): Proposed; adjacent native/ELF retained-service replacement with an independent oracle; implementation and qualification in progress.

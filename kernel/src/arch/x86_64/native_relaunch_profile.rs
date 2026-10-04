@@ -7,6 +7,10 @@ use anomalous_document_protocol::{
     arena_byte_count, client_identity, startup_descriptor, startup_size,
 };
 
+#[cfg(feature = "elf_relaunch_test")]
+#[path = "elf_relaunch_profile.rs"]
+mod elf_relaunch_profile;
+
 const descriptor_offset: u64 = 4096;
 const descriptor_address: u64 = user_data_base + descriptor_offset;
 const arena_frames: usize = 66;
@@ -36,6 +40,8 @@ struct runtime_image {
     length: u64,
     before: u64,
     after: u64,
+    #[cfg(feature = "elf_relaunch_test")]
+    data: (u64, u64),
 }
 impl runtime_image {
     fn inspect() -> Self {
@@ -74,6 +80,8 @@ impl runtime_image {
             length,
             before,
             after,
+            #[cfg(feature = "elf_relaunch_test")]
+            data: (0, 0),
         }
     }
 }
@@ -488,6 +496,9 @@ fn initialize(
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
         let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
+        #[cfg(feature = "elf_relaunch_test")]
+        let data = [image.data; 2];
+        #[cfg(not(feature = "elf_relaunch_test"))]
         let data = [(0, 0); 2];
         execution
             .prepare_native_arenas(
@@ -774,6 +785,9 @@ fn replace_editor(state: &mut runtime, allocator: &mut frame_allocator, initial:
             &mut state.circles,
             &state.tasks,
             &state.scheduler,
+            #[cfg(feature = "elf_relaunch_test")]
+            (payload, state.image.data, arena_base),
+            #[cfg(not(feature = "elf_relaunch_test"))]
             (payload, arena_base),
             true,
         )
@@ -814,6 +828,9 @@ fn replace_editor(state: &mut runtime, allocator: &mut frame_allocator, initial:
             &mut state.circles,
             &state.tasks,
             &state.scheduler,
+            #[cfg(feature = "elf_relaunch_test")]
+            (payload, state.image.data, arena_base),
+            #[cfg(not(feature = "elf_relaunch_test"))]
             (payload, arena_base),
             false,
         )
@@ -853,6 +870,9 @@ fn replace_editor(state: &mut runtime, allocator: &mut frame_allocator, initial:
             &mut state.circles,
             &state.tasks,
             &state.scheduler,
+            #[cfg(feature = "elf_relaunch_test")]
+            (payload, state.image.data, arena_base),
+            #[cfg(not(feature = "elf_relaunch_test"))]
             (payload, arena_base),
             false,
         )
@@ -1543,6 +1563,7 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     leave_dispatch(state, selected)
 }
 
+#[cfg(not(feature = "elf_relaunch_test"))]
 #[inline(never)]
 fn emit_record(scenario: usize, record: &runtime_record) {
     let mut serial = serial_port::com1();
@@ -1632,6 +1653,12 @@ fn emit_record(scenario: usize, record: &runtime_record) {
     }
 }
 
+#[cfg(feature = "elf_relaunch_test")]
+pub(super) fn run() -> ! {
+    elf_relaunch_profile::run()
+}
+
+#[cfg(not(feature = "elf_relaunch_test"))]
 pub(super) fn run() -> ! {
     if super::is_active()
         || dispatch_active.load(Ordering::Acquire)

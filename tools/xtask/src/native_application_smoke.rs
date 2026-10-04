@@ -64,6 +64,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "native_document_test"
                     | "elf_document_test"
                     | "native_relaunch_test"
+                    | "elf_relaunch_test"
             )
         })
 }

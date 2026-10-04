@@ -35,9 +35,12 @@ qualifies native editor replacement while retaining the RAM service. All 50
 qualification checks and two development-image restorations passed; the
 [Native Relaunch Log](../notebook/Development/2026-10-04%20Native%20Relaunch%20Log.md)
 records the completed evidence.
-Next, repeat retained-service editor replacement through the userspace ELF loader
-against the native baseline. Scoped filesystem persistence with explicit durability
-semantics follows that comparison. The Linux Antimatter copy outside the VM
+Proposed [ADR 0059](adr/0059-prove-elf-editor-replacement-against-the-native-baseline.md)
+implements the same retained-service replacement through the userspace ELF loader
+against the native baseline. Implementation and qualification are in progress
+in the [ELF Relaunch Log](../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md).
+Scoped filesystem persistence with explicit durability semantics follows that
+comparison. The Linux Antimatter copy outside the VM
 remains the behavioral reference. Windows and macOS comparisons come later,
 each with its own execution/service personality.
 
@@ -236,8 +239,9 @@ boundaries and the source evidence. The next gates are:
    acknowledgements and unknown-outcome handling, together with ADR 0057's
    qualified bounded ELF comparison. Close/reopen keeps bytes only while the
    same service lives. Preserve ADR 0058's qualified native editor replacement
-   with the service retained, then repeat the same replacement cases through the
-   userspace ELF loader against the native baseline. Preserve native personality
+   with the service retained. Complete ADR 0059's implementation and qualification
+   of the same replacement cases through the userspace ELF loader against that
+   native baseline. Preserve native personality
    and require independent document, lifecycle and pixel checks on both routes.
    Scoped filesystem persistence with explicit durability semantics follows that
    comparison. Each requires separate evidence. Live growth,

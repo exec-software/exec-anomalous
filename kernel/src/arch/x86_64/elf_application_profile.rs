@@ -6,35 +6,65 @@ use super::*;
 use anomalous_elf_adapter::load_plan;
 
 unsafe extern "C" {
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(all(feature = "elf_relaunch_test", not(feature = "linux_application_test")))]
+    static x86_64_elf_relaunch_plan_start: u8;
+    #[cfg(all(feature = "elf_relaunch_test", not(feature = "linux_application_test")))]
+    static x86_64_elf_relaunch_plan_end: u8;
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_data_start: u8;
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_data_end: u8;
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_elf_start: u8;
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_elf_end: u8;
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_plan_start: u8;
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     static x86_64_elf_application_plan_end: u8;
-    #[cfg(all(feature = "elf_document_test", not(feature = "linux_application_test")))]
+    #[cfg(all(
+        feature = "elf_document_test",
+        not(feature = "elf_relaunch_test"),
+        not(feature = "linux_application_test")
+    ))]
     static x86_64_elf_document_plan_start: u8;
-    #[cfg(all(feature = "elf_document_test", not(feature = "linux_application_test")))]
+    #[cfg(all(
+        feature = "elf_document_test",
+        not(feature = "elf_relaunch_test"),
+        not(feature = "linux_application_test")
+    ))]
     static x86_64_elf_document_plan_end: u8;
     #[cfg(all(
         not(feature = "linux_application_test"),
-        not(feature = "elf_document_test")
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test"))
     ))]
     static x86_64_elf_application_loader_start: u8;
     #[cfg(all(
         not(feature = "linux_application_test"),
-        not(feature = "elf_document_test")
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test"))
     ))]
     static x86_64_elf_application_loader_end: u8;
     #[cfg(all(
         not(feature = "linux_application_test"),
-        not(feature = "elf_document_test")
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test"))
     ))]
     static x86_64_elf_application_loader_fault_instruction: u8;
 }
@@ -53,13 +83,26 @@ pub(super) fn span(start: u64, end: u64, maximum: u64) -> &'static [u8] {
 }
 
 pub(super) fn expected_plan() -> load_plan {
-    #[cfg(all(feature = "elf_document_test", not(feature = "linux_application_test")))]
+    #[cfg(all(feature = "elf_relaunch_test", not(feature = "linux_application_test")))]
+    let bytes = span(
+        address!(x86_64_elf_relaunch_plan_start),
+        address!(x86_64_elf_relaunch_plan_end),
+        96,
+    );
+    #[cfg(all(
+        feature = "elf_document_test",
+        not(feature = "elf_relaunch_test"),
+        not(feature = "linux_application_test")
+    ))]
     let bytes = span(
         address!(x86_64_elf_document_plan_start),
         address!(x86_64_elf_document_plan_end),
         96,
     );
-    #[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+    #[cfg(any(
+        not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+        feature = "linux_application_test"
+    ))]
     let bytes = span(
         address!(x86_64_elf_application_plan_start),
         address!(x86_64_elf_application_plan_end),
@@ -153,7 +196,7 @@ pub(super) fn data_word(image: artifact, offset: u64, default: u64) -> u64 {
 
 #[cfg(all(
     not(feature = "linux_application_test"),
-    not(feature = "elf_document_test")
+    not(any(feature = "elf_document_test", feature = "elf_relaunch_test"))
 ))]
 fn loader_image() -> artifact {
     let bytes = span(
@@ -179,7 +222,10 @@ fn loader_image() -> artifact {
     }
 }
 
-#[cfg(any(not(feature = "elf_document_test"), feature = "linux_application_test"))]
+#[cfg(any(
+    not(any(feature = "elf_document_test", feature = "elf_relaunch_test")),
+    feature = "linux_application_test"
+))]
 pub(super) fn application_images(plan: load_plan) -> [artifact; 2] {
     let mut native = artifact::inspect();
     let rw = span(
@@ -232,7 +278,7 @@ pub(super) fn application_images(plan: load_plan) -> [artifact; 2] {
 
 #[cfg(all(
     not(feature = "linux_application_test"),
-    not(feature = "elf_document_test")
+    not(any(feature = "elf_document_test", feature = "elf_relaunch_test"))
 ))]
 pub(super) fn run() -> ! {
     if is_active()

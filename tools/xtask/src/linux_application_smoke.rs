@@ -26,6 +26,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     *value != feature
                         && *value != elf_document_smoke::feature
                         && *value != native_relaunch_smoke::feature
+                        && *value != elf_relaunch_smoke::feature
                 })
                 .chain(core::iter::once(elf_application_smoke::feature))
                 .collect::<Vec<_>>(),

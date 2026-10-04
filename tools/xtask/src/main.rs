@@ -21,6 +21,8 @@ mod elf_application_artifact;
 mod elf_application_smoke;
 mod elf_document_artifact;
 mod elf_document_smoke;
+mod elf_relaunch_artifact;
+mod elf_relaunch_smoke;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod native_application_artifact;
@@ -794,6 +796,7 @@ const all_kernel_features: &[&str] = &[
     native_document_smoke::feature,
     elf_document_smoke::feature,
     native_relaunch_smoke::feature,
+    elf_relaunch_smoke::feature,
     elf_application_smoke::feature,
     linux_application_smoke::feature,
     veil_application_smoke::feature,
@@ -2305,6 +2308,27 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("elf-relaunch-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            elf_relaunch_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-elf-relaunch" | "elf-relaunch-image") => {
+            reject_extra_arguments(arguments)?;
+            elf_relaunch_smoke::build().map(|_| ())
+        }
+        Some("smoke-elf-relaunch" | "elf-relaunch-smoke") => {
+            reject_extra_arguments(arguments)?;
+            elf_relaunch_smoke::smoke()
+        }
+        Some("verify-elf-relaunch-log" | "verify-elf-relaunch-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-elf-relaunch-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            elf_relaunch_smoke::verify_transcript(&transcript)
+        }
         Some("native-relaunch-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3020,6 +3044,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let elf_relaunch_payload = if elf_relaunch_smoke::selected(kernel_features) {
+        Some(elf_relaunch_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let native_relaunch_payload = if native_relaunch_smoke::selected(kernel_features) {
         Some(native_relaunch_artifact::package_image(&root, &build)?)
     } else {
@@ -3075,6 +3104,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                elf_relaunch_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 native_relaunch_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -3113,13 +3147,17 @@ fn build_image_with_context(
             || native_runtime_smoke::selected(kernel_features)
             || native_document_smoke::selected(kernel_features)
             || elf_document_smoke::selected(kernel_features)
-            || native_relaunch_smoke::selected(kernel_features),
+            || native_relaunch_smoke::selected(kernel_features)
+            || elf_relaunch_smoke::selected(kernel_features),
     )?;
     if let Some(artifact) = veil_payload.as_ref() {
         veil_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = linux_payload.as_ref() {
         linux_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = elf_relaunch_payload.as_ref() {
+        elf_relaunch_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = native_relaunch_payload.as_ref() {
         native_relaunch_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3235,6 +3273,8 @@ fn build_image_with_context(
         "veil-application-test.img"
     } else if linux_application_smoke::selected(kernel_features) {
         "linux-application-test.img"
+    } else if elf_relaunch_smoke::selected(kernel_features) {
+        "elf-relaunch-test.img"
     } else if native_relaunch_smoke::selected(kernel_features) {
         "native-relaunch-test.img"
     } else if elf_document_smoke::selected(kernel_features) {
@@ -6094,6 +6134,7 @@ fn inspect_normal_feature_exclusion(
     native_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
+    elf_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15466,6 +15507,10 @@ Usage:\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
+  cargo xtask elf-relaunch-inspect inspect unchanged client ELF packaging and loader\n\
+  cargo xtask build-elf-relaunch build the native/ELF retained-service comparison image\n\
+  cargo xtask smoke-elf-relaunch prove both editor-replacement routes and rendering\n\
+  cargo xtask verify-elf-relaunch-log <path> validate a retained comparison log\n\
   cargo xtask elf-document-inspect inspect zero-fill ELF packaging and loader\n\
   cargo xtask build-elf-document build the native/ELF document comparison image\n\
   cargo xtask smoke-elf-document prove both document routes and exact rendering\n\
@@ -18451,6 +18496,104 @@ mod tests {
     }
 
     #[test]
+    fn elf_relaunch_selects_one_payload_and_preserves_privileged_precedence() {
+        let feature = elf_relaunch_smoke::feature;
+        let lower = [
+            (
+                native_relaunch_smoke::feature,
+                native_relaunch_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (elf_document_smoke::feature, elf_document_smoke::selected),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (
+                native_runtime_smoke::feature,
+                native_runtime_smoke::selected,
+            ),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (workspace_dev::feature, workspace_dev::selected),
+        ];
+        assert!(!elf_relaunch_smoke::selected(&[]));
+        assert!(elf_relaunch_smoke::selected(&[feature]));
+        for (name, selected) in lower {
+            assert!(elf_relaunch_smoke::selected(&[name, feature]), "{name}");
+            assert!(!selected(&[feature, name]), "{name}");
+        }
+        let combined = lower
+            .iter()
+            .map(|(name, _)| *name)
+            .chain([feature])
+            .collect::<Vec<_>>();
+        assert!(elf_relaunch_smoke::selected(&combined));
+        for (name, selected) in lower {
+            assert!(!selected(&combined), "{name}");
+        }
+        for higher in [
+            "fault_test",
+            "circle_test",
+            "control_test",
+            "rite_test",
+            "memory_test",
+            "interrupt_test",
+            "supervision_test",
+            "shell_vessel_test",
+            "input_wait_test",
+            "display_vessel_test",
+            "supervised_renderer_test",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+            "desktop_dev",
+            "linux_application_test",
+            "veil_application_test",
+            "shared_veil_test",
+        ] {
+            assert!(
+                !elf_relaunch_smoke::selected(&[feature, higher]),
+                "{higher}"
+            );
+            let mut mixed = combined.clone();
+            mixed.push(higher);
+            assert!(!elf_relaunch_smoke::selected(&mixed), "{higher}");
+        }
+        for (higher, selected) in [
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+        ] {
+            assert!(selected(&[feature, higher]), "{higher}");
+            let mut mixed = combined.clone();
+            mixed.push(higher);
+            assert!(selected(&mixed), "{higher}");
+        }
+        assert!(!elf_relaunch_smoke::selected(all_kernel_features));
+    }
+
+    #[test]
     fn native_relaunch_selects_one_payload_without_overriding_earlier_privileged_proofs() {
         let feature = native_relaunch_smoke::feature;
         let lower = [
@@ -18702,6 +18845,7 @@ mod tests {
             native_document_smoke::feature,
             elf_document_smoke::feature,
             native_relaunch_smoke::feature,
+            elf_relaunch_smoke::feature,
             elf_application_smoke::feature,
             linux_application_smoke::feature,
             veil_application_smoke::feature,
