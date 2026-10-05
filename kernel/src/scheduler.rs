@@ -2014,7 +2014,11 @@ impl scheduler_table {
     }
 
     /// Complete one exact current task while a runnable peer keeps progressing.
-    #[cfg(any(test, feature = "native_application_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_application_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(crate) fn complete_current_and_dispatch(
         &mut self,
         tasks: &mut task_table,

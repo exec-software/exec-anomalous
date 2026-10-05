@@ -32,7 +32,11 @@
 )]
 #![no_std]
 
-#[cfg(any(test, feature = "native_application_test"))]
+#[cfg(any(
+    test,
+    feature = "native_application_test",
+    feature = "mixed_workspace_test"
+))]
 mod application_channel;
 mod arch;
 mod boot_omen;

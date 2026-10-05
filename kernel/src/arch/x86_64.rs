@@ -114,6 +114,7 @@ mod dispatcher_runtime;
     feature = "application_profile_test",
     not(feature = "ny_object_test"),
     not(feature = "native_application_test"),
+    not(feature = "mixed_workspace_test"),
     not(test),
     not(any(
         feature = "fault_test",
@@ -133,6 +134,30 @@ mod dispatcher_runtime;
     ))
 ))]
 #[path = "x86_64/application_profile_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
+    feature = "mixed_workspace_test",
+    not(feature = "ny_object_test"),
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[path = "x86_64/mixed_workspace_runtime.rs"]
 mod dispatcher_runtime;
 #[cfg(all(
     feature = "ny_object_test",
@@ -948,6 +973,7 @@ global_asm!(
     feature = "application_profile_test",
     not(feature = "ny_object_test"),
     not(feature = "native_application_test"),
+    not(feature = "mixed_workspace_test"),
     not(test),
     not(any(
         feature = "fault_test",
@@ -1017,5 +1043,32 @@ global_asm!(
 ))]
 global_asm!(
     include_str!("x86_64/native_application_entry.S"),
+    options(att_syntax)
+);
+
+#[cfg(all(
+    feature = "mixed_workspace_test",
+    not(feature = "ny_object_test"),
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+global_asm!(
+    include_str!("x86_64/mixed_workspace_entry.S"),
     options(att_syntax)
 );

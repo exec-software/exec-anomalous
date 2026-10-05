@@ -32,7 +32,8 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.iter().any(|value| {
             matches!(
                 *value,
-                "fault_test"
+                "mixed_workspace_test"
+                    | "fault_test"
                     | "ny_object_test"
                     | "native_application_test"
                     | "native_runtime_test"

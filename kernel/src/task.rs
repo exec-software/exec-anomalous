@@ -623,7 +623,11 @@ impl task_table {
     }
 
     /// Complete a current task and enter its already runnable peer atomically.
-    #[cfg(any(test, feature = "native_application_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_application_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(crate) fn complete_and_dispatch(
         &mut self,
         current: task_identity,

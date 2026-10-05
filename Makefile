@@ -302,6 +302,7 @@ check:
 	cargo test --package kernel --lib --features veil_application_test
 	cargo test --package kernel --lib --features ny_object_test
 	cargo test --package kernel --lib --features application_profile_test
+	cargo test --package kernel --lib --features mixed_workspace_test
 	cargo test --package kernel --lib --features owned_dispatcher_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
@@ -330,6 +331,7 @@ check:
 	cargo xtask dispatcher-image
 	cargo xtask owned-dispatcher-image
 	cargo xtask application-profile-image
+	cargo xtask mixed-workspace-build
 	cargo xtask native-application-image
 	cargo xtask build-native-runtime
 	cargo xtask native-durable-failure-build
@@ -477,6 +479,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features ny_object_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features ny_object_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features mixed_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features mixed_workspace_test,ny_object_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
@@ -509,3 +513,9 @@ native-interactive-build:
 	cargo xtask native-interactive-build
 native-interactive-smoke:
 	cargo xtask native-interactive-smoke
+
+.PHONY: mixed-workspace-build mixed-workspace-smoke
+mixed-workspace-build:
+	cargo xtask mixed-workspace-build
+mixed-workspace-smoke:
+	cargo xtask mixed-workspace-smoke

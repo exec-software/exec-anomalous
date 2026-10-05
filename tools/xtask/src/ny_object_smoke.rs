@@ -517,6 +517,7 @@ mod tests {
         assert!(selected(&[
             feature,
             "application_profile_test",
+            "mixed_workspace_test",
             "owned_dispatcher_test",
             "dispatcher_test",
             "scheduler_test",
@@ -531,6 +532,7 @@ mod tests {
                 **value,
                 "ny_object_test"
                     | "application_profile_test"
+                    | "mixed_workspace_test"
                     | "owned_dispatcher_test"
                     | "dispatcher_test"
                     | "scheduler_test"

@@ -30,12 +30,20 @@ pub(super) struct fp_image {
 }
 
 impl fp_image {
-    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_workspace_cpu_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(super) const fn workspace_observation() -> Self {
         Self::zero()
     }
 
-    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_workspace_cpu_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(super) fn clear_workspace_observation(&mut self) -> bool {
         self.clear();
         self.is_cleared()
@@ -289,7 +297,11 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     /// # Safety
     /// Same sole-BSP resident-image contract as save_current; IF clear and no
     /// user image live. The observation remains supervisor-only and is wiped.
-    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    #[cfg(any(
+        test,
+        feature = "owned_workspace_cpu_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(super) unsafe fn workspace_clean_observed(&self, observed: &mut fp_image) -> bool {
         if !self.controls_are_active() || self.user_owner.is_some() {
             return false;

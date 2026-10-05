@@ -25,6 +25,7 @@ mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod linux_application_artifact;
 mod linux_application_smoke;
+mod mixed_workspace;
 mod native_application_artifact;
 mod native_application_smoke;
 mod native_document_artifact;
@@ -800,6 +801,7 @@ const all_kernel_features: &[&str] = &[
     dispatcher_smoke::feature,
     owned_dispatcher_smoke::feature,
     application_profile_smoke::feature,
+    mixed_workspace::feature,
     ny_object_smoke::feature,
     native_application_smoke::feature,
     native_runtime_smoke::feature,
@@ -2611,6 +2613,23 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             ny_object_smoke::verify_transcript(&transcript)
         }
+        Some("mixed-workspace-build" | "build-mixed-workspace") => {
+            reject_extra_arguments(arguments)?;
+            mixed_workspace::build().map(|_| ())
+        }
+        Some("mixed-workspace-smoke" | "smoke-mixed-workspace") => {
+            reject_extra_arguments(arguments)?;
+            mixed_workspace::smoke()
+        }
+        Some("verify-mixed-workspace-log") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-mixed-workspace-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            mixed_workspace::verify_transcript(&transcript).map(|_| ())
+        }
         Some("application-profile-image") => {
             reject_extra_arguments(arguments)?;
             application_profile_smoke::build().map(|_| ())
@@ -3352,6 +3371,9 @@ fn build_image_with_context(
     if let Some(artifact) = ny_payload.as_ref() {
         ny_object_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
+    if mixed_workspace::selected(kernel_features) {
+        mixed_workspace::inspect_linked(&root, &kernel_elf)?;
+    }
     if let Some(artifact) = owned_workspace_payload.as_ref() {
         owned_workspace::inspect_linked(&root, &kernel_elf, artifact)?;
     }
@@ -3472,6 +3494,8 @@ fn build_image_with_context(
         "native-application-test.img"
     } else if ny_object_smoke::selected(kernel_features) {
         "ny-object-test.img"
+    } else if mixed_workspace::selected(kernel_features) {
+        "mixed-workspace-test.img"
     } else if application_profile_smoke::selected(kernel_features) {
         "application-profile-test.img"
     } else if owned_dispatcher_smoke::selected(kernel_features) {
@@ -6317,6 +6341,7 @@ fn inspect_normal_feature_exclusion(
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
+    mixed_workspace::verify_absent(&symbol_listing, &bytes)?;
     ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15747,6 +15772,9 @@ Usage:\n\
   cargo xtask ny-object-image build the bounded Ny userspace proof image\n\
   cargo xtask ny-object-smoke prove Ny startup, computation, faults and cleanup\n\
   cargo xtask verify-ny-object-transcript <log> validate Ny proof evidence\n\
+  cargo xtask mixed-workspace-build build and inspect the three-role admission fixture\n\
+  cargo xtask mixed-workspace-smoke verify TCG/KVM at 96M and 320M\n\
+  cargo xtask verify-mixed-workspace-log <path> verify retained mixed proof evidence\n\
   cargo xtask application-profile-image build the bounded x87/SSE2 application proof image\n\
   cargo xtask application-profile-smoke prove CPU isolation, checked copy and task faults\n\
   cargo xtask verify-application-profile-transcript <log> validate application-profile evidence\n\
@@ -19316,6 +19344,7 @@ mod tests {
             dispatcher_smoke::feature,
             owned_dispatcher_smoke::feature,
             application_profile_smoke::feature,
+            mixed_workspace::feature,
             ny_object_smoke::feature,
             native_application_smoke::feature,
             native_runtime_smoke::feature,
