@@ -215,23 +215,48 @@ fn validate_release(record: &structured_record, owner: &structured_record) -> Re
     let x87 = get("x87_timers")?;
     let mmx = get("mmx_timers")?;
     let checks = get("user_checks")?;
-    let required_checks = [4_u64, x87, mmx, faults]
+    let reason = record_string(owner, "reason").ok_or("owner retirement reason missing")?;
+    // The four sealed probes and every ordinary Rite gate observe the saved
+    // user image. A terminal invalid return/mailbox can stop before that check;
+    // only the non-exception user_fault path may omit its one final gate.
+    let unchecked_gate = u64::from(scenario == "desktop" && reason == "user_fault" && faults == 0);
+    let checked_gates = gates
+        .checked_sub(unchecked_gate)
+        .ok_or("CPU gate count underflow")?;
+    let required_checks = [checked_gates, x87, mmx, faults]
         .into_iter()
         .try_fold(0_u64, |n, value| n.checked_add(value))
         .ok_or("CPU required-check count overflow")?;
+    // Watchdog withdrawal happens in a newly captured timer before its stable
+    // image check. It cannot be one of the already counted startup-phase ticks.
+    let stable_ticks = x87
+        .checked_add(mmx)
+        .ok_or("CPU stable timer count overflow")?;
+    let maximum_checks = captures
+        .checked_sub(u64::from(reason == "watchdog"))
+        .ok_or("CPU terminal capture missing")?;
     if get("clean_checks")? != captures
-        || !(required_checks..=captures).contains(&checks)
+        || !(required_checks..=maximum_checks).contains(&checks)
         || x87 < 2
         || mmx < 2
-        || x87.checked_add(mmx).is_none_or(|n| n > timers)
+        || stable_ticks > timers
+        || reason == "watchdog" && stable_ticks == timers
         || captures > 10_000_000
     {
         return Err(
             "CPU capture and timer evidence is inconsistent or exceeds the bounded run".into(),
         );
     }
-    let reason = record_string(owner, "reason").ok_or("owner retirement reason missing")?;
     if scenario == "desktop" {
+        // The only successful display operation copies one complete 1024-pixel
+        // row. A published frame requires 768 distinct row gates; no probe gate
+        // can present pixels and task_exit is a separate Rite operation.
+        let frames = required_number(owner, "owned_workspace.released", "frames_presented")?;
+        let minimum_gates = frames
+            .checked_mul(768)
+            .and_then(|rows| rows.checked_add(4))
+            .and_then(|gates| gates.checked_add(u64::from(reason == "task_exit")))
+            .ok_or("CPU frame gate count overflow")?;
         let fault_matches = match reason {
             "task_exit" | "watchdog" => faults == 0,
             "controlled_fault" => faults == 1,
@@ -240,7 +265,7 @@ fn validate_release(record: &structured_record, owner: &structured_record) -> Re
             "user_fault" => faults <= 1,
             _ => return Err("unexpected desktop retirement".into()),
         };
-        if gates < 4 || !fault_matches {
+        if gates < minimum_gates || !fault_matches {
             return Err("desktop CPU terminal counters differ".into());
         }
     } else if gates != 4
@@ -593,11 +618,12 @@ mod tests {
         )
     }
     fn release(scenario: &str, faults: u64) -> String {
-        let gates = if scenario == "desktop" { 10 } else { 4 };
-        let captures = gates + 4 + faults;
-        let checks = 8 + faults;
+        let gates = if scenario == "desktop" { 773 } else { 4 };
+        // Four stable startup ticks plus one unchecked setup/terminal capture.
+        let captures = gates + 5 + faults;
+        let checks = gates + 4 + faults;
         format!(
-            r#"{{"schema":1,"event":"owned_workspace_cpu.released","level":"info","scenario":"{scenario}","gates":{gates},"timers":4,"inputs":0,"other_irqs":0,"faults":{faults},"probes":4,"clean_checks":{captures},"user_checks":{checks},"x87_timers":2,"mmx_timers":2,"probe_complete":true,"controls_restored":true,"storage_cleared":true}}"#
+            r#"{{"schema":1,"event":"owned_workspace_cpu.released","level":"info","scenario":"{scenario}","gates":{gates},"timers":5,"inputs":0,"other_irqs":0,"faults":{faults},"probes":4,"clean_checks":{captures},"user_checks":{checks},"x87_timers":2,"mmx_timers":2,"probe_complete":true,"controls_restored":true,"storage_cleared":true}}"#
         )
     }
     fn transcript(reason: Option<&str>, desktop_faults: u64) -> String {
@@ -876,10 +902,10 @@ mod tests {
                 ("GenuineIntel", "unrecognized"),
                 ("\"initial_clean\":true", "\"initial_clean\":false"),
                 ("\"probes\":4", "\"probes\":3"),
-                ("\"timers\":4", "\"timers\":3"),
+                ("\"timers\":5", "\"timers\":3"),
                 ("\"inputs\":0", "\"inputs\":1"),
                 ("\"other_irqs\":0", "\"other_irqs\":1"),
-                ("\"clean_checks\":9", "\"clean_checks\":8"),
+                ("\"clean_checks\":10", "\"clean_checks\":9"),
                 ("\"user_checks\":9", "\"user_checks\":8"),
                 ("\"user_checks\":9", "\"user_checks\":18446744073709551615"),
                 ("\"x87_timers\":2", "\"x87_timers\":1"),
@@ -921,65 +947,122 @@ mod tests {
     }
 
     #[test]
-    fn every_probe_stable_timer_and_exception_requires_a_user_check() {
+    fn every_gate_stable_timer_and_exception_requires_a_user_check() {
         for (reason, faults) in [
             ("task_exit", 0),
             ("controlled_fault", 1),
             ("user_fault", 0),
             ("user_fault", 1),
+            ("watchdog", 0),
         ] {
             let owner = json_parser::new(&owned_workspace::released_record("desktop", reason, 1))
                 .parse_record()
                 .unwrap();
             let valid = release("desktop", faults);
-            validate_release(&json_parser::new(&valid).parse_record().unwrap(), &owner).unwrap();
-            for checks in [0, 4, 7 + faults] {
+            let accepts = |text: &str| {
+                validate_release(&json_parser::new(text).parse_record().unwrap(), &owner).is_ok()
+            };
+            assert!(accepts(&valid));
+            let minimum = 777 + faults - u64::from(reason == "user_fault" && faults == 0);
+            for checks in [0, 4, 8 + faults, minimum - 1] {
                 let bad = valid.replace(
-                    &format!("\"user_checks\":{}", 8 + faults),
+                    &format!("\"user_checks\":{}", 777 + faults),
                     &format!("\"user_checks\":{checks}"),
                 );
-                assert!(
-                    validate_release(&json_parser::new(&bad).parse_record().unwrap(), &owner)
-                        .is_err()
-                );
+                assert!(!accepts(&bad), "{reason} {checks}");
             }
+            let at_boundary = valid.replace(
+                &format!("\"user_checks\":{}", 777 + faults),
+                &format!("\"user_checks\":{minimum}"),
+            );
+            assert!(accepts(&at_boundary), "{reason} minimum");
             let unsupported_irq = valid
                 .replace("\"other_irqs\":0", "\"other_irqs\":1")
                 .replace(
-                    &format!("\"clean_checks\":{}", 14 + faults),
-                    &format!("\"clean_checks\":{}", 15 + faults),
+                    &format!("\"clean_checks\":{}", 778 + faults),
+                    &format!("\"clean_checks\":{}", 779 + faults),
                 );
-            assert!(
-                validate_release(
-                    &json_parser::new(&unsupported_irq).parse_record().unwrap(),
-                    &owner
-                )
-                .is_err()
-            );
-            let extra_tick = valid
-                .replace("\"timers\":4", "\"timers\":5")
+            assert!(!accepts(&unsupported_irq));
+            let extra_tick = at_boundary
+                .replace("\"timers\":5", "\"timers\":6")
                 .replace("\"x87_timers\":2", "\"x87_timers\":3")
                 .replace(
-                    &format!("\"clean_checks\":{}", 14 + faults),
-                    &format!("\"clean_checks\":{}", 15 + faults),
+                    &format!("\"clean_checks\":{}", 778 + faults),
+                    &format!("\"clean_checks\":{}", 779 + faults),
                 );
-            assert!(
-                validate_release(
-                    &json_parser::new(&extra_tick).parse_record().unwrap(),
-                    &owner
-                )
-                .is_err()
-            );
+            assert!(!accepts(&extra_tick));
             let checked_tick = extra_tick.replace(
-                &format!("\"user_checks\":{}", 8 + faults),
-                &format!("\"user_checks\":{}", 9 + faults),
+                &format!("\"user_checks\":{minimum}"),
+                &format!("\"user_checks\":{}", minimum + 1),
             );
-            validate_release(
-                &json_parser::new(&checked_tick).parse_record().unwrap(),
-                &owner,
-            )
-            .unwrap();
+            assert!(accepts(&checked_tick));
         }
+    }
+
+    #[test]
+    fn complete_frames_require_row_gates_and_exit_requires_another_gate() {
+        for (reason, faults, minimum) in [("task_exit", 0, 773), ("controlled_fault", 1, 772)] {
+            let owner = json_parser::new(&owned_workspace::released_record("desktop", reason, 1))
+                .parse_record()
+                .unwrap();
+            let valid = release("desktop", faults);
+            for gates in [4_u64, 10, minimum - 1, minimum] {
+                let changed = valid
+                    .replace("\"gates\":773", &format!("\"gates\":{gates}"))
+                    .replace(
+                        &format!("\"clean_checks\":{}", 778 + faults),
+                        &format!("\"clean_checks\":{}", gates + 5 + faults),
+                    )
+                    .replace(
+                        &format!("\"user_checks\":{}", 777 + faults),
+                        &format!("\"user_checks\":{}", gates + 4 + faults),
+                    );
+                assert_eq!(
+                    validate_release(&json_parser::new(&changed).parse_record().unwrap(), &owner)
+                        .is_ok(),
+                    gates == minimum,
+                    "{reason} {gates}"
+                );
+            }
+            let overflow = json_parser::new(
+                &owned_workspace::released_record("desktop", reason, 1).replace(
+                    "\"frames_presented\":1",
+                    &format!("\"frames_presented\":{}", u64::MAX),
+                ),
+            )
+            .parse_record()
+            .unwrap();
+            assert!(
+                validate_release(&json_parser::new(&valid).parse_record().unwrap(), &overflow)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn watchdog_requires_a_separate_unchecked_terminal_timer() {
+        let owner = json_parser::new(&owned_workspace::released_record("desktop", "watchdog", 1))
+            .parse_record()
+            .unwrap();
+        let valid = release("desktop", 0);
+        let checked_terminal = valid.replace("\"user_checks\":777", "\"user_checks\":778");
+        assert!(
+            validate_release(
+                &json_parser::new(&checked_terminal).parse_record().unwrap(),
+                &owner
+            )
+            .is_err()
+        );
+        let missing_terminal = valid
+            .replace("\"timers\":5", "\"timers\":4")
+            .replace("\"clean_checks\":778", "\"clean_checks\":777");
+        assert!(
+            validate_release(
+                &json_parser::new(&missing_terminal).parse_record().unwrap(),
+                &owner
+            )
+            .is_err()
+        );
     }
 
     #[test]

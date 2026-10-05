@@ -104,3 +104,48 @@ Accepted candidate inputs are retained under `artifacts-v2/` and
 The corrected RX span is 89,914 bytes. The original failed artifacts and debugger
 traces remain separately retained. The candidate-v2 scope peaked at 497,106,944
 bytes, with zero soft/hard/OOM events and no host OOM-kill increase.
+
+## Host oracle corrections and emitted review
+
+The first full TCG 96 MiB attempt reached the pointer harness's final
+post-withdrawal comparison, which still compared raw CPU records against the
+normalized expected transcript. Earlier incremental comparisons had used the
+new normalizer. This attempt is retained as `matrix-attempt-1/` and is not a
+passing matrix cell. Final verification must normalize and validate the CPU
+records while retaining the original raw transcript as evidence.
+
+Independent oracle review also found that the original lower bound on
+`user_checks` covered startup but did not account for every later gate. The
+strengthened validator binds gates to the completed frame rows, requires checked
+gates plus stable-phase timer captures and faults, permits the single unchecked
+invalid-mailbox terminal gate, and requires a distinct unchecked watchdog timer.
+Impossible counters and arithmetic overflow have explicit rejection tests.
+These corrections change host tooling only; the retained v2 guest bytes remain
+the review target.
+
+Fresh emitted reviews found no blocker. The user envelope is 61,248/65,536
+bytes, with 496 register transfers, 25 local tables and 1,851 direct transfers
+closed. Exactly 42 explicit floating-point instructions occur inside the sealed
+probe and none elsewhere. Kernel bootstrap plus one interrupt is bounded by
+28,247/65,536 bytes; gate plus a nested idle interrupt by 5,294/16,384 bytes.
+The kernel review closes 179 admitted functions and all 37 manually resolved
+indirect sites, with eight private FX image instructions and 120 boundary
+assertions. These are source-conditioned conservative envelopes, not measured
+stack high-water values or arbitrary-code verification. Full conditions and
+excluded fatal paths are in `user-review-v2/` and `kernel-review/`.
+
+The exact user RX and data, marker aliases, kernel ELF, flat image and Threshold
+boot payload are bound together by those reviews. The 348,160-byte kernel
+leaves 45,056 bytes in the boot staging limit; resident end `0x1a6000` remains
+below 2 MiB. The native editor bridge is still disabled.
+
+The corrected host tooling passed all 277 xtask tests under the guarded required
+check, including the new lifecycle counter and final-pointer regressions. All
+individual kernel feature test sets and the 561-test combined-feature set had
+also passed at this checkpoint. Artifact, lint and native VM qualification were
+still running; this is not a full-suite completion claim.
+
+`source-freeze-v3.json` records 424 non-Markdown source files. Its only differences
+from v2 are the two host files `owned_workspace_cpu.rs` and
+`workspace_pointer_smoke.rs`, recorded in `source-delta-v2-v3.json`; the guest
+source assumptions used by both emitted reviews remain exact.

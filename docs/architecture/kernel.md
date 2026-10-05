@@ -27,6 +27,30 @@ records static review and guest evidence. The native editor bridge, three-owner
 scheduling, storage service routes and cross-task focus policy remain separate
 integration work.
 
+## Eager workspace CPU ownership
+
+[ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate
+`owned_workspace_cpu_test` profile. It uses the retained workspace layout with
+one resident x87/MMX/SSE2 image, the original bootstrap CPU image and a clean
+handler image. A private observation image checks that capture actually leaves
+the handler in its clean state. The legacy GPR-only workspace remains available.
+
+Every user gate, IRQ and supported exception captures the current image before
+policy processing. Returning to the user restores that image; a kernel-origin
+IRQ during the integer-only idle continuation leaves the user owner alone.
+Terminal withdrawal restores the bootstrap root and TSS stack before restoring
+and verifying the original CPU state and controls, wiping image storage, and
+releasing the retained execution resources. An uncertain invariant fails closed.
+
+Four sealed startup transitions check distinct x87 and MMX patterns, all sixteen
+XMM registers, MXCSR and clean initial state. Both stable patterns must survive
+at least two real user timer captures. Only exact inspected assembly in the
+probe may use these instructions; the Rust workspace and kernel stay soft-float.
+Setup intervals preserve intermediate images without claiming the final pattern
+is already installed. The [qualification log](../../notebook/Development/2026-10-05%20Eager%20Workspace%20CPU%20Log.md)
+records exact artifacts, observed paths and limits. This prepares CPU composition
+for the later workspace/editor/service coordinator; it does not implement it.
+
 ## Status
 
 This document separates mechanisms observed in the current x86-64 kernel from

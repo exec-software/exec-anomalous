@@ -228,9 +228,20 @@ profile. [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
 implements that separate retained single-workspace profile with the bridge
 disabled; its [qualification log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
 records the evidence. The two 18,432-byte content frames still need qualified
-storage outside its remaining stack margin. A single three-owner coordinator,
-explicit CPU-state composition, task-bound routes and cross-task focus fencing
-follow. Workspace admission alone does not connect the native editor window.
+storage outside its remaining stack margin. [ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md)
+adds the separate eager workspace CPU profile so workspace, editor and service
+can share an explicit CPU ownership contract. A single three-owner coordinator,
+task-bound routes and cross-task focus fencing still follow. Workspace admission
+and CPU ownership alone do not connect the native editor window.
+
+The coordinator must keep workspace display/input, editor session ownership and
+service disk access separate. A submitted editor action holds a desktop
+publication barrier until its exact result or trusted terminal withdrawal;
+the workspace remains schedulable to pump the reply. Transport acknowledgement
+cannot release that barrier or imply a durable save. Service retirement must
+close only document routes so newer dirty/unknown state can remain visible.
+Editor retirement permits explicit window withdrawal without claiming a save
+or user-confirmed close.
 The [portable qualification log](../../notebook/Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
 records passing host composition, required checks and unchanged default native
 artifacts, with separate desktop QEMU/VirtualBox regression evidence.

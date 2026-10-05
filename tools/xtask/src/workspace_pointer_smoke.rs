@@ -26,6 +26,20 @@ fn exact_records(text: &str, records: &[String]) -> bool {
     text.len() <= transcript_limit && text == records.join("\r\n") + "\r\n"
 }
 
+fn verify_final_records(
+    profile: workspace_profile,
+    transcript: &str,
+    records: &[String],
+) -> Result<(), String> {
+    let normalized = profile
+        .normalize(transcript)?
+        .ok_or("pointer smoke final CPU lifecycle is incomplete")?;
+    if !exact_records(&normalized, records) {
+        return Err("pointer smoke final transcript changed after withdrawal".into());
+    }
+    Ok(())
+}
+
 fn wait_exact(
     child: &mut Child,
     profile: workspace_profile,
@@ -1025,9 +1039,7 @@ pub(super) fn run(
         release_frames,
     ) = result?;
     let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-    if !exact_records(&transcript, &records) {
-        return Err("pointer smoke final transcript changed after withdrawal".into());
-    }
+    verify_final_records(profile, &transcript, &records)?;
     for (path, data) in [
         (&files.log, transcript.as_bytes()),
         (&files.initial, light.as_slice()),
@@ -1054,6 +1066,62 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_cpu_pointer_lifetimes_require_validated_evidence_before_exact_comparison() {
+        let cpu_ready = r#"{"schema":1,"event":"owned_workspace_cpu.ready","level":"info","scenario":"desktop","task_images":1,"image_bytes":512,"observation_bytes":512,"cpu_vendor":"GenuineIntel","initial_clean":true}"#;
+        let cpu_release = r#"{"schema":1,"event":"owned_workspace_cpu.released","level":"info","scenario":"desktop","gates":773,"timers":4,"inputs":0,"other_irqs":0,"faults":0,"probes":4,"clean_checks":777,"user_checks":777,"x87_timers":2,"mmx_timers":2,"probe_complete":true,"controls_restored":true,"storage_cleared":true}"#;
+        let mut records = Vec::new();
+        let mut raw = Vec::new();
+        for generation in 1..=2 {
+            let prepared = owned_workspace::prepared_record("desktop");
+            records.push(prepared.clone());
+            raw.extend([prepared, cpu_ready.to_owned()]);
+            for record in [
+                pointer_record(generation),
+                ready_record(32),
+                frame_record(1),
+            ] {
+                records.push(record.clone());
+                raw.push(record);
+            }
+            let released = owned_workspace::released_record("desktop", "task_exit", 1);
+            records.push(released.clone());
+            raw.extend([cpu_release.to_owned(), released]);
+            for record in fallback_records(1, "task_exit") {
+                records.push(record.clone());
+                raw.push(record);
+            }
+        }
+        let transcript = raw.join("\r\n") + "\r\n";
+        // This exact raw comparison was the final-publication regression:
+        // the incremental reader had already validated/normalized CPU events.
+        assert!(!exact_records(&transcript, &records));
+        verify_final_records(workspace_profile::owned_cpu, &transcript, &records).unwrap();
+        for profile in [workspace_profile::legacy, workspace_profile::owned] {
+            assert!(verify_final_records(profile, &transcript, &records).is_err());
+            verify_final_records(profile, &(records.join("\r\n") + "\r\n"), &records).unwrap();
+        }
+        for changed in [
+            transcript.replace("\"controls_restored\":true", "\"controls_restored\":false"),
+            transcript.replace("\"user_checks\":777", "\"user_checks\":776"),
+            transcript.replace("\"generation\":2", "\"generation\":1"),
+            transcript.replace(&(cpu_release.to_owned() + "\r\n"), ""),
+            transcript.clone() + "private extra record\r\n",
+            transcript[..transcript.len() - 1].to_owned(),
+        ] {
+            assert!(
+                verify_final_records(workspace_profile::owned_cpu, &changed, &records).is_err()
+            );
+        }
+        let incomplete = owned_workspace::prepared_record("desktop") + "\r\n";
+        assert!(verify_final_records(workspace_profile::owned_cpu, &incomplete, &records).is_err());
+        // Verification borrows the original transcript; publication retains
+        // its complete validated CPU evidence, not the normalized comparison.
+        assert_eq!(transcript.matches(cpu_ready).count(), 2);
+        assert_eq!(transcript.matches(cpu_release).count(), 2);
+    }
+
     #[test]
     fn appearance_captures_are_removed_when_publication_fails() {
         let directory = std::env::temp_dir().join(format!(
