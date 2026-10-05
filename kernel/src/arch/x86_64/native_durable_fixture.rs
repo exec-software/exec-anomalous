@@ -8,6 +8,8 @@
 //! ANDI[0..4], version:u32@4=1, phase:u64@8, length:u8@16, text[17..48].
 //! Phase 0 carries 1..31 printable ASCII bytes; phase 2 carries no text. All
 //! unused bytes are zero. Recovery therefore receives no expected answer.
+//! The separate failure proof admits ANDI v2: exactly 56 bytes, the same
+//! phase/text fields, and a case:u64@48 in 1..=7. Normal profiles reject v2.
 //!
 //! This item supplies fixture phase/data only, never task, device, extent, or
 //! formatting authority. The trusted proof controller must install those grants
@@ -22,6 +24,7 @@ const directory_selector: u16 = 0x19;
 const directory_capacity: usize = 128;
 const fixture_name: &[u8] = b"opt/anomalous-durable";
 const fixture_size: usize = 48;
+const failure_fixture_size: usize = 56;
 const text_capacity: usize = 31;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +39,7 @@ pub(super) struct durable_fixture {
     phase: fixture_phase,
     text: [u8; text_capacity],
     length: usize,
+    case: u64,
 }
 
 impl durable_fixture {
@@ -45,6 +49,11 @@ impl durable_fixture {
 
     pub(super) fn challenge(&self) -> &[u8] {
         &self.text[..self.length]
+    }
+
+    #[cfg_attr(not(feature = "native_durable_failure_test"), allow(dead_code))]
+    pub(super) const fn case(&self) -> u64 {
+        self.case
     }
 }
 
@@ -61,6 +70,7 @@ pub(super) enum fixture_error {
     blob_header,
     phase,
     challenge,
+    case,
 }
 
 impl fixture_error {
@@ -77,17 +87,35 @@ impl fixture_error {
             Self::blob_header => "durable_fixture_header",
             Self::phase => "durable_fixture_phase",
             Self::challenge => "durable_fixture_challenge",
+            Self::case => "durable_fixture_case",
         }
     }
 }
 
 fn decode(bytes: &[u8]) -> Result<durable_fixture, fixture_error> {
-    if bytes.len() != fixture_size {
+    decode_profile(
+        bytes,
+        cfg!(any(test, feature = "native_durable_failure_test")),
+    )
+}
+
+fn decode_profile(bytes: &[u8], failure_enabled: bool) -> Result<durable_fixture, fixture_error> {
+    if bytes.len() != fixture_size && !(failure_enabled && bytes.len() == failure_fixture_size) {
         return Err(fixture_error::blob_size);
     }
-    if &bytes[..4] != b"ANDI" || bytes[4..8] != 1u32.to_le_bytes() {
+    let expected_version = if bytes.len() == fixture_size { 1u32 } else { 2 };
+    if &bytes[..4] != b"ANDI" || bytes[4..8] != expected_version.to_le_bytes() {
         return Err(fixture_error::blob_header);
     }
+    let case = if bytes.len() == failure_fixture_size {
+        let value = u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+        if !(1..=7).contains(&value) {
+            return Err(fixture_error::case);
+        }
+        value
+    } else {
+        0
+    };
     let phase = match u64::from_le_bytes(bytes[8..16].try_into().unwrap()) {
         0 => fixture_phase::provision_save,
         2 => fixture_phase::cold_recovery,
@@ -100,7 +128,9 @@ fn decode(bytes: &[u8]) -> Result<durable_fixture, fixture_error> {
         || bytes[17..17 + length]
             .iter()
             .any(|byte| !(b' '..=b'~').contains(byte))
-        || bytes[17 + length..].iter().any(|byte| *byte != 0)
+        || bytes[17 + length..fixture_size]
+            .iter()
+            .any(|byte| *byte != 0)
     {
         return Err(fixture_error::challenge);
     }
@@ -110,6 +140,7 @@ fn decode(bytes: &[u8]) -> Result<durable_fixture, fixture_error> {
         phase,
         text,
         length,
+        case,
     })
 }
 
@@ -117,7 +148,7 @@ fn decode(bytes: &[u8]) -> Result<durable_fixture, fixture_error> {
 /// target never wins by directory order, and an incomplete scan cannot finish.
 struct directory_scan {
     remaining: usize,
-    selected: Option<u16>,
+    selected: Option<(u16, usize)>,
 }
 
 impl directory_scan {
@@ -152,19 +183,21 @@ impl directory_scan {
             }
             let size = u32::from_be_bytes(entry[..4].try_into().unwrap());
             let selector = u16::from_be_bytes(entry[4..6].try_into().unwrap());
-            if size != fixture_size as u32
+            if !(size == fixture_size as u32
+                || (cfg!(any(test, feature = "native_durable_failure_test"))
+                    && size == failure_fixture_size as u32))
                 || !(0x20..0x4000).contains(&selector)
                 || name[terminator..].iter().any(|byte| *byte != 0)
             {
                 return Err(fixture_error::directory_entry);
             }
-            self.selected = Some(selector);
+            self.selected = Some((selector, size as usize));
         }
         self.remaining -= 1;
         Ok(())
     }
 
-    fn finish(self) -> Result<u16, fixture_error> {
+    fn finish(self) -> Result<(u16, usize), fixture_error> {
         if self.remaining != 0 {
             return Err(fixture_error::directory_count);
         }
@@ -200,8 +233,14 @@ pub(super) unsafe fn read() -> Result<durable_fixture, fixture_error> {
         for _ in 0..count {
             scan.observe(&read_bytes::<64>())?;
         }
-        select(scan.finish()?);
-        decode(&read_bytes::<fixture_size>())
+        let (selector, size) = scan.finish()?;
+        select(selector);
+        match size {
+            fixture_size => decode(&read_bytes::<fixture_size>()),
+            #[cfg(any(test, feature = "native_durable_failure_test"))]
+            failure_fixture_size => decode(&read_bytes::<failure_fixture_size>()),
+            _ => Err(fixture_error::blob_size),
+        }
     }
 }
 
@@ -255,12 +294,56 @@ mod tests {
             let value = decode(&blob(0, text)).unwrap();
             assert_eq!(value.phase(), fixture_phase::provision_save);
             assert_eq!(value.challenge(), text);
+            assert_eq!(value.case(), 0);
         }
         let value = decode(&blob(2, &[])).unwrap();
         assert_eq!(value.phase(), fixture_phase::cold_recovery);
         assert!(value.challenge().is_empty());
         assert_eq!(decode(&blob(0, &[])), Err(fixture_error::challenge));
         assert_eq!(decode(&blob(2, b"answer")), Err(fixture_error::challenge));
+    }
+
+    #[test]
+    fn failure_version_is_exact_feature_scoped_and_never_supplies_cold_answer() {
+        for case in 1u64..=7 {
+            for (phase, text) in [(0, b"attempted".as_slice()), (2, b"".as_slice())] {
+                let mut bytes = [0; failure_fixture_size];
+                bytes[..fixture_size].copy_from_slice(&blob(phase, text));
+                bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+                bytes[48..].copy_from_slice(&case.to_le_bytes());
+                let value = decode(&bytes).unwrap();
+                assert_eq!(value.case(), case);
+                assert_eq!(value.challenge(), text);
+                assert_eq!(decode_profile(&bytes, false), Err(fixture_error::blob_size));
+                for length in 0..failure_fixture_size {
+                    assert!(decode(&bytes[..length]).is_err());
+                }
+                let mut too_long = bytes.to_vec();
+                too_long.push(0);
+                assert_eq!(decode(&too_long), Err(fixture_error::blob_size));
+                for invalid in [0u64, 8, u64::MAX] {
+                    let mut changed = bytes;
+                    changed[48..].copy_from_slice(&invalid.to_le_bytes());
+                    assert_eq!(decode(&changed), Err(fixture_error::case));
+                }
+                for offset in 17 + text.len()..48 {
+                    let mut changed = bytes;
+                    changed[offset] = 1;
+                    assert_eq!(decode(&changed), Err(fixture_error::challenge));
+                }
+                let mut wrong_version = bytes;
+                wrong_version[4..8].copy_from_slice(&1u32.to_le_bytes());
+                assert_eq!(decode(&wrong_version), Err(fixture_error::blob_header));
+            }
+        }
+        let mut wrong_version = blob(0, b"attempted");
+        wrong_version[4..8].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(decode(&wrong_version), Err(fixture_error::blob_header));
+        let mut selected = entry(fixture_name, 0x30);
+        selected[..4].copy_from_slice(&(failure_fixture_size as u32).to_be_bytes());
+        let mut scan = directory_scan::new(1).unwrap();
+        scan.observe(&selected).unwrap();
+        assert_eq!(scan.finish(), Ok((0x30, failure_fixture_size)));
     }
 
     #[test]
@@ -323,7 +406,7 @@ mod tests {
         scan.observe(&target).unwrap();
         scan.observe(&entry(b"opt/anomalous-durable-extra", 0x31))
             .unwrap();
-        assert_eq!(scan.finish(), Ok(0x30));
+        assert_eq!(scan.finish(), Ok((0x30, fixture_size)));
         let mut scan = directory_scan::new(2).unwrap();
         scan.observe(&target).unwrap();
         assert_eq!(scan.finish(), Err(fixture_error::directory_count));

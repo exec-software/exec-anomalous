@@ -29,6 +29,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     *value != feature
                         && *value != native_runtime_smoke::feature
                         && *value != native_durable_smoke::feature
+                        && *value != native_durable_failure_smoke::feature
                         && *value != native_document_smoke::feature
                 })
                 .chain(core::iter::once(native_application_smoke::feature))

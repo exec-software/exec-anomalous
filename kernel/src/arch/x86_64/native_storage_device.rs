@@ -49,6 +49,8 @@ pub(super) enum storage_error {
     unexpected_transfer,
     poll_exhausted,
     poisoned,
+    #[cfg(feature = "native_durable_failure_test")]
+    observation_loss_armed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,6 +125,20 @@ impl device {
     pub fn counters(&self) -> io_counters {
         self.transport.counters
     }
+
+    /// Feature-private proof control, never a task-selected device operation.
+    /// The second subsequently issued FLUSH loses completion observation.
+    #[cfg(feature = "native_durable_failure_test")]
+    pub fn arm_flush_observation_loss(&mut self) -> Result<(), storage_error> {
+        self.transport.arm_flush_observation_loss()
+    }
+
+    /// Local grant preflight only: no status register is sampled. A pending
+    /// injection or poisoned owner cannot acquire a successor service grant.
+    #[cfg(feature = "native_durable_failure_test")]
+    pub fn grant_available(&self) -> bool {
+        self.transport.grant_available()
+    }
 }
 
 fn valid_extent(start: u64) -> bool {
@@ -158,6 +174,8 @@ struct transport<P> {
     geometry: Option<geometry>,
     poisoned: bool,
     counters: io_counters,
+    #[cfg(feature = "native_durable_failure_test")]
+    flush_observations_remaining: u8,
 }
 
 impl<P: port_io> transport<P> {
@@ -171,7 +189,26 @@ impl<P: port_io> transport<P> {
             geometry: None,
             poisoned: false,
             counters: io_counters::default(),
+            #[cfg(feature = "native_durable_failure_test")]
+            flush_observations_remaining: 0,
         })
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    fn arm_flush_observation_loss(&mut self) -> Result<(), storage_error> {
+        self.preflight(true)?;
+        if self.flush_observations_remaining != 0 {
+            return Err(storage_error::observation_loss_armed);
+        }
+        // All operations are synchronous under an exclusive borrow. Any path
+        // that returned without observing completion has already poisoned us.
+        self.flush_observations_remaining = 2;
+        Ok(())
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    fn grant_available(&self) -> bool {
+        self.preflight(true).is_ok() && self.flush_observations_remaining == 0
     }
 
     // This is strictly local validation: even an alternate-status read would
@@ -287,6 +324,17 @@ impl<P: port_io> transport<P> {
         let result = (|| {
             self.select(0xe0, &mut budget)?;
             self.issue(flush_command);
+            #[cfg(feature = "native_durable_failure_test")]
+            if self.flush_observations_remaining != 0 {
+                self.flush_observations_remaining -= 1;
+                if self.flush_observations_remaining == 0 {
+                    // The final save FLUSH was actually issued. Deliberately
+                    // lose its completion observation before the first status
+                    // sample; normal finish -> poll_exhausted -> poison owns
+                    // the failure. This is not a measured hardware timeout.
+                    budget = 0;
+                }
+            }
             self.finish(&mut budget)
         })();
         result.or_else(|error| self.poison(error))?;
@@ -546,6 +594,10 @@ mod tests {
         byte_writes: Vec<(u16, u8)>,
         reads: u64,
         writes: u64,
+        #[cfg(feature = "native_durable_failure_test")]
+        reads_at_last_issue: u64,
+        #[cfg(feature = "native_durable_failure_test")]
+        writes_at_last_issue: u64,
     }
 
     impl mock_ports {
@@ -576,6 +628,10 @@ mod tests {
                 byte_writes: Vec::new(),
                 reads: 0,
                 writes: 0,
+                #[cfg(feature = "native_durable_failure_test")]
+                reads_at_last_issue: 0,
+                #[cfg(feature = "native_durable_failure_test")]
+                writes_at_last_issue: 0,
             }
         }
 
@@ -628,6 +684,11 @@ mod tests {
             if port == command_port {
                 self.command = value;
                 self.transferred = 0;
+                #[cfg(feature = "native_durable_failure_test")]
+                {
+                    self.reads_at_last_issue = self.reads;
+                    self.writes_at_last_issue = self.writes;
+                }
             } else if port == select_port {
                 self.selected = true;
             }
@@ -922,5 +983,143 @@ mod tests {
         let mut bytes = [0xa5; sector_bytes];
         clear_sector(&mut bytes);
         assert_eq!(bytes, [0; sector_bytes]);
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    #[test]
+    fn observation_loss_arm_and_grant_preflight_do_not_touch_ports() {
+        let mut device = transport::new(mock_ports::new(), 8).unwrap();
+        assert!(!device.grant_available());
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::not_identified)
+        );
+        assert_eq!(device.counters, io_counters::default());
+        device.identify().unwrap();
+        let before = device.counters;
+        device.ports.if_clear = false;
+        assert!(!device.grant_available());
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::interrupts_enabled)
+        );
+        device.ports.if_clear = true;
+        assert!(device.grant_available());
+        assert_eq!(device.arm_flush_observation_loss(), Ok(()));
+        assert!(!device.grant_available());
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::observation_loss_armed)
+        );
+        assert_eq!(device.flush_observations_remaining, 2);
+        assert_eq!(device.counters, before);
+        assert_port_accounting(&device);
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    #[test]
+    fn only_second_flush_is_issued_without_any_completion_observation() {
+        let mut device = ready();
+        // Earlier format/mount flushes are outside the target save's arm.
+        device.flush().unwrap();
+        let before = device.counters;
+        device.arm_flush_observation_loss().unwrap();
+        device.write_sector(1, &[0x31; sector_bytes]).unwrap();
+        device.flush().unwrap();
+        assert_eq!(device.flush_observations_remaining, 1);
+        assert!(!device.poisoned);
+        assert_eq!(device.counters.flushes, before.flushes + 1);
+        assert_eq!(
+            device.counters.commands_completed,
+            before.commands_completed + 2
+        );
+        let after_body = device.counters;
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::observation_loss_armed)
+        );
+        assert!(!device.grant_available());
+        assert_eq!(device.counters, after_body);
+        // Ordinary reads/writes do not advance the flush-only countdown.
+        let mut readback = [0; sector_bytes];
+        device.read_sector(0, &mut readback).unwrap();
+        device.write_sector(2, &[0x73; sector_bytes]).unwrap();
+        assert_eq!(device.flush_observations_remaining, 1);
+        let before_final = device.counters;
+        assert_eq!(device.flush(), Err(storage_error::poll_exhausted));
+        assert_eq!(
+            device.ports.byte_writes.last(),
+            Some(&(command_port, flush_command))
+        );
+        assert_eq!(device.ports.reads, device.ports.reads_at_last_issue);
+        assert_eq!(device.ports.writes, device.ports.writes_at_last_issue);
+        assert_eq!(
+            device.counters.commands_issued,
+            before_final.commands_issued + 1
+        );
+        assert_eq!(
+            device.counters.commands_completed,
+            before_final.commands_completed
+        );
+        assert_eq!(device.counters.flushes, before_final.flushes);
+        assert_eq!(device.counters.sectors_written, before.sectors_written + 2);
+        assert_eq!(device.flush_observations_remaining, 0);
+        assert!(device.poisoned);
+        assert!(!device.grant_available());
+        assert_port_accounting(&device);
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    #[test]
+    fn observation_loss_poison_survives_service_borrow_end_and_denies_regrant() {
+        let mut device = ready();
+        {
+            let service = &mut device;
+            service.arm_flush_observation_loss().unwrap();
+            service.flush().unwrap();
+            assert_eq!(service.flush(), Err(storage_error::poll_exhausted));
+        }
+        // Ending a service borrow is not a controller fence. This checks the
+        // retained transport, while the target proof checks actual pair teardown.
+        let poisoned = device.counters;
+        let mut destination = [0xa5; sector_bytes];
+        assert!(!device.grant_available());
+        assert_eq!(
+            device.read_sector(0, &mut destination),
+            Err(storage_error::poisoned)
+        );
+        assert_eq!(
+            device.write_sector(0, &[0x73; sector_bytes]),
+            Err(storage_error::poisoned)
+        );
+        assert_eq!(device.flush(), Err(storage_error::poisoned));
+        assert_eq!(device.identify(), Err(storage_error::poisoned));
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::poisoned)
+        );
+        assert_eq!(destination, [0xa5; sector_bytes]);
+        assert_eq!(device.counters, poisoned);
+        assert_port_accounting(&device);
+    }
+
+    #[cfg(feature = "native_durable_failure_test")]
+    #[test]
+    fn earlier_real_failure_cannot_be_cleared_by_injection_control() {
+        let mut device = ready();
+        device.arm_flush_observation_loss().unwrap();
+        device.ports.command = 0;
+        device.ports.completion_error = true;
+        assert_eq!(device.flush(), Err(storage_error::device_error));
+        assert_eq!(device.flush_observations_remaining, 1);
+        let before = device.counters;
+        assert!(!device.grant_available());
+        assert_eq!(
+            device.arm_flush_observation_loss(),
+            Err(storage_error::poisoned)
+        );
+        assert_eq!(device.flush(), Err(storage_error::poisoned));
+        assert_eq!(device.counters, before);
+        assert_port_accounting(&device);
     }
 }

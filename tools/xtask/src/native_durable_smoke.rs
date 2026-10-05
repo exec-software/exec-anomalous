@@ -16,8 +16,8 @@ const channel_event: &str = "kernel.native_durable_test.channel";
 const packet_event: &str = "kernel.native_durable_test.packet";
 const device_event: &str = "kernel.native_durable_test.device";
 const passed_event: &str = "kernel.native_durable_test.passed";
-const timeout: Duration = Duration::from_secs(30);
-const transcript_limit: usize = 64 * 1024;
+pub(super) const timeout: Duration = Duration::from_secs(30);
+pub(super) const transcript_limit: usize = 64 * 1024;
 const media_bytes: usize = 1024 * 1024;
 const sector_bytes: usize = 512;
 const extent_start: usize = 8 * sector_bytes;
@@ -29,7 +29,8 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.iter().any(|v| {
             matches!(
                 *v,
-                "native_relaunch_test"
+                "native_durable_failure_test"
+                    | "native_relaunch_test"
                     | "elf_relaunch_test"
                     | "elf_document_test"
                     | "elf_application_test"
@@ -54,7 +55,7 @@ pub(super) fn build() -> Result<built_image, String> {
     Ok(image)
 }
 
-fn valid_challenge(challenge: &[u8]) -> bool {
+pub(super) fn valid_challenge(challenge: &[u8]) -> bool {
     (1..=31).contains(&challenge.len()) && challenge.iter().all(|v| (b' '..=b'~').contains(v))
 }
 
@@ -74,14 +75,14 @@ fn fixture(phase: u64, challenge: &[u8]) -> Result<[u8; 48], String> {
     Ok(bytes)
 }
 
-fn hash(bytes: &[u8]) -> u64 {
+pub(super) fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |value, byte| {
         (value ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     })
 }
 
 // Explicit expected records; no guest document_store/durable_store execution.
-fn wire(kind: u8, status: u8, tuple: [u64; 6], text: &[u8]) -> [u8; 128] {
+pub(super) fn wire(kind: u8, status: u8, tuple: [u64; 6], text: &[u8]) -> [u8; 128] {
     let mut bytes = [0; 128];
     bytes[..8].copy_from_slice(&[b'A', b'N', b'D', b'C', 1, 0, 128, 0]);
     bytes[8] = kind;
@@ -348,7 +349,7 @@ fn verify_records(
 
 // Independent, noncryptographic Castagnoli CRC. This is error detection, not
 // authentication, freshness, rollback prevention or a storage authority.
-fn crc32c(bytes: &[u8]) -> u32 {
+pub(super) fn crc32c(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for byte in bytes {
         crc ^= u32::from(*byte);
@@ -362,14 +363,14 @@ fn crc32c(bytes: &[u8]) -> u32 {
     }
     !crc
 }
-fn u64_at(bytes: &[u8], at: usize) -> u64 {
+pub(super) fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
-fn common_sector(bytes: &[u8], magic: &[u8; 8]) -> Result<(), String> {
+pub(super) fn common_sector(bytes: &[u8], magic: &[u8; 8]) -> Result<(), String> {
     if bytes.len() != sector_bytes
         || &bytes[..8] != magic
         || bytes[8..12] != [1, 0, 0, 2]
@@ -475,7 +476,7 @@ fn verify_media(bytes: &[u8], before: &[u8], epoch: u64, challenge: &[u8]) -> Re
     Ok(())
 }
 
-fn fresh_media() -> Vec<u8> {
+pub(super) fn fresh_media() -> Vec<u8> {
     let mut bytes = (0..media_bytes)
         .map(|i| ((i.wrapping_mul(37) ^ (i >> 9) ^ 0xa7) & 255) as u8)
         .collect::<Vec<_>>();
@@ -483,7 +484,7 @@ fn fresh_media() -> Vec<u8> {
     bytes
 }
 
-struct child_guard(Child);
+pub(super) struct child_guard(pub(super) Child);
 impl Drop for child_guard {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
@@ -493,7 +494,7 @@ impl Drop for child_guard {
     }
 }
 
-fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(super) fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|e| format!("open {}: {e}", path.display()))?
@@ -505,7 +506,7 @@ fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn diagnostic_limits(paths: &[&Path]) -> Result<(), String> {
+pub(super) fn diagnostic_limits(paths: &[&Path]) -> Result<(), String> {
     for path in paths {
         match fs::metadata(path) {
             Ok(m) if m.len() > transcript_limit as u64 => {
@@ -539,7 +540,12 @@ fn qemu_path(path: &Path) -> Result<&str, String> {
     Ok(value)
 }
 
-fn command(image: &Path, disk: &Path, input: &Path, memory: &str) -> Result<Command, String> {
+pub(super) fn command(
+    image: &Path,
+    disk: &Path,
+    input: &Path,
+    memory: &str,
+) -> Result<Command, String> {
     let mut command = Command::new("qemu-system-x86_64");
     command.current_dir(repository_root()?)
         .args(["-machine", "q35", "-cpu", "Nehalem", "-m", memory])
@@ -552,7 +558,7 @@ fn command(image: &Path, disk: &Path, input: &Path, memory: &str) -> Result<Comm
     Ok(command)
 }
 
-fn run_boot(
+pub(super) fn run_boot(
     image: &Path,
     disk: &Path,
     input: &Path,
@@ -682,7 +688,7 @@ fn verify_failed_media_boot(status: ExitStatus, transcript: &str) -> Result<(), 
     Ok(())
 }
 
-fn sha256(path: &Path) -> Result<String, String> {
+pub(super) fn sha256(path: &Path) -> Result<String, String> {
     let output = run_output_checked(
         &repository_root()?,
         "sha256sum",
@@ -699,7 +705,7 @@ fn sha256(path: &Path) -> Result<String, String> {
     Ok(digest.into())
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

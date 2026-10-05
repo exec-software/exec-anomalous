@@ -162,6 +162,48 @@ editor can open. Reopened bytes/version reconcile current contents; this format
 does not persist per-request receipts or prove request history after a lost
 reply. Disk rollback and backup restoration remain outside this gate.
 
+## Feature-private completion-observation loss
+
+The unqualified `native_durable_failure_test` extension adds two controller-only
+methods; normal builds contain neither them nor their state/branches.
+`arm_flush_observation_loss() -> Result<(), storage_error>` requires healthy,
+identified, IF-clear ownership and rejects a repeated pending arm. It reads no
+port. Only the trusted proof runtime may call it after validating the exact
+service and delivered target save for case 7. It is not an arbitrary userspace
+device operation or a field of disk metadata.
+
+The arm counts subsequent FLUSH commands actually issued, not writes, reads or
+gate attempts. The body FLUSH completes through the ordinary mechanism. On the
+second FLUSH, the command-register write and issued counter occur first; then
+the remaining poll budget is set to zero before `finish` can sample alternate
+status. Ordinary exhaustion handling returns `poll_exhausted` and poisons the
+retained owner. Completed-command and successful-flush counters do not advance
+for that command. There is no further port access while propagating the error.
+
+This is deterministic loss of completion observation after a real command. It
+does not simulate spontaneous hardware ERR, claim that the device was still
+busy, or measure a real timeout. The device may already have completed its
+flush; the caller has not observed completion and must retain unknown outcome.
+An earlier actual command failure also poisons the owner and cannot be cleared
+through the arm method.
+
+`grant_available() -> bool` is a local preflight, not a grant constructor. It
+requires identified, healthy, IF-clear state with no pending injection, and
+performs no port access. The runtime still validates current service identity,
+generation and exclusive binding. After poisoning, original-service valid
+read/write/flush calls reject without I/O. Ending the service borrow, destroying
+both task owners or attempting successor admission leaves the same device
+poisoned; successor grant creation and remount must be denied. Only the separate
+cold-VM lifecycle can begin with a new owner. No driver reset is implied.
+
+Four feature-scoped mock tests independently count reads and writes at command
+issue, prove zero completion sampling after the selected FLUSH, verify normal
+first-flush completion and unrelated transfers, and check permanent no-I/O
+denial across service borrow lifetimes. The target proof must separately show
+real task cleanup, store quarantine, no false clean editor and cold recovery.
+These new cases remain pending qualification. The normal-path evidence below
+does not qualify this extension.
+
 ## Review and evidence
 
 The initial QEMU q35/TCG/Nehalem run passed provisioning/save plus full pair

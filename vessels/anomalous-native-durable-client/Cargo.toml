@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+failure_proof = []
+
 [[bin]]
 name = "anomalous-native-durable-client"
 path = "src/main.rs"

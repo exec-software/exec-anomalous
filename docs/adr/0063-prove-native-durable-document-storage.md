@@ -327,6 +327,79 @@ pending. Portable crash-model tests are distinct evidence and do not discharge
 those live fault requirements. ADR status remains Proposed until the broader
 acceptance scope is resolved.
 
+## Native failure extension under implementation
+
+The separate `native_durable_failure_test` profile implements the next gate;
+it is not yet qualified. Preserve the successful normal profile and its evidence.
+This extension tests service faults at specified completed-I/O boundaries,
+delayed save acknowledgement with a newer edit, and deterministic loss of device
+completion observation. It does not add abrupt VM-process killing or claim
+physical power-loss behavior, spontaneous ATA ERR delivery or a measured timeout.
+
+Use fresh disposable blank media for each case. Explicit formatting establishes
+A as empty content at version one. B is the independently generated challenge
+supplied only to the initial editor; C is a newer local edit in the delayed-reply
+case. The host independently predicts both A and B, rather than treating empty
+content as a recovery fallback. The same fixed five-sector extent and outside
+guards apply. A cold reconstruction receives identity/case information but no
+expected document bytes.
+
+| Case | Boundary or behavior | Allowed recovered content |
+| --- | --- | --- |
+| 1 | Service fault before executing the delivered target save | A |
+| 2 | Service fault after the target body write succeeds | A |
+| 3 | Service fault after the body flush succeeds | A |
+| 4 | Service fault after the commit write succeeds, before final flush | A or B |
+| 5 | Service fault after final flush succeeds, before saved reply | B |
+| 6 | Saved B reply is delayed while the editor makes C; exact B acknowledgement leaves C dirty | B |
+| 7 | Final target FLUSH is issued but completion observation is deliberately lost | A or B |
+
+The dedicated client arms observation around the target `durable_store::execute`
+save, keeping format/mount traffic outside the case. Its `sector_io` wrapper
+places cases 2–5 after the corresponding successful operation; it does not
+modify the portable checkpoint policy. Exact inspected service fault markers,
+current-task ownership, channel state and device counters validate the selected
+boundary. Closing the failed service's routes must let the surviving editor
+mark its exact pending snapshot unknown without accepting a saved reply. Both
+owners must then retire with their original accounting and authority revoked.
+Recovered contents reconcile state, not a persisted request receipt ledger.
+
+The versioned failure startup is `ANDD` version two, still exactly 192 bytes,
+with case `u64` at byte offset 144 and zero reserved tail from 152 onward. Existing
+fields and the challenge restrictions remain; version-one normal descriptors
+do not silently acquire a case field. The failure `fw_cfg` input is `ANDI`
+version two, exactly 56 bytes, with case `u64` at offset 48. It retains initial
+phase zero with challenge and cold phase two with no challenge. Cases are 1..7;
+normal profiles reject this extended fixture. `ANDM` readiness continues to
+report the epoch/version actually recovered and committed by userspace mount.
+
+For case 7, only the trusted feature controller may arm
+`device::arm_flush_observation_loss()` after the target save has been delivered
+to the exact service. Arming performs no port I/O and requires healthy,
+identified, IF-clear state with no prior pending arm. The first subsequent
+FLUSH completes normally. The second is actually issued, then its remaining
+observation budget becomes zero before any completion-status sample. Existing
+`finish` → `poll_exhausted` → poison handling returns failure; no successful
+completion or saved acknowledgement is fabricated. The command may still have
+completed, so the allowed outcome is explicitly unknown.
+
+The store must report `outcome_unknown`, retain quarantine and reject subsequent
+policy execution. Valid service read/write/flush probes must then fail with
+unchanged port counters and destination bytes. `device::grant_available()` is
+a local no-I/O preflight that rejects unidentified, IF-enabled, armed or poisoned
+state. After complete pair retirement, the same retained owner must remain
+poisoned and refuse successor grant/remount admission without device access.
+Only terminating that isolated VM and cold reconstruction clears its lifetime.
+There is no in-VM unpoison or reset path. All injection fields, methods and
+branches are compiled only for the failure feature.
+
+Acceptance of this extension requires its own exact artifacts, independently
+predicted transcripts/media/frames, fault-marker and stack review, and serialized
+regressions. The four added mock-port cases check arming/regrant rejection,
+actual second-FLUSH issue with no later sampling, poison after the service borrow
+ends, and preservation of an earlier device failure. They are source additions
+at this checkpoint, not a substitute for target teardown and cold recovery.
+
 ## Acceptance evidence
 
 Before accepting the implementation, require all of the following:

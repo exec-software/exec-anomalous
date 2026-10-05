@@ -784,4 +784,5 @@ impl document_store {
 pub mod relaunch;
 
 pub mod durable;
+pub mod durable_failure_startup;
 pub mod durable_startup;

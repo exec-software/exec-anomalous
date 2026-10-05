@@ -30,6 +30,8 @@ mod native_application_smoke;
 mod native_document_artifact;
 mod native_document_smoke;
 mod native_durable_artifact;
+mod native_durable_failure_artifact;
+mod native_durable_failure_smoke;
 mod native_durable_smoke;
 mod native_relaunch_artifact;
 mod native_relaunch_smoke;
@@ -796,6 +798,7 @@ const all_kernel_features: &[&str] = &[
     native_application_smoke::feature,
     native_runtime_smoke::feature,
     native_durable_smoke::feature,
+    native_durable_failure_smoke::feature,
     native_document_smoke::feature,
     elf_document_smoke::feature,
     native_relaunch_smoke::feature,
@@ -2332,6 +2335,14 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             elf_relaunch_smoke::verify_transcript(&transcript)
         }
+        Some("native-durable-failure-build") => {
+            reject_extra_arguments(arguments)?;
+            native_durable_failure_smoke::build().map(|_| ())
+        }
+        Some("native-durable-failure-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_durable_failure_smoke::smoke()
+        }
         Some("native-durable-build") => {
             reject_extra_arguments(arguments)?;
             native_durable_smoke::build().map(|_| ())
@@ -3075,6 +3086,14 @@ fn build_image_with_context(
     } else {
         None
     };
+    let native_durable_failure_payload = if native_durable_failure_smoke::selected(kernel_features)
+    {
+        Some(native_durable_failure_artifact::package_image(
+            &root, &build,
+        )?)
+    } else {
+        None
+    };
     let native_durable_payload = if native_durable_smoke::selected(kernel_features) {
         Some(native_durable_artifact::package_image(&root, &build)?)
     } else {
@@ -3140,6 +3159,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                native_durable_failure_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 native_durable_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -3180,6 +3204,7 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             }),
         shared_veil_smoke::selected(kernel_features)
+            || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_runtime_smoke::selected(kernel_features)
             || native_document_smoke::selected(kernel_features)
@@ -3195,6 +3220,9 @@ fn build_image_with_context(
     }
     if let Some(artifact) = elf_relaunch_payload.as_ref() {
         elf_relaunch_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_durable_failure_payload.as_ref() {
+        native_durable_failure_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = native_durable_payload.as_ref() {
         native_durable_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3315,6 +3343,8 @@ fn build_image_with_context(
         "linux-application-test.img"
     } else if elf_relaunch_smoke::selected(kernel_features) {
         "elf-relaunch-test.img"
+    } else if native_durable_failure_smoke::selected(kernel_features) {
+        "native-durable-failure-test.img"
     } else if native_durable_smoke::selected(kernel_features) {
         "native-durable-test.img"
     } else if native_relaunch_smoke::selected(kernel_features) {
@@ -6174,6 +6204,7 @@ fn inspect_normal_feature_exclusion(
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_durable_failure_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     elf_document_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_relaunch_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15550,6 +15581,8 @@ Usage:\n\
   cargo xtask verify-rite-transcript LOG verify a captured rite log\n\
   cargo xtask dispatcher-image build the sustained dispatcher proof image\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
+  cargo xtask native-durable-failure-build build the scoped durable failure proof\n\
+  cargo xtask native-durable-failure-smoke prove service cuts and uncertain save recovery\n\
   cargo xtask native-durable-build build the scoped native disk proof\n\
   cargo xtask native-durable-smoke prove exact disk saves and cold recovery\n\
   cargo xtask elf-relaunch-inspect inspect unchanged client ELF packaging and loader\n\
@@ -18866,8 +18899,12 @@ mod tests {
         }
         for (higher, selected) in [
             (
+                native_durable_failure_smoke::feature,
+                native_durable_failure_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
                 native_relaunch_smoke::feature,
-                native_relaunch_smoke::selected as fn(&[&str]) -> bool,
+                native_relaunch_smoke::selected,
             ),
             (elf_document_smoke::feature, elf_document_smoke::selected),
             (elf_relaunch_smoke::feature, elf_relaunch_smoke::selected),
@@ -18889,6 +18926,102 @@ mod tests {
             assert!(selected(&[durable, higher]), "higher {higher}");
         }
         assert!(!native_durable_smoke::selected(all_kernel_features));
+    }
+
+    #[test]
+    fn durable_failure_selects_one_payload_and_preserves_higher_proofs() {
+        let failure = native_durable_failure_smoke::feature;
+        assert!(!native_durable_failure_smoke::selected(&[]));
+        assert!(!native_durable_failure_smoke::selected(&[
+            native_durable_smoke::feature
+        ]));
+        assert!(native_durable_failure_smoke::selected(&[failure]));
+        let lower_profiles = [
+            (
+                native_durable_smoke::feature,
+                native_durable_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (
+                native_runtime_smoke::feature,
+                native_runtime_smoke::selected,
+            ),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (workspace_dev::feature, workspace_dev::selected),
+        ];
+        let mut expanded = vec![failure];
+        for (lower, selected) in lower_profiles {
+            assert!(native_durable_failure_smoke::selected(&[failure, lower]));
+            assert!(!selected(&[failure, lower]), "lower {lower}");
+            expanded.push(lower);
+        }
+        assert!(native_durable_failure_smoke::selected(&expanded));
+        for (lower, selected) in lower_profiles {
+            assert!(!selected(&expanded), "expanded lower {lower}");
+        }
+        for (higher, selected) in [
+            (
+                native_relaunch_smoke::feature,
+                native_relaunch_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (elf_document_smoke::feature, elf_document_smoke::selected),
+            (elf_relaunch_smoke::feature, elf_relaunch_smoke::selected),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+        ] {
+            let features = [failure, native_durable_smoke::feature, higher];
+            assert!(!native_durable_failure_smoke::selected(&features));
+            assert!(!native_durable_smoke::selected(&features));
+            assert!(selected(&features), "higher {higher}");
+        }
+        for privileged in [
+            "fault_test",
+            "circle_test",
+            "control_test",
+            "rite_test",
+            "memory_test",
+            "interrupt_test",
+            "supervision_test",
+            "shell_vessel_test",
+            "input_wait_test",
+            "display_vessel_test",
+            "supervised_renderer_test",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+            "desktop_dev",
+        ] {
+            assert!(!native_durable_failure_smoke::selected(&[
+                failure, privileged
+            ]));
+        }
+        assert!(!native_durable_failure_smoke::selected(all_kernel_features));
     }
 
     #[test]
@@ -18932,6 +19065,7 @@ mod tests {
             native_application_smoke::feature,
             native_runtime_smoke::feature,
             native_durable_smoke::feature,
+            native_durable_failure_smoke::feature,
             native_document_smoke::feature,
             elf_document_smoke::feature,
             native_relaunch_smoke::feature,

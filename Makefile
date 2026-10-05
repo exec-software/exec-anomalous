@@ -262,6 +262,7 @@ check:
 	cargo test --package kernel --lib --features native_application_test
 	cargo test --package kernel --lib --features native_runtime_test
 	cargo test --package kernel --lib --features native_durable_test
+	cargo test --package kernel --lib --features native_durable_failure_test
 	cargo test --package kernel --lib --features native_document_test
 	cargo test --package kernel --lib --features elf_document_test
 	cargo test --package kernel --lib --features native_relaunch_test
@@ -299,6 +300,7 @@ check:
 	cargo xtask application-profile-image
 	cargo xtask native-application-image
 	cargo xtask build-native-runtime
+	cargo xtask native-durable-failure-build
 	cargo xtask build-native-document
 	cargo xtask build-elf-document
 	cargo xtask build-native-relaunch
@@ -319,6 +321,7 @@ check:
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features failure_proof -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
@@ -398,6 +401,10 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_failure_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_failure_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_failure_test,native_relaunch_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_failure_test,elf_application_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,native_relaunch_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,elf_application_test -- -D warnings
@@ -431,8 +438,12 @@ clean:
 	rm -f build/*.bin build/*.debug build/*.elf build/*.img build/*.log
 	rm -f build/*.o build/*.png build/*.ppm
 
-.PHONY: native-durable-build native-durable-smoke
+.PHONY: native-durable-build native-durable-smoke native-durable-failure-build native-durable-failure-smoke
 native-durable-build:
 	cargo xtask native-durable-build
 native-durable-smoke:
 	cargo xtask native-durable-smoke
+native-durable-failure-build:
+	cargo xtask native-durable-failure-build
+native-durable-failure-smoke:
+	cargo xtask native-durable-failure-smoke

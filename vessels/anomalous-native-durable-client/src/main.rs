@@ -14,9 +14,11 @@ use anomalous_abi::application::{
 use anomalous_document_protocol::durable::{
     durable_error, durable_store, format_disposable, io_error, sector_io, sector_size,
 };
-use anomalous_document_protocol::durable_startup::{
-    arena_byte_count, mount_ready, startup_descriptor, startup_size,
-};
+#[cfg(feature = "failure_proof")]
+use anomalous_document_protocol::durable_failure_startup::startup_descriptor;
+#[cfg(not(feature = "failure_proof"))]
+use anomalous_document_protocol::durable_startup::startup_descriptor;
+use anomalous_document_protocol::durable_startup::{arena_byte_count, mount_ready, startup_size};
 use anomalous_document_protocol::{operation, record, record_size, service_error};
 use anomalous_editor_contract::{
     frame_byte_count, frame_width, opened_editor_state, render_opened, save_acknowledgement,
@@ -31,6 +33,12 @@ use core::{
 };
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
+#[cfg(feature = "failure_proof")]
+global_asm!(include_str!("failure_entry.S"), options(att_syntax));
+#[cfg(feature = "failure_proof")]
+mod failure;
+#[cfg(feature = "failure_proof")]
+use failure::{service, source};
 const scaled_row_bytes: usize = frame_width * 3 * 3;
 const wait_limit: usize = 256;
 
@@ -373,6 +381,7 @@ fn initialize_state(
     )
 }
 
+#[cfg(not(feature = "failure_proof"))]
 fn source(
     startup: &startup_descriptor,
     buffers: &mut client_buffers<'_>,
@@ -465,6 +474,7 @@ fn source(
     exit()
 }
 
+#[cfg(not(feature = "failure_proof"))]
 fn serve_document(
     startup: &startup_descriptor,
     sequence: u64,
@@ -514,6 +524,7 @@ fn inspect_surface(
     acknowledge(handles[0], sequence);
 }
 
+#[cfg(not(feature = "failure_proof"))]
 fn service(
     startup: &startup_descriptor,
     buffers: &mut client_buffers<'_>,
