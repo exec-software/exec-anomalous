@@ -84,3 +84,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0067: Qualify retained native workspace admission](0067-qualify-retained-native-workspace-admission.md) — Proposed; bounded single-owner workspace admission qualified with larger RX/RW/stack regions, preserved GPR/TS mailbox semantics, complete QEMU traces and isolated VirtualBox initial rendering.
 - [0068: Qualify eager workspace CPU ownership](0068-qualify-eager-workspace-cpu-ownership.md) — Proposed; bounded eager CPU ownership qualified under TCG/KVM; VirtualBox rejects a required missing CPU capability before userspace.
 - [0069: Compose a split editor/workspace coordinator](0069-compose-a-split-editor-workspace-coordinator.md) — Proposed; portable role routing, delayed-action publication fencing and borrowed frame storage qualified; mixed native admission remains pending.
+
+- [0070: Qualify mixed native workspace admission](0070-qualify-mixed-native-workspace-admission.md) — Proposed; three retained native roles, explicit frame arena, one CPU/dispatch owner and role-specific route retirement; qualification in progress.
