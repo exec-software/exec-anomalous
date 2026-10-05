@@ -1,6 +1,6 @@
 # ADR 0066: Model an owner-bound editor workspace bridge
 
-- Status: Proposed; implementation and qualification pending
+- Status: Proposed; portable host implementation qualified, native integration pending
 - Date: 2026-10-05
 - Related: ADR 0027, ADR 0038, ADR 0056, ADR 0064, ADR 0065
 
@@ -236,6 +236,14 @@ diverge, display failure reverses a save, ordinary close bypasses confirmation,
 or retirement makes an old capability usable for a replacement.
 
 ## Native admission follow-up
+
+The portable gate is qualified on the 2026-10-05 source checkpoint `a8a3c0d`.
+The [qualification log](../../notebook/Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
+records adversarial ownership tests, real durable-model/compositor integration,
+all 16 required checks, default artifact comparison, QEMU desktop regressions
+and an isolated VirtualBox initial-frame comparison. The hosted preview uses
+the real bridge but adds no guest execution evidence. Earlier native stack
+evidence carries only for the unchanged default executable bytes and layouts.
 
 The next native integration must choose one coordinator for input, window
 publication and presentation. The workspace should own desktop physical input

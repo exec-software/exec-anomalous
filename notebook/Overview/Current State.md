@@ -131,10 +131,43 @@ records artifacts, validation, resource measurements and explicit limits.
 
 This remains a public, bounded Rust reference client with a 31-byte ASCII line,
 not the Antimatter Electron frontend or a general filesystem. Desktop F4 Editor
-Lab remains memory-only. The next step is its owner-bound workspace window,
-input and semantic-observation bridge, then the same live contract through the
-userspace ELF loader. Neither copied desktop views nor an ELF container may
-become a second save owner or bypass document disclosure policy.
+Lab remains memory-only. ADR 0066 now implements the portable workspace window,
+input and semantic-observation bridge described below. Native workspace
+execution admission and cross-task integration come before the same live
+contract through the userspace ELF loader. Neither copied desktop views nor an
+ELF container may become a second save owner or bypass document disclosure policy.
+
+## Portable editor workspace bridge — native integration pending
+
+The default-off `native_editor_bridge` feature connects a separate session owner
+to a Native Editor window under
+[ADR 0066](../../docs/adr/0066-model-an-owner-bound-editor-workspace-bridge.md).
+For this window, the copyable desktop holds geometry and surface metadata. A
+separate sidecar retains the authorized ANUI observation and immutable pixels,
+while the application owner
+alone retains save state. Combined publication tickets preserve exact pixels
+and semantics across rejection/cancellation. One-shot input permits reject stale
+focus, grants, window incarnations and source observations. Generic window close
+cannot bypass editor confirmation; explicit terminal withdrawal is separate.
+
+Focused host tests and warnings-denied Clippy passed, including real durable
+save/recovery and complete-frame composition. All 16 required checks and both
+workspace QEMU regressions passed. An isolated VirtualBox initial frame matched
+all 786,432 QEMU pixels. The 23 listed default artifacts preserve exact runtime
+images, payloads and ELF loaded content; two whole ELFs differ only in nonloaded
+debug sections. A hosted preview renders a granted edit and real dirty state.
+Guarded runs peaked at 2.074 GiB with no OOM events. The new feature is not enabled
+in native images, and the launcher still contains the six established built-ins.
+The actual Electron frontend remains unported. The
+[Editor Workspace Bridge Log](../Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
+records the gate's evidence and limits.
+
+The next native prerequisite is an explicit workspace execution layout: the
+current workspace needs a 64 KiB user stack and a larger executable span than
+the application's 8 KiB stack/32 KiB code profile admits. Two content buffers
+also need qualified storage outside the nearly full workspace stack. Then one
+coordinator can own the three independently mapped tasks and route focus/input,
+observations and document traffic without competing framebuffer owners.
 
 ## Native filesystem — architecture selected, implementation pending
 

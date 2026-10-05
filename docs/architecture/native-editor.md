@@ -186,3 +186,46 @@ route remains to attest hidden metadata separately from predicted pixels.
 A scoped workspace bridge and ELF comparison follow this native baseline. The
 real Antimatter frontend/runtime, private-document policy, larger documents and
 filesystem namespace remain separate work.
+
+## Portable workspace bridge
+
+[ADR 0066](../adr/0066-model-an-owner-bound-editor-workspace-bridge.md) adds the
+opt-in `native_editor_bridge` feature to the workspace and compositor. It gives
+the native reference editor its own window kind, distinct from memory-only
+Editor Lab. For this window, desktop snapshots retain only geometry and a
+surface descriptor. `native_editor_owner` retains the sole session, and
+`native_editor_bridge` retains the authorized observation and owned immutable
+RGB pixels separately.
+
+Trusted local setup explicitly selects `public_fixture` disclosure and binds the
+exact desktop, producer endpoint, window incarnation and nonwrapping attachment
+generation. The live bridge checks observer grants before returning text or
+pixels. No copied descriptor supplies read, input, save or publication authority.
+This is a local Rust ownership contract; it authenticates no native task/channel.
+
+One move-only update contains the next observation, pixels and desktop ticket.
+Complete presentation precedes descriptor/sidecar publication. Cancellation
+returns the pending frame for retry and never rolls back the actual editor or
+durable save. A foreign publication rejection returns the complete update.
+Actions use a separate one-shot permit and recheck current focus, modal state,
+grants, desktop revision and the real editor's session sequence at consumption.
+An intervening save reply requires resynchronizing a stale action. Foreign
+action rejection preserves the rightful owner's ticket; locally owned stale
+actions are consumed without effects.
+
+Normal close follows the editor's close policy: clean idle state closes
+immediately, while dirty, pending or unknown state requires confirmation. Only
+its exact closed observation removes the window. A separate controller assertion
+can withdraw a terminal application's window without claiming save success.
+Fresh attachment/window generations reject old work. A surviving owner cannot
+yet reattach to a replacement desktop. The host integration exercises the real
+durable model and complete compositor, but no native VM receives this feature
+or a new launcher entry.
+
+Native integration first needs explicit workspace execution and storage
+admission: its existing 64 KiB user stack does not fit the application's 8 KiB
+profile, and two 18,432-byte content frames need qualified storage. A single
+three-owner coordinator, task-bound routes and cross-task focus fencing follow.
+The [portable qualification log](../../notebook/Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
+records passing host composition, required checks and unchanged default native
+artifacts, with separate desktop QEMU/VirtualBox regression evidence.
