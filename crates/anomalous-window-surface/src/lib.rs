@@ -254,3 +254,75 @@ impl<const size: usize> owned_frame<size> {
 extern crate std;
 #[cfg(test)]
 mod tests;
+
+/// Immutable content retaining exclusive ownership of caller-provided storage.
+/// Moving this owner moves only metadata and a reference. The caller chooses
+/// and retains the backing allocation; this type grants no transport authority.
+///
+/// ```compile_fail
+/// use anomalous_window_surface::borrowed_frame;
+/// let mut pixels = [0u8; 3];
+/// let owner = borrowed_frame::try_new(1, 1, 3, "Public sample", &mut pixels).ok().unwrap();
+/// pixels[0] = 255;
+/// assert_eq!(owner.as_frame().row(0).unwrap()[0], 0);
+/// ```
+/// ```compile_fail
+/// use anomalous_window_surface::borrowed_frame;
+/// let mut pixels = [0u8; 3];
+/// let owner = borrowed_frame::try_new(1, 1, 3, "Public sample", &mut pixels).ok().unwrap();
+/// let view = owner.as_frame();
+/// let pixels = owner.into_pixels();
+/// pixels[0] = 255;
+/// assert_eq!(view.row(0).unwrap()[0], 0);
+/// ```
+pub struct borrowed_frame<'a, const size: usize> {
+    descriptor: surface_descriptor,
+    pixels: &'a mut [u8; size],
+}
+
+/// A rejected constructor returns the unchanged backing buffer.
+pub struct rejected_borrowed_frame<'a, const size: usize> {
+    error: surface_error,
+    pixels: &'a mut [u8; size],
+}
+impl<'a, const size: usize> rejected_borrowed_frame<'a, size> {
+    pub const fn error(&self) -> surface_error {
+        self.error
+    }
+    pub fn into_pixels(self) -> &'a mut [u8; size] {
+        self.pixels
+    }
+}
+
+impl<'a, const size: usize> borrowed_frame<'a, size> {
+    pub fn try_new(
+        width: u32,
+        height: u32,
+        stride: u32,
+        label: &str,
+        pixels: &'a mut [u8; size],
+    ) -> Result<Self, rejected_borrowed_frame<'a, size>> {
+        let descriptor = match frame::try_new(width, height, stride, label, pixels) {
+            Ok(view) => view.descriptor(),
+            Err(error) => return Err(rejected_borrowed_frame { error, pixels }),
+        };
+        Ok(Self { descriptor, pixels })
+    }
+    pub const fn descriptor(&self) -> surface_descriptor {
+        self.descriptor
+    }
+    pub fn as_frame(&self) -> frame<'_> {
+        frame {
+            descriptor: self.descriptor,
+            pixels: self.pixels,
+        }
+    }
+    /// End this content identity and reclaim the exact backing buffer. A new
+    /// constructor mints a fresh identity even when its bytes are unchanged.
+    pub fn into_pixels(self) -> &'a mut [u8; size] {
+        self.pixels
+    }
+}
+
+#[cfg(test)]
+mod borrowed_tests;

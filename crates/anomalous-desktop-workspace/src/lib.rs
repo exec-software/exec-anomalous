@@ -1566,6 +1566,11 @@ pub struct desktop {
     next_transaction: u64,
     #[cfg(feature = "native_editor_bridge")]
     native_editor_binding: u64,
+    // A submitted remote action freezes publication and grant changes, while
+    // leaving committed observations and reply pumping available. Only its
+    // exact resolution or trusted terminal withdrawal releases this fence.
+    #[cfg(feature = "native_editor_bridge")]
+    native_action_fence: Option<(u64, u64)>,
 }
 impl desktop {
     /// Construct an empty unpublished desktop. No initial pixels are asserted.
@@ -1661,6 +1666,8 @@ impl desktop {
                 next_transaction: 2,
                 #[cfg(feature = "native_editor_bridge")]
                 native_editor_binding: 0,
+                #[cfg(feature = "native_editor_bridge")]
+                native_action_fence: None,
             },
             desktop_control { instance },
             update_ticket {
@@ -1676,6 +1683,7 @@ impl desktop {
         grants: client_grants,
     ) -> Result<client_endpoint, desktop_error> {
         self.check_control(control)?;
+        self.require_action_resolved()?;
         let slot = self
             .clients
             .iter()
@@ -1703,6 +1711,7 @@ impl desktop {
     ) -> Result<(), desktop_error> {
         self.check_control(control)?;
         self.check_client(endpoint)?;
+        self.require_action_resolved()?;
         let client = &mut self.clients[endpoint.slot];
         client.live = false;
         client.grants = client_grants(0);
@@ -1789,6 +1798,7 @@ impl desktop {
         apply: impl FnOnce(&mut snapshot) -> Result<Option<window_id>, desktop_error>,
     ) -> Result<update_ticket, desktop_error> {
         self.require_available()?;
+        self.require_action_resolved()?;
         let client = *self.check_client(endpoint)?;
         // A candidate render view requires observation as well as action grants.
         if !client.grants.contains(grant) {
@@ -1906,6 +1916,7 @@ impl desktop {
         ticket: &update_ticket,
     ) -> Result<(), desktop_error> {
         self.check_control(control)?;
+        self.require_action_resolved()?;
         let pending = self.check_ticket(ticket)?;
         if pending.phase != presentation_phase::prepared {
             return Err(desktop_error::wrong_phase);
@@ -1924,6 +1935,7 @@ impl desktop {
         ticket: &update_ticket,
     ) -> Result<(), desktop_error> {
         self.check_control(control)?;
+        self.require_action_resolved()?;
         if self.check_ticket(ticket)?.phase != presentation_phase::presenting {
             return Err(desktop_error::wrong_phase);
         }
@@ -1978,6 +1990,13 @@ impl desktop {
             Some(pending) => pending.phase,
             None => presentation_phase::steady,
         }
+    }
+    fn require_action_resolved(&self) -> Result<(), desktop_error> {
+        #[cfg(feature = "native_editor_bridge")]
+        if self.native_action_fence.is_some() {
+            return Err(desktop_error::backpressure);
+        }
+        Ok(())
     }
     fn require_available(&self) -> Result<(), desktop_error> {
         if self.committed.revision == 0
@@ -2037,6 +2056,7 @@ impl desktop {
         ticket: &update_ticket,
     ) -> Result<(), desktop_error> {
         self.check_control(control)?;
+        self.require_action_resolved()?;
         let pending = self.check_ticket(ticket)?;
         if pending.phase != presentation_phase::copied {
             return Err(desktop_error::wrong_phase);

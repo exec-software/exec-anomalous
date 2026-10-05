@@ -4,8 +4,8 @@
 //! owner and its observation/pixel sidecar are distinct, move-only objects.
 
 // This allocation-free portable gate returns complete retained ownership on
-// rejection. Boxing would require an allocator; native arena admission is a
-// separate gate and must not reuse these large host-stack call sites blindly.
+// rejection. The default owner is large; the borrowed specialization below
+// carries only metadata and references. Native allocation/admission is separate.
 #![allow(clippy::result_large_err)]
 
 use super::*;
@@ -15,7 +15,10 @@ use anomalous_editor_contract::{
     interactive_frame_byte_count, interactive_frame_height, interactive_frame_width,
     render_interactive_audit, save_acknowledgement, save_snapshot,
 };
-use anomalous_window_surface::{frame, owned_frame};
+use anomalous_window_surface::{borrowed_frame, frame, owned_frame};
+
+#[path = "native_coordinator.rs"]
+pub mod native_coordinator;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum bridge_error {
@@ -47,12 +50,35 @@ pub enum editor_disclosure {
     public_fixture,
 }
 
+mod storage_sealed {
+    pub trait sealed {}
+}
+
+/// Storage retaining one immutable content identity across every borrow.
+/// This trait is sealed so callers cannot pair metadata with unrelated pixels.
+pub trait native_editor_storage: storage_sealed::sealed {
+    fn pixels(&self) -> frame<'_>;
+}
+impl storage_sealed::sealed for owned_frame<interactive_frame_byte_count> {}
+impl native_editor_storage for owned_frame<interactive_frame_byte_count> {
+    fn pixels(&self) -> frame<'_> {
+        self.as_frame()
+    }
+}
+impl storage_sealed::sealed for borrowed_frame<'_, interactive_frame_byte_count> {}
+impl native_editor_storage for borrowed_frame<'_, interactive_frame_byte_count> {
+    fn pixels(&self) -> frame<'_> {
+        self.as_frame()
+    }
+}
+
 /// Exact ANUI and pixels derived from it, retained outside the desktop snapshot.
-/// Large owned storage is for this portable gate; native callers need a separately
-/// qualified arena/layout. It must not be added to the existing workspace stack.
-pub struct native_editor_frame {
+/// The default inline owner preserves the portable API. Borrowed storage keeps
+/// pixels in a caller-retained allocation and moves only compact metadata.
+pub struct native_editor_frame<S = owned_frame<interactive_frame_byte_count>> {
     audit: [u8; interactive_audit_size],
-    pixels: owned_frame<interactive_frame_byte_count>,
+    descriptor: surface_descriptor,
+    pixels: S,
 }
 impl native_editor_frame {
     pub fn from_view(view: &interactive_editor_view) -> Result<Self, bridge_error> {
@@ -61,8 +87,8 @@ impl native_editor_frame {
             .map_err(|_| bridge_error::invalid_observation)?;
         Self::from_audit(&audit)
     }
-    /// Decoding and rendering establish shape/correspondence, never authority.
-    /// Binding/submission additionally checks the separate live editor owner.
+    /// Decoding and rendering establish correspondence, never authority. Binding
+    /// and submission additionally check the separate live editor owner.
     pub fn from_audit(bytes: &[u8]) -> Result<Self, bridge_error> {
         let view =
             interactive_audit::decode(bytes).map_err(|_| bridge_error::invalid_observation)?;
@@ -81,14 +107,103 @@ impl native_editor_frame {
             audit: bytes
                 .try_into()
                 .map_err(|_| bridge_error::invalid_observation)?,
+            descriptor: pixels.descriptor(),
             pixels,
         })
     }
+}
+
+/// Constructor failure retains the supplied allocation. Malformed observations
+/// fail before rendering; surface-identity exhaustion may return rendered bytes.
+/// Neither case publishes content or loses exclusive ownership of the buffer.
+pub struct rejected_editor_buffer<'a> {
+    error: bridge_error,
+    buffer: &'a mut [u8; interactive_frame_byte_count],
+}
+impl<'a> rejected_editor_buffer<'a> {
+    pub const fn error(&self) -> bridge_error {
+        self.error
+    }
+    pub fn into_buffer(self) -> &'a mut [u8; interactive_frame_byte_count] {
+        self.buffer
+    }
+}
+
+impl<'a> native_editor_frame<borrowed_frame<'a, interactive_frame_byte_count>> {
+    pub fn from_view_in(
+        view: &interactive_editor_view,
+        buffer: &'a mut [u8; interactive_frame_byte_count],
+    ) -> Result<Self, rejected_editor_buffer<'a>> {
+        let audit = match interactive_audit::from_view(view).encode() {
+            Ok(audit) => audit,
+            Err(_) => {
+                return Err(rejected_editor_buffer {
+                    error: bridge_error::invalid_observation,
+                    buffer,
+                });
+            }
+        };
+        Self::from_audit_in(&audit, buffer)
+    }
+    pub fn from_audit_in(
+        bytes: &[u8],
+        buffer: &'a mut [u8; interactive_frame_byte_count],
+    ) -> Result<Self, rejected_editor_buffer<'a>> {
+        let audit = match <[u8; interactive_audit_size]>::try_from(bytes) {
+            Ok(audit) => audit,
+            Err(_) => {
+                return Err(rejected_editor_buffer {
+                    error: bridge_error::invalid_observation,
+                    buffer,
+                });
+            }
+        };
+        let view = match interactive_audit::decode(&audit) {
+            Ok(view) => view,
+            Err(_) => {
+                return Err(rejected_editor_buffer {
+                    error: bridge_error::invalid_observation,
+                    buffer,
+                });
+            }
+        };
+        if render_interactive_audit(&view, buffer).is_err() {
+            return Err(rejected_editor_buffer {
+                error: bridge_error::invalid_observation,
+                buffer,
+            });
+        }
+        let pixels = match borrowed_frame::try_new(
+            interactive_frame_width as u32,
+            interactive_frame_height as u32,
+            (interactive_frame_width * 3) as u32,
+            "Public native editor fixture",
+            buffer,
+        ) {
+            Ok(pixels) => pixels,
+            Err(rejected) => {
+                return Err(rejected_editor_buffer {
+                    error: bridge_error::invalid_surface,
+                    buffer: rejected.into_pixels(),
+                });
+            }
+        };
+        Ok(Self {
+            audit,
+            descriptor: pixels.descriptor(),
+            pixels,
+        })
+    }
+    pub fn into_buffer(self) -> &'a mut [u8; interactive_frame_byte_count] {
+        self.pixels.into_pixels()
+    }
+}
+impl<S: native_editor_storage> native_editor_frame<S> {
     pub const fn descriptor(&self) -> surface_descriptor {
-        self.pixels.descriptor()
+        self.descriptor
     }
     pub fn pixels(&self) -> frame<'_> {
-        self.pixels.as_frame()
+        self.pixels.pixels()
     }
     pub fn observation(&self) -> interactive_audit<'_> {
         interactive_audit::decode(&self.audit).expect("validated immutable editor observation")
@@ -132,6 +247,15 @@ impl native_editor_owner {
     pub fn frame(&self) -> Result<native_editor_frame, bridge_error> {
         native_editor_frame::from_view(&self.session.view())
     }
+    pub fn frame_in<'a>(
+        &self,
+        buffer: &'a mut [u8; interactive_frame_byte_count],
+    ) -> Result<
+        native_editor_frame<borrowed_frame<'a, interactive_frame_byte_count>>,
+        rejected_editor_buffer<'a>,
+    > {
+        native_editor_frame::from_view_in(&self.session.view(), buffer)
+    }
     pub fn acknowledge_save(
         &mut self,
         reply: save_acknowledgement<'_>,
@@ -160,24 +284,24 @@ impl native_editor_owner {
     }
 }
 
-pub struct rejected_editor_frame {
+pub struct rejected_editor_frame<S = owned_frame<interactive_frame_byte_count>> {
     error: bridge_error,
-    frame: native_editor_frame,
+    frame: native_editor_frame<S>,
 }
-impl rejected_editor_frame {
+impl<S: native_editor_storage> rejected_editor_frame<S> {
     pub const fn error(&self) -> bridge_error {
         self.error
     }
-    pub fn into_frame(self) -> native_editor_frame {
+    pub fn into_frame(self) -> native_editor_frame<S> {
         self.frame
     }
 }
 
 /// Workspace-side state. It has no document handle, request counter, pending
 /// save bytes or mutable editor. Dropping it does not undo any application event.
-pub struct native_editor_bridge {
+pub struct native_editor_bridge<S = owned_frame<interactive_frame_byte_count>> {
     key: binding,
-    displayed: native_editor_frame,
+    displayed: native_editor_frame<S>,
     surface_sequence: u64,
     next_action: u64,
     in_flight: Option<u64>,
@@ -188,28 +312,28 @@ pub struct native_editor_bridge {
 /// Dropping an unpublished ticket leaves the desktop unavailable/pending; it is
 /// not implicit cancellation or an acknowledgement to the editor.
 #[must_use = "publish or cancel the complete retained editor update"]
-pub struct native_editor_update {
+pub struct native_editor_update<S = owned_frame<interactive_frame_byte_count>> {
     key: binding,
     base_sequence: u64,
     surface_sequence: u64,
     ticket: update_ticket,
-    frame: native_editor_frame,
+    frame: native_editor_frame<S>,
 }
-impl native_editor_update {
+impl<S: native_editor_storage> native_editor_update<S> {
     /// The authorized presenter retains this immutable content through every row.
-    pub const fn frame(&self) -> &native_editor_frame {
+    pub const fn frame(&self) -> &native_editor_frame<S> {
         &self.frame
     }
 }
-pub struct rejected_editor_update {
+pub struct rejected_editor_update<S = owned_frame<interactive_frame_byte_count>> {
     error: bridge_error,
-    update: native_editor_update,
+    update: native_editor_update<S>,
 }
-impl rejected_editor_update {
+impl<S: native_editor_storage> rejected_editor_update<S> {
     pub const fn error(&self) -> bridge_error {
         self.error
     }
-    pub fn into_update(self) -> native_editor_update {
+    pub fn into_update(self) -> native_editor_update<S> {
         self.update
     }
 }
@@ -310,18 +434,19 @@ impl desktop {
     /// The controller chooses disclosure and binds the producer independently
     /// of observation bytes. A fresh attachment advances the binding generation.
     /// This checkpoint cannot reattach a surviving owner to a replacement desktop.
-    pub fn bind_native_editor(
+    pub fn bind_native_editor<S: native_editor_storage>(
         &mut self,
         control: &desktop_control,
         producer: &client_endpoint,
         window: window_id,
         owner: &mut native_editor_owner,
-        frame: native_editor_frame,
+        frame: native_editor_frame<S>,
         _disclosure: editor_disclosure,
-    ) -> Result<native_editor_bridge, rejected_editor_frame> {
+    ) -> Result<native_editor_bridge<S>, rejected_editor_frame<S>> {
         let check = (|| {
             self.check_control(control)?;
             self.require_available()?;
+            self.require_action_resolved()?;
             if self.pending.is_some() {
                 return Err(bridge_error::backpressure);
             }
@@ -374,12 +499,15 @@ impl desktop {
 }
 
 #[cfg(test)]
+#[path = "native_bridge_buffer_tests.rs"]
+mod buffer_tests;
+#[cfg(test)]
 #[path = "native_bridge_tests.rs"]
 mod tests;
 
-fn matches_owner(
+fn matches_owner<S: native_editor_storage>(
     owner: &native_editor_owner,
-    frame: &native_editor_frame,
+    frame: &native_editor_frame<S>,
 ) -> Result<(), bridge_error> {
     let encoded = interactive_audit::from_view(&owner.session.view())
         .encode()
@@ -390,7 +518,7 @@ fn matches_owner(
     Ok(())
 }
 
-impl native_editor_bridge {
+impl<S: native_editor_storage> native_editor_bridge<S> {
     pub const fn window(&self) -> window_id {
         self.key.window
     }
@@ -429,7 +557,7 @@ impl native_editor_bridge {
     fn check_update(
         &self,
         model: &desktop,
-        update: &native_editor_update,
+        update: &native_editor_update<S>,
     ) -> Result<(), bridge_error> {
         self.check_binding(model)?;
         if update.key != self.key || update.base_sequence != self.displayed.observation().sequence {
@@ -482,8 +610,8 @@ impl native_editor_bridge {
         model: &mut desktop,
         owner: &native_editor_owner,
         expected_revision: u64,
-        frame: native_editor_frame,
-    ) -> Result<native_editor_update, rejected_editor_frame> {
+        frame: native_editor_frame<S>,
+    ) -> Result<native_editor_update<S>, rejected_editor_frame<S>> {
         let check = (|| {
             self.check_binding(model)?;
             if self.in_flight.is_some() {
@@ -534,7 +662,7 @@ impl native_editor_bridge {
     pub fn candidate<'a>(
         &self,
         model: &'a desktop,
-        update: &native_editor_update,
+        update: &native_editor_update<S>,
     ) -> Result<render_view<'a>, bridge_error> {
         self.check_update(model, update)?;
         Ok(model.candidate(&update.ticket)?)
@@ -543,7 +671,7 @@ impl native_editor_bridge {
         &self,
         model: &mut desktop,
         control: &desktop_control,
-        update: &native_editor_update,
+        update: &native_editor_update<S>,
     ) -> Result<(), bridge_error> {
         self.check_update(model, update)?;
         Ok(model.begin(control, &update.ticket)?)
@@ -553,7 +681,7 @@ impl native_editor_bridge {
         &self,
         model: &mut desktop,
         control: &desktop_control,
-        update: &native_editor_update,
+        update: &native_editor_update<S>,
     ) -> Result<(), bridge_error> {
         self.check_update(model, update)?;
         Ok(model.attest_presented(control, &update.ticket)?)
@@ -562,8 +690,21 @@ impl native_editor_bridge {
         &mut self,
         model: &mut desktop,
         control: &desktop_control,
-        update: native_editor_update,
-    ) -> Result<native_editor_publication, rejected_editor_update> {
+        update: native_editor_update<S>,
+    ) -> Result<native_editor_publication, rejected_editor_update<S>> {
+        self.publish_recycling(model, control, update)
+            .map(|(publication, _retired)| publication)
+    }
+    /// Install the next immutable frame and return the old owner for reuse.
+    /// Every failure returns the complete pending update and keeps the displayed
+    /// owner untouched. All fallible checks precede desktop publication.
+    pub fn publish_recycling(
+        &mut self,
+        model: &mut desktop,
+        control: &desktop_control,
+        update: native_editor_update<S>,
+    ) -> Result<(native_editor_publication, native_editor_frame<S>), rejected_editor_update<S>>
+    {
         if let Err(error) = self.check_update(model, &update) {
             return Err(rejected_editor_update { error, update });
         }
@@ -597,9 +738,9 @@ impl native_editor_bridge {
             closed: view.closed,
         };
         self.retired = view.closed;
-        self.displayed = frame;
+        let retired = core::mem::replace(&mut self.displayed, frame);
         self.surface_sequence = surface_sequence;
-        Ok(receipt)
+        Ok((receipt, retired))
     }
     /// Cancellation needs the original controller/ticket, but is permitted after
     /// producer revocation. It returns the retained frame for retry/resolution.
@@ -607,8 +748,8 @@ impl native_editor_bridge {
         &self,
         model: &mut desktop,
         control: &desktop_control,
-        update: native_editor_update,
-    ) -> Result<native_editor_frame, rejected_editor_update> {
+        update: native_editor_update<S>,
+    ) -> Result<native_editor_frame<S>, rejected_editor_update<S>> {
         if update.key != self.key {
             return Err(rejected_editor_update {
                 error: bridge_error::wrong_binding,
