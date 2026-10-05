@@ -22,6 +22,17 @@ Antimatter port. Reliquary uses `.re`; accepted
 [ADR 0061](adr/0061-select-re-extension-and-path-policy.md) also requires native
 path handling without a fixed global length/depth ceiling.
 
+Accepted [ADR 0062](adr/0062-design-native-object-filesystem.md) selects the
+[native filesystem direction](architecture/filesystem.md), extending that rule
+to individual names. Stable objects and immutable versions separate identity
+from paths; copy-on-write transactions, snapshots, independently restorable
+backups and mirror repair have distinct proof gates. No general filesystem is
+implemented. The immediate storage increment is proposed
+[ADR 0063](adr/0063-prove-native-durable-document-storage.md): connect ADR 0060's
+portable model to a scoped disposable data disk and prove exact recovery after
+complete service loss and cold VM restart. A full filesystem is not required
+before the first Antimatter application proof.
+
 The user selected kernel execution foundations, then native Antimatter running
 and rendering as the next major userspace slice. Antimatter is the official
 editor, Ny is the official language direction for Anomalous and HAG, and HAG is
@@ -259,8 +270,9 @@ boundaries and the source evidence. The next gates are:
    with the service retained and ADR 0059's qualified bounded comparison of the
    same cases through the userspace ELF loader. Preserve native personality and
    independent document, lifecycle and pixel checks on both routes. Next add
-   scoped filesystem persistence with explicit durability and failure semantics,
-   qualified by separate evidence. Live growth,
+   ADR 0063's native durable-document device path and cold-restart proof, then
+   ADR 0062's chunked objects/names, transactions, snapshots, backups and mirrors
+   through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
 3. Extend the qualified editor-state comparison with the Linux Antimatter copy

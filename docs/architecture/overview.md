@@ -466,6 +466,28 @@ use scoped authority rather than a universal administrator identity. The
 delegation, revocation, recovery, and privacy boundaries. End-to-end
 authentication and biometric integration are not implemented.
 
+## Native filesystem
+
+Accepted [ADR 0062](../adr/0062-design-native-object-filesystem.md) selects a
+userspace filesystem with stable object identity, immutable content versions,
+explicit views and separately granted live authority. Names and paths are
+namespace bindings, not file identity. Native components, path length and depth
+have no fixed global ceiling; streamed names and scoped traversal retain finite
+work and memory accounting.
+
+The [filesystem architecture](filesystem.md) defines copy-on-write project
+transactions, structural and checksum validation, snapshots, verified mirror
+repair, and backup completion proven at the receiving store. These are separate
+implementation gates. Restoring content never restores live capabilities, and
+fresh authority after rollback requires a source outside the restored backup.
+
+There is no implemented filesystem or runtime block adapter today. ADR 0060's
+five-sector document model is portable policy, while guest documents remain in
+RAM. Proposed [ADR 0063](../adr/0063-prove-native-durable-document-storage.md)
+defines the next narrower proof: a dedicated data extent, explicit durability,
+complete editor/service destruction and exact recovery in a cold VM process.
+The kernel must transport opaque sectors without adopting filesystem policy.
+
 ## Native artifacts
 
 Reliquary is the versioned, chunked native executable and package artifact

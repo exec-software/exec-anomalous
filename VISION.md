@@ -76,6 +76,20 @@ The format begins as an evolvable container around well-understood payloads.
 Novel executable semantics will be adopted only when they demonstrate measured
 value and can be tooled, secured, and debugged.
 
+## Storage that keeps identity and history
+
+Files should keep their identity when people or agents rename and reorganize
+them. Paths remain useful, but native names, path length and depth have no fixed
+global ceiling; chunked storage and incremental traversal account for finite
+resources. Versioned operations identify the exact objects and effects involved.
+
+The selected [filesystem direction](docs/architecture/filesystem.md) combines
+copy-on-write transactions, verified integrity, snapshots, separately qualified
+redundancy and independently restorable backups. Recovery must explain which
+state survived without reviving old authority or hiding lost work. This is an
+architecture, not an implemented filesystem; the next Antimatter storage gate
+is an exact durable save recovered through a fresh service and cold VM boot.
+
 ## Package management is part of the operating model
 
 Covenant will compose immutable, content-addressed artifacts into declarative

@@ -316,6 +316,23 @@ a freestanding Ny application runtime, and HAG integration remain unimplemented.
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
 records the source audit and milestone boundaries.
 
+## Filesystem direction
+
+There is no general filesystem yet. The guest editor proofs save in RAM;
+ADR 0060's separately tested recovery model has no live guest disk adapter.
+Accepted [ADR 0062](docs/adr/0062-design-native-object-filesystem.md) now selects
+the [native filesystem architecture](docs/architecture/filesystem.md): stable
+objects independent of names, versioned operations, streamed names and paths
+without fixed global component/length/depth ceilings, and copy-on-write project
+transactions. Snapshots, independently qualified replicas, and verifiable full
+or incremental backups each have their own recovery contract.
+
+The immediate Antimatter step is smaller than that filesystem: proposed
+[ADR 0063](docs/adr/0063-prove-native-durable-document-storage.md) defines an
+exact save to a dedicated data disk, followed by complete editor/service loss
+and recovery in a fresh VM process. Its bounded document format is a proof
+fixture, not a permanent document or naming limit. Implementation is pending.
+
 ## What boots today
 
 The repository produces a bootable 16 MiB disk image:

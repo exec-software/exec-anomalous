@@ -44,7 +44,8 @@ the service; bounded qualification is complete. ADR 0059 qualifies the same
 bounded retained-service replacement through the userspace ELF loader against
 the native baseline. ADR 0060 starts scoped persistence with a portable durable
 record/recovery model; a native block-device path and cold-VM proof remain the
-next gate. Windows/macOS remain later work.
+next gate, now specified by proposed ADR 0063. ADR 0062 selects the larger native
+filesystem architecture without implementing it. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -79,6 +80,34 @@ Task-bound surface/input now supplies the qualified native baseline; workspace
 persistence and full Antimatter integration need their own proofs. Antimatter remains
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
+
+## Native filesystem — architecture selected, implementation pending
+
+The storage audit found no general filesystem, namespace resolver or runtime
+block driver. Threshold's boot reads do not provide runtime writes; current
+guest document services remain RAM-only. ADR 0060's alternating checkpoints
+model interrupted-update recovery on one device, not independent redundancy.
+
+Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) and
+the [filesystem architecture](../../docs/architecture/filesystem.md) select
+stable objects, immutable versions, explicit views and live grants; streamed
+names/traversal without fixed component/path/depth ceilings; copy-on-write
+project transactions; snapshots; independently restorable backups; and later
+verified mirror repair. These are requirements, not implemented capabilities
+or a stabilized disk format. Fresh authority after backup rollback must come
+from a qualified source outside that backup.
+
+Proposed [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md)
+defines the immediate live native gate: save run-specific challenge bytes to a
+dedicated data disk, destroy editor and service, then recover through fresh
+owners and a cold VM process. Controller qualification and a reviewed extent
+boundary precede writes. It does not expand the kernel into a filesystem.
+
+Repeated interactive editing is also open: the current bounded editor fixture
+rejects a second changed insert while its single undo slot is occupied. The
+Linux Antimatter copy remains the behavioral reference, not a native port.
+The [Filesystem Architecture Log](../Development/2026-10-04%20Filesystem%20Architecture%20Log.md)
+records this documentation-only audit and its remaining implementation gates.
 
 ## Durable document foundation and VirtualBox — portable qualification complete
 
