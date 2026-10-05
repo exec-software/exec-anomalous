@@ -13,9 +13,12 @@ named ELF personality supplies the next comparison; Windows and macOS follow
 later. A fixed ABI fixture does not itself meet the Antimatter milestone. The
 numbered capability milestones farther below retain their historical names.
 
-The immediate desktop slice adds a truthful launcher for available built-ins
-and simplifies the bottom panel. It does not imply general artifact loading or
-an Antimatter port. Reliquary uses `.re`; accepted
+The desktop launcher and simplified bottom panel are qualified for the five
+available built-ins, with exact QEMU interaction frames and a matching
+VirtualBox boot/render comparison. The
+[Workspace Launcher Log](../notebook/Development/2026-10-04%20Workspace%20Launcher%20Log.md)
+records the evidence. This does not imply general artifact loading or an
+Antimatter port. Reliquary uses `.re`; accepted
 [ADR 0061](adr/0061-select-re-extension-and-path-policy.md) also requires native
 path handling without a fixed global length/depth ceiling.
 

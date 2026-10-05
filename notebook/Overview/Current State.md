@@ -11,8 +11,12 @@ domain: foundations
 ## Selected next major slice — native Antimatter userspace
 
 The user named native Antimatter running and rendering **product Milestone 1**
-on 2026-10-04, allowing smaller applications to validate the path. The launcher
-and bottom-panel cleanup are the immediate desktop slice. Reliquary's selected
+on 2026-10-04, allowing smaller applications to validate the path. The canonical
+five-app launcher and simplified bottom panel are now qualified, including 462
+pointer/Appearance frames, 25 Graphics frames and a matching VirtualBox initial
+frame. The [Workspace Launcher Log](../Development/2026-10-04%20Workspace%20Launcher%20Log.md)
+records the tests and memory guard results. General executable launch remains
+open. Reliquary's selected
 extension is `.re`; native paths must avoid fixed global length/depth ceilings
 while retaining explicit resource accounting. Accepted
 [ADR 0061](../../docs/adr/0061-select-re-extension-and-path-policy.md) records
