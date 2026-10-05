@@ -245,3 +245,45 @@ or user-confirmed close.
 The [portable qualification log](../../notebook/Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
 records passing host composition, required checks and unchanged default native
 artifacts, with separate desktop QEMU/VirtualBox regression evidence.
+
+## Split coordinator and retained frame storage
+
+[ADR 0069](../adr/0069-compose-a-split-editor-workspace-coordinator.md) qualifies
+the composed portable gate. Workspace, editor and document service have distinct
+local role capabilities and four directed routes. Retiring the service closes
+its document routes while preserving editor/workspace communication. Workspace
+retirement stops new input without pretending to cancel a previously admitted
+save. These local capabilities still need native task/channel bindings.
+
+Submitting an action installs a desktop-wide publication fence. The editor can
+resolve the move-only submission independently; the workspace consumes its exact
+completion before changing focus, modal context or grants. Committed observation
+and reply processing stay available while fenced. A service reply that advances
+the editor first makes the old expected sequence stale; its rejection completes
+the action without an edit. Packet acknowledgement and timeout cannot clear the
+fence. Trusted terminal editor withdrawal remains distinct from a confirmed
+close or durable save.
+
+The borrowed frame path retains caller-supplied pixel storage through the same
+bridge/update/compositor contract. Complete publication returns the old frame
+for reuse, and cancellation returns the pending frame. Neither return moves a
+pixel array. The two exclusive buffers require 36,864 bytes outside the native
+workspace stack; their mapping, metadata and complete emitted stack use remain
+part of the mixed native admission gate. The default owned-frame path remains
+available for existing host callers.
+
+No guest selects this coordinator yet. The next native runtime must combine
+mixed workspace/application mapping profiles, the different entry gates,
+eager CPU ownership, task-bound copies and routes, role-specific device/display
+grants, and terminal cleanup. The earlier single-workspace and editor/service
+proofs cannot be combined by merely increasing the task count.
+
+Submitted/completed Rust owners are local capabilities, not packets to serialize.
+The native adapter must derive remote action/result authority from installed
+task/channel incarnations and correlate complete copied observations, replacing
+the local bridge's direct owner borrows. Public role IDs, a copied Rust layout
+or an ANUI sequence cannot reconstruct those capabilities.
+
+The [qualification log](../../notebook/Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md)
+records the composed host cases, all sixteen required checks, 512 existing native
+desktop frames, unchanged boot images and the guarded memory/journal audit.

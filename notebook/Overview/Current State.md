@@ -218,10 +218,40 @@ monitoring and one-job builds; the final scopes peaked at 1.687 GiB without
 further pressure or OOM incidents. The [Eager Workspace CPU Log](../Development/2026-10-05%20Eager%20Workspace%20CPU%20Log.md)
 retains exact successful and failed evidence, journal limits and source bindings.
 
-Next: three-role workspace/editor/service scheduling with explicit routes,
-qualified off-stack editor frame storage, and an action/publication barrier
-that preserves focus while allowing replies to drain. The native bridge remains
-disabled; Electron Antimatter and product Milestone 1 are still incomplete.
+The split coordinator below implements the portable role routing, borrowed
+frame ownership and focus/publication barrier. Native mixed-owner admission
+and emitted qualification remain next. The native bridge remains disabled;
+Electron Antimatter and product Milestone 1 are still incomplete.
+
+## Split editor coordinator — portable integration
+
+[ADR 0069](../../docs/adr/0069-compose-a-split-editor-workspace-coordinator.md)
+adds workspace/editor/document role capabilities and four directed routes to
+the opt-in bridge. Submission fences desktop publication and grant changes until
+the exact executed or rejected outcome returns. Workspace reply processing
+remains possible; a stale action after a service acknowledgement has no effect.
+Retirement closes only incident routes, preserving editor/workspace progress
+after storage-service loss and accepted-save progress after workspace loss.
+
+The same bridge can now retain two caller-supplied immutable frame buffers and
+return old storage after complete publication. Its compact action/update owners
+carry references and metadata, while the composed host tests use two heap-backed
+18,432-byte slots. This removes pixel arrays from those value returns; it does
+not yet qualify their guest mapping or the expanded native call stack.
+
+The new composed tests exercise the real durable store and complete compositor,
+late saved-B acknowledgement while C remains dirty, immutable pending frames,
+stale-action rejection, role retirement and unknown-save rendering. Focused
+tests, freestanding checks and warnings-denied linting passed on `cb6eebd`.
+All sixteen required targets and the 512-frame existing desktop regression
+passed; four rebuilt boot images remain byte-identical. Seven guarded scopes
+peaked at 2.155 GiB with no OOM kill or aborted job. A system pressure burst
+delayed admission between jobs until the quiet interval recovered.
+The [Split Editor Coordinator Log](../Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md)
+records validation and the memory-pressure guard. Native activation still needs
+one runtime for mixed workspace/application mappings, distinct entry gates,
+eager CPU ownership, task-bound transport and role-specific cleanup; no new
+guest launcher entry or Electron frontend is enabled by this portable gate.
 
 ## Native filesystem — architecture selected, implementation pending
 

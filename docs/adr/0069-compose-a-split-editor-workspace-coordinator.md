@@ -1,6 +1,6 @@
 # ADR 0069: Compose a split editor/workspace coordinator
 
-- Status: Proposed; portable implementation and qualification in progress
+- Status: Proposed; portable composition qualified, native integration pending
 - Date: 2026-10-05
 - Related: ADR 0065, ADR 0066, ADR 0067, ADR 0068
 
@@ -123,3 +123,22 @@ and retirement. Qualify its final emitted user/kernel control and stack graphs,
 artifact geometry, physical input, composed pixels, disk recovery and complete
 cleanup under the selected VM matrix. The portable composition does not claim
 three isolated tasks, native window rendering, or an Electron/Antimatter port.
+
+The submitted/completed Rust owners are process-local capabilities, not wire
+packets. Native action/result admission and copied observations must derive
+authority from installed task/channel incarnations, replacing direct local
+owner borrows. Serializing their Rust layout, public role IDs or ANUI sequences
+cannot supply that authority.
+
+## Qualification result
+
+The composed host path, freestanding checks, warnings-denied linting and all
+sixteen required repository targets passed on source checkpoint `cb6eebd`.
+The existing workspace regression checked 512 complete frames. All four rebuilt
+normal/workspace boot images match their starting bytes, and 428 frozen
+non-Markdown source/configuration files remained unchanged through validation.
+The seven guarded scopes completed without an OOM kill or aborted job, with a
+2.155 GiB maximum scope peak. A shared-system pressure burst delayed quiet
+admission between jobs; it was not hidden as zero pressure. Exact results,
+image hashes, memory observations and journal limitations are recorded in the
+[qualification log](../../notebook/Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md).
