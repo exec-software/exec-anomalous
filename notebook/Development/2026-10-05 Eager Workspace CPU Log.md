@@ -1,7 +1,7 @@
 ---
 title: "Eager workspace CPU qualification"
 date: 2026-10-05
-status: in-progress
+status: qualified-bounded-tcg-kvm
 domain: userspace
 ---
 
@@ -173,3 +173,97 @@ userspace pressure-policy kills. Recovery adds system and ancestor PSI checks,
 uses one build job and preserves the same hard memory/swap limits. The primary
 [systemd-oomd documentation](https://raw.githubusercontent.com/systemd/systemd/main/man/systemd-oomd.service.xml)
 describes this distinction between PSI-driven userspace action and kernel OOM.
+
+## Required-check recovery and VirtualBox boundary
+
+The revised guard passed pure parsing/threshold checks and a live 30-second
+quiet-start exercise. `make check` then completed in 401.47 seconds with one
+build job, 1,811,193,856 bytes peak scope memory, 22,387,224,576 bytes minimum
+host-available memory and zero soft-limit, hard-limit or kernel OOM events.
+All fifteen remaining required targets passed in three separate guarded groups.
+The source stayed frozen. Final unit/journal auditing is separate from these
+sampled counters.
+
+VirtualBox 7.2.6 was exercised with the exact retained v2 image in a private
+256 MiB VM and separate IPC/registration scope. It reached the kernel and
+returned the exact fatal reason `application_cpu_amd_error_pointers` before
+userspace entry. Its log reports guest `CPUID.80000008:EBX=0x24001000`, with
+`XSaveErPtr` absent for the guest and present for the host. The existing AMD
+admission rule therefore correctly refuses this exposed capability profile.
+The harness powered off its private VM; the user's VM was not changed.
+
+This is an observed VirtualBox capability refusal, not first-frame or interactive
+qualification. No CPUID override or relaxed CPU restoration rule was used. The
+normal and legacy workspace images still match the baseline, and the independent
+TCG/host-KVM matrix remains the selected qualification path for this new profile.
+The receipt, serial transcript, guest CPU table and cleanup evidence are under
+`vbox-cpu/`; the exact refusal review is retained separately.
+
+## Final qualification
+
+Final source is `source-freeze-v3.json`: 424 non-Markdown files unchanged after
+all required and affected checks and the matrix. The source bridge to v2 changes
+only the two host oracle files; both guest artifact reviews remain exact. The
+first final matrix launch failed before QEMU because moving failed evidence had
+removed its recorder's parent directory. A no-exec diagnostic reproduced the
+FileNotFoundError; the external wrapper now creates its receipt directory.
+`matrix-attempt-2/` preserves that failed launch separately. The accepted run is
+`matrix-final-2`, never a merge of incomplete attempts.
+
+| Cell | VM boots | Complete owners | Checked interactive frames | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Intel TCG, 96 MiB | 8 | 25 | 607 | 95.55 |
+| Intel TCG, 320 MiB | 8 | 25 | 607 | 95.30 |
+| Host KVM, 96 MiB | 8 | 25 | 607 | 83.04 |
+| Host KVM, 320 MiB | 8 | 25 | 607 | 83.04 |
+
+Elapsed smoke times describe these runs, not a performance comparison. The
+matrix retains raw CPU records and exact backend/memory/image/cgroup receipts.
+Every owner has four sealed probe gates, at least two stable x87 and two stable
+MMX timer captures, actual clean-handler checks, completed original-control
+restoration and cleared image storage. Across the 100 lifetimes, records contain
+1,929,040 gates, 11,136 timers, 850 input captures and 72 faults. All 36 desktop
+lifetimes observed user-origin input; the 64 guard/NX lifetimes observed zero
+input captures. Other IRQ capture counts are zero; no resumed spurious IRQ7/15
+coverage is claimed. Transitional pattern setup and terminal watchdog/invalid
+return paths explain why not every capture claims a stable-pattern comparison.
+
+There are 2,444 serial frame records; 16 belong to terminal-only probes without
+pixel comparison. The remaining 2,428 interactive frames were compared during
+the successful smoke runs. Forty-eight selected PPMs are retained and match
+across cells. This uses the established shared host/native compositor oracle
+plus its independent unit tests; it is not an arbitrary rendering verifier.
+`matrix-audit.json` independently closes all retained lifetimes and strict
+counter/record/image constraints. SHA-256:
+`2c9ade3a51fe31f4fd1f4dfd28e9f13b2a2969fc653be734367eb62459a7db77`.
+
+All sixteen required targets passed, including a complete recovered `make check`.
+Affected regressions also passed: GPR-only retained workspace, legacy workspace,
+application CPU profile and native interactive editor. After restoration, all
+six captured baseline artifacts are byte-identical: normal boot image, legacy
+workspace boot image, retained GPR workspace boot image and its user ELF/RX/RW
+payloads. `default-artifacts-final/comparison.json` records these comparisons.
+
+The eight final guarded scopes use one build job and the revised PSI monitor.
+Their maximum peak is 1,811,193,856 bytes (1.687 GiB), minimum available host
+memory is 22,210,756,608 bytes (20.685 GiB), and all sampled scope soft/hard/OOM
+counts are zero. All monitored PSI avg10 maxima are zero. The final
+`scope-outcome-audit/scope-outcomes.json` binds complete runner receipts and
+unit journals; it does not treat garbage-collected unit sentinel counters as
+zero or require a nonexistent success-stop log. Completion is inferred from
+matching start, completed receipts, final samples and absence of failure/oomd
+victim records. Launch-time config hashes were not logged; their audit-time
+hashes and exact command/result records are retained. The earlier one oomd kill
+of this task remains explicitly outside these successful recovery figures;
+there is no whole-turn zero-OOM claim. VirtualBox remains a separate unsupported
+capability result, so the audit does not claim every VM proof passed.
+
+## Remaining integration gate
+
+The retained workspace now has a qualified eager CPU contract compatible with
+the reference editor/service direction. Next is explicit three-role scheduling
+and routing, two 18,432-byte frames in qualified storage outside the nearly full
+workspace stack, and the cross-task action/publication barrier described above.
+The native editor bridge remains disabled in VM images. This checkpoint does
+not put the durable reference editor in a desktop window, port Electron
+Antimatter, or complete product Milestone 1.

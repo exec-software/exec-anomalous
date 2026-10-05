@@ -194,6 +194,35 @@ observations and document traffic without competing framebuffer owners.
 The portable bridge remains disabled in native images, so workspace admission
 does not yet put the durable native reference editor inside a desktop window.
 
+## Retained workspace — eager CPU ownership gate
+
+[ADR 0068](../../docs/adr/0068-qualify-eager-workspace-cpu-ownership.md) qualifies
+an opt-in eager x87/MMX/SSE2 owner for the real retained workspace. Every admitted
+user transition captures into private resident storage, ordinary returns restore
+the task image, and terminal withdrawal restores and verifies the original
+bootstrap CPU state before storage/resource release. Kernel-origin idle IRQs
+leave the user owner alone. The GPR-only profile remains unchanged.
+
+Four 96/320 MiB TCG/KVM configurations passed: 32 boots, 100 complete owner
+lifetimes and 2,428 checked interactive frames. All sixteen required targets
+and four affected regressions passed; all six captured baseline artifacts are
+byte-identical. The emitted user stack bound is 61,248/65,536 bytes, bootstrap
+plus IRQ 28,247/65,536, and gate plus nested idle IRQ 5,294/16,384.
+
+VirtualBox 7.2.6 reached the kernel but its exposed AMD CPU omits XSaveErPtr, so
+the existing CPU admission rule refused the new profile before userspace entry.
+This is not a first-frame qualification; normal/legacy workspace images are
+unchanged. One initial build scope was killed by systemd-oomd for shared-session
+pressure despite zero kernel OOM counters. Recovery added system/ancestor PSI
+monitoring and one-job builds; the final scopes peaked at 1.687 GiB without
+further pressure or OOM incidents. The [Eager Workspace CPU Log](../Development/2026-10-05%20Eager%20Workspace%20CPU%20Log.md)
+retains exact successful and failed evidence, journal limits and source bindings.
+
+Next: three-role workspace/editor/service scheduling with explicit routes,
+qualified off-stack editor frame storage, and an action/publication barrier
+that preserves focus while allowing replies to drain. The native bridge remains
+disabled; Electron Antimatter and product Milestone 1 are still incomplete.
+
 ## Native filesystem — architecture selected, implementation pending
 
 There is no general filesystem or namespace resolver. Threshold's boot reads

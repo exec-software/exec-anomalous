@@ -1,6 +1,6 @@
 # ADR 0068: Qualify eager workspace CPU ownership
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Proposed; implemented and qualified as a bounded single-workspace TCG/KVM proof
 - Date: 2026-10-05
 - Related: ADR 0048, ADR 0065, ADR 0066, ADR 0067
 
@@ -83,6 +83,26 @@ a userspace pressure-policy kill need not increment those counters. Require a
 quiet interval before recovery and use one build job after a pressure incident.
 Do not alter unrelated services or host OOM policy. Preserve failed attempts
 separately from accepted evidence.
+
+## Qualification result
+
+The frozen profile passed all four 96/320 MiB Intel-baseline TCG and actual-host
+KVM configurations: 32 VM boots, 100 complete CPU/execution-owner lifetimes and
+2,428 checked interactive frames. All sixteen required targets and affected
+workspace/application regressions passed. The normal and both legacy workspace
+boot images remain byte-identical to their baselines.
+
+VirtualBox 7.2.6 was exercised, but its AMD guest CPU omits XSaveErPtr and the
+existing admission rule rejects it before userspace entry. This is a recorded
+capability refusal, not a rendered-frame qualification. No CPUID override or
+weakened restoration rule was used.
+
+An initial check scope was killed by systemd-oomd for shared-user-session
+pressure despite zero kernel OOM counters. The complete recovery run used
+ancestor/system PSI monitoring and one build job; all final scopes completed
+without another pressure or OOM incident. Exact artifacts, failed attempts,
+stack conditions, memory/journal receipts and remaining limits are in the
+[qualification log](../../notebook/Development/2026-10-05%20Eager%20Workspace%20CPU%20Log.md).
 
 ## Limits and next integration
 
