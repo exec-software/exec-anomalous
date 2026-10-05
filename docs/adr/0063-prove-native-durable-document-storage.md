@@ -32,7 +32,9 @@ Add an opt-in native durable-document profile with an editor and an independent
 document service. Reuse the existing safe `durable` policy over `sector_io`,
 task-bound copied channels, complete user-copy validation and exact saved
 snapshot acknowledgement. Keep the qualified RAM clients, their semantics,
-their artifacts and their native/ELF baseline proofs unchanged.
+their native/ELF baseline behavior unchanged. Rebuilt artifact differences must
+be reviewed and rebound to the qualified emitted code; diagnostic line metadata
+is recorded separately from instruction or policy changes.
 
 [ADR 0004](0004-capability-oriented-hybrid-kernel.md) places drivers and
 filesystems in supervised userspace. This proposal permits only a temporary,
@@ -285,7 +287,7 @@ remount. The host must construct its own record/media oracle and compare actual
 challenge bytes, metadata, packet/surface traces and final rendered state. It
 must not import the guest's recovery implementation to supply expected results
 or provide the challenge to either recovery descriptor. Initial live evidence
-is recorded below; final frozen-source and emitted-code review remain pending.
+is recorded below, followed by the final source/artifact and emitted-code binding.
 
 ## Initial measured normal-path proof
 
@@ -309,11 +311,21 @@ These are rejection proofs, not successful recovery or injected commit failures.
 
 The [development log](../../notebook/Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
 binds the initial kernel/client/image and retained receipt. This establishes the
-initial normal path and media refusals only. The complete regression matrix,
-final emitted-code/source review, native fault cuts, lost committed replies and
-newer unsaved-edit cases remain pending. Portable crash-model tests are distinct
-evidence and do not discharge those live fault requirements. ADR status remains
-Proposed until the broader acceptance scope is resolved.
+normal path and media refusals only. The final rerun with explicit
+`werror=report,rerror=report` passed the same eight VM processes with the new
+challenge `disk-6c47efbfa4aa8d34`. Its image SHA-256 is
+`36af16308d877e6634522a2090b485684ed87c87c9318469f7aef5cb3d7fc5e7`.
+All 16 required checks passed, along with native/ELF replacement and workspace
+regressions. Final emitted-code review is bound to that exact kernel/client;
+source selection fixes received focused repeats. An isolated VirtualBox
+workspace matched all 786,432 QEMU pixels; this does not qualify native storage
+on VirtualBox. The development log records final hashes, stack bounds, command
+provenance and memory events.
+
+Native fault cuts, lost committed replies and newer unsaved-edit cases remain
+pending. Portable crash-model tests are distinct evidence and do not discharge
+those live fault requirements. ADR status remains Proposed until the broader
+acceptance scope is resolved.
 
 ## Acceptance evidence
 

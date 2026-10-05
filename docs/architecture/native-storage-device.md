@@ -6,8 +6,8 @@ the durable-document proof. It does not establish a general block ABI, a
 permanent kernel driver, or the native filesystem format. Qualification results
 belong to the proof's retained evidence. The initial normal-path QEMU save,
 pair-destruction/remount and cold-recovery run has passed, with the limited scope
-recorded below. Final regression/emitted-code review and live fault cuts remain
-pending.
+recorded below. Final regressions and emitted-code binding have passed; native
+fault cuts and lost-reply/newer-edit cases remain pending.
 
 ## Provisioned topology
 
@@ -51,7 +51,8 @@ The transport never accepts a guest-provided absolute address or controller ID.
 
 `cache=writeback` leaves flushes enabled, and the explicit no-flush setting
 documents the requirement. The current runner explicitly requests
-`werror=report,rerror=report`; its final rerun is pending. The retained initial
+`werror=report,rerror=report`; the final normal-path rerun passed with these
+arguments independently observed in all eight QEMU processes. The retained initial
 normal-path run preceded that option change and used QEMU defaults
 (`rerror=report`, `werror=enospc`), under which host disk exhaustion could stop
 the VM and make the runner fail its deadline. That receipt does not qualify
@@ -177,7 +178,10 @@ These demonstrate refusal of invalid media; they do not exercise native commit
 cuts, lost replies, device timeouts or poisoned-device remount. The initial
 receipt and exact artifact hashes are recorded in the
 [development log](../../notebook/Development/2026-10-04%20Native%20Durable%20Document%20Log.md).
-The full regression matrix and final emitted-code review remain pending.
+All 16 required checks, native/ELF replacement and workspace regressions passed.
+The final native artifact is bound to the emitted stack and boundary review
+through complete executable/data comparison; only panic source-line metadata
+changed after the initial review. See the development log for exact hashes.
 
 `io_counters` counts every byte or word port access, plus issued/completed
 commands, successful sector reads/writes and successful flushes. Counters

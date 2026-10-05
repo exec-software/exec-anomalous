@@ -230,7 +230,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     ///
     /// # Safety
     /// Same exclusive bootstrap and immutable-source contract as `prepare`.
-    #[cfg(feature = "native_runtime_test")]
+    #[cfg(all(
+        feature = "native_runtime_test",
+        any(
+            not(feature = "elf_application_test"),
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
+        )
+    ))]
     pub(super) unsafe fn prepare_native_arenas(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -509,7 +518,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         unsafe { self.access.read_word(address) }
     }
 
-    #[cfg(feature = "native_runtime_test")]
+    #[cfg(all(
+        feature = "native_runtime_test",
+        any(
+            not(feature = "elf_application_test"),
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
+        )
+    ))]
     pub(super) fn arena_extent(&self, index: usize) -> Option<(u64, u64)> {
         if !self.prepared || self.finishing || self.released {
             return None;
@@ -518,7 +536,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 
     /// Controller observation only; no user identity or pointer grants access.
-    #[cfg(feature = "native_runtime_test")]
+    #[cfg(all(
+        feature = "native_runtime_test",
+        any(
+            not(feature = "elf_application_test"),
+            all(
+                any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                not(feature = "linux_application_test")
+            )
+        )
+    ))]
     pub(super) fn read_arena(&self, index: usize, offset: u64) -> Option<u64> {
         self.arena_extent(index)?;
         let address = self.word_address(index, 2, offset)?;

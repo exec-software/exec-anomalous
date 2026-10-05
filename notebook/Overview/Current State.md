@@ -112,6 +112,10 @@ opaque sectors; document policy remains in userspace. Native service/device
 fault cuts and lost-reply/newer-edit cases remain pending. See the
 [Native Durable Document Log](../Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
 for exact artifacts, checks and limitations.
+All 16 required checks, native/ELF replacement and workspace regressions passed.
+Final artifact/stack reviews are bound to the tested binaries; an isolated
+VirtualBox workspace matched the QEMU frame. No OOM or hard-limit events occurred;
+the 4 GiB soft guard reclaimed build cache during the large matrix.
 
 Repeated interactive editing is also open: the current bounded editor fixture
 rejects a second changed insert while its single undo slot is occupied. The

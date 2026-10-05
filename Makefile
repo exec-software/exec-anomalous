@@ -399,6 +399,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,native_relaunch_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test,elf_application_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_document_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_document_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features elf_document_test -- -D warnings
