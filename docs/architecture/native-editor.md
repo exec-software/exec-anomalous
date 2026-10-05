@@ -7,8 +7,9 @@ CodeMirror frontend. The workspace Editor Lab exercises physical keyboard focus
 and live rendering for public memory-only scratch text under
 [ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md). The separate
 interactive durable pair in
-[ADR 0065](../adr/0065-prove-an-interactive-native-durable-editor.md) is being
-implemented and has not completed qualification. The Linux Antimatter copy
+[ADR 0065](../adr/0065-prove-an-interactive-native-durable-editor.md) has passed
+bounded native qualification, including physical editing and cold recovery.
+The Linux Antimatter copy
 remains the behavior reference; its independently changing working tree is not
 modified by these gates.
 
@@ -111,7 +112,7 @@ revision, dirty state, history depth and structured feedback. Ctrl+S explicitly
 reports Save unavailable. Closing discards the scratch contents. The existing
 opened models and durable service remain the reference for the next integration.
 
-## Interactive durable session — qualification pending
+## Interactive durable session — bounded native qualification
 
 The opt-in `native_interactive_editor_test` profile uses a dedicated editor task
 and a separate durable service, with the client built using `interactive_proof`.
@@ -172,7 +173,16 @@ or the next PIT tick to wake it, then a live peer receives the cooperative turn.
 The timer bounds delay when that peer has private pending work. This is a
 profile-specific interval, not general asynchronous wait or timer dispatch.
 
-Complete native evidence, emitted-code bounds and regression qualification are
-still required. A scoped workspace bridge and ELF comparison follow the native
-baseline. The real Antimatter frontend/runtime, private-document policy,
-unbounded text and filesystem namespace remain separate work.
+The bounded native gate passed eight QEMU boots, 62 complete frame checks,
+48 stable captures and independent cold-media verification. Exact emitted review
+bounds the client at 4,928/8,192 stack bytes and the kernel transition plus idle
+IRQ at 9,662/16,384. All 16 required checks and affected native/ELF/workspace
+regressions passed. The
+[qualification log](../../notebook/Development/2026-10-05%20Interactive%20Durable%20Editor%20Log.md)
+records the exact artifacts and limits. This trace does not newly qualify
+input-loss recovery or hostile service faults, and after service exit no ANUI
+route remains to attest hidden metadata separately from predicted pixels.
+
+A scoped workspace bridge and ELF comparison follow this native baseline. The
+real Antimatter frontend/runtime, private-document policy, larger documents and
+filesystem namespace remain separate work.

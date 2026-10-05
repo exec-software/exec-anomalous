@@ -48,8 +48,9 @@ record/recovery model. ADR 0063 now implements a separate native disk path with
 qualified normal save, full pair destruction and cold QEMU recovery. Its native
 failure cuts, lost committed replies, newer unsaved edits and injected loss of
 device-completion observation are now qualified as a separate bounded proof.
-ADR 0062 selects the larger native filesystem architecture without implementing
-it. Windows/macOS remain later work.
+ADR 0065 connects physical editing and direct live rendering to that durable
+service in a separately owned native pair. ADR 0062 selects the larger native
+filesystem architecture without implementing it. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -104,11 +105,36 @@ recorded in the
 The emitted user-stack bound is 61,240/65,536 bytes, so later work must preserve
 that budget or explicitly requalify a changed profile.
 
-The next integration is a separately owned native editor connected to the
-already-qualified durable document service, preserving pending-save identity
-while typing and exposing all outcomes to humans and machines. The actual
-Antimatter Electron/frontend/runtime port remains open, followed by comparison
-through ELF. A public scratch built-in is not product Milestone 1 completion.
+A separately owned native interactive editor now connects physical typing and
+complete live rendering to the durable document service, as described below.
+The actual Antimatter Electron/frontend/runtime port remains open. A public
+scratch built-in is not product Milestone 1 completion.
+
+## Interactive native durable editor — bounded reference pair
+
+[ADR 0065](../../docs/adr/0065-prove-an-interactive-native-durable-editor.md)
+adds an isolated native editor/service pair. The editor owns keyboard input and
+presentation; only the service owns the provisioned storage grant. Exact pending
+save bytes remain retained while newer edits continue. A late reply leaves newer
+text dirty, and service retirement leaves an unknown outcome visible through
+presentation that no longer depends on the service.
+
+The physical proof passed eight QEMU boots at 96 and 320 MiB, checking 62 complete
+frames and 48 stable captures. It verifies delayed acknowledgements, a second
+save, explicit discard of uncertain edits, and cold recovery without supplying
+the guest its expected answer. The host independently checks both committed disk
+checkpoints and extent guards. All 16 required repository checks passed. Exact
+emitted review bounds the client stack at 4,928/8,192 bytes and the kernel
+transition plus nested idle IRQ at 9,662/16,384 bytes. The
+[Interactive Durable Editor Log](../Development/2026-10-05%20Interactive%20Durable%20Editor%20Log.md)
+records artifacts, validation, resource measurements and explicit limits.
+
+This remains a public, bounded Rust reference client with a 31-byte ASCII line,
+not the Antimatter Electron frontend or a general filesystem. Desktop F4 Editor
+Lab remains memory-only. The next step is its owner-bound workspace window,
+input and semantic-observation bridge, then the same live contract through the
+userspace ELF loader. Neither copied desktop views nor an ELF container may
+become a second save owner or bypass document disclosure policy.
 
 ## Native filesystem — architecture selected, implementation pending
 

@@ -1,6 +1,6 @@
 # ADR 0065: Prove an interactive native durable editor
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Proposed; bounded native implementation qualified
 - Date: 2026-10-05
 - Related: ADR 0045, ADR 0048, ADR 0050, ADR 0056, ADR 0063, ADR 0064
 
@@ -195,15 +195,23 @@ persists content/version/epoch, not a request-result ledger.
 
 ## Qualification and disproof
 
-Qualification is pending. Require host model and codec tests, independent
-literal semantic checkpoints, malformed/cross-owner rejection, input loss and
-shortcut isolation, exact pending/newer-edit outcomes and close confirmation.
-Use host-predicted audit bytes and recovered disk contents independently of the
-live model. Frame checks must compare each complete presented frame; sharing a
+Bounded native qualification is complete. The eight-boot physical trace checks
+62 complete frames, delayed replies, a second save, unknown outcomes, continued
+editing, explicit discard and cold recovery without an answer in startup. Live
+role/copy/staging probes and host model/codec tests complement the trace. Input
+loss and hostile service faults are not newly exercised by this interactive
+trace; those need additional cases before a broader claim. Existing workspace
+shortcut/loss coverage and native durable-failure proofs remain separate.
+
+Host-predicted audit bytes and recovered disk contents are independent of the
+live model. Frame checks compare each complete presented frame; sharing a
 renderer does not by itself provide independent glyph or semantic evidence.
-After service retirement closes route 0, survivor frames remain observable but
-provide no additional audit record for hidden pending/history state. Model tests
-and the exact preceding trace establish those semantics separately.
+Independent glyph/caret assertions supplement that comparison. After service
+exit no audit route remains, so hidden metadata is not separately attested even
+though complete predicted pixels continue to be checked. See the
+[qualification log](../../notebook/Development/2026-10-05%20Interactive%20Durable%20Editor%20Log.md)
+for exact artifacts, stack/CPU reviews, all 16 required checks, affected
+regressions, VirtualBox scope and zero-OOM measurements.
 
 Native evidence must bind exact binaries, typed inputs, packet sequences,
 complete frames, disk-operation boundaries, cold recovery and terminal cleanup.
@@ -212,7 +220,8 @@ explicit rather than treating it as deterministic semantic counts. Inspect
 client and kernel emitted stacks, indirect transfers and CPU instructions under
 their existing budgets. Re-run required checks and affected native/ELF/workspace
 regressions with serialized memory guards; preserve prior qualified receipts.
-No passing result or resource measurement is asserted by this proposal.
+Qualification remains limited to the recorded artifacts, exercised cases and
+resource bounds.
 
 The proof fails if a copied view forks a save owner, pending bytes track newer
 edits, negative replies erase uncertainty, physical input reaches the service,
@@ -222,9 +231,9 @@ answer, or cold mounting revives old grants.
 
 ## Following gates
 
-Qualify this isolated native interactive baseline first. Then design its scoped
-workspace surface/input/semantic bridge and compare the same document contract
-through the userspace ELF loader. General files, chunked text, native names,
+Next, design the qualified native pair's scoped workspace surface/input/semantic
+bridge and compare the same document contract through the userspace ELF loader.
+General files, chunked text, native names,
 project roots, snapshots, backup and redundancy remain the separate filesystem
 direction. The 31-byte ASCII line and one-step undo are fixture bounds, not
 global editor or path limits. Full Antimatter frontend/runtime and Ny/HAG work
