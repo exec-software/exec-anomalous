@@ -76,9 +76,13 @@ limits. Exercise an isolated VirtualBox initial frame when supported. Run all
 repository-required checks and affected CPU/workspace regressions. Rebuild
 normal and legacy workspace artifacts and account for any differences.
 
-Serialize builds and VMs with two build jobs, a 4 GiB soft / 6 GiB hard memory
-scope, a 512 MiB scope swap limit, and an OOM/available-memory watcher. Preserve
-failed attempts separately from accepted evidence.
+Serialize builds and VMs with at most two build jobs, a 4 GiB soft / 6 GiB hard
+memory scope, and a 512 MiB scope swap limit. The watcher must cover system and
+ancestor cgroup pressure as well as available memory and kernel OOM counters:
+a userspace pressure-policy kill need not increment those counters. Require a
+quiet interval before recovery and use one build job after a pressure incident.
+Do not alter unrelated services or host OOM policy. Preserve failed attempts
+separately from accepted evidence.
 
 ## Limits and next integration
 

@@ -149,3 +149,27 @@ still running; this is not a full-suite completion claim.
 from v2 are the two host files `owned_workspace_cpu.rs` and
 `workspace_pointer_smoke.rs`, recorded in `source-delta-v2-v3.json`; the guest
 source assumptions used by both emitted reviews remain exact.
+
+## Shared-session pressure interruption
+
+At 21:14:06 UTC, `systemd-oomd` killed the first required-check scope during
+warnings-denied linting. This is an OOM-related interruption and must not be
+reported as zero OOM events merely because kernel counters remained zero. The
+service journal records 4,297,027,584 bytes peak memory and 64,995,328 bytes peak
+scope swap. The last watcher sample still reported about 15 GiB available host
+memory, zero kernel/scope hard OOM counters, and 4,535 soft-limit events.
+
+The oomd journal attributes the kill to ancestor `user@1000.service` pressure
+of 61.91% above its 50% limit for more than 20 seconds. Fifteen seconds later
+it killed the separate `llama-deepseek.service` for pressure in the same
+ancestor. This establishes a shared-session pressure event, not its sole cause.
+No inference service or host policy was changed by this task.
+
+The terminated runner could not write a final result. Its log, all memory
+samples, both journals and an explicit interrupted receipt are retained in
+`regressions-attempt-1/`. It is not counted as a completed `make check`. The
+watcher originally covered available memory and kernel OOM counters but missed
+userspace pressure-policy kills. Recovery adds system and ancestor PSI checks,
+uses one build job and preserves the same hard memory/swap limits. The primary
+[systemd-oomd documentation](https://raw.githubusercontent.com/systemd/systemd/main/man/systemd-oomd.service.xml)
+describes this distinction between PSI-driven userspace action and kernel OOM.
