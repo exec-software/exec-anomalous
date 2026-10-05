@@ -1,6 +1,6 @@
 # ADR 0063: Prove native durable document storage
 
-- Status: Proposed; implementation not started
+- Status: Proposed; initial normal-path implementation qualified
 - Date: 2026-10-04
 - Related: ADR 0004, ADR 0013, ADR 0045, ADR 0048, ADR 0056, ADR 0058, ADR 0059, ADR 0060, ADR 0061, ADR 0062
 
@@ -11,8 +11,11 @@ RAM document service survives. Replacing its editor proves route and ownership
 revocation, but does not prove recovery after destruction of the service.
 [ADR 0060](0060-model-bounded-durable-document-recovery.md) qualifies a portable
 five-sector checkpoint model with explicit save acknowledgement and uncertain
-outcome semantics. No production implementation of its sector adapter exists.
-Threshold's BIOS reads end before the runtime and provide no application writes.
+outcome semantics. At the start of this increment no live implementation of
+its sector adapter existed. The current implementation has passed the initial
+normal-path QEMU proof below; broader qualification and fault cases remain
+pending. Threshold's BIOS reads end before the runtime and provide no
+application writes.
 
 [ADR 0062](0062-design-native-object-filesystem.md) sets the broader filesystem
 direction. This increment supplies a smaller live durability prerequisite; it
@@ -39,17 +42,17 @@ general kernel driver, filesystem parser, port-access API or ambient disk access
 The destination is a supervised userspace driver behind the same explicit
 device-ownership and failure contract; this proof must identify that boundary.
 
-ATA PIO on an explicitly provisioned legacy IDE data controller/channel is a
-candidate, not a frozen hardware specification. Existing QEMU configurations
-often select q35, and the VirtualBox boot controller is SATA/AHCI. Neither proves
-that any chosen legacy port range is decoded. Before device writes, qualify
-the selected controller, command protocol, status handling, logical sector size,
-capacity, flush semantics and reset/fencing behavior against its specification.
-Record actual emulator configuration and detection results.
+The implementation selects ATA PIO on an explicitly provisioned secondary ISA
+IDE data channel in QEMU. The concrete
+[device contract](../architecture/native-storage-device.md) records the exact
+controller, registers, command subset, geometry checks and permanent poison
+behavior, with primary-source references. Existing q35 or VirtualBox SATA/AHCI
+boot configurations alone do not establish that legacy channel. The first live
+proof has qualified the provisioned normal path; broader acceptance remains
+subject to the requirements below.
 
-Port numbers, opcodes, native operation numbers and wire fields are not fixed
-by this record. Their concrete proposal and negative tests must be reviewed
-before implementation exposes them. AHCI, virtio, DMA, interrupt-driven I/O and
+The interfaces below are feature-private proof contracts, not stable native ABI
+or general hardware specifications. AHCI, virtio, DMA, interrupt-driven I/O and
 general PCI discovery are not implied alternatives within this bounded gate.
 
 ### Provisioned disk and sealed extent authority
@@ -179,6 +182,138 @@ flush handling; QEMU must not suppress flushes or use unsafe/snapshot storage.
 Do not use `scripts/run-virtualbox.sh` to retain the data disk: that development
 workflow deliberately recreates its boot VDI. Extend only an isolated proof
 workflow with explicit ownership and retention of its separate data medium.
+
+## Current implementation contract
+
+`native_durable_test` selects a separate native client and runtime, retaining
+the previous 21-record native application baseline. It does not change the RAM
+document/relaunch clients or create an ELF durable profile. The current live
+increment implements normal durable save, complete pair teardown/remount and a
+cold recovery launch, plus authority/copy/shape denials. Native service/device
+fault cuts and the lost committed-reply scenario remain unimplemented; the
+broader acceptance requirements below remain open.
+
+### Device transport and task-bound operations
+
+`kernel/src/arch/x86_64/native_storage_device.rs` owns the explicit QEMU
+`isa-ide` secondary channel at `0x170..0x177`/`0x376`, IRQ 15, master/unit zero.
+The boot disk stays on its existing controller. The granted data extent is
+absolute LBAs 8 through 12, or `[8,13)`, with all outside bytes and the boot disk
+covered by independent before/after hashes. The host retains that exact data
+image across the two VM processes. No disposable boot-image conversion routine
+may recreate or replace it during recovery.
+
+The coordinator claims the device once without port I/O, then performs trusted
+read-only IDENTIFY qualification before any application access. The same
+move-only owner remains on the suspended coordinator stack across both service
+lifetimes in the first VM. IDENTIFY requires 512-byte logical sectors, LBA28
+capacity covering the extent and supported/enabled flush. One finite budget of
+1,000,000 alternate-status samples covers a complete operation. The mechanism
+has no reset or release API; poisoning cannot be cleared by replacing a service.
+
+The native `int 0xf4` profile adds only these device operations:
+
+| Operation in RAX | RDI | RSI | RDX | RCX |
+| --- | --- | --- | --- | --- |
+| 12, sector read | Sealed service handle | Complete writable destination | 512 | Relative sector 0..4 |
+| 13, sector write | Sealed service handle | Complete readable source | 512 | Relative sector 0..4 |
+| 14, flush | Sealed service handle | 0 | 0 | 0 |
+
+Successful reads/writes return RAX 0, RCX equal to the requested relative sector
+and RDX 512. Flush returns zero in all three result registers. Errors return
+RAX 2 for authority, 3 for copy admission, 4 for shape/extent, or 6 for a failed
+device transaction; error RCX/RDX are zero. Only the selected exact retained
+service context can use its phase's device handle (`0x7001 + phase * 0x100`).
+The editor has no grant. The existing saved-frame/root/task checks precede the
+storage handler; handle integers alone do not confer ownership.
+
+The runtime preflights the complete read destination, copies a complete write
+source, and rejects malformed requests before calling the transport. Sector
+data stays opaque to the kernel. Every port read/write and issued/completed
+command is counted, including status and qualification accesses. The client
+maps any nonzero device result to `io_error::failed`; an uncertain store result
+fails the current proof rather than fabricating a semantic rejection or saved
+acknowledgement.
+
+### Copied startup, readiness and fixture input
+
+`anomalous_document_protocol::durable_startup` defines new canonical formats;
+the existing RAM `ANDS` remains unchanged. The 192-byte `ANDD` version-one
+descriptor is copied at `0x801000`, entered through RDI/RSI pointer/length, and
+contains role, phase, private arena extent, four task-local channel handles,
+editor task identity, persistent volume/object identity, service device handle
+and optional challenge bytes. Reserved bytes must be zero. Only the phase-zero
+editor receives a nonempty challenge; every service and recovery descriptor
+contains no expected document text. Role zero has no device handle.
+
+The service mounts through the existing userspace `durable_store`, committing
+the new mount epoch before sending canonical 128-byte `ANDM` version-one
+readiness. It carries document epoch, content version and checkpoint sequence,
+with `sequence = epoch + version` and zero reserved bytes. It is reply-channel
+sequence one; the editor validates and acknowledges it before open. Document
+request sequence N receives reply sequence N+1. The kernel transports these
+records without interpreting disk identity, epoch or document policy.
+
+`native_durable_fixture.rs` reads exactly one
+`opt/anomalous-durable` QEMU `fw_cfg` entry. Its 48-byte `ANDI` version-one input
+contains phase, challenge length and up to 31 printable ASCII bytes. Phase zero
+requires nonempty text; phase two requires an empty payload. The directory scan
+is bounded and rejects missing, duplicate or malformed entries without a seed
+fallback. This fixture supplies untrusted test data, not device or formatting
+authority, and its small capacity is unrelated to native filesystem path limits.
+
+### Pair destruction and independent recovery
+
+The first VM executes phase zero: explicit blank-only formatting with empty
+initial content, mount, open, challenge insertion, exact durable save, read and
+close. It then destroys both tasks, withdraws contexts, revokes routes, clears
+CPU/memory owners and restores resource accounting before phase one constructs
+an entirely new editor/service pair. Phase one only mounts and opens the same
+disk; it receives no challenge. Phase two repeats recovery in a new cold VM
+process with the same inspected guest code and retained data image.
+
+Each pair uses two separate four-region owners with 32 KiB private arenas,
+48 data frames, 18 table frames and twelve leases. Private data, user stacks and
+arenas are checked zero before startup publication. The same-boot remount swaps
+arena placement, uses new channel/device-handle values and must restore all
+pair resources again. Document epochs come from successful userspace mount,
+not reset task counters or kernel parsing.
+
+Expected successful checkpoint states are epoch/version/sequence 1/2/3 after
+the first saved challenge, 2/2/4 after same-boot remount and 3/2/5 after cold
+remount. The host must construct its own record/media oracle and compare actual
+challenge bytes, metadata, packet/surface traces and final rendered state. It
+must not import the guest's recovery implementation to supply expected results
+or provide the challenge to either recovery descriptor. Initial live evidence
+is recorded below; final frozen-source and emitted-code review remain pending.
+
+## Initial measured normal-path proof
+
+The first `native-durable-smoke` passed on QEMU q35/TCG with the Nehalem CPU
+profile at both 96 MiB and 320 MiB. Each size completed a provisioning/save VM
+containing full pair teardown/remount, then a new cold recovery VM against the
+same 1 MiB disposable data disk. The four successful boots used the same boot
+image, with SHA-256
+`2d32427cf9bf8dcfa71c742ce1d6167c4728ebab89f2be0f5773969efdcf2f58`.
+
+The retained challenge was `disk-50842576620dba57`; the cold fixture supplied no
+expected text. The host's independent media decoder verified the saved bytes,
+content version two and mount epochs two/three after same-boot/cold recovery.
+Every outside-extent byte and the boot image remained unchanged. A separate
+host-quit capture verified all 9,216 pixels in the 384-by-24 application region.
+
+Three separate invalid-media boots also failed closed: mounting a blank extent,
+mounting a corrupt header, and requesting provisioning on nonblank media. Each
+produced the expected failure exit and left the entire data image unchanged.
+These are rejection proofs, not successful recovery or injected commit failures.
+
+The [development log](../../notebook/Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
+binds the initial kernel/client/image and retained receipt. This establishes the
+initial normal path and media refusals only. The complete regression matrix,
+final emitted-code/source review, native fault cuts, lost committed replies and
+newer unsaved-edit cases remain pending. Portable crash-model tests are distinct
+evidence and do not discharge those live fault requirements. ADR status remains
+Proposed until the broader acceptance scope is resolved.
 
 ## Acceptance evidence
 

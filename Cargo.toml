@@ -29,6 +29,7 @@ members = [
     "vessels/anomalous-native-runtime-client",
     "vessels/anomalous-native-document-client",
     "vessels/anomalous-native-relaunch-client",
+    "vessels/anomalous-native-durable-client",
     "vessels/anomalous-elf-loader",
     "vessels/anomalous-linux-client",
     "vessels/anomalous-linux-veil",

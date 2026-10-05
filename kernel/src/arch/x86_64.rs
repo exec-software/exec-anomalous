@@ -1,3 +1,19 @@
+#[cfg(any(
+    test,
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
+mod native_durable_fixture;
+#[cfg(any(
+    test,
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
+mod native_storage_device;
 use core::arch::{asm, global_asm};
 
 #[cfg(all(

@@ -117,6 +117,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-native-durable-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-abi",
+ "anomalous-document-protocol",
+ "anomalous-editor-contract",
+ "anomalous-native-runtime",
+]
+
+[[package]]
 name = "anomalous-native-relaunch-client"
 version = "0.1.0"
 dependencies = [

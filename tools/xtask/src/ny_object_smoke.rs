@@ -26,6 +26,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                 "fault_test"
                     | "native_application_test"
                     | "native_runtime_test"
+                    | "native_durable_test"
                     | "native_document_test"
                     | "elf_document_test"
                     | "native_relaunch_test"

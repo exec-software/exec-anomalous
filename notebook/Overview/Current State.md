@@ -43,9 +43,11 @@ bounded ELF comparison. ADR 0058 adds native editor replacement while retaining
 the service; bounded qualification is complete. ADR 0059 qualifies the same
 bounded retained-service replacement through the userspace ELF loader against
 the native baseline. ADR 0060 starts scoped persistence with a portable durable
-record/recovery model; a native block-device path and cold-VM proof remain the
-next gate, now specified by proposed ADR 0063. ADR 0062 selects the larger native
-filesystem architecture without implementing it. Windows/macOS remain later work.
+record/recovery model. ADR 0063 now implements a separate native disk path with
+qualified normal save, full pair destruction and cold QEMU recovery. Its native
+failure cuts, lost committed replies and newer unsaved edits remain open.
+ADR 0062 selects the larger native filesystem architecture without implementing
+it. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
 bounded independent Rust client under
 [ADR 0050](../../docs/adr/0050-prove-a-bounded-native-application-contract.md).
@@ -83,10 +85,11 @@ general launcher.
 
 ## Native filesystem — architecture selected, implementation pending
 
-The storage audit found no general filesystem, namespace resolver or runtime
-block driver. Threshold's boot reads do not provide runtime writes; current
-guest document services remain RAM-only. ADR 0060's alternating checkpoints
-model interrupted-update recovery on one device, not independent redundancy.
+There is no general filesystem or namespace resolver. Threshold's boot reads
+do not provide runtime writes. ADR 0063 now adds an opt-in native editor/service
+fixture using a dedicated disk; earlier document profiles remain RAM-only.
+ADR 0060's alternating checkpoints model interrupted-update recovery on one
+device, not independent redundancy.
 
 Accepted [ADR 0062](../../docs/adr/0062-design-native-object-filesystem.md) and
 the [filesystem architecture](../../docs/architecture/filesystem.md) select
@@ -98,10 +101,17 @@ or a stabilized disk format. Fresh authority after backup rollback must come
 from a qualified source outside that backup.
 
 Proposed [ADR 0063](../../docs/adr/0063-prove-native-durable-document-storage.md)
-defines the immediate live native gate: save run-specific challenge bytes to a
-dedicated data disk, destroy editor and service, then recover through fresh
-owners and a cold VM process. Controller qualification and a reviewed extent
-boundary precede writes. It does not expand the kernel into a filesystem.
+now qualifies normal native save of a run-specific challenge to a dedicated
+data disk, destruction of both editor and service, remount through fresh owners,
+and cold recovery in a new QEMU process. The recovery VM receives no expected
+text. Both 96 MiB and 320 MiB runs pass independent media/transcript checks;
+a capture verifies 9,216 public text pixels. Blank/corrupt recovery and nonblank
+formatting fail closed without writes. The boot disk and outside-extent bytes
+remain unchanged. The temporary feature-private ATA PIO mechanism handles only
+opaque sectors; document policy remains in userspace. Native service/device
+fault cuts and lost-reply/newer-edit cases remain pending. See the
+[Native Durable Document Log](../Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
+for exact artifacts, checks and limitations.
 
 Repeated interactive editing is also open: the current bounded editor fixture
 rejects a second changed insert while its single undo slot is occupied. The
@@ -122,8 +132,9 @@ tests. The isolated VirtualBox runner passed 13 host tests and four live probes
 while the ordinary background service remained active. No OOM, soft-limit or
 hard-limit events occurred; peak scope memory was 2.85 GiB. Normal, workspace
 and both replacement images remain byte-for-byte unchanged.
-This is portable policy over a sector adapter; the guest clients remain RAM-only
-until a device path and full restart proof are qualified.
+This checkpoint qualified portable policy over a sector adapter. The original
+guest clients remain RAM-only; ADR 0063's separate native disk profile now
+qualifies normal save and full restart recovery as described above.
 
 Actual VirtualBox 7.2.6 probes booted and rendered the normal shell and workspace
 desktop. The earlier direct `/dev/vboxdrv` permission check was insufficient:

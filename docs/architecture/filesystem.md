@@ -11,9 +11,12 @@ The direction is recorded in
 
 The current [durable document model](../adr/0060-model-bounded-durable-document-recovery.md)
 operates over five explicitly granted sectors and one bounded document. Its
-portable recovery proof is not a filesystem, a guest block driver, or a cold-boot
-persistence proof. Its small record and identifier fields are fixture limits,
-not the future native naming or object model.
+portable recovery proof is separate from the live native adapter added by
+[ADR 0063](../adr/0063-prove-native-durable-document-storage.md). That opt-in
+profile now proves normal save, full service destruction and cold QEMU recovery
+from a dedicated disk. Neither proof is a general filesystem. The small record
+and identifier fields are fixture limits, not the future native naming or
+object model. Native failure cuts and lost-reply cases remain open.
 
 Filesystem parsing, namespace policy, transactions, recovery, and indexing
 belong in supervised userspace services. The kernel supplies bounded task,
@@ -271,7 +274,9 @@ See [Canticle](canticle.md) and [identity and authority](identity-and-authority.
    and recovery after a cold VM boot with the disk preserved. Keep the boot disk
    separate and record flush settings. Proposed
    [ADR 0063](../adr/0063-prove-native-durable-document-storage.md) specifies this
-   gate. It remains ahead of a general filesystem.
+   gate. Its initial normal-path save, pair destruction and cold QEMU recovery
+   are qualified; native uncertain-I/O fault cuts and lost-reply reconciliation
+   remain pending. It remains ahead of a general filesystem.
 2. **Native objects and usable editing.** Introduce chunked document storage and
    names, scoped traversal, exact versioned saves, and an interactive native
    Antimatter path. Prove rename/open identity, long components, deep traversal,

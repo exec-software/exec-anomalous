@@ -703,6 +703,43 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         Ok(())
     }
 
+    /// Validate a complete current-task output range without publishing bytes.
+    /// The caller must retain the IF-clear ownership interval through I/O and
+    /// copy_to_user; this check is not a transferable permission token.
+    #[cfg(feature = "native_durable_test")]
+    #[allow(dead_code)] // Combined-feature proofs may select a different runtime.
+    pub(super) fn preflight_to_user(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        user_address: u64,
+        length: usize,
+    ) -> Result<(), user_copy_error> {
+        let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
+        let mapping = self.launches[index]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Exact current root, task, mappings and alias are retained.
+        let spans = unsafe {
+            mapping.preflight_user_copy(
+                &mut self.access,
+                copy_direction::to_user,
+                user_address,
+                length,
+            )
+        }?;
+        // SAFETY: Validate the same complete physical alias used by copy_to_user.
+        let _access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::to_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        Ok(())
+    }
+
     /// Copy trusted kernel bytes only into the exact current task's writable
     /// user pages. Full permission/extent/alias preflight precedes every write.
     /// A privileged hardware fault is fatal, not a recoverable partial copy.

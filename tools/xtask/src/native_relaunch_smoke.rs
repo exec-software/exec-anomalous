@@ -50,6 +50,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                         "native_relaunch_test"
                             | "elf_document_test"
                             | "elf_application_test"
+                            | "native_durable_test"
                             | "native_document_test"
                             | "native_runtime_test"
                     )

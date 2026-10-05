@@ -268,9 +268,10 @@ maintenance. The native personality and mapping/loader bounds remain unchanged.
 All 52 qualification checks and two development-image restorations passed,
 including TCG/Intel and KVM/AMD at 96 MiB and 320 MiB with matching captures. The
 [ELF Relaunch Log](notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
-records the completed bounded comparison. Scoped filesystem persistence with
-explicit durability semantics is the next gate. Saved bytes survive only while
-that RAM service remains alive; a full Antimatter/Electron port remains open.
+records the completed bounded comparison. Those RAM baselines retain saved bytes
+only while their service lives. ADR 0063 now adds a separate native disk proof
+with complete service destruction and cold recovery; a full Antimatter/Electron
+port remains open.
 
 The [execution-readiness audit](docs/architecture/execution-readiness.md)
 records remaining kernel gates and the modular order toward a native launch
@@ -297,7 +298,8 @@ renderer can establish correctness before HAG acceleration. Antimatter is the
 first intended application test of the ABI. ADR 0049 qualified one bounded Ny
 object/startup composition against the internal application profile.
 Task-bound surface/input and a bounded Rust frontend prototype are now qualified
-within that fixed proof; full frontend integration and persistence remain open.
+within that fixed proof; full Antimatter frontend and file-persistence integration
+remain open.
 The selected ELF loading comparison is now qualified as a bounded proof under
 proposed ADR 0051. The Linux Antimatter copy outside the VM remains the
 behavioral reference; ADR 0052 qualifies the separate bounded guest Linux
@@ -308,9 +310,9 @@ qualifies bounded RAM document open/save within that fixed proof.
 ADR 0057 qualifies the same bounded contract's ELF comparison. ADR 0058 adds
 native editor replacement with the service retained; bounded qualification is complete.
 ADR 0059 qualifies the same bounded retained-service replacement comparison
-through the userspace ELF loader. Scoped filesystem persistence with explicit
-durability semantics is the next gate. Windows and macOS comparisons remain
-later work.
+through the userspace ELF loader. ADR 0063 now qualifies normal-path native disk
+save and cold recovery. Native fault cuts and lost-reply reconciliation remain
+the next durability gates. Windows and macOS comparisons remain later work.
 Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
 a freestanding Ny application runtime, and HAG integration remain unimplemented. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
@@ -318,8 +320,9 @@ records the source audit and milestone boundaries.
 
 ## Filesystem direction
 
-There is no general filesystem yet. The guest editor proofs save in RAM;
-ADR 0060's separately tested recovery model has no live guest disk adapter.
+There is no general filesystem yet. The earlier editor proofs save in RAM;
+ADR 0063 now connects ADR 0060's recovery model to a separately granted data disk
+for a bounded native editor/service proof.
 Accepted [ADR 0062](docs/adr/0062-design-native-object-filesystem.md) now selects
 the [native filesystem architecture](docs/architecture/filesystem.md): stable
 objects independent of names, versioned operations, streamed names and paths
@@ -327,11 +330,14 @@ without fixed global component/length/depth ceilings, and copy-on-write project
 transactions. Snapshots, independently qualified replicas, and verifiable full
 or incremental backups each have their own recovery contract.
 
-The immediate Antimatter step is smaller than that filesystem: proposed
-[ADR 0063](docs/adr/0063-prove-native-durable-document-storage.md) defines an
-exact save to a dedicated data disk, followed by complete editor/service loss
-and recovery in a fresh VM process. Its bounded document format is a proof
-fixture, not a permanent document or naming limit. Implementation is pending.
+Proposed [ADR 0063](docs/adr/0063-prove-native-durable-document-storage.md) now
+implements exact native save to a dedicated data disk, complete editor/service
+destruction, remount and recovery in a fresh VM process. QEMU tests at 96 MiB
+and 320 MiB independently verify disk bytes, rendered text, revoked authority,
+and unchanged boot/outside-extent bytes. Recovery receives no expected text.
+The [Native Durable Document Log](notebook/Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
+records the evidence and remaining fault/lost-reply cases. The five-sector,
+31-byte format is a proof fixture, not a permanent document or naming limit.
 
 ## What boots today
 
@@ -567,6 +573,8 @@ make elf-document-smoke # compare exact saves, uncertain faults and final pixels
 make native-relaunch-inspect # inspect the native editor-replacement artifact
 make native-relaunch-image # build replacement with a retained RAM document service
 make native-relaunch-smoke # verify saved bytes, stale authority and service continuity
+make native-durable-build # inspect and build the separate disk-backed native fixture
+make native-durable-smoke # verify full pair destruction, cold recovery, media and pixels
 make elf-relaunch-inspect # inspect ELF replacement against the native fixture
 make elf-relaunch-image # build adjacent native/ELF retained-service comparisons
 make elf-relaunch-smoke # verify both routes against exact replacement checkpoints
@@ -868,8 +876,12 @@ The portable durable-document foundation is in
 `anomalous_document_protocol::durable`, under proposed
 [ADR 0060](docs/adr/0060-model-bounded-durable-document-recovery.md). It models
 flush-before-acknowledgement, restart epochs and two-slot recovery through a
-five-sector adapter. It is not yet connected to a guest block device; the
-qualified guest document service still retains content only in RAM.
+five-sector adapter. The separate `native_durable_test` profile now uses that
+policy in userspace over a narrowly granted, feature-private ATA PIO mechanism.
+`make native-durable-smoke` provisions a disposable disk, destroys both tasks,
+and checks cold recovery through a new VM. Native command-failure cuts and
+lost committed-reply reconciliation remain pending; the earlier RAM profiles
+retain their original semantics.
 
 The image builder is a Rust xtask, so each step is inspectable:
 

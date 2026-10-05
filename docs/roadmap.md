@@ -27,10 +27,11 @@ Accepted [ADR 0062](adr/0062-design-native-object-filesystem.md) selects the
 to individual names. Stable objects and immutable versions separate identity
 from paths; copy-on-write transactions, snapshots, independently restorable
 backups and mirror repair have distinct proof gates. No general filesystem is
-implemented. The immediate storage increment is proposed
-[ADR 0063](adr/0063-prove-native-durable-document-storage.md): connect ADR 0060's
-portable model to a scoped disposable data disk and prove exact recovery after
-complete service loss and cold VM restart. A full filesystem is not required
+implemented. Proposed [ADR 0063](adr/0063-prove-native-durable-document-storage.md)
+now connects ADR 0060's portable model to a scoped disposable data disk and
+qualifies exact recovery after complete service loss and cold QEMU restart.
+Native device/service fault cuts, lost committed replies and newer unsaved
+edits remain the next durability cases. A full filesystem is not required
 before the first Antimatter application proof.
 
 The user selected kernel execution foundations, then native Antimatter running
@@ -67,8 +68,9 @@ implements the same retained-service replacement through the userspace ELF loade
 against the native baseline. All 52 qualification checks and two
 development-image restorations passed; the
 [ELF Relaunch Log](../notebook/Development/2026-10-04%20ELF%20Relaunch%20Log.md)
-records the completed bounded comparison. Scoped filesystem persistence with
-explicit durability semantics is the next gate. The Linux Antimatter copy
+records the completed bounded comparison. The separate native disk proof now
+qualifies normal save and cold recovery; its remaining failure cases and
+interactive frontend integration are open. The Linux Antimatter copy
 outside the VM remains the behavioral reference. Windows and macOS comparisons come later,
 each with its own execution/service personality.
 
@@ -269,9 +271,10 @@ boundaries and the source evidence. The next gates are:
    same service lives. Preserve ADR 0058's qualified native editor replacement
    with the service retained and ADR 0059's qualified bounded comparison of the
    same cases through the userspace ELF loader. Preserve native personality and
-   independent document, lifecycle and pixel checks on both routes. Next add
-   ADR 0063's native durable-document device path and cold-restart proof, then
-   ADR 0062's chunked objects/names, transactions, snapshots, backups and mirrors
+   independent document, lifecycle and pixel checks on both routes. Preserve
+   ADR 0063's initial native disk save and cold-restart proof; next qualify its
+   native fault cuts and lost-reply/newer-edit cases. Then add ADR 0062's chunked
+   objects/names, transactions, snapshots, backups and mirrors
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.

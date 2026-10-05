@@ -109,10 +109,18 @@ mod veil_profile;
         )
     )
 ))]
+#[cfg_attr(
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_document_test"))
+    ),
+    path = "native_durable_profile.rs"
+)]
 #[cfg_attr(feature = "native_relaunch_test", path = "native_relaunch_profile.rs")]
 #[cfg_attr(
     all(
         not(feature = "native_relaunch_test"),
+        any(not(feature = "native_durable_test"), feature = "elf_document_test"),
         feature = "native_document_test"
     ),
     path = "native_document_profile.rs"
