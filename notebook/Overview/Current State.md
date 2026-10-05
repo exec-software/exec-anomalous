@@ -179,6 +179,14 @@ the old header reader; a narrow owned-header copy fixes it without widening
 legacy transport bounds. The [Owned Workspace Admission Log](../Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
 records the failed attempt, exact corrected artifacts and qualification.
 
+All four 96/320 MiB TCG/KVM configurations passed, totaling 32 VM boots,
+100 admission/release cycles and 2,428 checked interactive frames. VirtualBox
+passed guard/NX retirement and matching initial rendering. All sixteen required
+checks and affected workspace/ownership regressions passed. Normal/workspace
+development images remain unchanged; six older ABI kernel image deltas have
+separate review. Guarded work recorded no OOM events, with a 4.001 GiB maximum
+peak and 14.771 GiB minimum available host memory across all attempts.
+
 Two editor content buffers still need qualified storage outside the nearly
 full workspace stack. The next coordinator must retain three independently
 mapped tasks, compose their CPU-state contracts and route focus/input,

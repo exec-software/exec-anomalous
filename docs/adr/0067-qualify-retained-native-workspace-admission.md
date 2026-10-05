@@ -1,6 +1,6 @@
 # ADR 0067: Qualify retained native workspace admission
 
-- Status: Proposed; implementation underway, qualification pending
+- Status: Proposed; implemented and qualified as a bounded single-workspace proof
 - Date: 2026-10-05
 - Related: ADR 0032, ADR 0046, ADR 0047, ADR 0048, ADR 0064, ADR 0066
 
@@ -197,8 +197,25 @@ precisely rather than inferring equivalence from matching screenshots.
 The proof fails if the new geometry is selectable by untrusted metadata, an old
 profile silently admits it, a stale frame can select or free an owner, incomplete
 copies/pixels publish, faults lose cleanup ownership, or a fresh launch observes
-prior private bytes. Qualification results remain pending until recorded against
-the final artifacts.
+prior private bytes. The final artifact-bound results are recorded in the
+[Owned Workspace Admission Log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md).
+
+### Bounded qualification results
+
+The corrected implementation passed the complete workspace/editor trace at
+96 MiB and 320 MiB under both TCG and KVM: 32 VM boots, 100 admission/release
+cycles and 2,428 interactive frame comparisons. An isolated VirtualBox boot
+passed guard/NX retirement and initial rendering with all 786,432 pixels matching;
+it does not supply the full interactive VirtualBox lifecycle. All sixteen
+required repository checks and affected workspace/ownership regressions passed.
+
+Fresh emitted review binds the corrected kernel and unchanged relocated user
+artifact to the exact final image. The first guest exposed an identity-mapped
+mailbox-reader assumption that the initial static review missed. The corrected
+owned path copies its fixed header through the revalidated supervisor alias and
+uses the existing pure decoder; legacy address bounds remain unchanged. Failed
+attempts, final artifacts, default-image delta reviews and memory measurements
+remain separately recorded. No OOM event occurred.
 
 ## Limits and following gates
 

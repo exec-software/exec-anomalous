@@ -2,7 +2,7 @@
 title: "Owned Workspace Admission Log"
 date: 2026-10-05
 tags: [native, workspace, ownership, admission, qualification]
-status: qualification-in-progress
+status: bounded-native-workspace-qualified
 ---
 
 # Owned Workspace Admission Log
@@ -37,7 +37,7 @@ the retained transition stack, then restores and revalidates the exact root.
 It performs no user copy or dispatch. Terminal withdrawal restores bootstrap
 CR3, TSS.RSP0, CR0.TS and continuation before clearing and releasing storage.
 
-Every startup first admits and retires separate guard-write and NX-execution
+Every VM boot first admits and retires separate guard-write and NX-execution
 owners before the interactive desktop. Their exact fault frames are checked.
 Each admission checks zeroed private data beyond the earlier 8 KiB limit and
 the bottom of the full user stack, then checks written canaries at retirement.
@@ -104,11 +104,87 @@ markers. Threshold manifest/checksums pass. The kernel leaves 53,248 bytes in
 the 384 KiB staging limit and ends resident storage at `0x1a4000`, below 2 MiB.
 Static review does not establish guest outcomes.
 
-## Qualification in progress
+## Guest qualification
 
-Guest matrix, required regression checks, default artifact comparison and final
-memory totals will be recorded here after completion. Failed preliminary
-attempts remain in the evidence directory.
+The final image passed all four complete QEMU configurations. Each invocation
+record binds explicit accelerator, CPU selection, guest memory and boot-image
+SHA-256 to the guarded process scope. No rebuild changed the reviewed image.
+
+| Backend | Guest RAM | Full trace seconds | VM boots | Pixel-checked interactive frames |
+| --- | ---: | ---: | ---: | ---: |
+| TCG, Intel baseline | 96 MiB | 214.57 | 8 | 607 |
+| TCG, Intel baseline | 320 MiB | 222.56 | 8 | 607 |
+| KVM, host CPU | 96 MiB | 177.55 | 8 | 607 |
+| KVM, host CPU | 320 MiB | 177.56 | 8 | 607 |
+
+Each cell checks 21 keyboard, 465 pointer/Appearance, 26 Graphics and 95 Editor
+Lab frames against the existing canonical models. Four terminal probes add
+frame records without pixel captures. The separate independent audit validates
+809 exact records per cell: 25 admissions/releases, nine desktop sessions and
+all guard/NX, malformed mailbox/flags, controlled fault, watchdog, normal exit,
+shell-version and pointer-source generation-2 restart tails. Across four cells, this is 32 VM
+boots, 3,236 records, 100 admissions/releases and 2,428 interactive frame
+comparisons. All 48 retained representative PPMs match corresponding frames
+across configurations. This does not mean all compared frames are retained,
+or that a reused compositor reference is an independent glyph implementation.
+
+An isolated 256 MiB VirtualBox run passed its strict 16-record initial lifecycle:
+guard and NX retirement, desktop admission and first frame. All 786,432 decoded
+RGB pixels match the qualified QEMU frame. Private VM configuration/IPC identity
+and sampled VM/VBoxSVC cgroup placement match the guarded harness; recorded
+cleanup leaves the test VM powered off. This qualifies initial admission and
+rendering, not the full interactive VirtualBox trace or graceful retirement of
+its final desktop task. Existing user VM registrations were not adopted.
+
+## Repository regression and memory qualification
+
+The corrected source passed full `make check` in 939.32 seconds. The earlier
+candidate also passed it in 990.80 seconds, before the guest exposed the alias
+contract defect. All fifteen mandatory smoke/exclusion commands also passed, completing all
+sixteen repository checks on the corrected source. Both ordinary workspace regressions and the retained-dispatch/application-profile
+smokes passed. The 43-job serial qualification batch and six finalization jobs
+completed without failure. Normal and workspace development images were restored;
+final formatting/diff checks passed and all 420 frozen non-Markdown files still
+match `source-freeze-v2.json`.
+
+The 23-artifact default comparison preserves the normal and workspace boot
+images, all client RX/RW bytes and all client ELF LOAD geometry/content. The
+interactive client's whole ELF changed only outside loaded bytes. Six native/ELF
+proof kernel images changed; they are not described as byte-identical. The complete 14-component ELF relaunch
+loader/container package also remains byte-identical.
+
+The six changed kernels have a fresh exact delta review against their retained
+qualified predecessors. Each has one changed validation/initialization function:
+an equivalent permission-loop register/flag rewrite, with a consistent temporary
+slot exchange and cold-block relocation in the interactive variant. Call targets
+and stack-operation sequences are unchanged. Every other function matches after
+control-address mapping and three validation-closure renamings. All remaining
+loaded deltas are mapped control pointers, two diagnostic source-line records
+across the reviewed set, or decoded NOP padding. Replacing the flat kernel and
+updating its mapped entry/checksums reproduces each complete image exactly.
+This is delta closure, not a new whole-graph stack search: it preserves only
+the preceding reviews' scopes and assumptions and creates no missing numerical
+stack certificate. The separately admitted workspace has its own fresh complete
+review above. The six older durable/relaunch guest traces were not all rerun;
+their clients, payloads and proven kernel deltas are the continuity evidence.
+
+Builds and VMs ran serially with two Cargo jobs and one test thread under a
+4 GiB soft limit, 6 GiB hard limit and 512 MiB scope swap limit. A two-second
+watcher aborts on host available memory below 4 GiB or any host/scope OOM increase.
+Across all attempts, measured peak was 4,295,507,968 bytes (4.001 GiB), and minimum
+host available memory was 15,860,256,768 bytes (14.771 GiB). The first full check
+recorded 53 soft-limit reclaim events; no hard-limit, OOM or OOM-kill event
+occurred. The post-fix full check peaked at 3,547,975,680 bytes (3.304 GiB), and
+the 43-job qualification batch peaked at 2,081,456,128 bytes (1.939 GiB), both
+with zero soft-limit events. Global host swap observations include other work;
+they are not attributed to this task.
+
+Failed early attempts remain retained: two feature-gated helper wiring/lint
+failures, a test-only private-selector reference, four stale exhaustive feature
+precedence expectations, and the first guest's mailbox-alias rejection. Review
+also corrected the expected guard-fault classifier before the first image.
+No failed attempt is counted as a successful qualification. Production profile
+priority was preserved when correcting its exhaustive test expectations.
 
 ## Following gate
 
