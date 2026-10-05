@@ -79,3 +79,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0063: Prove native durable document storage](0063-prove-native-durable-document-storage.md) — Proposed; scoped device transport, full service destruction, cold-VM recovery, failure cuts and repeated editing qualified as bounded native proofs.
 
 - [0064: Add a public keyboard editor workspace](0064-add-a-public-keyboard-editor-workspace.md) — Proposed; public memory-only scratch input, canonical feedback and acknowledged row rendering qualified through physical QEMU input and existing desktop regressions.
+- [0065: Prove an interactive native durable editor](0065-prove-an-interactive-native-durable-editor.md) — Proposed; separate native editor/service pair qualified for physical editing, live presentation, delayed replies, unknown outcomes and cold recovery.
+- [0066: Model an owner-bound editor workspace bridge](0066-model-an-owner-bound-editor-workspace-bridge.md) — Proposed; opt-in portable window/observation/action composition, with native workspace admission and cross-task integration gated separately.

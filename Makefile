@@ -247,8 +247,10 @@ check:
 	cargo test --package anomalous-desktop-theme
 	cargo run --package anomalous-desktop-theme --example export_assets --target x86_64-unknown-linux-gnu -- --check
 	cargo test --package anomalous-desktop-workspace
+	cargo test --package anomalous-desktop-workspace --features native_editor_bridge
 	cargo test --package anomalous-window-surface
 	cargo test --package anomalous-desktop-compositor
+	cargo test --package anomalous-desktop-compositor --features native_editor_bridge
 	cargo test --package anomalous-workspace-service --lib
 	mkdir -p target
 	rustc --edition 2024 --test -D warnings vessels/anomalous-workspace-service/src/mailbox_copy.rs -o target/workspace-mailbox-copy-tests
@@ -341,9 +343,13 @@ check:
 	cargo clippy --package anomalous-desktop-theme --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --all-targets --features native_editor_bridge -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none --features native_editor_bridge -- -D warnings
 	cargo clippy --package anomalous-window-surface --all-targets -- -D warnings
 	cargo clippy --package anomalous-window-surface --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --all-targets -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --all-targets --features native_editor_bridge -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none --features native_editor_bridge -- -D warnings
 	cargo clippy --package anomalous-workspace-service --lib -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none -- -D warnings

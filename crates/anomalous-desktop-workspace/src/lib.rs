@@ -36,6 +36,9 @@ mod editor;
 use editor::editor_content;
 pub use editor::{editor_action, editor_feedback, editor_view};
 
+#[cfg(feature = "native_editor_bridge")]
+pub mod native_bridge;
+
 pub const window_capacity: usize = 4;
 pub const workspace_capacity: usize = 2;
 pub const client_capacity: usize = 4;
@@ -61,6 +64,12 @@ pub enum desktop_error {
     not_appearance_window,
     not_graphics_window,
     not_editor_window,
+    #[cfg(feature = "native_editor_bridge")]
+    not_native_editor_window,
+    #[cfg(feature = "native_editor_bridge")]
+    native_editor_open_required,
+    #[cfg(feature = "native_editor_bridge")]
+    native_editor_close_required,
     editor_not_focused,
     appearance_window_exists,
     window_not_floating,
@@ -97,6 +106,12 @@ impl desktop_error {
             Self::not_appearance_window => "not_appearance_window",
             Self::not_graphics_window => "not_graphics_window",
             Self::not_editor_window => "not_editor_window",
+            #[cfg(feature = "native_editor_bridge")]
+            Self::not_native_editor_window => "not_native_editor_window",
+            #[cfg(feature = "native_editor_bridge")]
+            Self::native_editor_open_required => "native_editor_open_required",
+            #[cfg(feature = "native_editor_bridge")]
+            Self::native_editor_close_required => "native_editor_close_required",
             Self::editor_not_focused => "editor_not_focused",
             Self::appearance_window_exists => "appearance_window_exists",
             Self::window_not_floating => "window_not_floating",
@@ -152,6 +167,8 @@ pub enum demo_content {
     appearance,
     graphics,
     editor,
+    #[cfg(feature = "native_editor_bridge")]
+    native_editor,
 }
 impl demo_content {
     pub const fn title(self) -> &'static str {
@@ -162,6 +179,8 @@ impl demo_content {
             Self::appearance => "Appearance",
             Self::graphics => "Graphics Lab",
             Self::editor => "Editor Lab",
+            #[cfg(feature = "native_editor_bridge")]
+            Self::native_editor => "Native Editor",
         }
     }
 }
@@ -430,6 +449,8 @@ pub enum desktop_command {
     },
     open_appearance,
     open_graphics(surface_descriptor),
+    #[cfg(feature = "native_editor_bridge")]
+    open_native_editor(surface_descriptor),
     open_editor,
     edit_editor {
         window: window_id,
@@ -500,6 +521,10 @@ impl desktop_command {
             }
             Self::edit_editor { .. } => client_grants::present,
             Self::open_graphics(_) => client_grants::manage
+                .union(client_grants::arrange)
+                .union(client_grants::present),
+            #[cfg(feature = "native_editor_bridge")]
+            Self::open_native_editor(_) => client_grants::manage
                 .union(client_grants::arrange)
                 .union(client_grants::present),
             Self::activate_appearance { .. } => {
@@ -761,6 +786,25 @@ impl snapshot {
         self.workspaces[workspace.index()].focus = Some(id);
         Ok(id)
     }
+    /// The scoped bridge may retire this window after a closed observation or
+    /// an explicit controller terminal assertion. Call inside prepare_with;
+    /// normalization and complete
+    /// presentation still precede publication of the resulting candidate.
+    #[cfg(feature = "native_editor_bridge")]
+    fn remove_native_editor(&mut self, id: window_id) -> Result<(), desktop_error> {
+        if self.window(id)?.content != demo_content::native_editor {
+            return Err(desktop_error::not_native_editor_window);
+        }
+        self.windows[id.slot()] = None;
+        self.remove_order(id);
+        self.pointer_armed = None;
+        if let Some(generation) = self.generations[id.slot()].checked_add(1) {
+            self.generations[id.slot()] = generation;
+        } else {
+            self.exhausted[id.slot()] = true;
+        }
+        Ok(())
+    }
     fn remove_order(&mut self, id: window_id) {
         if let Some(position) = self.order.iter().position(|entry| *entry == Some(id)) {
             for index in position..window_capacity - 1 {
@@ -869,6 +913,41 @@ impl snapshot {
                 self.workspaces[self.active.index()].focus = Some(id);
                 self.raise(id);
             }
+            #[cfg(feature = "native_editor_bridge")]
+            desktop_command::open_native_editor(frame) => {
+                let existing = self
+                    .windows
+                    .iter()
+                    .flatten()
+                    .find(|window| window.content == demo_content::native_editor)
+                    .map(|window| window.id);
+                let id = if let Some(id) = existing {
+                    let active = self.active;
+                    let window = self.window_mut(id)?;
+                    window.workspace = active;
+                    window.minimized = false;
+                    // Restoring a window never replaces its owner's observation.
+                    id
+                } else {
+                    let area = self.work_area();
+                    let width = area.width.min(640);
+                    let height = area.height.min(448);
+                    let bounds = window_rect::try_new(
+                        area.x + (area.width - width) / 2,
+                        area.y + (area.height - height) / 2,
+                        width,
+                        height,
+                    )?;
+                    let id = self.create(demo_content::native_editor, self.active, bounds)?;
+                    let window = self.window_mut(id)?;
+                    window.surface = Some(frame);
+                    window.surface_sequence = 1;
+                    created = Some(id);
+                    id
+                };
+                self.workspaces[self.active.index()].focus = Some(id);
+                self.raise(id);
+            }
             desktop_command::open_editor => {
                 let (_, new_window) = self.launcher_window(launcher_choice::editor)?;
                 created = new_window;
@@ -935,10 +1014,18 @@ impl snapshot {
                 workspace,
                 bounds,
             } => {
+                #[cfg(feature = "native_editor_bridge")]
+                if content == demo_content::native_editor {
+                    return Err(desktop_error::native_editor_open_required);
+                }
                 created = Some(self.create(content, workspace, bounds)?);
             }
             desktop_command::close(id) => {
                 self.window(id)?;
+                #[cfg(feature = "native_editor_bridge")]
+                if self.window(id)?.content == demo_content::native_editor {
+                    return Err(desktop_error::native_editor_close_required);
+                }
                 self.windows[id.slot()] = None;
                 self.remove_order(id);
                 if let Some(generation) = self.generations[id.slot()].checked_add(1) {
@@ -1477,6 +1564,8 @@ pub struct desktop {
     pending: Option<pending_update>,
     clients: [client_slot; client_capacity],
     next_transaction: u64,
+    #[cfg(feature = "native_editor_bridge")]
+    native_editor_binding: u64,
 }
 impl desktop {
     /// Construct an empty unpublished desktop. No initial pixels are asserted.
@@ -1570,6 +1659,8 @@ impl desktop {
                 }),
                 clients: [client_slot::empty; client_capacity],
                 next_transaction: 2,
+                #[cfg(feature = "native_editor_bridge")]
+                native_editor_binding: 0,
             },
             desktop_control { instance },
             update_ticket {
@@ -1657,6 +1748,10 @@ impl desktop {
             || commands
                 .iter()
                 .filter(|c| {
+                    #[cfg(feature = "native_editor_bridge")]
+                    if matches!(c, desktop_command::open_native_editor(_)) {
+                        return true;
+                    }
                     matches!(
                         c,
                         desktop_command::activate_launcher { .. }
@@ -1960,3 +2055,6 @@ mod launcher_tests;
 mod surface_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "native_editor_bridge"))]
+mod native_window_tests;

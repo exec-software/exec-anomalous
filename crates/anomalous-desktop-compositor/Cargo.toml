@@ -8,6 +8,9 @@ rust-version.workspace = true
 description = "Allocation-free row compositor for the canonical Anomalous desktop workspace"
 publish = false
 
+[features]
+native_editor_bridge = ["anomalous-desktop-workspace/native_editor_bridge"]
+
 [lib]
 path = "src/lib.rs"
 
@@ -15,3 +18,7 @@ path = "src/lib.rs"
 anomalous-window-surface.workspace = true
 anomalous-desktop-workspace = { path = "../anomalous-desktop-workspace" }
 anomalous-desktop-theme = { path = "../anomalous-desktop-theme" }
+
+[dev-dependencies]
+anomalous-editor-contract = { path = "../anomalous-editor-contract" }
+anomalous-document-protocol.workspace = true

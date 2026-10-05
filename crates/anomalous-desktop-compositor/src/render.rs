@@ -283,6 +283,8 @@ fn panel<const cull: bool>(
             demo_content::appearance => "Style",
             demo_content::graphics => "Graphics",
             demo_content::editor => "Editor",
+            #[cfg(feature = "native_editor_bridge")]
+            demo_content::native_editor => "Native Editor",
         };
         centered_text(canvas, bounds, 2, title, ink);
         if window.minimized() {
@@ -559,6 +561,17 @@ fn window_surface<const cull: bool>(
             demo_content::activity => activity(canvas, content, view, theme),
             demo_content::appearance => crate::appearance::paint(canvas, view, window),
             demo_content::editor => crate::editor::paint(canvas, view, window),
+            #[cfg(feature = "native_editor_bridge")]
+            demo_content::native_editor => {
+                paragraph(
+                    canvas,
+                    content,
+                    content.y,
+                    i64::from(theme.font_scale),
+                    "Awaiting editor surface",
+                    c.secondary_text,
+                );
+            }
             demo_content::graphics => {
                 paragraph(
                     canvas,

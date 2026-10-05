@@ -10,6 +10,9 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+native_editor_bridge = []
+
 [dependencies]
 anomalous-editor-contract = { path = "../anomalous-editor-contract" }
 anomalous-window-surface.workspace = true
