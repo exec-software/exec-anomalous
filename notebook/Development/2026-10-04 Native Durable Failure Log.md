@@ -2,7 +2,7 @@
 title: "Native Durable Failure"
 date: 2026-10-04
 tags: [antimatter, native-abi, storage, durability, userspace, recovery, faults]
-status: native_gate_passed_final_qualification_pending
+status: bounded_qualification_complete
 ---
 
 # Native durable failure — 2026-10-04
@@ -22,9 +22,11 @@ The retained native run passed all 42 QEMU processes: 28 status-33 debug-exit
 boots and fourteen status-zero host-quit captures. Every boot passed the strict
 transcript, independently expected document bytes, and media checks; captures
 also passed exact public-region pixel checks. Focused host tests and cross-target
-Clippy passed. The full regression matrix, final binary binding, VirtualBox
-regression and aggregate memory receipt remain pending in the sections below.
-This log does not yet claim final qualification of the entire increment.
+Clippy passed. All 16 required checks, the normal durable proof, native/ELF
+replacement and workspace regressions, final binary binding, and an isolated
+VirtualBox workspace regression also passed. Implementation checkpoint
+`890cb7c` was committed and pushed before the final regression receipt; the
+sections below record the completed qualification.
 
 This is the bounded independent Rust client supporting Antimatter's native
 runtime direction. It is not the complete Antimatter/Electron application, an
@@ -228,34 +230,90 @@ emptiness, every evidence-field mutation, missing/duplicate/reordered records,
 partial final records, permitted media outcomes, torn inactive prefixes,
 canonical metadata/guards and cold epoch advancement.
 
-## Pending — full regression matrix and final source binding
+## Full regression matrix and final source binding
 
-Parent completion required: record the final required-matrix result, old normal
-storage and native/ELF/workspace regressions, restored image identities, frozen
-source count/hash and any final reruns. The first matrix attempt stopped on
-formatting of old helper visibility changes; formatting was corrected and the
-matrix restarted. Preserve both attempts and do not describe the unfinished
-matrix as qualified.
+All twenty jobs in `work/native-durable-failure/matrix-results.json` passed:
+all sixteen repository-required checks, `native-durable-smoke`, both native/ELF
+replacement proofs, and `workspace-smoke`. The seven final qualification jobs
+also passed: exact failure-artifact rebuilding/binding, kernel all-feature host
+and freestanding Clippy checks, normal/workspace image restoration, and the
+isolated VirtualBox run plus independent verification.
 
-## Pending — final emitted binary audit
+The first matrix attempt stopped at formatting; its failed log is retained.
+Formatting was corrected before the successful full matrix. All 393
+frozen non-Markdown source files remained unchanged through qualification.
+The formatted source-manifest SHA-256 is
+`2af2ee15e8cfac2c49d095ae0f8960e401774b6991bef11e820982a00394b453`.
+The rebuilt kernel, client and disk image are each byte-for-byte identical to
+the initially exercised and independently reviewed artifacts listed above;
+`release-native-artifacts/binding.json` records that final binding. No second
+VM run was needed for identical artifacts.
 
-Parent completion required: bind reviewed client/kernel executable bytes, image
-geometry, entry/fault paths, ownership teardown and complete stack bounds to the
-final smoke/matrix artifacts. Existing review material is retained under
-`work/native-durable-failure/client-review/` and `kernel-review/`; this section
-awaits the final review receipt and any required byte comparison after rebuilds.
+Ordinary boot and workspace images remain byte-identical to the previous checkpoint:
+`4c63b9cc1e86ed92aa582da2a1ecf61719f4dd7d6a74548ba0767114876a6762` and
+`a9bd1589bdb910f92fea7cd1cf3d5e444e9c3719912e37c8986c505c707e5fa8` respectively.
+Current native and ELF replacement image hashes are
+`a79632fec48f01aa13081890b774bf7e5113110cf739d74b53a7db0934ec7623` and
+`04f6a3fc6b51d182589527abe211216ba0dbd7c632ea1eeda1df4b185af6441f`. They are not wholly identical
+to the previous images. The complete image comparison permits only freshly decoded
+panic-source line changes and recomputed Threshold checksums: sixteen changed
+bytes in native and twenty-two in ELF. Every executable/data/other readonly
+byte, client ELF, loader, deployment, plan and blob is unchanged. Boot geometry
+and entry are unchanged. The retained
+`relaunch-baseline-review/baseline-review.json` carries prior stack certificates
+through this exact hash-bound comparison without claiming a new kernel ELF
+review. The final rebuilt images match those reviewed copies exactly.
 
-## Pending — VirtualBox regression
+## Exact emitted binary audit
 
-Parent completion required: record any isolated normal/workspace VirtualBox
-regression, its image/receipt and cleanup. Such a result would not qualify this
-native storage transport on VirtualBox or alter its application CPU-profile
-limitations. Do not operate on the user's running development VM.
+The retained client/kernel review reports bind directly to the kernel and
+client hashes above. The client RX payload is 27,564 of 32,768 admitted bytes.
+Its complete emitted stack bound, including every panic path, is 5,904 of
+8,192 bytes. There are no unresolved indirect calls, recursive cycles or
+unreviewed local jump tables. The two distinct UD2 markers and exact startup
+and native transport instruction sequences are inspected during packaging.
 
-## Pending — OOM and resource qualification
+The kernel's admitted bootstrap envelope is 29,464 bytes, or 30,775 including
+one timer entry, within 65,536 bytes. The native gate bound is 6,479 bytes;
+fault and timer bounds are 1,591 and 1,311 bytes, each within the 16,384-byte
+transition stacks. The reviewer closed 69 manual indirect sites, twelve local
+tables and all 53 register-held builtin targets. No emitted stack/control,
+CPU-state, ownership or storage-transfer blocker was found. Fatal kernel
+panic/Debug formatting is excluded from the admitted-return graph; these
+bounds do not certify arbitrary corrupted state or unexpected panic recovery.
 
-Parent completion required: summarize the final serialized memory scopes,
-MemoryHigh/MemoryMax/swap settings, maximum scope use, minimum host availability,
-soft-limit events, hard-limit/OOM/kill counters and host before/after OOM state.
-Focused per-scope summaries already exist in `work/native-durable-failure/`;
-aggregate qualification remains pending.
+The emitted boundary review confirms real FLUSH issuance before completion
+observation is removed, permanent transport poison, precise expected service
+fault identity/site/IF state, authority revocation before survivor dispatch,
+complete copied rows from the surviving editor's actual arena, and full task,
+CPU and mapping cleanup. The exact reports and review manifests live in
+`work/native-durable-failure/client-review/` and `kernel-review/`.
+The final rebuild matches these whole-file hashes; its binding is recorded
+with the regression results above.
+
+## VirtualBox regression
+
+A fresh isolated VirtualBox workspace boot observed the expected frame event,
+matched all 786,432 pixels against the qualified QEMU initial frame, and powered
+off cleanly. The private VM and service remained inside the memory scope. The
+user's development VM was not adopted or changed. Receipt and independent
+verification are retained in `work/native-durable-failure/vbox-workspace/`.
+This qualifies workspace regression only: the native application profile still
+safely rejects VirtualBox's masked AMD XSaveErPtr capability, and no native disk
+transport result is claimed on VirtualBox.
+
+## OOM and resource qualification
+
+All heavy jobs and VMs were serialized in guarded systemd scopes with two Cargo
+workers, one test thread, MemoryHigh 4 GiB, MemoryMax 6 GiB and swap capped at
+512 MiB per scope. The guard would stop for host available memory below 4 GiB,
+an OOM event, or an increased host OOM-kill counter.
+
+Across eight retained scopes, peak scope use was 4,296,986,624 bytes
+(4.002 GiB), and minimum host availability was 20,038,721,536 bytes
+(18.66 GiB). The large matrix recorded 4,754 soft-limit events. There were zero
+hard-limit, OOM or OOM-kill events, no host OOM-kill increase and no
+pressure-triggered abort.
+Soft-limit reclamation is recorded separately from failure and OOM. Exact
+per-scope samples/results and aggregate `qualification-summary.json` are
+retained under `work/native-durable-failure/`.

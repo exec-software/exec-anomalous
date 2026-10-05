@@ -45,7 +45,8 @@ bounded retained-service replacement through the userspace ELF loader against
 the native baseline. ADR 0060 starts scoped persistence with a portable durable
 record/recovery model. ADR 0063 now implements a separate native disk path with
 qualified normal save, full pair destruction and cold QEMU recovery. Its native
-failure cuts, lost committed replies and newer unsaved edits remain open.
+failure cuts, lost committed replies, newer unsaved edits and injected loss of
+device-completion observation are now qualified as a separate bounded proof.
 ADR 0062 selects the larger native filesystem architecture without implementing
 it. Windows/macOS remain later work.
 Antimatter is largely Electron today; the qualified bounded native service proof uses a
@@ -108,14 +109,23 @@ text. Both 96 MiB and 320 MiB runs pass independent media/transcript checks;
 a capture verifies 9,216 public text pixels. Blank/corrupt recovery and nonblank
 formatting fail closed without writes. The boot disk and outside-extent bytes
 remain unchanged. The temporary feature-private ATA PIO mechanism handles only
-opaque sectors; document policy remains in userspace. Native service/device
-fault cuts and lost-reply/newer-edit cases remain pending. See the
+opaque sectors; document policy remains in userspace. The separate native
+failure proof now qualifies service cuts before/after save operations, lost
+committed replies, newer edits that remain dirty, and injected loss of device
+completion observation with retained quarantine. It passed 28 debug-exit boots
+and fourteen public-frame captures, with independent cold recovery and no
+expected text supplied to recovery. This is not abrupt VM/host power-loss or
+physical hardware qualification. See the
+[Native Durable Failure Log](../Development/2026-10-04%20Native%20Durable%20Failure%20Log.md)
+and the
 [Native Durable Document Log](../Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
 for exact artifacts, checks and limitations.
 All 16 required checks, native/ELF replacement and workspace regressions passed.
 Final artifact/stack reviews are bound to the tested binaries; an isolated
-VirtualBox workspace matched the QEMU frame. No OOM or hard-limit events occurred;
-the 4 GiB soft guard reclaimed build cache during the large matrix.
+VirtualBox workspace matched all 786,432 QEMU pixels. Ordinary boot and
+workspace images remain byte-identical; native/ELF replacement executable bytes are unchanged
+through an explicit diagnostic-line/checksum comparison. No OOM or hard-limit
+events occurred; the 4 GiB soft guard reclaimed memory during the large matrix.
 
 Repeated interactive editing is also open: the current bounded editor fixture
 rejects a second changed insert while its single undo slot is occupied. The

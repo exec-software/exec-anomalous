@@ -1,6 +1,6 @@
 # ADR 0063: Prove native durable document storage
 
-- Status: Proposed; initial normal-path implementation qualified
+- Status: Proposed; bounded normal-path and native failure implementation qualified
 - Date: 2026-10-04
 - Related: ADR 0004, ADR 0013, ADR 0045, ADR 0048, ADR 0056, ADR 0058, ADR 0059, ADR 0060, ADR 0061, ADR 0062
 
@@ -13,8 +13,9 @@ revocation, but does not prove recovery after destruction of the service.
 five-sector checkpoint model with explicit save acknowledgement and uncertain
 outcome semantics. At the start of this increment no live implementation of
 its sector adapter existed. The current implementation has passed the initial
-normal-path QEMU proof below; broader qualification and fault cases remain
-pending. Threshold's BIOS reads end before the runtime and provide no
+normal-path QEMU proof below and the separately qualified native failure
+extension. General device fencing and physical power-loss qualification remain
+open. Threshold's BIOS reads end before the runtime and provide no
 application writes.
 
 [ADR 0062](0062-design-native-object-filesystem.md) sets the broader filesystem
@@ -322,15 +323,21 @@ workspace matched all 786,432 QEMU pixels; this does not qualify native storage
 on VirtualBox. The development log records final hashes, stack bounds, command
 provenance and memory events.
 
-Native fault cuts, lost committed replies and newer unsaved-edit cases remain
-pending. Portable crash-model tests are distinct evidence and do not discharge
-those live fault requirements. ADR status remains Proposed until the broader
-acceptance scope is resolved.
+The separate extension below now qualifies completed-I/O service cuts, lost
+committed replies, newer unsaved edits and injected completion-observation loss.
+Portable torn-write tests remain distinct modeled evidence. ADR status remains
+Proposed: this bounded emulator proof does not complete general driver fencing,
+physical power-loss qualification or the larger filesystem architecture.
 
-## Native failure extension under implementation
+## Native failure extension — bounded qualification complete
 
-The separate `native_durable_failure_test` profile implements the next gate;
-it is not yet qualified. Preserve the successful normal profile and its evidence.
+The separate `native_durable_failure_test` profile passed seven cases at both
+96 MiB and 320 MiB, with cold reconstruction and independent media/transcript
+verification, plus fourteen public-frame captures. All 16 required checks, the
+normal storage proof, native/ELF replacement and workspace regressions passed.
+Exact artifact, stack, source and memory evidence is retained in the
+[failure log](../../notebook/Development/2026-10-04%20Native%20Durable%20Failure%20Log.md).
+The successful normal profile and its evidence remain separate.
 This extension tests service faults at specified completed-I/O boundaries,
 delayed save acknowledgement with a newer edit, and deterministic loss of device
 completion observation. It does not add abrupt VM-process killing or claim
@@ -338,9 +345,9 @@ physical power-loss behavior, spontaneous ATA ERR delivery or a measured timeout
 
 Use fresh disposable blank media for each case. Explicit formatting establishes
 A as empty content at version one. B is the independently generated challenge
-supplied only to the initial editor; C is a newer local edit in the delayed-reply
-case. The host independently predicts both A and B, rather than treating empty
-content as a recovery fallback. The same fixed five-sector extent and outside
+supplied only to the initial editor; C is a newer local edit made before the
+target save completes in every case. The host independently predicts both A
+and B, rather than treating empty content as a recovery fallback. The same fixed five-sector extent and outside
 guards apply. A cold reconstruction receives identity/case information but no
 expected document bytes.
 
@@ -397,8 +404,11 @@ Acceptance of this extension requires its own exact artifacts, independently
 predicted transcripts/media/frames, fault-marker and stack review, and serialized
 regressions. The four added mock-port cases check arming/regrant rejection,
 actual second-FLUSH issue with no later sampling, poison after the service borrow
-ends, and preservation of an earlier device failure. They are source additions
-at this checkpoint, not a substitute for target teardown and cold recovery.
+ends, and preservation of an earlier device failure. These mock cases and the
+actual target teardown/cold-recovery proof passed independently. All forty-two
+QEMU argument vectors were observed with explicit backend error reporting.
+The two uncertain cases recovered complete B in this run; their contract still
+permits A or B and does not promote a missing completion observation to success.
 
 ## Acceptance evidence
 

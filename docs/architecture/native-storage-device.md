@@ -6,8 +6,9 @@ the durable-document proof. It does not establish a general block ABI, a
 permanent kernel driver, or the native filesystem format. Qualification results
 belong to the proof's retained evidence. The initial normal-path QEMU save,
 pair-destruction/remount and cold-recovery run has passed, with the limited scope
-recorded below. Final regressions and emitted-code binding have passed; native
-fault cuts and lost-reply/newer-edit cases remain pending.
+recorded below. The separate failure extension also passed completed-I/O
+service cuts, lost replies, newer unsaved edits and injected loss of completion
+observation, with exact emitted-code binding and final regressions.
 
 ## Provisioned topology
 
@@ -164,8 +165,8 @@ reply. Disk rollback and backup restoration remain outside this gate.
 
 ## Feature-private completion-observation loss
 
-The unqualified `native_durable_failure_test` extension adds two controller-only
-methods; normal builds contain neither them nor their state/branches.
+The separately qualified `native_durable_failure_test` extension adds two
+controller-only methods; normal builds contain neither them nor their state/branches.
 `arm_flush_observation_loss() -> Result<(), storage_error>` requires healthy,
 identified, IF-clear ownership and rejects a repeated pending arm. It reads no
 port. Only the trusted proof runtime may call it after validating the exact
@@ -201,8 +202,14 @@ issue, prove zero completion sampling after the selected FLUSH, verify normal
 first-flush completion and unrelated transfers, and check permanent no-I/O
 denial across service borrow lifetimes. The target proof must separately show
 real task cleanup, store quarantine, no false clean editor and cold recovery.
-These new cases remain pending qualification. The normal-path evidence below
-does not qualify this extension.
+These tests and the separate native extension passed. Its 28 debug-exit boots
+cover seven cases at two memory sizes with initial and cold execution; fourteen
+additional host-quit captures verify the public editor region. Cold input carries
+no answer, and the host retains untouched pre-recovery media. The
+[failure log](../../notebook/Development/2026-10-04%20Native%20Durable%20Failure%20Log.md)
+binds the exact artifacts, complete stack/ownership review, all required checks,
+regressions and memory limits. The normal-path evidence below remains a distinct
+qualification and is not the basis for the extension's failure claims.
 
 ## Review and evidence
 
