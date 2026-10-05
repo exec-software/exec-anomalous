@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-04
+date: 2026-10-05
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -83,6 +83,29 @@ Task-bound surface/input now supplies the qualified native baseline; workspace
 persistence and full Antimatter integration need their own proofs. Antimatter remains
 the first intended actual application test of the ABI; the fixture is not a
 general launcher.
+
+## Interactive native editor — public scratch gate
+
+Editor Lab now opens through F4 or the sixth Applications entry. It accepts
+physical keyboard input, renders a live caret and selection, supports deletion
+and one-step undo, and publishes structured rejection/status feedback. Focused
+text cannot trigger desktop shortcuts. The text is explicitly public and
+memory-only; Ctrl+S reports Save unavailable, and closing discards it.
+
+[ADR 0064](../../docs/adr/0064-add-a-public-keyboard-editor-workspace.md) records
+this co-located userspace gate. It reuses acknowledged row presentation and
+canonical transactions, adds no kernel operation, and leaves opened-document
+save ownership unchanged. The first QEMU editor trace passed 95 exact frames;
+full regression qualification is recorded in the
+[Keyboard Editor Workspace Log](../Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md).
+The emitted user-stack bound is 61,240/65,536 bytes, so later work must preserve
+that budget or explicitly requalify a changed profile.
+
+The next integration is a separately owned native editor connected to the
+already-qualified durable document service, preserving pending-save identity
+while typing and exposing all outcomes to humans and machines. The actual
+Antimatter Electron/frontend/runtime port remains open, followed by comparison
+through ELF. A public scratch built-in is not product Milestone 1 completion.
 
 ## Native filesystem — architecture selected, implementation pending
 

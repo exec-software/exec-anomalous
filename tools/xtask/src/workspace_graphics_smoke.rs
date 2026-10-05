@@ -14,8 +14,9 @@ use anomalous_window_surface::{
     graphics_demo_label,
 };
 
-const keys: [&str; 24] = [
+const keys: [&str; 25] = [
     "f1",
+    "up",
     "up",
     "ret",
     "f3",
@@ -107,7 +108,11 @@ impl<'a> reference<'a> {
         }
         let action = match key {
             "f1" => command::toggle_launcher,
-            "up" => command::select_launcher(launcher_choice::graphics),
+            "up" => command::select_launcher(match view.launcher_selection() {
+                launcher_choice::welcome => launcher_choice::editor,
+                launcher_choice::editor => launcher_choice::graphics,
+                _ => return Err("graphics trace has an unexpected launcher selection".into()),
+            }),
             "ret" => command::activate_launcher {
                 choice: launcher_choice::graphics,
                 graphics: Some(self.sources[0].descriptor()),

@@ -61,6 +61,7 @@ name = "anomalous-desktop-workspace"
 version = "0.1.0"
 dependencies = [
  "anomalous-desktop-theme",
+ "anomalous-editor-contract",
  "anomalous-window-surface",
 ]
 

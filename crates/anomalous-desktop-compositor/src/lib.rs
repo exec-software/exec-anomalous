@@ -12,6 +12,7 @@
 
 mod appearance;
 mod chrome;
+mod editor;
 mod font;
 mod launcher;
 mod paint;
@@ -22,6 +23,19 @@ use anomalous_desktop_workspace::render_view;
 pub use appearance::appearance_controls_visible;
 pub use chrome::{chrome_bounds, chrome_rect, chrome_target, hit_test_chrome};
 pub use surfaces::{client_viewport, composition_frame, surface_binding};
+
+/// Physical editing requires the same readable line geometry as painting.
+pub fn editor_input_visible(
+    view: &render_view<'_>,
+    window: anomalous_desktop_workspace::window_view,
+) -> bool {
+    window.editor().is_some()
+        && editor::layout(
+            chrome::content_bounds(view, window).paint(),
+            i64::from(view.theme_definition().font_scale),
+        )
+        .is_some()
+}
 
 pub const frame_width: u32 = 1024;
 pub const frame_height: u32 = 768;
@@ -86,3 +100,6 @@ mod paint_equivalence_tests;
 
 #[cfg(test)]
 mod surface_tests;
+
+#[cfg(test)]
+mod editor_tests;

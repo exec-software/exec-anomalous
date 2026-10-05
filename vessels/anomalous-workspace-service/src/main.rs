@@ -19,8 +19,8 @@ use anomalous_window_surface::{
     graphics_demo_label,
 };
 use anomalous_workspace_service::{
-    command_for_with_graphics, expected_policy_rejection, keyboard_state, pointer_state,
-    prepare_keyboard_update,
+    command_for_with_modifiers, editor_focused, expected_policy_rejection, input_reset_command,
+    keyboard_state, pointer_state, prepare_keyboard_update,
 };
 use core::arch::{asm, global_asm};
 use core::{mem, panic::PanicInfo};
@@ -141,15 +141,23 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
             None
         };
         let Some((code, extended)) = key else {
-            if let Some(command) = cancellation {
-                let revision = model.observe(&human).map_err(|_| ())?.revision();
-                let ticket = model.prepare(&human, revision, command).map_err(|_| ())?;
+            let view = model.observe(&human).map_err(|_| ())?;
+            let reset = input
+                .is_loss()
+                .then(|| input_reset_command(&view))
+                .flatten();
+            let revision = view.revision();
+            if let Some(ticket) =
+                prepare_keyboard_update(&mut model, &human, revision, reset, cancellation.is_some())
+                    .map_err(|_| ())?
+            {
                 present(&mut model, &control, ticket, &mut bridge, frames)?;
             }
             continue;
         };
         let view = model.observe(&human).map_err(|_| ())?;
-        if !extended && !view.launcher_open() {
+        let editor_has_focus = editor_focused(&view);
+        if !extended && !view.launcher_open() && !editor_has_focus {
             match code {
                 0x01 => return bridge.exit(),
                 // Public development controls exercise containment, without
@@ -168,6 +176,7 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
         // content through the same scoped producer API available to local agents.
         if !extended
             && !view.launcher_open()
+            && !editor_has_focus
             && code == 0x3d
             && let Some(window) = view
                 .focused_window()
@@ -183,14 +192,14 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
             present(&mut model, &control, ticket, &mut bridge, frames)?;
             continue;
         }
-        let command = if !extended && !view.launcher_open() && code == 0x3c {
+        let command = if !extended && !view.launcher_open() && !editor_has_focus && code == 0x3c {
             Some(desktop_command::open_graphics(frames[0].descriptor()))
         } else {
-            command_for_with_graphics(
+            command_for_with_modifiers(
                 &view,
                 code,
                 extended,
-                keyboard.shift(),
+                keyboard.modifiers(),
                 Some(frames[0].descriptor()),
             )
         };

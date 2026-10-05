@@ -6,11 +6,11 @@
 //! Input observations convey no authority: commands still need a granted
 //! local endpoint and exact canonical revision at model preparation.
 use anomalous_abi::rite_physical_input_v1;
-use anomalous_desktop_compositor::appearance_controls_visible;
+use anomalous_desktop_compositor::{appearance_controls_visible, editor_input_visible};
 use anomalous_desktop_workspace::{
-    client_endpoint, cursor_style, demo_content, density_mode, desktop, desktop_command,
-    desktop_error, launcher_choice, layout_mode, render_view, surface_descriptor, theme_mode,
-    update_ticket, window_rect, workspace_id,
+    caret_motion, client_endpoint, cursor_style, demo_content, density_mode, desktop,
+    desktop_command, desktop_error, editor_action, launcher_choice, layout_mode, render_view,
+    surface_descriptor, theme_mode, update_ticket, window_rect, workspace_id,
 };
 
 mod pointer;
@@ -79,6 +79,28 @@ pub fn command_for_with_graphics(
     shift: bool,
     graphics: Option<surface_descriptor>,
 ) -> Option<desktop_command> {
+    command_for_with_modifiers(
+        view,
+        code,
+        extended,
+        keyboard_modifiers {
+            shift,
+            ..keyboard_modifiers::default()
+        },
+        graphics,
+    )
+}
+
+/// Physical modifiers only select a semantic command. Canonical focus, grants,
+/// window generation and revision remain checked by the desktop model.
+pub fn command_for_with_modifiers(
+    view: &render_view<'_>,
+    code: u8,
+    extended: bool,
+    modifiers: keyboard_modifiers,
+    graphics: Option<surface_descriptor>,
+) -> Option<desktop_command> {
+    let shift = modifiers.shift;
     if !extended && code == 0x3b {
         return Some(desktop_command::toggle_launcher);
     }
@@ -105,6 +127,31 @@ pub fn command_for_with_graphics(
             }
             _ => None,
         };
+    }
+    if !extended && code == 0x3e && !modifiers.control && !modifiers.alt && !shift {
+        return Some(desktop_command::open_editor);
+    }
+    if editor_focused(view) {
+        // Focus routing is exhaustive: unsupported editor keys cannot become
+        // desktop actions (notably q/close, m/minimize or arrows/move).
+        if !extended && code == 0x0f && !modifiers.control && !modifiers.alt {
+            return Some(desktop_command::focus(view.next_focus()?));
+        }
+        let window = view.focused_window()?;
+        return editor_action_for(code, extended, modifiers).map(|action| {
+            desktop_command::edit_editor {
+                window: window.id(),
+                // Physical edits require the same visible line geometry as
+                // composition. Pure modifier keys remain inert because they
+                // never produce an action; canonical commands remain available
+                // independently of this physical-input presentation policy.
+                action: if editor_input_visible(view, window) {
+                    action
+                } else {
+                    editor_action::display_unavailable
+                },
+            }
+        });
     }
     if extended && matches!(code, 0x48 | 0x50 | 0x4b | 0x4d) {
         let window = view.focused_window()?;
@@ -227,6 +274,101 @@ pub fn command_for_with_graphics(
     })
 }
 
+/// Whether ordinary developer shortcuts must yield to an active editor.
+pub fn editor_focused(view: &render_view<'_>) -> bool {
+    view.focused_window()
+        .is_some_and(|window| window.focused() && window.editor().is_some())
+}
+
+/// Loss changes modifier interpretation, never text or window authority. Even
+/// with the launcher open, the focused editor receives observable reset feedback.
+pub fn input_reset_command(view: &render_view<'_>) -> Option<desktop_command> {
+    let window = view.focused_window()?;
+    (window.focused() && window.editor().is_some()).then_some(desktop_command::edit_editor {
+        window: window.id(),
+        action: editor_action::input_reset,
+    })
+}
+
+fn editor_action_for(
+    code: u8,
+    extended: bool,
+    modifiers: keyboard_modifiers,
+) -> Option<editor_action> {
+    if matches!(
+        (code, extended),
+        (0x2a | 0x36 | 0x3a, false) | (0x1d | 0x38, _)
+    ) {
+        return None;
+    }
+    if modifiers.alt {
+        return Some(editor_action::unsupported_key);
+    }
+    if modifiers.control {
+        return Some(match (code, extended, modifiers.shift) {
+            (0x1e, false, false) => editor_action::select_all,
+            (0x2c, false, false) => editor_action::undo,
+            (0x1f, false, false) => editor_action::save_unavailable,
+            _ => editor_action::unsupported_key,
+        });
+    }
+    let action = match (code, extended) {
+        (0x01, false) => editor_action::collapse_selection,
+        (0x0e, false) => editor_action::backspace,
+        (0x53, true) => editor_action::delete_forward,
+        (0x4b | 0x4d | 0x47 | 0x4f, true) => editor_action::move_caret {
+            motion: match code {
+                0x4b => caret_motion::left,
+                0x4d => caret_motion::right,
+                0x47 => caret_motion::start,
+                _ => caret_motion::end,
+            },
+            extend: modifiers.shift,
+        },
+        (_, false) => ascii_for(code, modifiers.shift, modifiers.caps_lock)
+            .map_or(editor_action::unsupported_key, editor_action::insert),
+        _ => editor_action::unsupported_key,
+    };
+    Some(action)
+}
+
+/// One accepted Set1 make is one edit; held repeats are filtered by
+/// keyboard_state. This bounded layout is US printable ASCII, not an IME.
+fn ascii_for(code: u8, shift: bool, caps_lock: bool) -> Option<u8> {
+    let letter = match code {
+        0x10..=0x19 => Some(b"qwertyuiop"[usize::from(code - 0x10)]),
+        0x1e..=0x26 => Some(b"asdfghjkl"[usize::from(code - 0x1e)]),
+        0x2c..=0x32 => Some(b"zxcvbnm"[usize::from(code - 0x2c)]),
+        _ => None,
+    };
+    if let Some(letter) = letter {
+        return Some(if shift ^ caps_lock {
+            letter.to_ascii_uppercase()
+        } else {
+            letter
+        });
+    }
+    if (0x02..=0x0b).contains(&code) {
+        return Some((if shift { b"!@#$%^&*()" } else { b"1234567890" })[usize::from(code - 0x02)]);
+    }
+    let (plain, shifted) = match code {
+        0x0c => (b'-', b'_'),
+        0x0d => (b'=', b'+'),
+        0x1a => (b'[', b'{'),
+        0x1b => (b']', b'}'),
+        0x27 => (b';', b':'),
+        0x28 => (b'\'', b'"'),
+        0x29 => (b'`', b'~'),
+        0x2b => (b'\\', b'|'),
+        0x33 => (b',', b'<'),
+        0x34 => (b'.', b'>'),
+        0x35 => (b'/', b'?'),
+        0x39 => (b' ', b' '),
+        _ => return None,
+    };
+    Some(if shift { shifted } else { plain })
+}
+
 fn launcher_available(
     view: &render_view<'_>,
     choice: launcher_choice,
@@ -247,10 +389,19 @@ pub enum keyboard_error {
     sequence_discontinuity,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct keyboard_modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub caps_lock: bool,
+}
+
 pub struct keyboard_state {
     generation: Option<u32>,
     sequence: Option<u64>,
     held: [bool; 256],
+    caps_lock: bool,
 }
 impl keyboard_state {
     pub const fn new() -> Self {
@@ -258,10 +409,28 @@ impl keyboard_state {
             generation: None,
             sequence: None,
             held: [false; 256],
+            caps_lock: false,
         }
     }
     pub fn shift(&self) -> bool {
         self.held[0x2a] || self.held[0x36]
+    }
+    pub fn control(&self) -> bool {
+        self.held[0x1d] || self.held[0x9d]
+    }
+    pub fn alt(&self) -> bool {
+        self.held[0x38] || self.held[0xb8]
+    }
+    pub const fn caps_lock(&self) -> bool {
+        self.caps_lock
+    }
+    pub fn modifiers(&self) -> keyboard_modifiers {
+        keyboard_modifiers {
+            shift: self.shift(),
+            control: self.control(),
+            alt: self.alt(),
+            caps_lock: self.caps_lock(),
+        }
     }
     pub fn consume(
         &mut self,
@@ -286,6 +455,7 @@ impl keyboard_state {
             self.generation = Some(input.new_generation());
             self.sequence = None;
             self.held.fill(false);
+            self.caps_lock = false;
             return Ok(None);
         }
         self.generation = Some(input.source_generation());
@@ -294,6 +464,9 @@ impl keyboard_state {
         let index = usize::from(code) + if input.extended() { 128 } else { 0 };
         let was_pressed = self.held[index];
         self.held[index] = input.pressed();
+        if input.pressed() && !was_pressed && !input.extended() && code == 0x3a {
+            self.caps_lock = !self.caps_lock;
+        }
         Ok((input.pressed() && !was_pressed).then_some((code, input.extended())))
     }
 }
@@ -746,12 +919,12 @@ mod tests {
         let bounds = view.window(id).unwrap().bounds();
         assert!(view.launcher_open());
         for (code, extended, shift, expected) in [
-            (0x48, true, false, launcher_choice::graphics),
-            (0x4b, true, true, launcher_choice::graphics),
+            (0x48, true, false, launcher_choice::editor),
+            (0x4b, true, true, launcher_choice::editor),
             (0x50, true, false, launcher_choice::inspector),
             (0x4d, true, true, launcher_choice::inspector),
             (0x0f, false, false, launcher_choice::inspector),
-            (0x0f, false, true, launcher_choice::graphics),
+            (0x0f, false, true, launcher_choice::editor),
         ] {
             assert_eq!(
                 command_for(&view, code, extended, shift),
@@ -923,3 +1096,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod editor_input_tests;

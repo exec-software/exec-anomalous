@@ -1,8 +1,8 @@
 # Workspace application launcher
 
 The workspace launcher is a popup in the existing userspace desktop service.
-It opens the five public built-ins already supported by the workspace:
-Welcome, System Inspector, Activity, Appearance and Graphics Lab. It consumes
+It opens six public built-ins:
+Welcome, System Inspector, Activity, Appearance, Graphics Lab and Editor Lab. It consumes
 no window slot. General process launch, Reliquary `.re` loading and native
 Antimatter remain separate implementation gates.
 
@@ -27,7 +27,8 @@ preserves existing content and its sequence. Menu labels confer no authority.
 
 Applications or F1 toggles the popup. Arrows and Tab/Shift-Tab select entries;
 Enter/Space activates. Escape first dismisses the popup; with it closed, the
-existing shell-return behavior remains. Other application and development
+existing shell-return behavior remains unless an editor owns focus; there,
+Escape collapses the text selection. F4 opens or restores Editor Lab. Other application and development
 shortcuts do not run while the popup owns keyboard routing.
 
 Pointer controls retain ADR 0036's matching-release contract. An outside press
@@ -51,3 +52,6 @@ visible state across themes, text sizes and densities. Native smoke expectations
 choose semantic commands independently of the input adapter and compare full
 frames, including launcher-to-Graphics surface binding, shell return and fresh
 session cleanup. VirtualBox rendering is checked separately from QEMU.
+
+Editor Lab is public memory-only scratch content under [ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md).
+It is not the independently isolated Antimatter application or a durable editor.

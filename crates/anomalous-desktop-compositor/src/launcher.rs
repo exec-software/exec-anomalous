@@ -9,11 +9,7 @@ pub(crate) fn bounds(view: &render_view<'_>) -> Option<chrome_rect> {
     if !view.launcher_open() {
         return None;
     }
-    let height = if view.density() == density_mode::compact {
-        360
-    } else {
-        380
-    };
+    let height = 120 + launcher_choice::all.len() as u32 * choice_step(view);
     Some(chrome_rect {
         x: 24,
         y: panel_bounds(view).y.saturating_sub(height + 8),
@@ -30,17 +26,21 @@ pub(crate) fn choice_bounds(
     let index = launcher_choice::all
         .iter()
         .position(|item| *item == choice)? as u32;
-    let step = if view.density() == density_mode::compact {
-        48
-    } else {
-        52
-    };
+    let step = choice_step(view);
     Some(chrome_rect {
         x: popup.x + 16,
         y: popup.y + 64 + index * step,
         width: popup.width - 32,
         height: step - 6,
     })
+}
+
+fn choice_step(view: &render_view<'_>) -> u32 {
+    if view.density() == density_mode::compact {
+        48
+    } else {
+        52
+    }
 }
 
 pub(crate) fn paint<const cull: bool>(canvas: &mut row_canvas<'_>, view: &render_view<'_>) {

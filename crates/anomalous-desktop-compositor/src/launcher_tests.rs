@@ -6,12 +6,13 @@ use anomalous_desktop_workspace::{
     theme_settings, update_ticket, window_rect, workspace_id,
 };
 
-const choices: [(launcher_choice, &str); 5] = [
+const choices: [(launcher_choice, &str); 6] = [
     (launcher_choice::welcome, "Welcome"),
     (launcher_choice::inspector, "System Inspector"),
     (launcher_choice::activity, "Activity"),
     (launcher_choice::appearance, "Appearance"),
     (launcher_choice::graphics, "Graphics Lab"),
+    (launcher_choice::editor, "Editor Lab"),
 ];
 
 struct fixture {
@@ -227,7 +228,7 @@ fn launcher_blocks_opaque_windows_and_paints_below_the_pointer() {
     let window = f.view().focused_window().unwrap().id();
     f.apply(&[command::maximize(window)]);
     // This point lies in the fixed popup header, over the maximized app.
-    let (x, y) = (60, 360);
+    let (x, y) = (60, 290);
     assert_eq!(
         hit_test_chrome(&f.view(), x, y),
         chrome_target::window(window)

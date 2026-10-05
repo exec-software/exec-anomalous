@@ -17,10 +17,12 @@
 
 mod font;
 mod loaded;
+mod local;
 mod opened;
 mod render;
 mod repeated;
 pub use loaded::{loaded_editor_state, render_loaded};
+pub use local::{caret_motion, local_editor_state};
 pub use opened::{
     opened_editor_error, opened_editor_state, render_opened, save_acknowledgement, save_outcome,
     save_snapshot,
@@ -198,6 +200,31 @@ impl editor_state {
                 discarded_undo: previous.is_some(),
             }
         };
+        *self = candidate;
+        Ok(effect)
+    }
+
+    /// A synthetic deletion range must not replace the original selection in
+    /// undo history. Stage both the range and edit before publishing either.
+    fn delete_repeated(&mut self, forward: bool) -> Result<edit_effect, editor_error> {
+        let original = self.document;
+        let (mut from, mut to) = self.selection();
+        if from == to {
+            if forward {
+                to = to.saturating_add(1).min(self.text().len());
+            } else {
+                from = from.saturating_sub(1);
+            }
+            if from == to {
+                return Ok(edit_effect::unchanged);
+            }
+        }
+        let mut candidate = *self;
+        candidate.set_selection(from, to)?;
+        let effect = candidate.insert_repeated(b"")?;
+        if matches!(effect, edit_effect::changed { .. }) {
+            candidate.previous = Some(original);
+        }
         *self = candidate;
         Ok(effect)
     }

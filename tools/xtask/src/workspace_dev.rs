@@ -2,6 +2,8 @@
 //! and public-fixture captures are separate from desktop semantic authority.
 use super::*;
 
+#[path = "workspace_dev/editor_smoke.rs"]
+mod editor_smoke;
 #[path = "workspace_graphics_smoke.rs"]
 mod graphics_smoke;
 #[path = "workspace_pointer_smoke.rs"]
@@ -75,7 +77,7 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
         &image.path,
         guard,
         "Anomalous Workspace Development",
-        "Applications / F1 opens the launcher; arrows or Tab select; Enter opens; Esc closes the menu, then returns to shell. P opens Appearance; T changes layout; desktop returns from shell.",
+        "Applications / F1 opens the launcher; arrows or Tab select; Enter opens. F4 opens Editor Lab (memory-only). Tab changes window focus; Esc returns to shell only outside the editor/menu. P opens Appearance; T changes layout; desktop returns from shell.",
     )
 }
 
@@ -566,6 +568,10 @@ fn capture_frame(
         return Err("native workspace frame differs from the host cross-build reference".into());
     }
     Ok(frame)
+}
+
+pub(super) fn editor_smoke() -> Result<(), String> {
+    editor_smoke::smoke()
 }
 
 pub(super) fn smoke() -> Result<(), String> {

@@ -2799,6 +2799,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             workspace_dev::smoke()
         }
+        Some("workspace-editor-smoke") => {
+            reject_extra_arguments(arguments)?;
+            workspace_dev::editor_smoke()
+        }
         Some("desktop-image") => {
             reject_extra_arguments(arguments)?;
             desktop_dev::build().map(|_| ())
@@ -15675,6 +15679,7 @@ Usage:\n\
   cargo xtask workspace-image build the persistent native window service image\n\
   cargo xtask workspace-run launch native windows, composition and configuration\n\
   cargo xtask workspace-smoke verify native window interaction and fault withdrawal\n\
+  cargo xtask workspace-editor-smoke verify physical editing, focus and exact frames\n\
   cargo xtask desktop-image build an inspected interactive development desktop image\n\
   cargo xtask desktop-run boot the development desktop; Enter opens the bootstrap shell\n\
   cargo xtask desktop-smoke verify keyboard shell entry, privacy, and exact desktop restoration\n\

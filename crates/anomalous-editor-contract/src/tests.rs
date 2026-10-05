@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn scratch_deletion_at_exhausted_revision_preserves_original_selection_and_history() {
+    for forward in [false, true] {
+        for selection in [(4, 4), (6, 2), (2, 6)] {
+            let mut state = editor_state::new();
+            state.set_selection(0, 0).unwrap();
+            state.insert_repeated(b"!").unwrap();
+            state.set_selection(selection.0, selection.1).unwrap();
+            state.revision = u64::MAX;
+            let before = state;
+            assert_eq!(
+                state.delete_repeated(forward),
+                Err(editor_error::revision_exhausted)
+            );
+            assert_eq!(state, before);
+        }
+    }
+}
+
+#[test]
 fn production_selection_replacement_and_appearance_preserve_the_editor_contract() {
     let mut state = editor_state::new();
     assert_eq!(state.text(), b"const before = 1;");

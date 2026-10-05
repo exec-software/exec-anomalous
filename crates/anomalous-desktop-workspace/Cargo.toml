@@ -11,5 +11,6 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+anomalous-editor-contract = { path = "../anomalous-editor-contract" }
 anomalous-window-surface.workspace = true
 anomalous-desktop-theme = { path = "../anomalous-desktop-theme" }

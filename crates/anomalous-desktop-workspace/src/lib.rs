@@ -14,7 +14,9 @@
 //! preparation preserves the committed view; beginning presentation gates both
 //! observations and actions until publication. A dropped ticket does not commit
 //! or reopen reads. Native crash recovery and scanout verification are outside
-//! this crate. Built-in titles and admitted graphics metadata are public. Scoped
+//! this crate. Built-in titles, local scratch text and admitted graphics metadata
+//! are public. The scratch editor is memory-only and has no document service or
+//! save authority. Scoped
 //! local producers can attach immutable RGB8 frame descriptors; pixels remain
 //! borrowed by the presenter, outside this copyable policy snapshot. No private
 //! application disclosure, task authentication, or native client IPC is implied.
@@ -27,7 +29,12 @@ pub use anomalous_desktop_theme::{
     cursor_style, density_mode, font_family, theme_definition, theme_mode, theme_settings,
 };
 
+pub use anomalous_editor_contract::{caret_motion, editor_error};
 pub use anomalous_window_surface::surface_descriptor;
+
+mod editor;
+use editor::editor_content;
+pub use editor::{editor_action, editor_feedback, editor_view};
 
 pub const window_capacity: usize = 4;
 pub const workspace_capacity: usize = 2;
@@ -53,6 +60,8 @@ pub enum desktop_error {
     invalid_launcher_graphics,
     not_appearance_window,
     not_graphics_window,
+    not_editor_window,
+    editor_not_focused,
     appearance_window_exists,
     window_not_floating,
     window_capacity_exhausted,
@@ -87,6 +96,8 @@ impl desktop_error {
             Self::invalid_launcher_graphics => "invalid_launcher_graphics",
             Self::not_appearance_window => "not_appearance_window",
             Self::not_graphics_window => "not_graphics_window",
+            Self::not_editor_window => "not_editor_window",
+            Self::editor_not_focused => "editor_not_focused",
             Self::appearance_window_exists => "appearance_window_exists",
             Self::window_not_floating => "window_not_floating",
             Self::window_capacity_exhausted => "window_capacity_exhausted",
@@ -140,6 +151,7 @@ pub enum demo_content {
     activity,
     appearance,
     graphics,
+    editor,
 }
 impl demo_content {
     pub const fn title(self) -> &'static str {
@@ -149,6 +161,7 @@ impl demo_content {
             Self::activity => "Activity",
             Self::appearance => "Appearance",
             Self::graphics => "Graphics Lab",
+            Self::editor => "Editor Lab",
         }
     }
 }
@@ -162,15 +175,17 @@ pub enum launcher_choice {
     activity,
     appearance,
     graphics,
+    editor,
 }
 
 impl launcher_choice {
-    pub const all: [Self; 5] = [
+    pub const all: [Self; 6] = [
         Self::welcome,
         Self::inspector,
         Self::activity,
         Self::appearance,
         Self::graphics,
+        Self::editor,
     ];
 
     pub const fn title(self) -> &'static str {
@@ -184,6 +199,7 @@ impl launcher_choice {
             Self::activity => demo_content::activity,
             Self::appearance => demo_content::appearance,
             Self::graphics => demo_content::graphics,
+            Self::editor => demo_content::editor,
         }
     }
 
@@ -193,17 +209,19 @@ impl launcher_choice {
             Self::inspector => Self::activity,
             Self::activity => Self::appearance,
             Self::appearance => Self::graphics,
-            Self::graphics => Self::welcome,
+            Self::graphics => Self::editor,
+            Self::editor => Self::welcome,
         }
     }
 
     pub const fn previous(self) -> Self {
         match self {
-            Self::welcome => Self::graphics,
+            Self::welcome => Self::editor,
             Self::inspector => Self::welcome,
             Self::activity => Self::inspector,
             Self::appearance => Self::activity,
             Self::graphics => Self::appearance,
+            Self::editor => Self::graphics,
         }
     }
 }
@@ -412,6 +430,11 @@ pub enum desktop_command {
     },
     open_appearance,
     open_graphics(surface_descriptor),
+    open_editor,
+    edit_editor {
+        window: window_id,
+        action: editor_action,
+    },
     select_appearance {
         window: window_id,
         choice: appearance_choice,
@@ -472,7 +495,10 @@ impl desktop_command {
                     grants
                 }
             }
-            Self::open_appearance => client_grants::manage.union(client_grants::arrange),
+            Self::open_appearance | Self::open_editor => {
+                client_grants::manage.union(client_grants::arrange)
+            }
+            Self::edit_editor { .. } => client_grants::present,
             Self::open_graphics(_) => client_grants::manage
                 .union(client_grants::arrange)
                 .union(client_grants::present),
@@ -563,6 +589,7 @@ struct window_state {
     appearance_selection: Option<appearance_choice>,
     surface: Option<surface_descriptor>,
     surface_sequence: u64,
+    editor: Option<editor_content>,
     tile_order: u64,
 }
 #[derive(Clone, Copy)]
@@ -726,6 +753,7 @@ impl snapshot {
                 .then_some(appearance_choice::light),
             surface: None,
             surface_sequence: 0,
+            editor: (content == demo_content::editor).then(editor_content::new),
             tile_order: self.next_tile_order,
         });
         self.order[order_slot] = Some(id);
@@ -840,6 +868,24 @@ impl snapshot {
                 };
                 self.workspaces[self.active.index()].focus = Some(id);
                 self.raise(id);
+            }
+            desktop_command::open_editor => {
+                let (_, new_window) = self.launcher_window(launcher_choice::editor)?;
+                created = new_window;
+            }
+            desktop_command::edit_editor { window, action } => {
+                self.visible(window)?;
+                if self.window(window)?.content != demo_content::editor {
+                    return Err(desktop_error::not_editor_window);
+                }
+                if self.workspaces[self.active.index()].focus != Some(window) {
+                    return Err(desktop_error::editor_not_focused);
+                }
+                self.window_mut(window)?
+                    .editor
+                    .as_mut()
+                    .ok_or(desktop_error::not_editor_window)?
+                    .apply(action);
             }
             desktop_command::open_appearance => {
                 let existing = self
@@ -1308,6 +1354,7 @@ impl render_view<'_> {
             appearance_selection: window.appearance_selection,
             surface: window.surface,
             surface_sequence: window.surface_sequence,
+            editor: window.editor.as_ref().map(editor_content::view),
         })
     }
     pub fn focused_window(&self) -> Option<window_view> {
@@ -1346,8 +1393,13 @@ pub struct window_view {
     appearance_selection: Option<appearance_choice>,
     surface: Option<surface_descriptor>,
     surface_sequence: u64,
+    editor: Option<editor_view>,
 }
 impl window_view {
+    /// Explicitly public local scratch content, not a private file or authority.
+    pub const fn editor(self) -> Option<editor_view> {
+        self.editor
+    }
     /// Public content metadata; this descriptor carries no producer authority.
     pub const fn surface(self) -> Option<surface_descriptor> {
         self.surface
@@ -1611,6 +1663,7 @@ impl desktop {
                             | desktop_command::create { .. }
                             | desktop_command::open_appearance
                             | desktop_command::open_graphics(_)
+                            | desktop_command::open_editor
                     )
                 })
                 .count()
@@ -1899,6 +1952,8 @@ impl desktop {
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+mod editor_tests;
 #[cfg(test)]
 mod launcher_tests;
 #[cfg(test)]

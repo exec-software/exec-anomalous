@@ -79,6 +79,7 @@ fn catalogue_is_exact_and_navigation_wraps_in_both_directions() {
         demo_content::activity,
         demo_content::appearance,
         demo_content::graphics,
+        demo_content::editor,
     ];
     for (index, choice) in launcher_choice::all.into_iter().enumerate() {
         assert_eq!(choice.content(), contents[index]);

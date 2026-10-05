@@ -3,8 +3,8 @@
 The editor models are userspace prerequisites for the native Antimatter direction
 in [ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 They are small Rust reference components, not the complete Electron/React/
-CodeMirror frontend. Physical keyboard focus and a live desktop editor window
-remain separate integration work. The Linux Antimatter copy remains the behavior
+CodeMirror frontend. The workspace Editor Lab exercises physical keyboard focus and live rendering
+for public memory-only scratch text under [ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md). The Linux Antimatter copy remains the behavior
 reference; its independently changing working tree is not modified by this gate.
 
 ## Preserve the qualified model
@@ -93,3 +93,11 @@ or task fault; transport delivery acknowledgement does not mean the edit succeed
 Connecting that window to the isolated durable service remains additional work.
 A co-located workspace component must not be described as independently isolated
 Antimatter or given a pretend Save action without a real service connection.
+
+`local_editor_state` is the copyable scratch-only model used by that built-in.
+It shares staged repeated insertion and adds atomic Backspace/Delete helpers,
+preserving the original selection in undo. It carries no document identity or
+pending save. Its compact desktop projection exposes text, caret, selection,
+revision, dirty state, history depth and structured feedback. Ctrl+S explicitly
+reports Save unavailable. Closing discards the scratch contents. The existing
+opened models and durable service remain the reference for the next integration.

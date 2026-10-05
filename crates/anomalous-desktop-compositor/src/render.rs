@@ -107,6 +107,11 @@ fn desktop<const cull: bool>(
             1,
             if view.launcher_open() {
                 "Esc close"
+            } else if view
+                .focused_window()
+                .is_some_and(|window| window.editor().is_some())
+            {
+                "Esc caret"
             } else {
                 "Esc shell"
             },
@@ -277,6 +282,7 @@ fn panel<const cull: bool>(
             demo_content::activity => "Activity",
             demo_content::appearance => "Style",
             demo_content::graphics => "Graphics",
+            demo_content::editor => "Editor",
         };
         centered_text(canvas, bounds, 2, title, ink);
         if window.minimized() {
@@ -552,6 +558,7 @@ fn window_surface<const cull: bool>(
             demo_content::inspector => inspector(canvas, content, view, theme),
             demo_content::activity => activity(canvas, content, view, theme),
             demo_content::appearance => crate::appearance::paint(canvas, view, window),
+            demo_content::editor => crate::editor::paint(canvas, view, window),
             demo_content::graphics => {
                 paragraph(
                     canvas,
@@ -887,7 +894,7 @@ fn pointer(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_def
     }
 }
 
-fn paragraph(
+pub(crate) fn paragraph(
     canvas: &mut row_canvas<'_>,
     content: rect,
     mut y: i64,

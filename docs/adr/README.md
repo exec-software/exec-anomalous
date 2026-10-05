@@ -76,4 +76,6 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0060: Model bounded durable document recovery](0060-model-bounded-durable-document-recovery.md) — Proposed; portable five-sector recovery model qualified, native device integration pending.
 - [0061: Select `.re` and avoid fixed native path limits](0061-select-re-extension-and-path-policy.md) — Accepted; naming and path policy only, no stable serialized format.
 - [0062: Design a native object filesystem](0062-design-native-object-filesystem.md) — Accepted architectural direction; stable identity, streamed names, transactions and separate snapshot/replica/backup contracts. Filesystem implementation remains open.
-- [0063: Prove native durable document storage](0063-prove-native-durable-document-storage.md) — Proposed; scoped device transport, full service destruction and cold-VM recovery. Implementation not started.
+- [0063: Prove native durable document storage](0063-prove-native-durable-document-storage.md) — Proposed; scoped device transport, full service destruction, cold-VM recovery, failure cuts and repeated editing qualified as bounded native proofs.
+
+- [0064: Add a public keyboard editor workspace](0064-add-a-public-keyboard-editor-workspace.md) — Proposed; public memory-only scratch input, canonical feedback and acknowledged row rendering.
