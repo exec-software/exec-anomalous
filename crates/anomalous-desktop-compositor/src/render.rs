@@ -276,6 +276,9 @@ fn panel<const cull: bool>(
             hover == target && view.pointer_buttons() == 1 && view.pointer_armed() == Some(target),
             theme,
         );
+        // A sibling can enable the workspace extension through Cargo feature
+        // unification without enabling this crate's forwarding feature.
+        #[allow(unreachable_patterns)]
         let title = match window.content() {
             demo_content::welcome => "Welcome",
             demo_content::inspector => "Inspect",
@@ -283,8 +286,7 @@ fn panel<const cull: bool>(
             demo_content::appearance => "Style",
             demo_content::graphics => "Graphics",
             demo_content::editor => "Editor",
-            #[cfg(feature = "native_editor_bridge")]
-            demo_content::native_editor => "Native Editor",
+            content => content.title(),
         };
         centered_text(canvas, bounds, 2, title, ink);
         if window.minimized() {
@@ -555,23 +557,13 @@ fn window_surface<const cull: bool>(
     if let Some(surface) = surface {
         canvas.surface(content, surface);
     } else {
+        #[allow(unreachable_patterns)]
         match window.content() {
             demo_content::welcome => welcome(canvas, content, theme),
             demo_content::inspector => inspector(canvas, content, view, theme),
             demo_content::activity => activity(canvas, content, view, theme),
             demo_content::appearance => crate::appearance::paint(canvas, view, window),
             demo_content::editor => crate::editor::paint(canvas, view, window),
-            #[cfg(feature = "native_editor_bridge")]
-            demo_content::native_editor => {
-                paragraph(
-                    canvas,
-                    content,
-                    content.y,
-                    i64::from(theme.font_scale),
-                    "Awaiting editor surface",
-                    c.secondary_text,
-                );
-            }
             demo_content::graphics => {
                 paragraph(
                     canvas,
@@ -579,6 +571,19 @@ fn window_surface<const cull: bool>(
                     content.y,
                     i64::from(theme.font_scale),
                     "Awaiting surface",
+                    c.secondary_text,
+                );
+            }
+            // External content can arrive through a dependency's feature.
+            // Complete binding validation precedes painting; this fallback
+            // neither fetches arbitrary pixels nor invents application state.
+            _ => {
+                paragraph(
+                    canvas,
+                    content,
+                    content.y,
+                    i64::from(theme.font_scale),
+                    "Awaiting application surface",
                     c.secondary_text,
                 );
             }

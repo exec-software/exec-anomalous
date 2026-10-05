@@ -251,6 +251,7 @@ check:
 	cargo test --package anomalous-window-surface
 	cargo test --package anomalous-desktop-compositor
 	cargo test --package anomalous-desktop-compositor --features native_editor_bridge
+	cargo check --package anomalous-desktop-workspace --package anomalous-desktop-compositor --features anomalous-desktop-workspace/native_editor_bridge
 	cargo test --package anomalous-workspace-service --lib
 	mkdir -p target
 	rustc --edition 2024 --test -D warnings vessels/anomalous-workspace-service/src/mailbox_copy.rs -o target/workspace-mailbox-copy-tests
