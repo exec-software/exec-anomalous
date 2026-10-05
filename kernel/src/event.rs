@@ -54,13 +54,33 @@ pub(crate) struct event_record<T> {
 
 impl<T> event_record<T> {
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "workspace_dev"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "workspace_dev",
+        all(
+            feature = "native_interactive_editor_test",
+            not(feature = "native_durable_failure_test"),
+            not(feature = "native_relaunch_test"),
+            not(feature = "elf_application_test")
+        )
+    ))]
     pub(crate) const fn source(&self) -> event_source {
         self.source
     }
 
     #[must_use]
-    #[cfg(any(test, feature = "interrupt_test", feature = "workspace_dev"))]
+    #[cfg(any(
+        test,
+        feature = "interrupt_test",
+        feature = "workspace_dev",
+        all(
+            feature = "native_interactive_editor_test",
+            not(feature = "native_durable_failure_test"),
+            not(feature = "native_relaunch_test"),
+            not(feature = "elf_application_test")
+        )
+    ))]
     pub(crate) const fn sequence(&self) -> event_sequence {
         self.sequence
     }

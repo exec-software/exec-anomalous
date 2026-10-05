@@ -230,6 +230,7 @@ workspace-virtualbox: workspace-image
 
 check:
 	cargo fmt --all -- --check
+	python3 scripts/native-interactive-proof-test.py
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-native-runtime
@@ -267,6 +268,7 @@ check:
 	cargo test --package kernel --lib --features native_durable_test
 	cargo test --package kernel --lib --features native_durable_failure_test
 	cargo test --package kernel --lib --features native_repeated_editor_test
+	cargo test --package kernel --lib --features native_interactive_editor_test
 	cargo test --package kernel --lib --features native_document_test
 	cargo test --package kernel --lib --features elf_document_test
 	cargo test --package kernel --lib --features native_relaunch_test
@@ -306,6 +308,7 @@ check:
 	cargo xtask build-native-runtime
 	cargo xtask native-durable-failure-build
 	cargo xtask native-repeated-build
+	cargo xtask native-interactive-build
 	cargo xtask build-native-document
 	cargo xtask build-elf-document
 	cargo xtask build-native-relaunch
@@ -328,6 +331,8 @@ check:
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features failure_proof -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features repeated_proof -- -D warnings
+	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features interactive_proof -- -D warnings
+	cargo clippy -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --package kernel --features native_interactive_editor_test --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --all-features -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
@@ -463,3 +468,9 @@ native-repeated-build:
 	cargo xtask native-repeated-build
 native-repeated-smoke:
 	cargo xtask native-repeated-smoke
+
+.PHONY: native-interactive-build native-interactive-smoke
+native-interactive-build:
+	cargo xtask native-interactive-build
+native-interactive-smoke:
+	cargo xtask native-interactive-smoke

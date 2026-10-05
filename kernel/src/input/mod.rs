@@ -13,7 +13,15 @@ use keyboard::scan_set_1_decoder;
     test,
     feature = "interrupt_test",
     feature = "desktop_dev",
-    feature = "workspace_dev"
+    feature = "workspace_dev",
+    all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    )
 ))]
 pub(crate) use keyboard::key_state;
 pub(crate) use keyboard::{

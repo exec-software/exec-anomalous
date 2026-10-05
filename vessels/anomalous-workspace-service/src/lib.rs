@@ -290,7 +290,7 @@ pub fn input_reset_command(view: &render_view<'_>) -> Option<desktop_command> {
     })
 }
 
-fn editor_action_for(
+pub fn editor_action_for(
     code: u8,
     extended: bool,
     modifiers: keyboard_modifiers,

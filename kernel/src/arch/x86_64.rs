@@ -2,10 +2,26 @@
     test,
     all(
         feature = "native_durable_test",
+        any(
+            not(feature = "native_interactive_editor_test"),
+            feature = "native_durable_failure_test"
+        ),
         not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
     )
 ))]
 mod native_durable_fixture;
+#[cfg(any(
+    test,
+    all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    )
+))]
+mod native_interactive_fixture;
 #[cfg(any(
     test,
     all(

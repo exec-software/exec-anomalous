@@ -31,6 +31,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                 *v,
                 "native_durable_failure_test"
                     | "native_repeated_editor_test"
+                    | "native_interactive_editor_test"
                     | "native_relaunch_test"
                     | "elf_relaunch_test"
                     | "elf_document_test"

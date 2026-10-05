@@ -118,8 +118,17 @@ mod veil_profile;
 )]
 #[cfg_attr(
     all(
+        feature = "native_interactive_editor_test",
+        not(feature = "native_durable_failure_test"),
+        not(any(feature = "native_relaunch_test", feature = "elf_document_test"))
+    ),
+    path = "native_interactive_profile.rs"
+)]
+#[cfg_attr(
+    all(
         feature = "native_durable_test",
         not(feature = "native_durable_failure_test"),
+        not(feature = "native_interactive_editor_test"),
         not(any(feature = "native_relaunch_test", feature = "elf_document_test"))
     ),
     path = "native_durable_profile.rs"
@@ -152,6 +161,17 @@ struct artifact {
     linux: bool,
 }
 impl artifact {
+    #[cfg_attr(
+        all(
+            feature = "native_interactive_editor_test",
+            not(any(
+                feature = "native_durable_failure_test",
+                feature = "native_relaunch_test",
+                feature = "elf_application_test"
+            ))
+        ),
+        allow(dead_code)
+    )]
     fn inspect() -> Self {
         let source = address!(x86_64_native_application_payload_start);
         let length = address!(x86_64_native_application_payload_end)
@@ -343,6 +363,17 @@ pub(super) fn run() -> ! {
 }
 
 #[cfg(not(feature = "veil_application_test"))]
+#[cfg_attr(
+    all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ),
+    allow(dead_code)
+)]
 fn run_owned(
     allocator: &mut frame_allocator<'_>,
     image: artifact,
@@ -1188,6 +1219,17 @@ fn fault_is_armed(state: &runtime, snapshot: exceptions::exception_snapshot) -> 
     state.failure_armed && snapshot.flags & 0x200 == 0
 }
 pub(super) fn resume_kernel_after_fault() -> ! {
+    #[cfg(all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ))]
+    if native_runtime_profile::is_active() {
+        native_runtime_profile::resume_kernel_after_fault();
+    }
     fail("unexpected_last_fault")
 }
 
@@ -1524,6 +1566,14 @@ fn stage_is_clear() -> bool {
             .all(|v| ptr::read_volatile(v) == 0)
     }
 }
+#[cfg(not(all(
+    feature = "native_interactive_editor_test",
+    not(any(
+        feature = "native_durable_failure_test",
+        feature = "native_relaunch_test",
+        feature = "elf_application_test"
+    ))
+)))]
 fn clear_stage() {
     // SAFETY: Native tasks have retired; sole bootstrap owner clears all bytes.
     unsafe {
@@ -1535,6 +1585,17 @@ fn clear_stage() {
         fail("stage_clear");
     }
 }
+#[cfg_attr(
+    all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ),
+    allow(dead_code)
+)]
 fn framebuffer_hash(info: framebuffer_info, outside_patch: bool) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let bytes_per_pixel = info.bits_per_pixel as usize / 8;
@@ -1556,6 +1617,17 @@ fn framebuffer_hash(info: framebuffer_info, outside_patch: bool) -> u64 {
     }
     hash
 }
+#[cfg_attr(
+    all(
+        feature = "native_interactive_editor_test",
+        not(any(
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ),
+    allow(dead_code)
+)]
 fn emit_evidence(initial: frame_accounting, vendor: &str, records: [evidence; 2]) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
@@ -1626,4 +1698,29 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     frame: *mut scheduler_frame,
 ) -> *mut scheduler_frame {
     veil_profile::syscall(frame)
+}
+
+#[cfg(all(
+    feature = "native_interactive_editor_test",
+    not(any(
+        feature = "native_durable_failure_test",
+        feature = "native_relaunch_test",
+        feature = "elf_application_test"
+    ))
+))]
+pub(super) fn interactive_input_active() -> bool {
+    native_runtime_profile::is_active()
+}
+#[cfg(all(
+    feature = "native_interactive_editor_test",
+    not(any(
+        feature = "native_durable_failure_test",
+        feature = "native_relaunch_test",
+        feature = "elf_application_test"
+    ))
+))]
+pub(super) fn resume_interactive_input(
+    frame: *mut interrupts::interrupt_frame,
+) -> *mut interrupts::interrupt_frame {
+    native_runtime_profile::resume_input_interrupt(frame)
 }

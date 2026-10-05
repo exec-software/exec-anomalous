@@ -3,9 +3,14 @@
 The editor models are userspace prerequisites for the native Antimatter direction
 in [ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 They are small Rust reference components, not the complete Electron/React/
-CodeMirror frontend. The workspace Editor Lab exercises physical keyboard focus and live rendering
-for public memory-only scratch text under [ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md). The Linux Antimatter copy remains the behavior
-reference; its independently changing working tree is not modified by this gate.
+CodeMirror frontend. The workspace Editor Lab exercises physical keyboard focus
+and live rendering for public memory-only scratch text under
+[ADR 0064](../adr/0064-add-a-public-keyboard-editor-workspace.md). The separate
+interactive durable pair in
+[ADR 0065](../adr/0065-prove-an-interactive-native-durable-editor.md) is being
+implemented and has not completed qualification. The Linux Antimatter copy
+remains the behavior reference; its independently changing working tree is not
+modified by these gates.
 
 ## Preserve the qualified model
 
@@ -94,10 +99,9 @@ future changes require artifact-specific review.
 
 The [Keyboard Editor Workspace Log](../../notebook/Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md)
 records the 95-frame QEMU trace, existing workspace regressions, VirtualBox
-initial-frame comparison and memory guard. Connecting a separately owned native
-editor to the isolated durable service remains additional work. The co-located
-public component has no save authority and is not independently isolated
-Antimatter.
+initial-frame comparison and memory guard. The co-located public component has
+no save authority and is not independently isolated Antimatter. Its existing
+qualified behavior remains distinct from the new durable pair.
 
 `local_editor_state` is the copyable scratch-only model used by that built-in.
 It shares staged repeated insertion and adds atomic Backspace/Delete helpers,
@@ -106,3 +110,69 @@ pending save. Its compact desktop projection exposes text, caret, selection,
 revision, dirty state, history depth and structured feedback. Ctrl+S explicitly
 reports Save unavailable. Closing discards the scratch contents. The existing
 opened models and durable service remain the reference for the next integration.
+
+## Interactive durable session — qualification pending
+
+The opt-in `native_interactive_editor_test` profile uses a dedicated editor task
+and a separate durable service, with the client built using `interactive_proof`.
+Only the editor receives copied physical input and direct display staging; only
+the service can read, write or flush the provisioned disk extent. Four existing
+opaque routes retain exact task bindings. Userspace owns document decoding,
+save policy and rendering. This is a separate fixed-region proof, not a change
+to the workspace's scratch Save behavior.
+
+`interactive_editor_session` retains one non-copyable repeated opened model.
+The opt-in opened wrapper now also offers caret movement and staged Backspace/
+Delete without changing saved or pending state. A Copy `interactive_editor_view`
+contains observations only. It exposes local revision separately from its
+session sequence, acknowledged store version, pending request/revision, dirty
+state, save outcome, history depth, feedback and close confirmation. Selection,
+input reset and save completion may advance the session without a text edit.
+
+Local edits and save-result transitions are serialized in that owner. A display
+failure cannot roll back an already acknowledged durable save. The client
+renders one exact immutable view and identifies the corresponding presentation;
+the copyable desktop snapshot never contains the save owner. A dirty, pending
+or uncertain session needs a second consecutive close; intervening processed
+actions clear confirmation. Local close does not pretend to revoke routes or
+cancel a disk commit.
+
+The exact `ANDI` 192-byte startup and `ANDF` 64-byte provisioning record contain
+phase and proof mode, no text or recovery answer. The service obtains fresh
+mount identity and content from the durable model. `ANUI` is a separate 128-byte
+public-fixture audit, carried on route 0 and checked against literal host
+expectations. It is not authority or a policy for disclosing private files.
+
+The editor renders 128 by 48 RGB8 pixels, scales by three, stages all 144 rows
+through gate 7 and commits the complete `(32, 32, 384, 144)` region through gate
+16. Staging is private and incomplete rows cannot publish. Direct rendering
+remains available after the service exits and packet routes close, so an
+unknown save and newer dirty text remain visible.
+
+Presentation first validates the exact retained task, admitted root, selected
+TSS stack and live high-alias stack extent. With interrupts disabled and the
+user CPU image already captured, the dedicated helper temporarily selects the
+bootstrap CR3 only for the integer framebuffer/MMIO callback. It performs no
+user copy, dispatch or ownership change in that scope. The callback preserves
+the stack and CPU contract; the helper restores and revalidates the exact task
+root before any userspace return. A violated precondition, callback contract or
+restore check fails closed while retaining ownership, with no retry from an
+uncertain root. Emitted inspection must bind this path to the final binary.
+
+Mode 0 supplies ordinary durable replies. Mode 1 retains a committed snapshot's
+reply until a newer text audit arrives, proving that late acknowledgment leaves
+the newer buffer dirty. Mode 2 commits and drops the reply before service exit;
+the survivor retains the exact pending snapshot as unknown. A separate cold VM
+mounts the same data disk without being given the expected bytes. Recovered
+content is not a durable request-receipt ledger.
+
+The idle gate may sleep only after an empty editor input read, empty/closed
+routes and an IF-clear recheck of the input queue. `STI; HLT; CLI` permits input
+or the next PIT tick to wake it, then a live peer receives the cooperative turn.
+The timer bounds delay when that peer has private pending work. This is a
+profile-specific interval, not general asynchronous wait or timer dispatch.
+
+Complete native evidence, emitted-code bounds and regression qualification are
+still required. A scoped workspace bridge and ELF comparison follow the native
+baseline. The real Antimatter frontend/runtime, private-document policy,
+unbounded text and filesystem namespace remain separate work.

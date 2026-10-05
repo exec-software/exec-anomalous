@@ -33,6 +33,7 @@ mod native_durable_artifact;
 mod native_durable_failure_artifact;
 mod native_durable_failure_smoke;
 mod native_durable_smoke;
+mod native_interactive_smoke;
 mod native_relaunch_artifact;
 mod native_relaunch_smoke;
 mod native_repeated_smoke;
@@ -801,6 +802,7 @@ const all_kernel_features: &[&str] = &[
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
     native_repeated_smoke::feature,
+    native_interactive_smoke::feature,
     native_document_smoke::feature,
     elf_document_smoke::feature,
     native_relaunch_smoke::feature,
@@ -2241,6 +2243,12 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    // Pure stdin/stdout conversion also runs inside a proof holding the build
+    // lock. It neither builds nor writes workspace artifacts.
+    if env::args_os().nth(1).as_deref() == Some(OsStr::new("native-interactive-render")) {
+        reject_extra_arguments(env::args_os().skip(2))?;
+        return native_interactive_smoke::render_observation();
+    }
     let workspace_guard = acquire_workspace_lock()?;
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
@@ -2344,6 +2352,14 @@ fn run() -> Result<(), String> {
         Some("native-durable-failure-smoke") => {
             reject_extra_arguments(arguments)?;
             native_durable_failure_smoke::smoke()
+        }
+        Some("native-interactive-build") => {
+            reject_extra_arguments(arguments)?;
+            native_interactive_smoke::build().map(|_| ())
+        }
+        Some("native-interactive-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_interactive_smoke::smoke()
         }
         Some("native-repeated-build") => {
             reject_extra_arguments(arguments)?;
@@ -3108,6 +3124,13 @@ fn build_image_with_context(
     } else {
         None
     };
+    let native_interactive_payload = if native_interactive_smoke::selected(kernel_features) {
+        Some(native_durable_artifact::package_interactive_image(
+            &root, &build,
+        )?)
+    } else {
+        None
+    };
     let native_repeated_payload = if native_repeated_smoke::selected(kernel_features) {
         Some(native_durable_artifact::package_repeated_image(
             &root, &build,
@@ -3185,6 +3208,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                native_interactive_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 native_repeated_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -3233,6 +3261,7 @@ fn build_image_with_context(
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
+            || native_interactive_smoke::selected(kernel_features)
             || native_runtime_smoke::selected(kernel_features)
             || native_document_smoke::selected(kernel_features)
             || elf_document_smoke::selected(kernel_features)
@@ -3250,6 +3279,9 @@ fn build_image_with_context(
     }
     if let Some(artifact) = native_durable_failure_payload.as_ref() {
         native_durable_failure_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_interactive_payload.as_ref() {
+        native_durable_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = native_repeated_payload.as_ref() {
         native_durable_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3375,6 +3407,8 @@ fn build_image_with_context(
         "elf-relaunch-test.img"
     } else if native_durable_failure_smoke::selected(kernel_features) {
         "native-durable-failure-test.img"
+    } else if native_interactive_smoke::selected(kernel_features) {
+        "native-interactive-editor-test.img"
     } else if native_repeated_smoke::selected(kernel_features) {
         "native-repeated-editor-test.img"
     } else if native_durable_smoke::selected(kernel_features) {
@@ -15615,6 +15649,8 @@ Usage:\n\
   cargo xtask dispatcher-smoke prove repeated preemption and survivor progress\n\
   cargo xtask native-durable-failure-build build the scoped durable failure proof\n\
   cargo xtask native-durable-failure-smoke prove service cuts and uncertain save recovery\n\
+  cargo xtask native-interactive-build build the physical native editor/service pair\n\
+  cargo xtask native-interactive-smoke prove physical editing, save outcomes and cold recovery\n\
   cargo xtask native-repeated-build build the repeated native editor proof\n\
   cargo xtask native-repeated-smoke prove repeated edits, saves and cold recovery\n\
   cargo xtask native-durable-build build the scoped native disk proof\n\
@@ -19211,6 +19247,7 @@ mod tests {
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,
             native_repeated_smoke::feature,
+            native_interactive_smoke::feature,
             native_document_smoke::feature,
             elf_document_smoke::feature,
             native_relaunch_smoke::feature,

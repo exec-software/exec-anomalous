@@ -111,8 +111,9 @@ readiness exchange before opening. The kernel does not derive a document epoch
 by parsing storage. Formatting remains explicit and limited to the provisioned
 disposable extent; recovery must mount the retained data disk without formatting.
 
-The editor encodes an exact 128-byte version-one `ANUI` audit for each observed
-session state. It includes the independent session/text/store counters, pending
+While route 0 is live, the editor encodes an exact 128-byte version-one `ANUI`
+audit for each published session state. It includes the independent session,
+text and store counters, pending
 request and revision, selection, undo, dirty/save/feedback/close fields and
 zero-padded bounded text. Decoding validates exact length, reserved bytes,
 alphabet, ranges and internal pending-state consistency. Sequence and content
@@ -135,6 +136,16 @@ row before committing and reading back the complete rectangle, checking the
 outside framebuffer remains unchanged, clearing the stage and advancing the
 frame sequence. There is no user framebuffer mapping or document parser in
 this mechanism.
+
+The presentation helper first validates the exact retained task, admitted root,
+selected TSS stack and live high-alias stack extent. With IF clear and the user
+CPU image already captured, it temporarily selects bootstrap CR3 only for the
+integer framebuffer/MMIO callback. No user copy, dispatch or ownership change
+is admitted there. It verifies the callback preserved the stack/root contract,
+then restores and revalidates the exact task root before any userspace return.
+Contract or restore failure stops execution while retaining ownership; it does
+not retry from an uncertain root. The final emitted review must cover this
+temporary mapping transition and its CPU/stack bounds.
 
 Packet acknowledgement, service save acknowledgement, session sequence and
 display completion remain different events. An incomplete or rejected stage
@@ -190,6 +201,9 @@ shortcut isolation, exact pending/newer-edit outcomes and close confirmation.
 Use host-predicted audit bytes and recovered disk contents independently of the
 live model. Frame checks must compare each complete presented frame; sharing a
 renderer does not by itself provide independent glyph or semantic evidence.
+After service retirement closes route 0, survivor frames remain observable but
+provide no additional audit record for hidden pending/history state. Model tests
+and the exact preceding trace establish those semantics separately.
 
 Native evidence must bind exact binaries, typed inputs, packet sequences,
 complete frames, disk-operation boundaries, cold recovery and terminal cleanup.

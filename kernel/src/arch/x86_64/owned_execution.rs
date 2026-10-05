@@ -1052,6 +1052,74 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             })
     }
 
+    /// Temporarily expose the retained boot framebuffer to this profile's
+    /// integer-only presenter without extending a userspace root's mappings.
+    /// This is not retirement: all owner, context and root registrations remain.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, exact current task already captured into
+    /// its eager CPU image. The callback must not enable interrupts, dispatch,
+    /// copy userspace memory, alter page tables/TSS/CPU controls, or escape this
+    /// scope except by fail-stop. Its code/data and current supervisor stack
+    /// remain mapped by the shared resident region and retained high alias.
+    /// Every returned `Err` requires immediate fail-stop: an invariant failure
+    /// after the switch can retain the bootstrap root, so retry, task resume or
+    /// owner cleanup is forbidden. Ordinary callback results restore the exact
+    /// owner root before returning, including a callback result denoting failure.
+    #[cfg(all(
+        feature = "native_interactive_editor_test",
+        not(feature = "native_durable_failure_test"),
+        not(feature = "native_relaunch_test"),
+        not(feature = "elf_application_test")
+    ))]
+    pub(super) unsafe fn with_interactive_bootstrap<T>(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        callback: impl FnOnce() -> T,
+    ) -> Result<T, &'static str> {
+        if super::interrupts::interrupts_enabled() {
+            return Err("interactive_present_interrupts");
+        }
+        let index = self
+            .copy_task_index(tasks, circles, scheduler, identity)
+            .map_err(|_| "interactive_present_owner")?;
+        let root = self.root(index)?;
+        let top = self.transition_stack_top(index)?;
+        let stack = self.stack_extent(index)?;
+        if !stack_contains_rsp(stack, 4096) {
+            return Err("interactive_present_stack");
+        }
+        // SAFETY: Admission retains the same resident and high-alias mappings
+        // in both roots. RSP0 is deliberately unchanged and IF stays clear.
+        unsafe { paging::write_cr3(self.access.bootstrap_root()) };
+        if paging::read_cr3() != self.access.bootstrap_root() || !self.access.is_current() {
+            return Err("interactive_present_bootstrap");
+        }
+        let result = callback();
+        if super::interrupts::interrupts_enabled()
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !self.access.is_current()
+            || unsafe { descriptors::selected_privilege_stack_top() } != top
+            || !stack_contains_rsp(stack, 4096)
+        {
+            return Err("interactive_present_callback");
+        }
+        // SAFETY: The unchanged admitted owner retains this exact root and
+        // supervisor transition stack; no user context has run in this scope.
+        unsafe { paging::write_cr3(root) };
+        if self
+            .copy_task_index(tasks, circles, scheduler, identity)
+            .ok()
+            != Some(index)
+        {
+            return Err("interactive_present_restore");
+        }
+        Ok(result)
+    }
+
     /// # Safety
     /// All user consumers are terminal. Caller resumes the separate bootstrap
     /// continuation before finish can clear any transition-stack storage.

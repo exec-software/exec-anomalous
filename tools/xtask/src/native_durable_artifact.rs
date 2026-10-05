@@ -148,6 +148,7 @@ fn inspect_client_contract(
 pub(super) struct artifact {
     pub(super) object: PathBuf,
     baseline: native_application_artifact::artifact,
+    baseline_linked: bool,
     image: Vec<u8>,
     faults: [u64; 1],
 }
@@ -163,6 +164,16 @@ pub(super) fn package_repeated_image(root: &Path, build: &Path) -> Result<artifa
         "native-repeated-editor",
         Some("repeated_proof"),
         "native_repeated_editor_v1",
+    )
+}
+
+pub(super) fn package_interactive_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_variant(
+        root,
+        build,
+        "native-interactive-editor",
+        Some("interactive_proof"),
+        "native_interactive_editor_v1",
     )
 }
 
@@ -247,6 +258,7 @@ fn package_variant(
     let artifact = artifact {
         object: output.join("payload.o"),
         baseline,
+        baseline_linked: client_feature != Some("interactive_proof"),
         image: client.rx,
         faults,
     };
@@ -373,10 +385,27 @@ pub(super) fn inspect_linked_with_copies(
     artifact: &artifact,
     expected_copies: usize,
 ) -> Result<(), String> {
-    native_application_artifact::inspect_linked(root, kernel, &artifact.baseline)?;
+    if artifact.baseline_linked {
+        native_application_artifact::inspect_linked(root, kernel, &artifact.baseline)?;
+    }
     let bytes = fs::read(kernel).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
     let symbols = native_application_artifact::listing(root, kernel)?;
+    if !artifact.baseline_linked {
+        // This profile starts the live pair directly. Linker collection must
+        // remove the unreferenced scripted baseline rather than imply it ran.
+        for name in [
+            "x86_64_native_application_payload_start",
+            "x86_64_native_application_payload_end",
+        ] {
+            if symbols
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(name))
+            {
+                return Err("interactive image retains scripted baseline payload".into());
+            }
+        }
+    }
     let start = exact_symbol(&symbols, &format!("{payload}_start"), 'R')?;
     check_symbols(&symbols, artifact, start)?;
     let end = start
@@ -427,6 +456,10 @@ pub(super) fn inspect_linked_with_copies(
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         "native_durable_profile",
+        "native_interactive_profile",
+        "native_interactive_fixture",
+        "opt/anomalous/interactive",
+        "kernel.native_interactive_test",
         "native_storage_device",
         "native_durable_fixture",
         "opt/anomalous-durable",

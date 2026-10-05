@@ -9,6 +9,7 @@ publish = false
 [features]
 failure_proof = []
 repeated_proof = []
+interactive_proof = ["dep:anomalous-workspace-service", "dep:anomalous-desktop-workspace"]
 
 [[bin]]
 name = "anomalous-native-durable-client"
@@ -21,3 +22,5 @@ anomalous-abi.workspace = true
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }
 anomalous-native-runtime = { path = "../../crates/anomalous-native-runtime" }
 anomalous-document-protocol = { path = "../../crates/anomalous-document-protocol" }
+anomalous-workspace-service = { path = "../anomalous-workspace-service", optional = true }
+anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace", optional = true }

@@ -813,6 +813,31 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     if usize::from(irq) >= pic_vector_count {
         interrupt_fatal(interrupt_fatal_reason::invalid_vector);
     }
+    let _interactive_input = false;
+    #[cfg(all(
+        feature = "native_interactive_editor_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev",
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ))]
+    let _interactive_input = super::dispatcher_runtime::interactive_input_active() && irq == 1;
     let _workspace_input = false;
     #[cfg(all(
         feature = "workspace_dev",
@@ -847,7 +872,7 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
         ),
         not(test)
     ))]
-    if origin == interrupt_origin::user && irq != 0 && !_workspace_input {
+    if origin == interrupt_origin::user && irq != 0 && !_workspace_input && !_interactive_input {
         interrupt_fatal(interrupt_fatal_reason::unexpected_source);
     }
     if initialization.load(Ordering::Acquire) != initialization_ready {
@@ -965,6 +990,32 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     ))]
     if origin == interrupt_origin::user && super::workspace_runtime::is_active() {
         return super::workspace_runtime::resume_interrupt(frame_address);
+    }
+    #[cfg(all(
+        feature = "native_interactive_editor_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev",
+            feature = "native_durable_failure_test",
+            feature = "native_relaunch_test",
+            feature = "elf_application_test"
+        ))
+    ))]
+    if origin == interrupt_origin::user && _interactive_input {
+        return super::dispatcher_runtime::resume_interactive_input(frame_address);
     }
     frame_address
 }
@@ -2062,4 +2113,45 @@ mod tests {
             ps2_setup_status::device_rejected_command
         );
     }
+}
+
+/// Select only PIT and the already initialized keyboard for this isolated
+/// native profile. Storage remains polled with IF clear and no disk IRQ grant.
+#[cfg(all(
+    feature = "native_interactive_editor_test",
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev",
+        feature = "native_durable_failure_test",
+        feature = "native_relaunch_test",
+        feature = "elf_application_test"
+    ))
+))]
+pub(super) fn restrict_to_interactive_input() -> bool {
+    let was_enabled = disable_interrupts_and_read_previous();
+    if !critical_section_available(initialization.load(Ordering::Acquire), was_enabled)
+        || !input_available.load(Ordering::Acquire)
+        || !ps2_configured.load(Ordering::Acquire)
+    {
+        return false;
+    }
+    let mask = pic_all_masked & !pic_timer_mask & !pic_keyboard_mask;
+    write_master_mask(mask);
+    write_slave_mask(pic_all_masked);
+    master_mask.load(Ordering::Acquire) == mask
+        && slave_mask.load(Ordering::Acquire) == pic_all_masked
+        && !interrupts_enabled()
 }
