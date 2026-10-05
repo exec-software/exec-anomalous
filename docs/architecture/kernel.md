@@ -1,5 +1,32 @@
 # Kernel foundation architecture
 
+## Retained workspace admission
+
+Proposed [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
+adds a separate `owned_workspace_test` profile over one retained prepared
+launch. Trusted selection admits exactly 32 RX pages, eight RW/NX data pages
+and a 64 KiB user stack, with surrounding guards and an exclusive 16 KiB
+transition stack. Earlier application and workspace limits are unchanged.
+The complete workspace/compositor keeps its GPR/CR0.TS contract and fixed
+`INT 0xf3` mailbox; this does not select the eager application CPU profile.
+
+The owner retains 69 frames in five leases, plus the 576-frame private display
+stage. Every gate binds the exact frame, root, transition stack, running task
+and first-page mailbox alias. A fixed copied header and the existing pure
+decoder support that supervisor high alias without widening the legacy
+identity-mapped transport. Presentation temporarily selects bootstrap CR3 in
+an IF-clear scope, restoring the exact retained root before returning to user
+code. Terminal withdrawal restores the bootstrap continuation and CPU/stack
+state before clearing storage and reclaiming mappings.
+
+Separate guard-write and NX-execution admissions retire before the interactive
+desktop starts. Ordered lifecycle records check zeroing, wide data/stack probes
+and exact resource restoration. The
+[qualification log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
+records static review and guest evidence. The native editor bridge, three-owner
+scheduling, storage service routes and cross-task focus policy remain separate
+integration work.
+
 ## Status
 
 This document separates mechanisms observed in the current x86-64 kernel from

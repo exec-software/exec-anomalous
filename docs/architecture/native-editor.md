@@ -224,8 +224,13 @@ or a new launcher entry.
 
 Native integration first needs explicit workspace execution and storage
 admission: its existing 64 KiB user stack does not fit the application's 8 KiB
-profile, and two 18,432-byte content frames need qualified storage. A single
-three-owner coordinator, task-bound routes and cross-task focus fencing follow.
+profile. [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
+implements that separate retained single-workspace profile with the bridge
+disabled; its [qualification log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
+records the evidence. The two 18,432-byte content frames still need qualified
+storage outside its remaining stack margin. A single three-owner coordinator,
+explicit CPU-state composition, task-bound routes and cross-task focus fencing
+follow. Workspace admission alone does not connect the native editor window.
 The [portable qualification log](../../notebook/Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
 records passing host composition, required checks and unchanged default native
 artifacts, with separate desktop QEMU/VirtualBox regression evidence.

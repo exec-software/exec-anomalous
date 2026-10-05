@@ -162,12 +162,29 @@ The actual Electron frontend remains unported. The
 [Editor Workspace Bridge Log](../Development/2026-10-05%20Editor%20Workspace%20Bridge%20Log.md)
 records the gate's evidence and limits.
 
-The next native prerequisite is an explicit workspace execution layout: the
-current workspace needs a 64 KiB user stack and a larger executable span than
-the application's 8 KiB stack/32 KiB code profile admits. Two content buffers
-also need qualified storage outside the nearly full workspace stack. Then one
-coordinator can own the three independently mapped tasks and route focus/input,
+## Retained workspace — native admission gate
+
+[ADR 0067](../../docs/adr/0067-qualify-retained-native-workspace-admission.md)
+implements a separate retained launch for the real workspace: 128 KiB RX,
+32 KiB RW/NX data, a 64 KiB user stack and a private 16 KiB transition stack.
+The opt-in profile preserves the GPR/CR0.TS mailbox contract and existing
+desktop behavior. Guard-write and NX-execution probes retire before desktop
+entry; normal exits and contained failures restore the exact bootstrap state
+and owned resources. Uncertain kernel invariants retain ownership and halt.
+
+The final emitted user bound remains 61,240/65,536 bytes. Bootstrap with IRQ
+uses at most 28,191/65,536 bytes, and the gate with nested idle IRQ uses
+5,310/16,384 bytes. The first guest exposed an identity-alias assumption in
+the old header reader; a narrow owned-header copy fixes it without widening
+legacy transport bounds. The [Owned Workspace Admission Log](../Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
+records the failed attempt, exact corrected artifacts and qualification.
+
+Two editor content buffers still need qualified storage outside the nearly
+full workspace stack. The next coordinator must retain three independently
+mapped tasks, compose their CPU-state contracts and route focus/input,
 observations and document traffic without competing framebuffer owners.
+The portable bridge remains disabled in native images, so workspace admission
+does not yet put the durable native reference editor inside a desktop window.
 
 ## Native filesystem — architecture selected, implementation pending
 

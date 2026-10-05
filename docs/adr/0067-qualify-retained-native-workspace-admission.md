@@ -15,7 +15,7 @@ These are different execution paths, not interchangeable root addresses.
 
 [ADR 0066](0066-model-an-owner-bound-editor-workspace-bridge.md) qualifies the
 portable editor/workspace bridge. Native integration remains gated by workspace
-admission. The qualified workspace RX payload is 88,578 bytes and its emitted
+admission. The prior high-address workspace RX payload is 88,578 bytes and its emitted
 user-stack bound is 61,240 bytes. Neither fits the preceding application's
 32 KiB RX and 8 KiB stack profile. Increasing a task count or copying the
 portable bridge's two pixel buffers onto that stack is insufficient.
@@ -48,6 +48,8 @@ the lower canonical user-address limit. The first data page remains the fixed
 mailbox. Initialized data starts at `0x801000` and occupies at most the remaining
 seven pages. The RX allocation is exactly 128 KiB; the admitted initialized code
 extent still comes from the inspected payload length and must fit that bound.
+The proof artifact further limits linked initialized/BSS data to three pages
+after the mailbox, reserving the remaining pages for wide-data canaries.
 Zero padding is not an additional admitted return-instruction extent.
 
 Reserve a guard page immediately before and after each region, and reserve the
@@ -75,8 +77,8 @@ adds four data frames, and the resident page-table tree adds nine table frames:
 576-frame full-screen stage makes the expected total 645 frames in six leases
 (636 data frames and nine table frames). The supervisor physical-access alias
 borrows reserved bootstrap tables; its geometry is not an additional RAM grant.
-These are required accounting expectations, pending actual implementation and
-qualification, not measured results.
+The implementation checks these exact accounting expectations; guest
+qualification must independently exercise the resulting admission and release.
 
 Retain every acquired owner and cleanup-progress flag after partial preparation,
 registration, admission or release failure. Do not replace explicit cancellation
@@ -102,7 +104,9 @@ FXSAVE/FXRSTOR session or qualify extended CPU-state isolation between tasks.
 
 On every gate, exception and user-origin IRQ, validate the complete retained
 frame address, current root, selected transition stack, task identity/state and
-admitted code/stack return bounds. Treat invalid userspace flags, mailbox or
+owner. Normal gate and IRQ returns also validate admitted code/stack return
+bounds. Expected guard/NX exceptions instead match their exact scenario frame;
+the intentional NX instruction address lies outside RX. Treat invalid userspace flags, mailbox or
 return state as attributable workspace faults only after kernel-owned frame
 identity has been established. A fabricated or unowned supervisor frame is a
 kernel invariant failure, not permission to clean up a guessed owner.
