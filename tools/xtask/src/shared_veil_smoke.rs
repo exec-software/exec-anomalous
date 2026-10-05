@@ -370,6 +370,7 @@ mod tests {
             "owned_dispatcher_test",
             "dispatcher_test",
             "workspace_dev",
+            "owned_workspace_test",
         ] {
             let features = [feature, lower];
             assert!(selected(&features));
@@ -382,6 +383,7 @@ mod tests {
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
+            assert!(!owned_workspace::selected(&features));
         }
         for higher in [
             "fault_test",

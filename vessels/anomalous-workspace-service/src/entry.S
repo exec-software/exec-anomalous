@@ -1,4 +1,4 @@
-.set workspace_mailbox, 0x0000600000080000
+.set workspace_mailbox, @workspace_mailbox@
 .set workspace_gate, 0xf3
 .section .text.workspace_entry,"ax",@progbits
 .p2align 4
@@ -6,6 +6,42 @@
 .type anomalous_workspace_service_entry, @function
 anomalous_workspace_service_entry:
     cld
+.if @owned_admission@
+    # Owned-only admission checks use reserved zero-tail and bottom-stack words.
+    # RDI is the trusted initial scenario; no mailbox ABI is changed.
+    movabsq $0x804000, %rdx
+    cmpq $0, (%rdx)
+    jne .Lowned_entry_failed
+    movabsq $0x6f776e65645f7277, %rax
+    movq %rax, (%rdx)
+    movabsq $0x807ff8, %rdx
+    cmpq $0, (%rdx)
+    jne .Lowned_entry_failed
+    movq %rax, (%rdx)
+    movabsq $0x7ffffffee000, %rdx
+    cmpq $0, (%rdx)
+    jne .Lowned_entry_failed
+    movabsq $0x6f776e65645f7374, %rax
+    movq %rax, (%rdx)
+    testq %rdi, %rdi
+    je .Lowned_entry_normal
+    cmpq $1, %rdi
+    je .Lowned_entry_guard
+    cmpq $2, %rdi
+    jne .Lowned_entry_failed
+    movabsq $0x807000, %rax
+.global anomalous_workspace_service_nx_instruction
+anomalous_workspace_service_nx_instruction:
+    jmpq *%rax
+.Lowned_entry_guard:
+    movabsq $0x808000, %rdx
+.global anomalous_workspace_service_guard_instruction
+anomalous_workspace_service_guard_instruction:
+    movq %rax, (%rdx)
+.Lowned_entry_failed:
+    ud2
+.Lowned_entry_normal:
+.endif
     callq anomalous_workspace_service_run
     ud2
 .size anomalous_workspace_service_entry, . - anomalous_workspace_service_entry

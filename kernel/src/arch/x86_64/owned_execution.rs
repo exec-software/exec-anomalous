@@ -1241,6 +1241,288 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 }
 
+/// A distinct, controller-selected single workspace owner. The existing
+/// application preparation paths retain their original geometry and counts.
+#[cfg(feature = "owned_workspace_test")]
+impl owned_execution_group<1> {
+    /// Prepare the low-linked workspace without publishing a task. The linked
+    /// data starts after the zeroed one-page mailbox, at user_data_base + 4096.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, exact reserved Threshold bootstrap tree.
+    /// Both sources are immutable initialized kernel rodata. Retain this owner
+    /// on every error until explicit finish succeeds; no callback may escape.
+    pub(super) unsafe fn prepare_workspace(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payload: (u64, u64),
+        linked_data: (u64, u64),
+    ) -> Result<(), &'static str> {
+        if self.access.alias_entry().is_some()
+            || self.prepared
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+        {
+            return Err("workspace_owned_prepare_state");
+        }
+        let ro_start = linker_address!(kernel_rodata_start);
+        let ro_end = linker_address!(kernel_rodata_end);
+        let (source, length) = payload;
+        let (data_source, data_length) = linked_data;
+        if source < ro_start
+            || length == 0
+            || length > 32 * page_size
+            || source.checked_add(length).is_none_or(|end| end > ro_end)
+            || data_length > 7 * page_size
+            || (data_length == 0 && data_source != 0)
+            || (data_length != 0
+                && (data_source < ro_start
+                    || data_source
+                        .checked_add(data_length)
+                        .is_none_or(|end| end > ro_end)))
+        {
+            return Err("workspace_owned_payload_extent");
+        }
+        // SAFETY: The exclusive bootstrap contract retains any partial install.
+        unsafe { self.access.install() }.map_err(|_| "workspace_owned_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("owned_bootstrap_stack")?;
+        // SAFETY: Exclusively owned initialized descriptors on this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("owned_bootstrap_state");
+        }
+        let mapping = make_workspace_stage(&self.access, self.bootstrap_stack)?;
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, length, user_code_base, 2, user_stack_top)
+                .map_err(|_| "workspace_owned_entry_plan")?;
+        self.launches[0] = Some(prepared_launch::new_workspace(mapping, admission));
+        // SAFETY: Retained before the first allocation. Both callbacks populate
+        // only owned data leases, with full-region readback and no live root.
+        unsafe {
+            self.launches[0]
+                .as_mut()
+                .ok_or("owned_launch_missing")?
+                .prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    populate(mapping, access, 0, source, length)
+                        && populate_workspace_data(mapping, access, data_source, data_length)
+                })
+        }
+        .map_err(|_| "workspace_owned_launch_prepare")?;
+        // SAFETY: Exclusive RAM, cleared and independently read back.
+        let lease = unsafe {
+            allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                self.access.clear_and_verify(range)
+            })
+        }
+        .map_err(|_| "owned_stack_allocate")?;
+        self.stacks[0] = Some(transition_stack {
+            lease,
+            bound: false,
+        });
+        let stack = self.stacks[0].as_mut().ok_or("owned_stack_missing")?;
+        allocator
+            .bind(&stack.lease)
+            .map_err(|_| "owned_stack_bind")?;
+        stack.bound = true;
+        let frame = self.frame(0)?;
+        let mut initial = scheduler_frame::initial(admission.bounds().entry());
+        initial.stack_pointer = admission.bounds().initial_stack_pointer();
+        // SAFETY: Exact aligned frame tail of the retained private 16KiB stack.
+        unsafe { ptr::write(frame, initial) };
+        self.prepared = true;
+        Ok(())
+    }
+
+    /// The sole retained mailbox's supervisor alias, not an arbitrary user
+    /// pointer. The caller must never retain or use it beyond this owner's
+    /// lifetime, and must separately validate its current task before access.
+    pub(super) fn workspace_mailbox_alias(
+        &self,
+        index: usize,
+    ) -> Result<physical_range, &'static str> {
+        if index != 0
+            || !self.prepared
+            || self.finishing
+            || self.released
+            || !self.access.is_current()
+        {
+            return Err("workspace_owned_mailbox_state");
+        }
+        let launch = self.launches[0].as_ref().ok_or("owned_launch_missing")?;
+        if !launch.is_workspace_profile() || !launch.mapping().is_ready() {
+            return Err("workspace_owned_mailbox_profile");
+        }
+        let data = launch
+            .mapping()
+            .data_range(1)
+            .ok_or("workspace_owned_mailbox_range")?;
+        if data.length != 8 * page_size {
+            return Err("workspace_owned_mailbox_range");
+        }
+        let extent = planned_physical_window::new(
+            physical_range::new(0, paging::identity_map_limit),
+            proof_window_base,
+        )
+        .and_then(|window| window.plan_virtual_extent(physical_range::new(data.base, page_size)))
+        .map_err(|_| "workspace_owned_mailbox_alias")?;
+        Ok(physical_range::new(extent.base(), extent.length()))
+    }
+
+    fn workspace_current(&self, index: usize) -> bool {
+        index == 0
+            && self.prepared
+            && self.selecting
+            && !self.finishing
+            && !self.released
+            && self.registered[0]
+            && self.activated[0]
+            && self.access.is_current()
+            && self.launches[0].as_ref().is_some_and(|launch| {
+                launch.is_workspace_profile()
+                    && launch.is_committed()
+                    && launch.mapping().is_ready()
+            })
+            && self.root(0).ok() == Some(paging::read_cr3())
+            && self.transition_stack_top(0).ok()
+                == Some(unsafe { descriptors::selected_privilege_stack_top() })
+            && self
+                .stack_extent(0)
+                .is_ok_and(|stack| stack_contains_rsp(stack, 4096))
+            && !super::interrupts::interrupts_enabled()
+    }
+
+    /// Temporarily expose boot-only MMIO without mapping it into the workspace
+    /// root. This preserves the retained owner and its exact privilege stack.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked; caller has validated the sole unscheduled
+    /// running workspace task and captured its GPR-only/TS fault profile. The
+    /// callback is integer-only, cannot enable IRQ, dispatch, copy user memory,
+    /// alter paging/TSS/CPU controls, or escape except by fail-stop. Any Err is
+    /// fail-stop with ownership retained: never resume, retry, or clean up.
+    pub(super) unsafe fn with_workspace_bootstrap<T>(
+        &mut self,
+        index: usize,
+        callback: impl FnOnce() -> T,
+    ) -> Result<T, &'static str> {
+        if !self.workspace_current(index) {
+            return Err("workspace_present_owner");
+        }
+        let root = self.root(index)?;
+        let top = self.transition_stack_top(index)?;
+        let stack = self.stack_extent(index)?;
+        // SAFETY: Both roots retain the resident return path and high alias;
+        // the callback never schedules and RSP0 remains unchanged.
+        unsafe { paging::write_cr3(self.access.bootstrap_root()) };
+        if paging::read_cr3() != self.access.bootstrap_root() || !self.access.is_current() {
+            return Err("workspace_present_bootstrap");
+        }
+        let result = callback();
+        if super::interrupts::interrupts_enabled()
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !self.access.is_current()
+            || unsafe { descriptors::selected_privilege_stack_top() } != top
+            || !stack_contains_rsp(stack, 4096)
+        {
+            return Err("workspace_present_callback");
+        }
+        // SAFETY: Exact admitted root, unchanged retained alias and task frame.
+        unsafe { paging::write_cr3(root) };
+        if !self.workspace_current(index) {
+            return Err("workspace_present_restore");
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(feature = "owned_workspace_test")]
+fn make_workspace_stage(
+    access: &bootstrap_physical_access_group<1>,
+    stack: physical_range,
+) -> Result<staged_mapping, &'static str> {
+    let stack_base = user_stack_top - 16 * page_size;
+    let requests = [
+        (user_code_base, 32, false, true),
+        (user_data_base, 8, true, false),
+        (stack_base, 16, true, false),
+    ]
+    .map(
+        |(virtual_address, page_count, writable, executable)| mapping_request {
+            virtual_address,
+            page_count,
+            permissions: page_permissions {
+                user: true,
+                writable,
+                executable,
+            },
+        },
+    );
+    let reserved = [
+        (0, 512),
+        (user_code_base - page_size, 1),
+        (user_code_base + 32 * page_size, 1),
+        (user_data_base - page_size, 1),
+        (user_data_base + 8 * page_size, 1),
+        (stack_base - page_size, 1),
+        (user_stack_top, 1),
+    ]
+    .map(|(virtual_address, page_count)| reserved_request {
+        virtual_address,
+        page_count,
+    });
+    let plan = mapping_plan::new(
+        &requests,
+        &reserved,
+        mapping_budget {
+            data_pages: 56,
+            table_frames: 8,
+        },
+    )
+    .map_err(|_| "workspace_owned_mapping_plan")?;
+    make_resident_stage(access, stack, plan)
+}
+
+#[cfg(feature = "owned_workspace_test")]
+fn populate_workspace_data(
+    mapping: &staged_mapping,
+    access: &mut bootstrap_physical_access_group<1>,
+    source: u64,
+    length: u64,
+) -> bool {
+    let Some(data) = mapping.data_range(1) else {
+        return false;
+    };
+    if data.length != 8 * page_size || length > 7 * page_size {
+        return false;
+    }
+    for offset in (0..data.length).step_by(8) {
+        let mut bytes = [0; 8];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            if let Some(input) = (offset + index as u64)
+                .checked_sub(page_size)
+                .filter(|at| *at < length)
+            {
+                // SAFETY: Immutable linked rodata validated before allocation.
+                *byte = unsafe { ptr::read_volatile((source + input) as *const u8) };
+            }
+        }
+        let word = u64::from_le_bytes(bytes);
+        // SAFETY: Whole word of inactive exclusively owned data; all mailbox,
+        // BSS and page-slack bytes are explicitly zeroed and verified as well.
+        if !unsafe { access.write_word(data.base + offset, word) }
+            || unsafe { access.read_word(data.base + offset) } != Some(word)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 // Feature-selected immutable image input; the qualified flat-native method
 // retains its exact argument geometry when ELF comparison is not selected.
 #[cfg(all(

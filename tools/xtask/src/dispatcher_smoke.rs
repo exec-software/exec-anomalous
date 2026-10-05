@@ -399,13 +399,18 @@ mod tests {
             feature,
             "scheduler_test",
             "smoke_test",
-            "workspace_dev"
+            "workspace_dev",
+            "owned_workspace_test",
         ]));
         assert!(!selected(all_kernel_features));
         for conflict in all_kernel_features.iter().filter(|value| {
             !matches!(
                 **value,
-                "dispatcher_test" | "scheduler_test" | "smoke_test" | "workspace_dev"
+                "dispatcher_test"
+                    | "scheduler_test"
+                    | "smoke_test"
+                    | "workspace_dev"
+                    | "owned_workspace_test"
             )
         }) {
             assert!(!selected(&[feature, conflict]));

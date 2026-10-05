@@ -589,6 +589,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
+            owned_workspace::feature,
         ] {
             let values = [feature, lower];
             assert!(selected(&values));
@@ -599,6 +600,7 @@ mod tests {
             assert!(!owned_dispatcher_smoke::selected(&values));
             assert!(!dispatcher_smoke::selected(&values));
             assert!(!workspace_dev::selected(&values));
+            assert!(!owned_workspace::selected(&values));
         }
         for (higher, selector) in [
             (

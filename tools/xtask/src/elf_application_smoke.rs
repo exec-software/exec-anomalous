@@ -280,6 +280,7 @@ mod tests {
             "owned_dispatcher_test",
             "dispatcher_test",
             "workspace_dev",
+            "owned_workspace_test",
         ] {
             let combined = [feature, lower];
             assert!(selected(&combined));
@@ -289,6 +290,7 @@ mod tests {
             assert!(!owned_dispatcher_smoke::selected(&combined));
             assert!(!dispatcher_smoke::selected(&combined));
             assert!(!workspace_dev::selected(&combined));
+            assert!(!owned_workspace::selected(&combined));
         }
         for higher in [
             "linux_application_test",

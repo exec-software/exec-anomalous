@@ -1,3 +1,4 @@
+.PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
 .PHONY: elf-relaunch-inspect elf-relaunch-image elf-relaunch-smoke native-relaunch-inspect native-relaunch-image native-relaunch-smoke elf-document-inspect elf-document-image elf-document-smoke native-runtime-inspect native-runtime-image native-runtime-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-editor-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
 image:
@@ -216,6 +217,15 @@ desktop-virtualbox: desktop-image
 workspace-image:
 	cargo xtask workspace-image
 
+owned-workspace-image:
+	cargo xtask owned-workspace-image
+
+owned-workspace-inspect:
+	cargo xtask owned-workspace-inspect
+
+owned-workspace-smoke:
+	cargo xtask owned-workspace-smoke
+
 workspace-run:
 	cargo xtask workspace-run
 
@@ -294,6 +304,7 @@ check:
 	cargo test --package kernel --lib --features semantic_surface_presentation_test
 	cargo test --package kernel --lib --features desktop_dev
 	cargo test --package kernel --lib --features workspace_dev
+	cargo test --package kernel --lib --features owned_workspace_test
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -413,6 +424,8 @@ check:
 	cargo clippy --package xtask --all-targets -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test,owned_dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_application_test -- -D warnings

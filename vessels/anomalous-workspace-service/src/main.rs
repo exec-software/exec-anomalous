@@ -27,7 +27,7 @@ use core::{mem, panic::PanicInfo};
 
 mod mailbox_copy;
 
-const mailbox_address: usize = 0x0000_6000_0008_0000;
+const mailbox_address: usize = include!(concat!(env!("OUT_DIR"), "/mailbox.rs"));
 const payload_offset: usize = 40;
 const display_header_size: usize = 40;
 const display_payload_size: u32 = (display_header_size + row_byte_count) as u32;
@@ -38,7 +38,7 @@ const _: () = {
     assert!(payload_offset + display_payload_size as usize <= 4096);
 };
 
-global_asm!(include_str!("entry.S"), options(att_syntax));
+global_asm!(include_str!(env!("WORKSPACE_ENTRY")), options(att_syntax));
 unsafe extern "C" {
     fn anomalous_workspace_service_rite();
     fn anomalous_workspace_service_controlled_fault() -> !;

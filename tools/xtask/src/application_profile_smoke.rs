@@ -546,7 +546,8 @@ mod tests {
             "dispatcher_test",
             "scheduler_test",
             "smoke_test",
-            "workspace_dev"
+            "workspace_dev",
+            "owned_workspace_test",
         ]));
         assert!(!selected(all_kernel_features));
         for conflict in all_kernel_features.iter().filter(|value| {
@@ -558,6 +559,7 @@ mod tests {
                     | "scheduler_test"
                     | "smoke_test"
                     | "workspace_dev"
+                    | "owned_workspace_test"
             )
         }) {
             assert!(!selected(&[feature, conflict]));
@@ -565,11 +567,13 @@ mod tests {
         for other in [
             dispatcher_smoke::feature,
             workspace_dev::feature,
+            owned_workspace::feature,
             desktop_dev::feature,
         ] {
             let features = [feature, other];
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
+            assert!(!owned_workspace::selected(&features));
             assert!(!desktop_dev::selected(&features));
         }
         for marker in [

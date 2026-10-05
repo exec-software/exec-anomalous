@@ -512,6 +512,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
+            owned_workspace::feature,
         ] {
             assert!(selected(&[feature, lower]));
         }

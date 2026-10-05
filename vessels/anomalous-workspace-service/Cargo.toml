@@ -12,6 +12,10 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+default = []
+owned_admission = []
+
 [dependencies]
 anomalous-window-surface.workspace = true
 anomalous-abi.workspace = true

@@ -143,7 +143,7 @@ impl<'a> driver<'a> {
                 &frame_record(self.frames),
                 io.deadline,
             )?;
-            verify_transcript(
+            io.files.profile.verify(
                 &read_bounded_optional_utf8_file(&io.files.log_part, transcript_limit)?,
                 io.pages,
                 self.frames,
@@ -541,17 +541,16 @@ fn exercise(driver: &mut driver<'_>) -> Result<(Vec<u8>, Vec<u8>), String> {
 }
 
 pub(super) fn smoke() -> Result<(), String> {
-    let image = build()?;
+    smoke_image(&build()?, workspace_profile::legacy)
+}
+pub(super) fn smoke_image(image: &built_image, profile: workspace_profile) -> Result<(), String> {
     let root = repository_root()?;
-    let directory = root.join("build/workspace-editor-smoke");
+    let directory = profile.directory(&root, "workspace-editor-smoke");
     fs::create_dir_all(&directory).map_err(|_| "create editor smoke directory")?;
     let boot = directory.join("boot.img");
     fs::copy(&image.path, &boot).map_err(|_| "copy private editor smoke boot image")?;
-    let pages = fs::metadata(root.join("build/workspace_service.bin"))
-        .map_err(|_| "inspect editor workspace image extent")?
-        .len()
-        .div_ceil(4096);
-    let mut files = captures::new(&directory)?;
+    let pages = profile.pages(&root)?;
+    let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
         .current_dir(&root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
@@ -582,7 +581,7 @@ pub(super) fn smoke() -> Result<(), String> {
     child.terminate_and_reap();
     let (initial, capacity, frames) = result?;
     let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-    verify_transcript(&transcript, pages, frames, Some("task_exit"))?;
+    profile.verify(&transcript, pages, frames, Some("task_exit"))?;
     for (path, bytes) in [
         (&files.log, transcript.as_bytes()),
         (&files.initial, initial.as_slice()),

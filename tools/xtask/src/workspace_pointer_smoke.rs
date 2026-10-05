@@ -60,7 +60,7 @@ impl<'a> pointer_driver<'a> {
         let deadline = Instant::now() + Duration::from_secs(300);
         wait_for(child, &files.log_part, &frame_record(1), deadline)?;
         let text = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-        verify_transcript(&text, pages, 1, None)?;
+        files.profile.verify(&text, pages, 1, None)?;
         let records = text
             .strip_suffix("\r\n")
             .unwrap()
@@ -233,6 +233,13 @@ impl<'a> pointer_driver<'a> {
     }
 
     fn withdraw(&mut self) -> Result<(), String> {
+        if self.files.profile == workspace_profile::owned {
+            self.records.push(owned_workspace::released_record(
+                "desktop",
+                "task_exit",
+                self.frames,
+            ));
+        }
         let tail = fallback_records(self.frames, "task_exit");
         self.records.extend_from_slice(&tail[..3]);
         type_monitor_named_key(&mut self.monitor, "esc")?;
@@ -253,7 +260,11 @@ impl<'a> pointer_driver<'a> {
     }
 
     fn restart(&mut self) -> Result<(), String> {
-        self.records.extend(restart_records(self.pages, 2));
+        let mut restart = restart_records(self.pages, 2);
+        if self.files.profile == workspace_profile::owned {
+            restart.insert(3, owned_workspace::prepared_record("desktop"));
+        }
+        self.records.extend(restart);
         let (model, control, ticket) = desktop::new_demo(1024, 768).map_err(|e| e.code())?;
         self.model = model;
         self.control = control;
@@ -834,10 +845,15 @@ fn release_sequence(driver: &mut pointer_driver<'_>) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String> {
-    let directory = root.join("build/workspace-pointer-smoke");
+pub(super) fn run(
+    root: &Path,
+    image: &Path,
+    pages: u64,
+    profile: workspace_profile,
+) -> Result<usize, String> {
+    let directory = profile.directory(root, "workspace-pointer-smoke");
     fs::create_dir_all(&directory).map_err(|_| "create pointer smoke artifact directory")?;
-    let mut files = captures::new(&directory)?;
+    let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])

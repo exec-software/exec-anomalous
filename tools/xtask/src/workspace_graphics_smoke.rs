@@ -245,10 +245,15 @@ fn draw(scene: u8) -> Result<Vec<u8>, String> {
     Ok(pixels)
 }
 
-pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String> {
-    let directory = root.join("build/workspace-graphics-smoke");
+pub(super) fn run(
+    root: &Path,
+    image: &Path,
+    pages: u64,
+    profile: workspace_profile,
+) -> Result<usize, String> {
+    let directory = profile.directory(root, "workspace-graphics-smoke");
     fs::create_dir_all(&directory).map_err(|_| "create graphics smoke artifact directory")?;
-    let mut files = captures::new(&directory)?;
+    let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
@@ -291,7 +296,7 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
         let mut chart = Vec::new();
         for sequence in 1..=keys.len() + 1 {
             wait_for(child, &files.log_part, &frame_record(sequence), deadline)?;
-            verify_transcript(
+            profile.verify(
                 &read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?,
                 pages,
                 sequence,
@@ -333,7 +338,7 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
     let (gradient, chart) = result?;
     let frames = keys.len() + 1;
     let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-    verify_transcript(&transcript, pages, frames, Some("task_exit"))?;
+    profile.verify(&transcript, pages, frames, Some("task_exit"))?;
     for (path, bytes) in [
         (&files.log, transcript.as_bytes()),
         (&files.initial, gradient.as_slice()),

@@ -23,7 +23,8 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.iter().any(|value| {
             matches!(
                 *value,
-                "dispatcher_test"
+                "owned_workspace_test"
+                    | "dispatcher_test"
                     | "owned_dispatcher_test"
                     | "fault_test"
                     | "ny_object_test"
@@ -364,7 +365,43 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
 const transcript_limit: usize = 128 * 1024;
 const frame_length: usize = 16 + 1024 * 768 * 3;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum workspace_profile {
+    legacy,
+    owned,
+}
+impl workspace_profile {
+    fn directory(self, root: &Path, name: &str) -> PathBuf {
+        match self {
+            Self::legacy => root.join("build").join(name),
+            Self::owned => root.join("build/owned-workspace/smoke").join(name),
+        }
+    }
+    fn verify(
+        self,
+        transcript: &str,
+        pages: u64,
+        frames: usize,
+        fallback: Option<&str>,
+    ) -> Result<(), String> {
+        match self {
+            Self::legacy => verify_transcript(transcript, pages, frames, fallback),
+            Self::owned => owned_workspace::verify_transcript(transcript, pages, frames, fallback),
+        }
+    }
+    fn pages(self, root: &Path) -> Result<u64, String> {
+        match self {
+            Self::owned => Ok(32),
+            Self::legacy => Ok(fs::metadata(root.join("build/workspace_service.bin"))
+                .map_err(|_| "inspect workspace payload extent")?
+                .len()
+                .div_ceil(4096)),
+        }
+    }
+}
+
 struct captures {
+    profile: workspace_profile,
     log_part: PathBuf,
     frame_part: PathBuf,
     log: PathBuf,
@@ -377,8 +414,13 @@ struct captures {
     published: bool,
 }
 impl captures {
+    #[cfg(test)]
     fn new(build: &Path) -> Result<Self, String> {
+        Self::new_profile(build, workspace_profile::legacy)
+    }
+    fn new_profile(build: &Path, profile: workspace_profile) -> Result<Self, String> {
         let result = Self {
+            profile,
             log_part: build.join("workspace_smoke.log.part"),
             frame_part: build.join("workspace_smoke.ppm.part"),
             log: build.join("workspace_smoke.log"),
@@ -444,7 +486,7 @@ fn frame_record(sequence: usize) -> String {
         r#"{{"schema":1,"event":"workspace_service.frame_presented","level":"info","sequence":{sequence},"rows":768,"width":1024,"height":768}}"#
     )
 }
-fn fallback_records(frames: usize, reason: &str) -> Vec<String> {
+pub(super) fn fallback_records(frames: usize, reason: &str) -> Vec<String> {
     vec![
         format!(r#"{{"schema":1,"event":"workspace_service.withdrawn","level":"info","reason":"{reason}","frames_presented":{frames},"resources_restored":true}}"#),
         r#"{"schema":1,"event":"bootstrap_shell.ready","level":"info","input":"interrupt_ps2_set_1","input_available":true,"input_source_generation":1,"input_queue_capacity":64,"line_capacity":128}"#.into(),
@@ -455,7 +497,7 @@ fn fallback_records(frames: usize, reason: &str) -> Vec<String> {
         r#"{"schema":1,"event":"bootstrap_shell.prompt","level":"debug","after_sequence":1}"#.into(),
     ]
 }
-fn verify_transcript(
+pub(super) fn verify_transcript(
     transcript: &str,
     pages: u64,
     frames: usize,
@@ -574,16 +616,24 @@ fn capture_frame(
 pub(super) fn editor_smoke() -> Result<(), String> {
     editor_smoke::smoke()
 }
+pub(super) fn editor_smoke_image(
+    image: &built_image,
+    profile: workspace_profile,
+) -> Result<(), String> {
+    editor_smoke::smoke_image(image, profile)
+}
 
 pub(super) fn smoke() -> Result<(), String> {
+    smoke_image(&build()?, workspace_profile::legacy)
+}
+
+pub(super) fn smoke_image(image: &built_image, profile: workspace_profile) -> Result<(), String> {
     use anomalous_desktop_workspace::{client_grants, client_origin, desktop};
-    let image = build()?;
     let root = repository_root()?;
-    let pages = fs::metadata(root.join("build/workspace_service.bin"))
-        .map_err(|_| "inspect workspace payload extent")?
-        .len()
-        .div_ceil(4096);
-    let mut files = captures::new(&root.join("build"))?;
+    let pages = profile.pages(&root)?;
+    let directory = profile.directory(&root, "");
+    fs::create_dir_all(&directory).map_err(|_| "create workspace smoke directory")?;
+    let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
         .current_dir(&root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
@@ -633,7 +683,7 @@ pub(super) fn smoke() -> Result<(), String> {
         for sequence in 1..=keys.len() + 1 {
             wait_for(child, &files.log_part, &frame_record(sequence), deadline)?;
             let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-            verify_transcript(&transcript, pages, sequence, None)?;
+            profile.verify(&transcript, pages, sequence, None)?;
             let expected = reference_frame(&model.candidate(&ticket).map_err(|e| e.code())?)?;
             let captured = capture_frame(child, &mut monitor, &files, &expected, deadline)
                 .map_err(|error| format!("frame {sequence}: {error}"))?;
@@ -679,7 +729,7 @@ pub(super) fn smoke() -> Result<(), String> {
     child.terminate_and_reap();
     let (initial, customized, frames) = result?;
     let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-    verify_transcript(&transcript, pages, frames, Some("controlled_fault"))?;
+    profile.verify(&transcript, pages, frames, Some("controlled_fault"))?;
     for (path, bytes) in [
         (&files.log, transcript.as_bytes()),
         (&files.initial, initial.as_slice()),
@@ -688,12 +738,19 @@ pub(super) fn smoke() -> Result<(), String> {
         create_private_capture_file(path)?;
         fs::write(path, bytes).map_err(|_| "retain verified public workspace artifact")?;
     }
-    terminal_smoke(&root, &image.path, pages, "watchdog", "f11")?;
-    terminal_smoke(&root, &image.path, pages, "task_exit", "esc")?;
-    terminal_smoke(&root, &image.path, pages, "user_fault", "f10")?;
-    terminal_smoke(&root, &image.path, pages, "user_fault", "shift-f12")?;
-    let pointer_frames = pointer_smoke::run(&root, &image.path, pages)?;
-    let graphics_frames = graphics_smoke::run(&root, &image.path, pages)?;
+    terminal_smoke(&root, &image.path, pages, "watchdog", "f11", profile)?;
+    terminal_smoke(&root, &image.path, pages, "task_exit", "esc", profile)?;
+    terminal_smoke(&root, &image.path, pages, "user_fault", "f10", profile)?;
+    terminal_smoke(
+        &root,
+        &image.path,
+        pages,
+        "user_fault",
+        "shift-f12",
+        profile,
+    )?;
+    let pointer_frames = pointer_smoke::run(&root, &image.path, pages, profile)?;
+    let graphics_frames = graphics_smoke::run(&root, &image.path, pages, profile)?;
     files.published = true;
     println!(
         "native workspace passed: {frames} exact keyboard frames, {pointer_frames} pointer/Appearance frames, {graphics_frames} graphics surface frames, release-activated window/theme controls, drag-away and keyboard/chord cancellation, stale slot-generation rejection, Appearance pointer/keyboard choices and reuse, immutable RGB8 replacement, clipping and window lifecycle, two desktop sessions, controlled fault, watchdog, malformed context/mailbox, orderly exit, full resource restoration and working shell fallback"
@@ -706,12 +763,11 @@ fn terminal_smoke(
     pages: u64,
     reason: &str,
     key: &str,
+    profile: workspace_profile,
 ) -> Result<(), String> {
-    let directory = root
-        .join("build")
-        .join(format!("workspace-{reason}-{key}-smoke"));
+    let directory = profile.directory(root, &format!("workspace-{reason}-{key}-smoke"));
     fs::create_dir_all(&directory).map_err(|_| "create workspace termination smoke directory")?;
-    let mut files = captures::new(&directory)?;
+    let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
@@ -730,7 +786,7 @@ fn terminal_smoke(
         let mut monitor = child.stdin.take().ok_or("workspace monitor missing")?;
         let deadline = Instant::now() + Duration::from_secs(30);
         wait_for(child, &files.log_part, &frame_record(1), deadline)?;
-        verify_transcript(
+        profile.verify(
             &read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?,
             pages,
             1,
@@ -754,7 +810,7 @@ fn terminal_smoke(
     child.terminate_and_reap();
     result?;
     let transcript = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
-    verify_transcript(&transcript, pages, 1, Some(reason))?;
+    profile.verify(&transcript, pages, 1, Some(reason))?;
     create_private_capture_file(&files.log)?;
     fs::write(&files.log, transcript)
         .map_err(|_| "retain verified workspace termination transcript")?;

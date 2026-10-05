@@ -91,6 +91,7 @@ mod tests {
                 native_application_smoke::selected,
             ),
             (workspace_dev::feature, workspace_dev::selected),
+            (owned_workspace::feature, owned_workspace::selected),
         ] {
             assert!(selected(&[feature, lower]), "{lower}");
             assert!(!select(&[feature, lower]), "{lower}");

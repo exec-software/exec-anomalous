@@ -137,7 +137,7 @@ pub(super) unsafe fn load() {
         ))
     ),
     all(
-        feature = "owned_dispatcher_test",
+        any(feature = "owned_dispatcher_test", feature = "owned_workspace_test"),
         not(test),
         not(any(
             feature = "fault_test",

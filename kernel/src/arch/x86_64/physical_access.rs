@@ -112,7 +112,9 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// and unmodified throughout this owner's lifetime. No other CPU runs or can
     /// retain translations. The caller must retain this owner on every error.
     pub(super) unsafe fn install(&mut self) -> Result<(), access_error> {
-        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+        if !(matches!(task_count, 2 | 3)
+            || (cfg!(feature = "shared_veil_test") && task_count == 5)
+            || (cfg!(feature = "owned_workspace_test") && task_count == 1))
             || self.window.is_some()
         {
             return Err(access_error::invalid_state);
@@ -235,7 +237,9 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// Inert capacity/identity preflight. The hardware/alias admission remains
     /// in register_root and no borrower slot changes before its final readback.
     fn registration_slot(&self, root: u64) -> Result<usize, access_error> {
-        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+        if !(matches!(task_count, 2 | 3)
+            || (cfg!(feature = "shared_veil_test") && task_count == 5)
+            || (cfg!(feature = "owned_workspace_test") && task_count == 1))
             || root == 0
             || !root.is_multiple_of(page_size)
             || root >= paging::identity_map_limit
@@ -559,6 +563,29 @@ mod tests {
     }
 
     #[test]
+    fn workspace_single_root_requires_explicit_feature_and_has_no_spare_borrower() {
+        let mut single = bootstrap_physical_access_group::<1>::new();
+        single.root = root;
+        let first = single.registration_slot(0x100000);
+        if cfg!(feature = "owned_workspace_test") {
+            assert_eq!(first, Ok(0));
+            single.borrowers[0] = 0x100000;
+            for candidate in [root, 0x100000, 0x101000] {
+                assert_eq!(
+                    single.registration_slot(candidate),
+                    Err(access_error::invalid_state)
+                );
+                assert_eq!(single.borrowers, [0x100000]);
+            }
+            single.borrowers[0] = 0;
+            assert_eq!(single.registration_slot(0x101000), Ok(0));
+        } else {
+            assert_eq!(first, Err(access_error::invalid_state));
+            assert_eq!(single.borrowers, [0]);
+        }
+    }
+
+    #[test]
     fn third_root_capacity_is_explicit_and_rejected_registration_is_inert() {
         let mut pair = bootstrap_physical_access::new();
         let mut triple = bootstrap_physical_access_group::<3>::new();
@@ -604,7 +631,7 @@ mod tests {
         );
         // SAFETY: Unsupported capacity returns before any privileged access.
         assert_eq!(
-            unsafe { bootstrap_physical_access_group::<1>::new().install() },
+            unsafe { bootstrap_physical_access_group::<4>::new().install() },
             Err(access_error::invalid_state)
         );
     }

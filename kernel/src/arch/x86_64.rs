@@ -198,7 +198,7 @@ mod linux_application_calls;
 mod linux_syscall;
 mod mapping_plan;
 #[cfg(all(
-    feature = "owned_dispatcher_test",
+    any(feature = "owned_dispatcher_test", feature = "owned_workspace_test"),
     not(test),
     not(any(
         feature = "fault_test",
@@ -217,7 +217,10 @@ mod mapping_plan;
         feature = "desktop_dev"
     ))
 ))]
+#[cfg_attr(feature = "owned_workspace_test", allow(dead_code))]
 mod owned_execution;
+#[cfg(any(test, feature = "owned_workspace_test"))]
+mod owned_workspace_fault;
 mod user_copy;
 mod user_entry_plan;
 #[cfg(any(
@@ -273,7 +276,12 @@ mod owned_mapping;
 ))]
 mod owned_mapping_test;
 mod paging;
-#[cfg(any(test, feature = "memory_test", feature = "owned_dispatcher_test"))]
+#[cfg(any(
+    test,
+    feature = "memory_test",
+    feature = "owned_dispatcher_test",
+    feature = "owned_workspace_test"
+))]
 mod physical_access;
 mod physical_window;
 mod prepared_launch;
@@ -378,6 +386,10 @@ mod supervision_test;
         feature = "desktop_dev"
     ))
 ))]
+#[cfg_attr(
+    feature = "owned_workspace_test",
+    path = "x86_64/owned_workspace_runtime.rs"
+)]
 mod workspace_runtime;
 
 #[cfg(test)]

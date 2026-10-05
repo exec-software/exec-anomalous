@@ -46,6 +46,8 @@ pub(super) struct prepared_launch {
     mapping: staged_mapping,
     admission: user_entry_plan,
     expected_code_pages: u64,
+    #[cfg(any(test, feature = "owned_workspace_test"))]
+    workspace_profile: bool,
     #[cfg(any(test, feature = "native_runtime_test"))]
     arena_base: Option<u64>,
     circle: Option<circle_id>,
@@ -74,6 +76,8 @@ impl prepared_launch {
             mapping,
             admission,
             expected_code_pages: code_pages,
+            #[cfg(any(test, feature = "owned_workspace_test"))]
+            workspace_profile: false,
             #[cfg(any(test, feature = "native_runtime_test"))]
             arena_base: None,
             circle: None,
@@ -95,6 +99,20 @@ impl prepared_launch {
         let mut launch = Self::new_with_code_pages(mapping, admission, 8);
         launch.arena_base = Some(arena_base);
         launch
+    }
+
+    /// Explicit controller selection of the low-linked workspace role. This
+    /// cannot be selected by executable metadata or the general page-count API.
+    #[cfg(any(test, feature = "owned_workspace_test"))]
+    pub(super) fn new_workspace(mapping: staged_mapping, admission: user_entry_plan) -> Self {
+        let mut launch = Self::new_with_code_pages(mapping, admission, 32);
+        launch.workspace_profile = true;
+        launch
+    }
+
+    #[cfg(any(test, feature = "owned_workspace_test"))]
+    pub(super) const fn is_workspace_profile(&self) -> bool {
+        self.workspace_profile
     }
 
     pub(super) fn stack_region(&self) -> usize {
@@ -352,11 +370,47 @@ impl prepared_launch {
 
     fn validate_profile(&self) -> Result<(), launch_error> {
         let plan = self.mapping.plan();
-        if !matches!(self.expected_code_pages, 1 | 8)
+        #[cfg(not(any(test, feature = "owned_workspace_test")))]
+        let workspace = false;
+        #[cfg(any(test, feature = "owned_workspace_test"))]
+        let workspace = self.workspace_profile;
+        if !(matches!(self.expected_code_pages, 1 | 8)
+            || (workspace && self.expected_code_pages == 32))
             || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
         {
             return Err(launch_error::invalid_profile);
+        }
+        if workspace {
+            let stack_top = super::mapping_plan::user_address_limit - 2 * page_size;
+            let stack_base = stack_top - 16 * page_size;
+            if self.expected_code_pages != 32
+                || self.mapping_count() != 3
+                || plan
+                    .regions()
+                    .map(|region| region.extent().start())
+                    .ne([0x400000, 0x800000, stack_base])
+                || plan.reservations().count() != 7
+                || ![
+                    (0, 512),
+                    (0x3ff000, 1),
+                    (0x420000, 1),
+                    (0x7ff000, 1),
+                    (0x808000, 1),
+                    (stack_base - page_size, 1),
+                    (stack_top, 1),
+                ]
+                .into_iter()
+                .all(|(start, pages)| {
+                    plan.reservations().any(|reservation| {
+                        reservation.start() == start && reservation.page_count() == pages
+                    })
+                })
+                || self.admission.bounds().entry() != 0x400000
+                || self.admission.bounds().initial_stack_pointer() != stack_top
+            {
+                return Err(launch_error::invalid_profile);
+            }
         }
         #[cfg(any(test, feature = "native_runtime_test"))]
         if let Some(base) = self.arena_base {
@@ -391,7 +445,9 @@ impl prepared_launch {
         }
         for (index, region) in plan.regions().enumerate() {
             let permissions = region.permissions();
-            let pages = if index == 0 {
+            let pages = if workspace {
+                [32, 8, 16][index]
+            } else if index == 0 {
                 self.expected_code_pages
             } else if self.mapping_count() == 4 && index == 2 {
                 8
@@ -630,6 +686,297 @@ mod tests {
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 2, stack_top).unwrap();
         prepared_launch::new(mapping, admission)
+    }
+
+    fn workspace_mapping(variant: usize) -> staged_mapping {
+        let workspace_stack = stack_top - 16 * page_size;
+        let code = if variant == 4 { 0x600000 } else { code_base };
+        let data = if variant == 5 { 0xa00000 } else { 0x800000 };
+        let requests = [
+            (code, if variant == 1 { 31 } else { 32 }, rx),
+            (
+                data,
+                if variant == 2 { 7 } else { 8 },
+                match variant {
+                    6 => page_permissions {
+                        writable: false,
+                        ..rw
+                    },
+                    7 => rx,
+                    _ => rw,
+                },
+            ),
+            (workspace_stack, if variant == 3 { 15 } else { 16 }, rw),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        );
+        let mut guards = vec![
+            (0, 512),
+            (code - page_size, 1),
+            (code + 32 * page_size, 1),
+            (data - page_size, 1),
+            (data + 8 * page_size, 1),
+            (workspace_stack - page_size, 1),
+            (stack_top, 1),
+        ];
+        if variant == 3 {
+            // Still a valid entry plan: the explicit workspace role rejects
+            // this smaller stack and its correspondingly displaced upper guard.
+            guards[6].0 -= page_size;
+        }
+        match variant {
+            8 => {
+                guards.remove(1);
+            }
+            9 => {
+                guards.remove(3);
+            }
+            10 => {
+                guards.remove(0);
+            }
+            11 => {
+                guards[1] = guards[2];
+            }
+            _ => {}
+        }
+        let guards: Vec<_> = guards
+            .into_iter()
+            .map(|(virtual_address, page_count)| reserved_request {
+                virtual_address,
+                page_count,
+            })
+            .collect();
+        let plan = mapping_plan::new(
+            &requests,
+            &guards,
+            mapping_budget {
+                data_pages: 56,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            9,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    fn workspace_owner(variant: usize) -> prepared_launch {
+        let mapping = workspace_mapping(variant);
+        let code = mapping.plan().regions().next().unwrap().extent().start();
+        let stack_end = mapping.plan().regions().nth(2).unwrap().extent().end();
+        let admission = user_entry_plan::new(
+            mapping.plan(),
+            0,
+            4,
+            code + u64::from(variant == 12),
+            2,
+            stack_end,
+        )
+        .unwrap();
+        match variant {
+            13 => prepared_launch::new_with_code_pages(mapping, admission, 32),
+            14 => prepared_launch::new_with_code_pages(mapping, admission, 8),
+            _ => prepared_launch::new_workspace(mapping, admission),
+        }
+    }
+
+    #[test]
+    fn workspace_role_rejects_shape_permissions_guards_and_legacy_selection_before_allocation() {
+        for variant in 1..=14 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut owner = workspace_owner(variant);
+            // SAFETY: The inert invalid role must reject before memory access.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid workspace populated")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(circles.accounting(), circle_table::new().accounting());
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn workspace_role_owns_exact_regions_and_sixty_nine_frames_with_transition_stack() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = workspace_owner(0);
+        // SAFETY: Local modeled RAM, exact four-byte initialized RX prefix.
+        unsafe {
+            owner.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    let code = memory.range(mapping.data_range(0).unwrap()).unwrap().start;
+                    memory.words[code] = 0x90909090;
+                    let data = memory.range(mapping.data_range(1).unwrap()).unwrap().start;
+                    memory.words[data + page_size as usize / 8] = 0x517a;
+                    true
+                },
+            )
+        }
+        .unwrap();
+        assert!(owner.is_workspace_profile());
+        assert_eq!(owner.stack_region(), 2);
+        assert_eq!(owner.mapping().retained_leases(), 4);
+        assert_eq!(
+            owner
+                .mapping()
+                .plan()
+                .regions()
+                .map(|r| r.extent().page_count())
+                .collect::<Vec<_>>(),
+            vec![32, 8, 16]
+        );
+        let data = memory
+            .range(owner.mapping().data_range(1).unwrap())
+            .unwrap();
+        assert!(
+            memory.words[data.start..data.start + page_size as usize / 8]
+                .iter()
+                .all(|w| *w == 0)
+        );
+        assert_eq!(memory.words[data.start + page_size as usize / 8], 0x517a);
+        assert!(
+            memory.words[data.start + page_size as usize / 8 + 1..data.end]
+                .iter()
+                .all(|w| *w == 0)
+        );
+        let stack = memory
+            .range(owner.mapping().data_range(2).unwrap())
+            .unwrap();
+        assert!(memory.words[stack.clone()].iter().all(|w| *w == 0));
+        let mut transition = unsafe {
+            allocator.allocate_with(4, 1, frame_purpose::data, |range| {
+                memory.clear_and_verify(range)
+            })
+        }
+        .unwrap();
+        allocator.bind(&transition).unwrap();
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        let held = allocator.accounting();
+        assert_eq!(
+            (
+                held.data_owned,
+                held.table_owned,
+                held.active_leases,
+                held.bound_leases
+            ),
+            (60, 9, 5, 5)
+        );
+        assert_eq!(initial.free - held.free, 69);
+        assert_eq!(circles.accounting().mappings, 3);
+        memory.words[stack].fill(u64::MAX);
+        // Wrong attachment accounting must not begin release or erase bytes.
+        circles
+            .detach_child(task.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) },
+            Err(launch_error::attachment_mismatch)
+        );
+        assert_eq!(allocator.accounting(), held);
+        circles
+            .attach_child(task.circle(), circle_child_kind::mapping)
+            .unwrap();
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        allocator.unbind(&transition).unwrap();
+        unsafe { allocator.release_with(&mut transition, |range| memory.clear_and_verify(range)) }
+            .unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+        assert!(tasks.validate(task).is_err());
+    }
+
+    #[test]
+    fn workspace_prepare_and_clear_failures_preserve_retryable_ownership() {
+        // Four build clears (tables plus three regions), then partial payload.
+        for failure in 1..=5 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut owner = workspace_owner(0);
+            if failure <= 4 {
+                memory.fail_clear = Some(failure);
+            }
+            assert!(
+                unsafe {
+                    owner.prepare(
+                        &mut allocator,
+                        &mut memory,
+                        &mut circles,
+                        |mapping, memory| {
+                            let range = memory.range(mapping.data_range(1).unwrap()).unwrap();
+                            memory.words[range].fill(u64::MAX);
+                            false
+                        },
+                    )
+                }
+                .is_err()
+            );
+            assert_eq!(tasks.active_count(), 0);
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+        // Initial table clear, three region releases, final table release.
+        for failure in 1..=5 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut owner = workspace_owner(0);
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+            let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+            memory.fail_clear = Some(memory.clears + failure);
+            assert!(
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .is_err()
+            );
+            assert!(owner.mapping().retained_leases() > 0);
+            assert_eq!(owner.task(), Some(task));
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
     }
 
     fn arena_mapping(

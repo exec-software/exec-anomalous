@@ -204,7 +204,7 @@ pub fn initialize() -> descriptor_state {
         ))
     ),
     all(
-        feature = "owned_dispatcher_test",
+        any(feature = "owned_dispatcher_test", feature = "owned_workspace_test"),
         not(test),
         not(any(
             feature = "fault_test",
@@ -327,7 +327,7 @@ pub(super) unsafe fn resident_state_is_valid(start: u64, end: u64) -> bool {
         )
     ),
     all(
-        feature = "owned_dispatcher_test",
+        any(feature = "owned_dispatcher_test", feature = "owned_workspace_test"),
         not(test),
         not(any(
             feature = "fault_test",
