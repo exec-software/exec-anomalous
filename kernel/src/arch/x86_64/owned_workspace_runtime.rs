@@ -6,7 +6,7 @@ use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_sta
 use super::physical_access::proof_window_base;
 use super::physical_window::planned_physical_window;
 use super::rite_transport::{
-    decode_display_patch, decode_exit_payload, display_patch_pixels, read_call,
+    call_size, decode_call_bytes, decode_display_patch, decode_exit_payload, display_patch_pixels,
 };
 use super::scheduler_test::{
     scheduler_frame, user_return_fields_are_valid_within_stack, x86_64_scheduler_enter,
@@ -581,7 +581,17 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
 fn handle_call(state: &mut runtime) -> Result<bool, &'static str> {
     // All pointer ranges are fixed and rederived from current task-owned
     // mappings. Adjacent private data is excluded from every mailbox copy.
-    let call = unsafe { read_call(state.mailbox.base) }?;
+    // The legacy reader requires an identity-mapped physical page. This owner
+    // instead retains a supervisor high alias, revalidated by frame_owned before
+    // this gate. Copy only the fixed header while IF is clear and the sole
+    // userspace writer is stopped; no borrowed user data reaches the decoder.
+    let mut prefix = [0_u8; call_size];
+    for (offset, byte) in prefix.iter_mut().enumerate() {
+        // SAFETY: Exact retained mailbox validation covers this entire prefix,
+        // independent of numeric physical-address bounds used by legacy rites.
+        *byte = unsafe { ptr::read_volatile((state.mailbox.base as *const u8).add(offset)) };
+    }
+    let call = decode_call_bytes(&prefix);
     let decision = state
         .channel
         .assess(&state.tasks, state.task, call)

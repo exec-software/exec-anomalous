@@ -177,7 +177,7 @@ pub(super) unsafe fn read_call(mailbox_alias: u64) -> Result<rite_call, &'static
     Ok(decode_call_bytes(&bytes))
 }
 
-fn decode_call_bytes(bytes: &[u8; call_size]) -> rite_call {
+pub(super) fn decode_call_bytes(bytes: &[u8; call_size]) -> rite_call {
     let mut trace = [0_u8; 16];
     trace.copy_from_slice(&bytes[24..40]);
     rite_call {
