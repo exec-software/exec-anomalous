@@ -135,7 +135,11 @@ pub(super) fn validate_copy_binding(
 
 /// The retained native-arena owner selects this exact four-mapping profile.
 /// A user descriptor or an observed circle count must never select it.
-#[cfg(any(test, feature = "native_runtime_test"))]
+#[cfg(any(
+    test,
+    feature = "native_runtime_test",
+    feature = "mixed_workspace_test"
+))]
 pub(super) fn validate_arena_copy_binding(
     retained: task_identity,
     bounds: task_bounds,
@@ -402,6 +406,97 @@ mod tests {
         assert_eq!(plan.spans()[0].region, 0);
         assert_eq!(plan.spans()[1].region, 1);
         assert_eq!(plan.spans()[1].region_offset, 0);
+    }
+
+    #[test]
+    fn mixed_workspace_frame_arena_is_streamed_in_bounded_copies_with_atomic_guard_rejection() {
+        let arena = 0x810000;
+        let stack_base = user_address_limit - 18 * page_size;
+        let mapping = mapping_plan::new(
+            &[
+                (code, 32, false, true),
+                (data, 8, true, false),
+                (arena, 9, true, false),
+                (stack_base, 16, true, false),
+            ]
+            .map(|(virtual_address, page_count, writable, executable)| {
+                mapping_request {
+                    virtual_address,
+                    page_count,
+                    permissions: page_permissions {
+                        user: true,
+                        writable,
+                        executable,
+                    },
+                }
+            }),
+            &[
+                (0, 512),
+                (code - page_size, 1),
+                (code + 32 * page_size, 1),
+                (data - page_size, 1),
+                (data + 8 * page_size, 8),
+                (arena + 9 * page_size, 1),
+                (stack_base - page_size, 1),
+                (user_address_limit - 2 * page_size, 1),
+            ]
+            .map(|(virtual_address, page_count)| reserved_request {
+                virtual_address,
+                page_count,
+            }),
+            mapping_budget {
+                data_pages: 65,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        for direction in [copy_direction::from_user, copy_direction::to_user] {
+            let mut covered = 0;
+            // Two exact 18KiB frames share page four, so the second starts at
+            // a half-page offset. Every transport operation stays <=4096 bytes.
+            for frame in 0..2 {
+                let base = arena + frame * 18432;
+                for offset in (0..18432).step_by(copy_byte_limit) {
+                    let length = (18432 - offset).min(copy_byte_limit);
+                    let plan =
+                        copy_plan::new(&mapping, direction, base + offset as u64, length).unwrap();
+                    assert!(plan.spans().iter().all(|span| span.region == 2));
+                    assert_eq!(
+                        plan.spans().iter().map(|span| span.length).sum::<usize>(),
+                        length
+                    );
+                    assert_eq!(plan.spans()[0].region_offset, frame * 18432 + offset as u64);
+                    covered += length;
+                }
+            }
+            assert_eq!(covered, 9 * page_size as usize);
+            for (address, length) in [
+                (arena - 1, 2),
+                (arena + 9 * page_size - 1, 2),
+                (data + 8 * page_size - 1, 2),
+                (stack_base - 1, 2),
+                (user_address_limit - 2 * page_size - 1, 2),
+            ] {
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, address, length),
+                    Err(user_copy_error::unmapped)
+                );
+            }
+            for page in 0..8 {
+                assert_eq!(
+                    copy_plan::new(&mapping, direction, 0x808000 + page * page_size, 1),
+                    Err(user_copy_error::unmapped)
+                );
+            }
+            assert_eq!(
+                copy_plan::new(&mapping, direction, arena, 18432),
+                Err(user_copy_error::too_large)
+            );
+        }
+        assert_eq!(
+            copy_plan::new(&mapping, copy_direction::to_user, code, 1),
+            Err(user_copy_error::permission_denied)
+        );
     }
 
     fn live_pair() -> (

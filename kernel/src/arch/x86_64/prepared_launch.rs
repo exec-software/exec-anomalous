@@ -46,9 +46,15 @@ pub(super) struct prepared_launch {
     mapping: staged_mapping,
     admission: user_entry_plan,
     expected_code_pages: u64,
+    #[cfg(any(test, feature = "mixed_workspace_test"))]
+    mixed_workspace_profile: bool,
     #[cfg(any(test, feature = "owned_workspace_test"))]
     workspace_profile: bool,
-    #[cfg(any(test, feature = "native_runtime_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
     arena_base: Option<u64>,
     circle: Option<circle_id>,
     task: Option<task_identity>,
@@ -76,9 +82,15 @@ impl prepared_launch {
             mapping,
             admission,
             expected_code_pages: code_pages,
+            #[cfg(any(test, feature = "mixed_workspace_test"))]
+            mixed_workspace_profile: false,
             #[cfg(any(test, feature = "owned_workspace_test"))]
             workspace_profile: false,
-            #[cfg(any(test, feature = "native_runtime_test"))]
+            #[cfg(any(
+                test,
+                feature = "native_runtime_test",
+                feature = "mixed_workspace_test"
+            ))]
             arena_base: None,
             circle: None,
             task: None,
@@ -90,7 +102,11 @@ impl prepared_launch {
 
     /// Trusted opt-in selection, independent of every artifact field. The
     /// exact arena geometry and guards are rechecked before allocation.
-    #[cfg(any(test, feature = "native_runtime_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(super) fn new_with_native_arena(
         mapping: staged_mapping,
         admission: user_entry_plan,
@@ -115,12 +131,29 @@ impl prepared_launch {
         self.workspace_profile
     }
 
+    /// Fixed workspace role for the three-owner admission proof. Artifact bytes
+    /// cannot select this policy or the private frame arena.
+    #[cfg(any(test, feature = "mixed_workspace_test"))]
+    pub(super) fn new_mixed_workspace(mapping: staged_mapping, admission: user_entry_plan) -> Self {
+        let mut launch = Self::new_with_code_pages(mapping, admission, 32);
+        launch.mixed_workspace_profile = true;
+        launch
+    }
+
     pub(super) fn stack_region(&self) -> usize {
         usize::from(self.mapping_count()) - 1
     }
 
     fn mapping_count(&self) -> u16 {
-        #[cfg(any(test, feature = "native_runtime_test"))]
+        #[cfg(any(test, feature = "mixed_workspace_test"))]
+        if self.mixed_workspace_profile {
+            return 4;
+        }
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
         if self.arena_base.is_some() {
             return 4;
         }
@@ -129,10 +162,18 @@ impl prepared_launch {
 
     /// Geometry is informative, not a transferable access grant. Only a fully
     /// prepared or committed owner can report an admitted native arena.
-    #[cfg(any(test, feature = "native_runtime_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(super) fn arena_extent(&self) -> Option<(u64, u64)> {
         if !(self.is_prepared() || self.is_committed()) || !self.mapping.is_ready() {
             return None;
+        }
+        #[cfg(any(test, feature = "mixed_workspace_test"))]
+        if self.mixed_workspace_profile {
+            return Some((0x810000, 9 * page_size));
         }
         self.arena_base.map(|base| (base, 8 * page_size))
     }
@@ -374,12 +415,49 @@ impl prepared_launch {
         let workspace = false;
         #[cfg(any(test, feature = "owned_workspace_test"))]
         let workspace = self.workspace_profile;
+        #[cfg(not(any(test, feature = "mixed_workspace_test")))]
+        let mixed_workspace = false;
+        #[cfg(any(test, feature = "mixed_workspace_test"))]
+        let mixed_workspace = self.mixed_workspace_profile;
         if !(matches!(self.expected_code_pages, 1 | 8)
-            || (workspace && self.expected_code_pages == 32))
+            || ((workspace || mixed_workspace) && self.expected_code_pages == 32))
             || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
         {
             return Err(launch_error::invalid_profile);
+        }
+        if mixed_workspace {
+            let stack_top = super::mapping_plan::user_address_limit - 2 * page_size;
+            let stack_base = stack_top - 16 * page_size;
+            if workspace
+                || self.expected_code_pages != 32
+                || self.mapping_count() != 4
+                || plan
+                    .regions()
+                    .map(|region| region.extent().start())
+                    .ne([0x400000, 0x800000, 0x810000, stack_base])
+                || plan.reservations().count() != 8
+                || ![
+                    (0, 512),
+                    (0x3ff000, 1),
+                    (0x420000, 1),
+                    (0x7ff000, 1),
+                    (0x808000, 8),
+                    (0x819000, 1),
+                    (stack_base - page_size, 1),
+                    (stack_top, 1),
+                ]
+                .into_iter()
+                .all(|(start, pages)| {
+                    plan.reservations().any(|reservation| {
+                        reservation.start() == start && reservation.page_count() == pages
+                    })
+                })
+                || self.admission.bounds().entry() != 0x400000
+                || self.admission.bounds().initial_stack_pointer() != stack_top
+            {
+                return Err(launch_error::invalid_profile);
+            }
         }
         if workspace {
             let stack_top = super::mapping_plan::user_address_limit - 2 * page_size;
@@ -412,11 +490,16 @@ impl prepared_launch {
                 return Err(launch_error::invalid_profile);
             }
         }
-        #[cfg(any(test, feature = "native_runtime_test"))]
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
         if let Some(base) = self.arena_base {
             let arena = plan.regions().nth(2).ok_or(launch_error::invalid_profile)?;
             let stack_base = super::mapping_plan::user_address_limit - 4 * page_size;
-            if !matches!(base, 0x804000 | 0x814000)
+            if mixed_workspace
+                || !matches!(base, 0x804000 | 0x814000)
                 || self.expected_code_pages != 8
                 || arena.extent().start() != base
                 || plan
@@ -445,7 +528,9 @@ impl prepared_launch {
         }
         for (index, region) in plan.regions().enumerate() {
             let permissions = region.permissions();
-            let pages = if workspace {
+            let pages = if mixed_workspace {
+                [32, 8, 9, 16][index]
+            } else if workspace {
                 [32, 8, 16][index]
             } else if index == 0 {
                 self.expected_code_pages
@@ -977,6 +1062,303 @@ mod tests {
             unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
             assert_released(&owner, &allocator, initial, &tasks, &circles);
         }
+    }
+
+    fn mixed_workspace_owner(variant: usize) -> prepared_launch {
+        let stack = stack_top - 16 * page_size;
+        let arena = if variant == 6 { 0x811000 } else { 0x810000 };
+        let requests = [
+            (code_base, if variant == 1 { 31 } else { 32 }, rx),
+            (0x800000, if variant == 2 { 7 } else { 8 }, rw),
+            (
+                arena,
+                if variant == 3 { 8 } else { 9 },
+                if variant == 5 { rx } else { rw },
+            ),
+            (stack, if variant == 4 { 15 } else { 16 }, rw),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        );
+        let mut guards = vec![
+            (0, 512),
+            (0x3ff000, 1),
+            (0x420000, 1),
+            (0x7ff000, 1),
+            (
+                0x808000,
+                if variant == 8 {
+                    7
+                } else {
+                    (arena - 0x808000) / page_size
+                },
+            ),
+            (arena + 9 * page_size, 1),
+            (stack - page_size, 1),
+            (
+                if variant == 4 {
+                    stack_top - page_size
+                } else {
+                    stack_top
+                },
+                1,
+            ),
+        ];
+        if variant == 7 {
+            guards.remove(1);
+        }
+        if variant == 9 {
+            guards.remove(5);
+        }
+        let guards: Vec<_> = guards
+            .into_iter()
+            .map(|(virtual_address, page_count)| reserved_request {
+                virtual_address,
+                page_count,
+            })
+            .collect();
+        let plan = mapping_plan::new(
+            &requests,
+            &guards,
+            mapping_budget {
+                data_pages: 65,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            9,
+        )
+        .unwrap();
+        let mapping = staged_mapping::new_resident(plan, residency).unwrap();
+        let initial_stack = mapping.plan().regions().nth(3).unwrap().extent().end()
+            - if variant == 12 { 16 } else { 0 };
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, initial_stack).unwrap();
+        match variant {
+            10 => prepared_launch::new_with_code_pages(mapping, admission, 32),
+            11 => prepared_launch::new_with_native_arena(mapping, admission, 0x804000),
+            13 => {
+                let mut owner = prepared_launch::new_mixed_workspace(mapping, admission);
+                owner.workspace_profile = true;
+                owner
+            }
+            _ => prepared_launch::new_mixed_workspace(mapping, admission),
+        }
+    }
+
+    #[test]
+    fn mixed_workspace_rejects_geometry_permissions_guards_and_other_profile_selection() {
+        for variant in 1..=13 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = mixed_workspace_owner(variant);
+            // SAFETY: Invalid inert geometry must reject without physical access.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid mixed workspace populated")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(tasks.active_count(), 0);
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn mixed_workspace_has_exact_nine_page_frame_arena_and_retains_dirty_ownership_on_mismatch() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_native_arenas();
+        let mut tasks = task_table::new();
+        let mut owner = mixed_workspace_owner(0);
+        assert_eq!(owner.arena_extent(), None);
+        // SAFETY: Modeled inactive RAM, initialized four-byte code prefix.
+        unsafe {
+            owner.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    let code = memory.range(mapping.data_range(0).unwrap()).unwrap().start;
+                    memory.words[code] = 0x9090_9090;
+                    memory.words[code] == 0x9090_9090
+                },
+            )
+        }
+        .unwrap();
+        assert_eq!(owner.arena_extent(), Some((0x810000, 9 * page_size)));
+        assert_eq!(owner.stack_region(), 3);
+        assert_eq!(
+            owner
+                .mapping()
+                .plan()
+                .regions()
+                .map(|r| r.extent().page_count())
+                .collect::<Vec<_>>(),
+            vec![32, 8, 9, 16]
+        );
+        assert_eq!(owner.mapping().retained_leases(), 5);
+        assert_eq!(circles.accounting().mappings, 4);
+        for region in 1..4 {
+            let range = memory
+                .range(owner.mapping().data_range(region).unwrap())
+                .unwrap();
+            assert!(memory.words[range].iter().all(|word| *word == 0));
+        }
+        let arena = memory
+            .range(owner.mapping().data_range(2).unwrap())
+            .unwrap();
+        assert_eq!(arena.len() * 8, 2 * 128 * 48 * 3);
+        memory.words[arena.clone()].fill(0x517a_a11c_ffff_ffff);
+        let mut transition = unsafe {
+            allocator.allocate_with(4, 1, frame_purpose::data, |range| {
+                memory.clear_and_verify(range)
+            })
+        }
+        .unwrap();
+        allocator.bind(&transition).unwrap();
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        let held = allocator.accounting();
+        assert_eq!(
+            (
+                held.data_owned,
+                held.table_owned,
+                held.active_leases,
+                held.bound_leases
+            ),
+            (69, 9, 6, 6)
+        );
+        assert_eq!(initial.free - held.free, 78);
+        circles
+            .detach_child(task.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) },
+            Err(launch_error::attachment_mismatch)
+        );
+        assert_eq!(allocator.accounting(), held);
+        assert!(
+            memory.words[arena.clone()]
+                .iter()
+                .all(|word| *word == 0x517a_a11c_ffff_ffff)
+        );
+        circles
+            .attach_child(task.circle(), circle_child_kind::mapping)
+            .unwrap();
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        allocator.unbind(&transition).unwrap();
+        unsafe { allocator.release_with(&mut transition, |range| memory.clear_and_verify(range)) }
+            .unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+        assert_eq!(owner.arena_extent(), None);
+        assert!(memory.words[arena].iter().all(|word| *word == 0));
+    }
+
+    #[test]
+    fn mixed_workspace_partial_build_population_and_every_cleanup_clear_are_retryable() {
+        // Five build clears: table lease, code, data, frame arena, user stack.
+        for failure in 1..=6 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = mixed_workspace_owner(0);
+            memory.fail_clear = (failure <= 5).then_some(failure);
+            assert!(
+                unsafe {
+                    owner.prepare(
+                        &mut allocator,
+                        &mut memory,
+                        &mut circles,
+                        |mapping, memory| {
+                            let arena = memory.range(mapping.data_range(2).unwrap()).unwrap();
+                            memory.words[arena].fill(u64::MAX);
+                            false
+                        },
+                    )
+                }
+                .is_err()
+            );
+            assert_eq!(tasks.active_count(), 0);
+            assert_eq!(owner.arena_extent(), None);
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+        // Cleanup: initial table clear, four data releases, final table release.
+        for failure in 1..=6 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = mixed_workspace_owner(0);
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) }.unwrap();
+            let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+            memory.fail_clear = Some(memory.clears + failure);
+            assert!(
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .is_err()
+            );
+            assert!(owner.mapping().retained_leases() > 0);
+            assert_eq!(owner.task(), Some(task));
+            assert_eq!(owner.arena_extent(), None);
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn mixed_workspace_legacy_circle_policy_retains_all_resources_for_explicit_cancel() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = mixed_workspace_owner(0);
+        assert_eq!(
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, populate) },
+            Err(launch_error::circle(circle_error::child_limit_exceeded))
+        );
+        assert_eq!(owner.mapping().retained_leases(), 5);
+        assert_eq!(circles.accounting().address_spaces, 1);
+        assert_eq!(circles.accounting().mappings, 0);
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(owner.arena_extent(), None);
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
     }
 
     fn arena_mapping(

@@ -158,7 +158,11 @@ impl circle_record {
 
 pub(crate) struct circle_table {
     records: [circle_record; circle_capacity],
-    #[cfg(any(test, feature = "native_runtime_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
     mapping_capacity: u16,
 }
 
@@ -166,7 +170,11 @@ impl circle_table {
     pub(crate) const fn new() -> Self {
         Self {
             records: [circle_record::empty(); circle_capacity],
-            #[cfg(any(test, feature = "native_runtime_test"))]
+            #[cfg(any(
+                test,
+                feature = "native_runtime_test",
+                feature = "mixed_workspace_test"
+            ))]
             mapping_capacity: circle_mapping_capacity,
         }
     }
@@ -174,7 +182,11 @@ impl circle_table {
     /// Explicit trusted launch policy for the bounded native arena proof.
     /// It is immutable for this table's lifetime; ordinary tables retain the
     /// three-mapping limit even when both profiles are compiled together.
-    #[cfg(any(test, feature = "native_runtime_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
     pub(crate) const fn new_native_arenas() -> Self {
         Self {
             records: [circle_record::empty(); circle_capacity],
@@ -262,9 +274,17 @@ impl circle_table {
         kind: circle_child_kind,
         amount: u16,
     ) -> Result<(), circle_error> {
-        #[cfg(not(any(test, feature = "native_runtime_test")))]
+        #[cfg(not(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        )))]
         let mapping_limit = circle_mapping_capacity;
-        #[cfg(any(test, feature = "native_runtime_test"))]
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
         let mapping_limit = self.mapping_capacity;
         let record = self.record_mut(identity)?;
         let count = record.children.count_mut(kind);

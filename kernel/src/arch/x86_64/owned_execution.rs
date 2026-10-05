@@ -18,7 +18,7 @@ use super::resident_plan::{resident_plan, resident_request};
 #[cfg(feature = "veil_application_test")]
 use super::scheduler_test::user_return_fields_are_valid_within_stack;
 use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
-#[cfg(feature = "native_runtime_test")]
+#[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
 use super::user_copy::validate_arena_copy_binding;
 #[cfg(feature = "veil_application_test")]
 use super::user_copy::validate_suspended_copy_binding;
@@ -518,13 +518,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         unsafe { self.access.read_word(address) }
     }
 
-    #[cfg(all(
-        feature = "native_runtime_test",
-        any(
-            not(feature = "elf_application_test"),
-            all(
-                any(feature = "elf_document_test", feature = "native_relaunch_test"),
-                not(feature = "linux_application_test")
+    #[cfg(any(
+        feature = "mixed_workspace_test",
+        all(
+            feature = "native_runtime_test",
+            any(
+                not(feature = "elf_application_test"),
+                all(
+                    any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                    not(feature = "linux_application_test")
+                )
             )
         )
     ))]
@@ -536,13 +539,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 
     /// Controller observation only; no user identity or pointer grants access.
-    #[cfg(all(
-        feature = "native_runtime_test",
-        any(
-            not(feature = "elf_application_test"),
-            all(
-                any(feature = "elf_document_test", feature = "native_relaunch_test"),
-                not(feature = "linux_application_test")
+    #[cfg(any(
+        feature = "mixed_workspace_test",
+        all(
+            feature = "native_runtime_test",
+            any(
+                not(feature = "elf_application_test"),
+                all(
+                    any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                    not(feature = "linux_application_test")
+                )
             )
         )
     ))]
@@ -666,7 +672,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             return Err(user_copy_error::owner_unavailable);
         }
         let validate_binding = validate_copy_binding;
-        #[cfg(feature = "native_runtime_test")]
+        #[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
         let validate_binding = if launch.arena_extent().is_some() {
             validate_arena_copy_binding
         } else {
@@ -1976,7 +1982,7 @@ fn make_stage<const task_count: usize>(
     make_resident_stage(access, stack, plan)
 }
 
-#[cfg(feature = "native_runtime_test")]
+#[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
 fn make_native_arena_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
@@ -2142,6 +2148,256 @@ pub(super) fn tls_bases_are_zero() -> bool {
             asm!("rdmsr", in("ecx") register, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
         }
         if low != 0 || high != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Explicit role assignment for the mixed native admission proof. Neither
+/// executable metadata nor a user-supplied role selects these memory budgets.
+#[cfg(feature = "mixed_workspace_test")]
+impl owned_execution_group<3> {
+    /// Workspace 0 has a zero mailbox, linked data, a separate nine-page frame
+    /// arena and a 64KiB user stack. Editor 1 and service 2 retain the bounded
+    /// eight-page arena profile. Preparation publishes no runnable task.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, reserved Threshold bootstrap tree. Sources
+    /// are immutable linked rodata. Retain self on every error, including partial
+    /// alias installation, population or transition-stack allocation.
+    #[inline(never)]
+    pub(super) unsafe fn prepare_workspace_editor_service(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payloads: [(u64, u64); 3],
+        linked_data: [(u64, u64); 3],
+    ) -> Result<(), &'static str> {
+        if self.access.alias_entry().is_some()
+            || self.prepared
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+        {
+            return Err("mixed_owned_prepare_state");
+        }
+        let ro_start = linker_address!(kernel_rodata_start);
+        let ro_end = linker_address!(kernel_rodata_end);
+        // Validate every source before acquiring any resources for any role.
+        for index in 0..3 {
+            let (source, length) = payloads[index];
+            let (data_source, data_length) = linked_data[index];
+            let code_pages = if index == 0 { 32 } else { 8 };
+            let data_pages = if index == 0 { 7 } else { 2 };
+            if source < ro_start
+                || length == 0
+                || length > code_pages * page_size
+                || source.checked_add(length).is_none_or(|end| end > ro_end)
+                || data_length > data_pages * page_size
+                || (data_length == 0 && data_source != 0)
+                || (data_length != 0
+                    && (data_source < ro_start
+                        || data_source
+                            .checked_add(data_length)
+                            .is_none_or(|end| end > ro_end)))
+            {
+                return Err("mixed_owned_payload_extent");
+            }
+        }
+        // SAFETY: The caller retains the owner across any partial installation.
+        unsafe { self.access.install() }.map_err(|_| "mixed_owned_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("owned_bootstrap_stack")?;
+        // SAFETY: The initialized descriptors are exclusively owned by this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("owned_bootstrap_state");
+        }
+        for index in 0..3 {
+            // SAFETY: Exact prevalidated role and sources; each helper retains
+            // its launch before the first allocation and cannot publish tasks.
+            unsafe {
+                self.prepare_mixed_role(
+                    allocator,
+                    circles,
+                    index,
+                    payloads[index],
+                    linked_data[index],
+                )
+            }?;
+        }
+        self.prepared = true;
+        Ok(())
+    }
+
+    // Retire per-role mapping-plan temporaries before preparing the next role;
+    // the suspended controller must retain ownership, not constructor copies.
+    #[inline(never)]
+    unsafe fn prepare_mixed_role(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        index: usize,
+        payload: (u64, u64),
+        linked_data: (u64, u64),
+    ) -> Result<(), &'static str> {
+        let mapping = if index == 0 {
+            make_mixed_workspace_stage(&self.access, self.bootstrap_stack)?
+        } else {
+            make_native_arena_stage(
+                &self.access,
+                self.bootstrap_stack,
+                if index == 1 { 0x804000 } else { 0x814000 },
+            )?
+        };
+        let admission = user_entry_plan::new(
+            mapping.plan(),
+            0,
+            payload.1,
+            user_code_base,
+            3,
+            user_stack_top,
+        )
+        .map_err(|_| "mixed_owned_entry_plan")?;
+        self.launches[index] = Some(if index == 0 {
+            prepared_launch::new_mixed_workspace(mapping, admission)
+        } else {
+            prepared_launch::new_with_native_arena(
+                mapping,
+                admission,
+                if index == 1 { 0x804000 } else { 0x814000 },
+            )
+        });
+        // SAFETY: Inactive retained mapping; all source bytes were checked in
+        // the outer method. Read back every initialized and zero-filled byte.
+        unsafe {
+            self.launches[index]
+                .as_mut()
+                .ok_or("owned_launch_missing")?
+                .prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    populate(mapping, access, 0, payload.0, payload.1)
+                        && if index == 0 {
+                            populate_mixed_workspace_data(
+                                mapping,
+                                access,
+                                linked_data.0,
+                                linked_data.1,
+                            )
+                        } else {
+                            populate(mapping, access, 1, linked_data.0, linked_data.1)
+                        }
+                        && populate(mapping, access, 2, 0, 0)
+                        && populate(mapping, access, 3, 0, 0)
+                })
+        }
+        .map_err(|_| "mixed_owned_launch_prepare")?;
+        // SAFETY: Fresh exclusive RAM, cleared and verified through our alias.
+        let lease = unsafe {
+            allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                self.access.clear_and_verify(range)
+            })
+        }
+        .map_err(|_| "owned_stack_allocate")?;
+        self.stacks[index] = Some(transition_stack {
+            lease,
+            bound: false,
+        });
+        let stack = self.stacks[index].as_mut().ok_or("owned_stack_missing")?;
+        allocator
+            .bind(&stack.lease)
+            .map_err(|_| "owned_stack_bind")?;
+        stack.bound = true;
+        let mut initial = scheduler_frame::initial(admission.bounds().entry());
+        initial.stack_pointer = admission.bounds().initial_stack_pointer();
+        // SAFETY: Exact aligned tail of this retained, unpublished private stack.
+        unsafe { ptr::write(self.frame(index)?, initial) };
+        Ok(())
+    }
+}
+
+#[cfg(feature = "mixed_workspace_test")]
+fn make_mixed_workspace_stage(
+    access: &bootstrap_physical_access_group<3>,
+    stack: physical_range,
+) -> Result<staged_mapping, &'static str> {
+    let stack_base = user_stack_top - 16 * page_size;
+    let requests = [
+        (user_code_base, 32, false, true),
+        (user_data_base, 8, true, false),
+        (0x810000, 9, true, false),
+        (stack_base, 16, true, false),
+    ]
+    .map(
+        |(virtual_address, page_count, writable, executable)| mapping_request {
+            virtual_address,
+            page_count,
+            permissions: page_permissions {
+                user: true,
+                writable,
+                executable,
+            },
+        },
+    );
+    // One contiguous absent gap covers both the RW upper guard and the frame
+    // arena lower guard without exceeding the fixed reservation capacity.
+    let reserved = [
+        (0, 512),
+        (user_code_base - page_size, 1),
+        (user_code_base + 32 * page_size, 1),
+        (user_data_base - page_size, 1),
+        (0x808000, 8),
+        (0x819000, 1),
+        (stack_base - page_size, 1),
+        (user_stack_top, 1),
+    ]
+    .map(|(virtual_address, page_count)| reserved_request {
+        virtual_address,
+        page_count,
+    });
+    let plan = mapping_plan::new(
+        &requests,
+        &reserved,
+        mapping_budget {
+            data_pages: 65,
+            table_frames: 8,
+        },
+    )
+    .map_err(|_| "mixed_owned_mapping_plan")?;
+    make_resident_stage(access, stack, plan)
+}
+
+#[cfg(feature = "mixed_workspace_test")]
+fn populate_mixed_workspace_data(
+    mapping: &staged_mapping,
+    access: &mut bootstrap_physical_access_group<3>,
+    source: u64,
+    length: u64,
+) -> bool {
+    let Some(data) = mapping.data_range(1) else {
+        return false;
+    };
+    if data.length != 8 * page_size || length > 7 * page_size {
+        return false;
+    }
+    for offset in (0..data.length).step_by(8) {
+        let mut bytes = [0; 8];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            if let Some(input) = (offset + index as u64)
+                .checked_sub(page_size)
+                .filter(|at| *at < length)
+            {
+                // SAFETY: The outer method validated immutable linked rodata.
+                *byte = unsafe { ptr::read_volatile((source + input) as *const u8) };
+            }
+        }
+        let word = u64::from_le_bytes(bytes);
+        // SAFETY: Complete word in the retained inactive workspace RW lease.
+        if !unsafe { access.write_word(data.base + offset, word) }
+            || unsafe { access.read_word(data.base + offset) } != Some(word)
+        {
             return false;
         }
     }
