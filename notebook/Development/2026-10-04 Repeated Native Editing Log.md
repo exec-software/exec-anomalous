@@ -2,7 +2,7 @@
 title: "Repeated Native Editing"
 date: 2026-10-04
 tags: [antimatter, native-abi, editor, userspace, persistence]
-status: qualification_in_progress
+status: qualified
 ---
 
 # Repeated native editing — 2026-10-04
@@ -87,16 +87,98 @@ bound. Seven explicit FX save/restore instructions are present and no compiler
 SIMD is emitted. Authority, role/extent checks, copy-before-I/O, successful read
 publication, poisoning and complete owner teardown remain consistent.
 
-## Qualification pending
+## Prior-profile binary comparison
+
+The ordinary durable and failure images match their preceding qualified image
+hashes exactly; the failure kernel ELF is whole-file identical. Their client
+ELF differences are confined to nonloaded DWARF, with loaded bytes, entry,
+program headers, symbols and debug-frame tables unchanged. The immediately
+preceding ordinary durable kernel ELF was not retained; this comparison binds
+the real current kernel to its exactly matching qualified image instead of
+claiming equivalence to an older, pre-failure runtime ELF.
+
+The native and ELF replacement clients remain whole-file identical to each
+other at `eb7fdb394aea59c2d0fadb4d6649c692253c0898d37d66ad704de9271f0850a7`.
+Against the preceding client, 517 executable bytes change because `from_open`
+and `is_dirty` exchange order and their references move. All 70 normalized
+function instruction/target sequences remain equal. A fresh complete client
+review, including panic paths, retains the 3,904/8,192-byte stack bound, closes
+six local tables and 1,015 direct transfers, and finds no CPU-profile violation.
+This is a real executable delta, not a diagnostic-only exception.
+
+Native/ELF replacement kernel images change by 525/1,559 bytes respectively:
+one/three exact copies of those 517 changed client bytes, plus eight valid
+Threshold checksum bytes. Every privileged executable byte, other readonly
+constant, data byte, entry, program header, BSS extent, symbol and debug-frame
+table remains equal. The ELF loader changes only its embedded deployment copy;
+its parser instructions and control graph remain equal. The previous kernel
+and loader stack certificates therefore remain applicable, paired with the
+fresh common-client review. Exact comparison reports and artifacts are retained
+in `regression-review/`, `regression-artifacts/` and `relaunch-client-review/`
+under the local evidence root above.
+
+## Final qualification
+
+Implementation checkpoint `9d03b46` was committed and pushed after focused model,
+client, kernel and host checks, the six-VM native proof and exact binary reviews.
+The complete required matrix then passed on the frozen source:
+
+```sh
+make check
+make smoke
+make fault-smoke
+make circle-smoke
+make control-smoke
+make rite-smoke
+make scheduler-smoke
+make supervision-smoke
+make shell-vessel-smoke
+make memory-smoke
+make interrupt-smoke
+make input-wait-smoke
+make shell-smoke
+make semantic-surface-transport-smoke
+make semantic-presentation-smoke
+make normal-exclusion
+```
+
+The five additional regressions also passed: normal durable save/recovery,
+seven-case durable failures, native replacement, ELF replacement and workspace.
+The final matrix therefore passed all 21 jobs, including all 257 xtask host
+tests. Six final release jobs passed: a repeated-image rebuild, all-feature
+kernel Clippy, normal/workspace image restoration, isolated VirtualBox workspace
+boot, and independent lifecycle/pixel/cgroup verification. The rebuilt native
+image, client and kernel match the six-VM artifacts byte-for-byte. Normal and
+workspace images retain their preceding hashes, and all four retained regression
+images match their final rebuilt files.
+
+The private VirtualBox workspace matched all 786,432 RGB pixels of the QEMU
+initial frame, satisfied the eleven-record lifecycle oracle, ran its private
+VM/service inside the memory scope and powered off cleanly. The user's existing
+VM was not adopted or modified. This checks the workspace desktop; the native
+application profile's separate VirtualBox CPU-state qualification is still open.
 
 The first full `make check` reached the xtask lint stage and rejected the
 oracle's unnamed tuple type under `clippy::type_complexity`. Naming the host
 reference type fixed it; focused xtask Clippy passed. The source freeze was
-renewed, and the complete matrix restarted. Guest sources and tested binary
+renewed and the complete matrix restarted. Guest sources and the tested binary
 hashes did not change. The failed attempt remains in the local evidence.
 
-Complete all sixteen required checks,
-earlier native/ELF/durable/workspace regressions, development image restoration,
-and the serialized memory/OOM summary before claiming final qualification.
-Physical keyboard/window integration and the full Antimatter frontend remain
-outside this scripted native gate.
+All 396 non-Markdown source files match the final frozen manifest
+`b8876e1d4b0b51793dbddf2a7feef967946d53088e4db430454e586cb065a164`.
+`qualification-summary.json` binds the final checks, exact artifacts, images,
+VirtualBox receipt and memory summaries. Reviews are specific to those hashes.
+
+Nine serialized guarded scopes used two build jobs, one test thread, a 4 GiB
+soft memory ceiling, 6 GiB hard ceiling and 512 MiB swap ceiling. Across the
+successful runs and retained failed lint attempt, peak scope memory was
+4,296,925,184 bytes (4.002 GiB), and minimum host available memory
+was 16,894,099,456 bytes (15.73 GiB). The first matrix recorded
+3,553 soft reclaim events. There were zero hard-limit events, OOM events,
+OOM kills or host OOM-kill counter increases; no job was aborted for pressure.
+
+The remaining product gate is physical keyboard focus and a live editor window,
+with explicit edit rejection, measured rendering and an actual document-service
+connection. This qualification remains a bounded scripted Rust client, not the
+full Antimatter frontend, general undo history, unbounded document storage or
+host-power-loss/hardware durability qualification.

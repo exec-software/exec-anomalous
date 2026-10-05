@@ -120,18 +120,46 @@ physical hardware qualification. See the
 and the
 [Native Durable Document Log](../Development/2026-10-04%20Native%20Durable%20Document%20Log.md)
 for exact artifacts, checks and limitations.
-All 16 required checks, native/ELF replacement and workspace regressions passed.
-Final artifact/stack reviews are bound to the tested binaries; an isolated
-VirtualBox workspace matched all 786,432 QEMU pixels. Ordinary boot and
-workspace images remain byte-identical; native/ELF replacement executable bytes are unchanged
-through an explicit diagnostic-line/checksum comparison. No OOM or hard-limit
-events occurred; the 4 GiB soft guard reclaimed memory during the large matrix.
+The failure-proof checkpoint passed all 16 required checks, native/ELF replacement
+and workspace regressions. Its final artifact/stack reviews were bound to the
+tested binaries; an isolated VirtualBox workspace matched all 786,432 QEMU
+pixels. Ordinary boot/workspace images matched the preceding baseline, and that
+checkpoint's replacement image differences were confined to diagnostic lines
+and checksums. No OOM or hard-limit events occurred; the 4 GiB soft guard
+reclaimed memory during its large matrix.
 
-Repeated interactive editing is also open: the current bounded editor fixture
-rejects a second changed insert while its single undo slot is occupied. The
-Linux Antimatter copy remains the behavioral reference, not a native port.
-The [Filesystem Architecture Log](../Development/2026-10-04%20Filesystem%20Architecture%20Log.md)
-records this documentation-only audit and its remaining implementation gates.
+Repeated local editing is now qualified through the opt-in
+`repeated_opened_editor_state`: each successful edit retains its immediate
+predecessor and reports any discarded older undo entry. Rejected edits leave
+history, saved state and pending saves intact. The established editor types keep
+their original rejecting policy and ABI behavior. The new native proof builds a
+challenge through three consecutive edits, makes a newer edit while a save is
+pending, preserves dirty state after that late acknowledgement, then saves,
+undoes, edits and saves again. Content version advances from one to four.
+Same-VM remount and cold recovery at 96/320 MiB recover the final bytes without a
+recovery answer in startup data. Four debug-exit boots and two independent public
+frame captures pass. This reuses the existing durable kernel runtime; there is
+no new privileged operation, stable wire format, filesystem or global path limit.
+See the [native editor contract](../../docs/architecture/native-editor.md) and
+[Repeated Native Editing Log](../Development/2026-10-04%20Repeated%20Native%20Editing%20Log.md)
+for retention policy, exact artifacts and qualification. All 16 required checks
+and the five additional durable/native/ELF/workspace regressions passed on the
+final source. Exact native rebuilds match the tested binaries; a private
+VirtualBox workspace matched all 786,432 QEMU pixels. Normal/workspace and old
+durable/failure images remain unchanged. Replacement clients received a fresh
+stack/control review for a helper-function reorder; privileged executable bytes
+are unchanged. No OOM or hard-limit events occurred across nine guarded scopes.
+Implementation checkpoint: `9d03b46`.
+
+Physical keyboard focus and a live editor window remain the next integration
+gate. This is a scripted Rust client with one printable ASCII line and one-step
+undo, not the full Electron/React/CodeMirror Antimatter frontend. The Linux
+Antimatter checkout remains the behavioral reference and is left untouched.
+The existing workspace already receives physical input, but an editor must
+first define focus/shortcut precedence, report rejected edits semantically and
+connect to real document service state before offering Save. The
+[Filesystem Architecture Log](../Development/2026-10-04%20Filesystem%20Architecture%20Log.md)
+records the broader filesystem requirements and remaining implementation gates.
 
 ## Durable document foundation and VirtualBox — portable qualification complete
 
