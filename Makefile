@@ -1,3 +1,4 @@
+.PHONY: owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
 .PHONY: elf-relaunch-inspect elf-relaunch-image elf-relaunch-smoke native-relaunch-inspect native-relaunch-image native-relaunch-smoke elf-document-inspect elf-document-image elf-document-smoke native-runtime-inspect native-runtime-image native-runtime-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-editor-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
@@ -217,6 +218,15 @@ desktop-virtualbox: desktop-image
 workspace-image:
 	cargo xtask workspace-image
 
+owned-workspace-cpu-image:
+	cargo xtask owned-workspace-cpu-image
+
+owned-workspace-cpu-inspect:
+	cargo xtask owned-workspace-cpu-inspect
+
+owned-workspace-cpu-smoke:
+	cargo xtask owned-workspace-cpu-smoke
+
 owned-workspace-image:
 	cargo xtask owned-workspace-image
 
@@ -305,6 +315,7 @@ check:
 	cargo test --package kernel --lib --features desktop_dev
 	cargo test --package kernel --lib --features workspace_dev
 	cargo test --package kernel --lib --features owned_workspace_test
+	cargo test --package kernel --lib --features owned_workspace_cpu_test
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -315,6 +326,7 @@ check:
 	cargo xtask semantic-presentation-all-features-link
 	cargo xtask normal-exclusion
 	cargo xtask workspace-image
+	cargo xtask owned-workspace-cpu-inspect
 	cargo xtask dispatcher-image
 	cargo xtask owned-dispatcher-image
 	cargo xtask application-profile-image
@@ -366,6 +378,7 @@ check:
 	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none -- -D warnings
 	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features -- -D warnings
+	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features --features owned_cpu_probe -- -D warnings
 	cargo clippy --package anomalous-desktop-renderer --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-service --all-targets -- -D warnings
@@ -425,6 +438,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features desktop_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_cpu_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_cpu_test,owned_dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_workspace_test,owned_dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features dispatcher_test,workspace_dev -- -D warnings

@@ -371,6 +371,7 @@ mod tests {
             "dispatcher_test",
             "workspace_dev",
             "owned_workspace_test",
+            "owned_workspace_cpu_test",
         ] {
             let features = [feature, lower];
             assert!(selected(&features));

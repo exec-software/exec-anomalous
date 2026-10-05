@@ -55,6 +55,7 @@ semantic_surface_presentation_test = [
 desktop_dev = ["semantic_surface_presentation_test"]
 workspace_dev = ["scheduler_test"]
 owned_workspace_test = ["workspace_dev"]
+owned_workspace_cpu_test = ["owned_workspace_test"]
 
 [dependencies]
 anomalous-document-protocol = { workspace = true, optional = true }

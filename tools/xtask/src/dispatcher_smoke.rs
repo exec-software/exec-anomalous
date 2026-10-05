@@ -401,6 +401,7 @@ mod tests {
             "smoke_test",
             "workspace_dev",
             "owned_workspace_test",
+            "owned_workspace_cpu_test",
         ]));
         assert!(!selected(all_kernel_features));
         for conflict in all_kernel_features.iter().filter(|value| {
@@ -411,6 +412,7 @@ mod tests {
                     | "smoke_test"
                     | "workspace_dev"
                     | "owned_workspace_test"
+                    | "owned_workspace_cpu_test"
             )
         }) {
             assert!(!selected(&[feature, conflict]));

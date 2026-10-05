@@ -30,6 +30,17 @@ pub(super) struct fp_image {
 }
 
 impl fp_image {
+    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    pub(super) const fn workspace_observation() -> Self {
+        Self::zero()
+    }
+
+    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    pub(super) fn clear_workspace_observation(&mut self) -> bool {
+        self.clear();
+        self.is_cleared()
+    }
+
     const fn zero() -> Self {
         Self {
             bytes: [0; image_size],
@@ -140,8 +151,9 @@ fn admits_cpu(vendor: [u8; 12], feature_edx: u32, extended_max: u32, extended_eb
 
 pub(super) type cpu_session = cpu_session_group<2>;
 
-/// One retained eager legacy CPU image per task. Only the bounded two- and
-/// three-task profiles may prepare; the legacy alias preserves its layout.
+/// One retained eager legacy CPU image per task. Admission is feature-private:
+/// two/three normally, shared-veil five, and eager-workspace one. The legacy
+/// alias preserves its layout.
 #[must_use = "retain the CPU owner and call finish before releasing its resident storage"]
 pub(super) struct cpu_session_group<const task_count: usize> {
     kernel: fp_image,
@@ -184,7 +196,9 @@ impl<const task_count: usize> cpu_session_group<task_count> {
     pub(super) unsafe fn prepare(&mut self) -> Result<(), &'static str> {
         use core::arch::x86_64::__cpuid;
 
-        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+        if !(matches!(task_count, 2 | 3)
+            || (cfg!(feature = "shared_veil_test") && task_count == 5)
+            || (cfg!(feature = "owned_workspace_cpu_test") && task_count == 1))
             || self.active
             || self.user_owner.is_some()
             || !interrupts_are_clear()
@@ -267,6 +281,21 @@ impl<const task_count: usize> cpu_session_group<task_count> {
 
     pub(super) fn task_image(&self, index: usize) -> Option<&fp_image> {
         self.tasks.get(index)
+    }
+
+    /// Observe actual handler state in separate retained scratch after capture.
+    /// Never overwrite the canonical clean image or accept a user restore image.
+    ///
+    /// # Safety
+    /// Same sole-BSP resident-image contract as save_current; IF clear and no
+    /// user image live. The observation remains supervisor-only and is wiped.
+    #[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+    pub(super) unsafe fn workspace_clean_observed(&self, observed: &mut fp_image) -> bool {
+        if !self.controls_are_active() || self.user_owner.is_some() {
+            return false;
+        }
+        unsafe { observed.save() };
+        observed.is_initial_clean() && self.clean.architectural_eq(observed)
     }
 
     /// A captured user is quiescent while the clean kernel image remains live.
@@ -606,6 +635,11 @@ mod tests {
             core::mem::size_of::<cpu_session>() + 512
         );
         // SAFETY: Unsupported capacity returns before any CPU state inspection.
+        assert_eq!(
+            unsafe { cpu_session_group::<4>::new().prepare() },
+            Err("application_cpu_prepare_state")
+        );
+        #[cfg(not(feature = "owned_workspace_cpu_test"))]
         assert_eq!(
             unsafe { cpu_session_group::<1>::new().prepare() },
             Err("application_cpu_prepare_state")

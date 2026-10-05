@@ -28,6 +28,7 @@ fn exact_records(text: &str, records: &[String]) -> bool {
 
 fn wait_exact(
     child: &mut Child,
+    profile: workspace_profile,
     log: &Path,
     records: &[String],
     deadline: Instant,
@@ -39,6 +40,13 @@ fn wait_exact(
     loop {
         ensure_child_running(child)?;
         let text = read_bounded_optional_utf8_file(log, transcript_limit)?;
+        let Some(text) = profile.normalize(&text)? else {
+            if Instant::now() >= deadline {
+                return Err("CPU lifecycle record deadline exceeded".into());
+            }
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        };
         if exact_records(&text, records) {
             return Ok(());
         }
@@ -61,6 +69,10 @@ impl<'a> pointer_driver<'a> {
         wait_for(child, &files.log_part, &frame_record(1), deadline)?;
         let text = read_bounded_optional_utf8_file(&files.log_part, transcript_limit)?;
         files.profile.verify(&text, pages, 1, None)?;
+        let text = files
+            .profile
+            .normalize(&text)?
+            .ok_or("incomplete CPU readiness")?;
         let records = text
             .strip_suffix("\r\n")
             .unwrap()
@@ -91,6 +103,7 @@ impl<'a> pointer_driver<'a> {
     fn finish_frame(&mut self, ticket: update_ticket) -> Result<Vec<u8>, String> {
         wait_exact(
             self.child,
+            self.files.profile,
             &self.files.log_part,
             &self.records,
             self.deadline,
@@ -193,6 +206,7 @@ impl<'a> pointer_driver<'a> {
     fn capture(&mut self) -> Result<Vec<u8>, String> {
         wait_exact(
             self.child,
+            self.files.profile,
             &self.files.log_part,
             &self.records,
             self.deadline,
@@ -226,6 +240,7 @@ impl<'a> pointer_driver<'a> {
         thread::sleep(Duration::from_millis(100));
         wait_exact(
             self.child,
+            self.files.profile,
             &self.files.log_part,
             &self.records,
             self.deadline,
@@ -233,7 +248,10 @@ impl<'a> pointer_driver<'a> {
     }
 
     fn withdraw(&mut self) -> Result<(), String> {
-        if self.files.profile == workspace_profile::owned {
+        if matches!(
+            self.files.profile,
+            workspace_profile::owned | workspace_profile::owned_cpu
+        ) {
             self.records.push(owned_workspace::released_record(
                 "desktop",
                 "task_exit",
@@ -245,6 +263,7 @@ impl<'a> pointer_driver<'a> {
         type_monitor_named_key(&mut self.monitor, "esc")?;
         wait_exact(
             self.child,
+            self.files.profile,
             &self.files.log_part,
             &self.records,
             self.deadline,
@@ -253,6 +272,7 @@ impl<'a> pointer_driver<'a> {
         type_monitor_line(&mut self.monitor, "version")?;
         wait_exact(
             self.child,
+            self.files.profile,
             &self.files.log_part,
             &self.records,
             self.deadline,
@@ -261,7 +281,10 @@ impl<'a> pointer_driver<'a> {
 
     fn restart(&mut self) -> Result<(), String> {
         let mut restart = restart_records(self.pages, 2);
-        if self.files.profile == workspace_profile::owned {
+        if matches!(
+            self.files.profile,
+            workspace_profile::owned | workspace_profile::owned_cpu
+        ) {
             restart.insert(3, owned_workspace::prepared_record("desktop"));
         }
         self.records.extend(restart);
@@ -855,6 +878,7 @@ pub(super) fn run(
     fs::create_dir_all(&directory).map_err(|_| "create pointer smoke artifact directory")?;
     let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
+        .args(profile.cpu_arguments())
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
         .arg(format!("format=raw,file={}", image.display()))

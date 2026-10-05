@@ -1,17 +1,21 @@
-//! Opt-in GPR-only workspace over one retained low-address launch.
+//! Opt-in workspace over one retained low-address launch. The optional eager
+//! CPU profile owns one legacy FP image; the default retains GPR-only TS entry.
 //! Input/window policy remains in the existing vessel. This proves admission,
 //! guarded cleanup and rendering, not three-owner scheduling or editor IPC.
 
+#[cfg(feature = "owned_workspace_cpu_test")]
+use super::application_cpu::{x86_64_application_enter, x86_64_application_resume_kernel};
 use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
 use super::physical_access::proof_window_base;
 use super::physical_window::planned_physical_window;
 use super::rite_transport::{
     call_size, decode_call_bytes, decode_display_patch, decode_exit_payload, display_patch_pixels,
 };
-use super::scheduler_test::{
-    scheduler_frame, user_return_fields_are_valid_within_stack, x86_64_scheduler_enter,
-    x86_64_scheduler_resume_kernel,
-};
+use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
+#[cfg(not(feature = "owned_workspace_cpu_test"))]
+use super::scheduler_test::{x86_64_scheduler_enter, x86_64_scheduler_resume_kernel};
+#[cfg(feature = "owned_workspace_cpu_test")]
+use super::workspace_cpu::{capture_kind, session};
 use super::{descriptors, exceptions, interrupts, paging};
 use crate::boot_omen::framebuffer_info;
 use crate::circle::circle_table;
@@ -52,12 +56,38 @@ static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());
 static gate_active: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_payload_start"
+    )]
     static x86_64_owned_workspace_service_payload_start: u8;
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_payload_end"
+    )]
     static x86_64_owned_workspace_service_payload_end: u8;
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_data_start"
+    )]
     static x86_64_owned_workspace_service_data_start: u8;
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_data_end"
+    )]
     static x86_64_owned_workspace_service_data_end: u8;
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_fault_instruction"
+    )]
     static x86_64_owned_workspace_service_fault_instruction: u8;
+    #[cfg_attr(
+        feature = "owned_workspace_cpu_test",
+        link_name = "x86_64_owned_workspace_cpu_service_guard_instruction"
+    )]
     static x86_64_owned_workspace_service_guard_instruction: u8;
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    static x86_64_owned_workspace_cpu_service_cpu_probe_return: u8;
     fn x86_64_workspace_rite_gate_entry();
 }
 
@@ -71,7 +101,12 @@ struct runtime {
     frame: *mut scheduler_frame,
     bounds: task_bounds,
     kernel_stack: u64,
+    #[cfg(not(feature = "owned_workspace_cpu_test"))]
     original_ts: u64,
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    cpu: &'static mut session,
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    cpu_probe_return: u64,
     scratch: [u8; page as usize],
     stage: Option<rgb8_frame_stage<'static>>,
     presenter: framebuffer_presenter,
@@ -193,6 +228,22 @@ fn run_owned(
     {
         fatal("workspace_payload_contract");
     }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    let cpu_probe_return = {
+        let offset = symbol(ptr::addr_of!(
+            x86_64_owned_workspace_cpu_service_cpu_probe_return
+        ))
+        .checked_sub(payload)
+        .unwrap_or_else(|| fatal("workspace_cpu_probe_symbol"));
+        if offset < 2 || offset >= length || data_length > page {
+            fatal("workspace_cpu_probe_extent");
+        }
+        // SAFETY: Immutable linked RX span contains the complete marker prefix.
+        if unsafe { ptr::read((payload + offset - 2) as *const [u8; 2]) } != [0xcd, 0xf3] {
+            fatal("workspace_cpu_probe_marker");
+        }
+        image_address + offset
+    };
     let mut circles = circle_table::new();
     let mut tasks = task_table::new();
     let mut execution = owned_execution_group::<1>::new();
@@ -318,7 +369,14 @@ fn run_owned(
         frame,
         bounds,
         kernel_stack: 0,
+        #[cfg(not(feature = "owned_workspace_cpu_test"))]
         original_ts: 0,
+        #[cfg(feature = "owned_workspace_cpu_test")]
+        // SAFETY: Resident CPU storage is acquired before any user entry, under
+        // the sole-BSP IF-clear execution owner. The active owner never moves.
+        cpu: unsafe { session::acquire() }.unwrap_or_else(|reason| fatal(reason)),
+        #[cfg(feature = "owned_workspace_cpu_test")]
+        cpu_probe_return,
         scratch: [0; page as usize],
         stage: Some(stage),
         presenter,
@@ -340,6 +398,14 @@ fn run_owned(
         serial,
         r#"{{"schema":1,"event":"owned_workspace.prepared","level":"info","scenario":"{scenario_name}","code_pages":32,"data_pages":8,"stack_pages":16,"transition_pages":4,"table_frames":9,"owner_frames":69,"owner_leases":5,"stage_frames":576,"populated":true,"zero_tail":true,"guards":true}}"#
     );
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    {
+        let vendor = state.cpu.vendor();
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"owned_workspace_cpu.ready","level":"info","scenario":"{scenario_name}","task_images":1,"image_bytes":512,"observation_bytes":512,"cpu_vendor":"{vendor}","initial_clean":true}}"#
+        );
+    }
     if scenario == 0 {
         let (pointer_available, pointer_generation) =
             interrupts::pointer::initialize().unwrap_or_else(|reason| fatal(reason));
@@ -356,6 +422,7 @@ fn run_owned(
     active.store(ptr::from_mut(&mut state), Ordering::Release);
     // SAFETY: TS-only GPR execution and the exact owned frame/continuation remain
     // live; stop restores the bootstrap root and RSP0 before the nonlocal return.
+    #[cfg(not(feature = "owned_workspace_cpu_test"))]
     unsafe {
         x86_64_scheduler_enter(
             frame,
@@ -363,6 +430,13 @@ fn run_owned(
             ptr::addr_of_mut!(state.original_ts),
         )
     };
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    unsafe {
+        if !state.cpu.restore() {
+            fatal("workspace_cpu_initial_restore");
+        }
+        x86_64_application_enter(frame, ptr::addr_of_mut!(state.kernel_stack));
+    }
     active.store(ptr::null_mut(), Ordering::Release);
     if interrupts::interrupts_enabled()
         || paging::read_cr3() != kernel_cr3
@@ -417,6 +491,30 @@ fn run_owned(
     if !unsafe { crate::console::restore_retired_interrupt_failure_surface(framebuffer) } {
         fatal("workspace_failure_surface_restore");
     }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    {
+        let value = state.cpu.evidence();
+        let complete = state.cpu.complete();
+        // SAFETY: Every execution owner and alias has retired. This is the last
+        // access to the exclusive CPU borrow, before this runtime frame returns.
+        if !unsafe { state.cpu.release() } {
+            fatal("workspace_cpu_release");
+        }
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"owned_workspace_cpu.released","level":"info","scenario":"{scenario_name}","gates":{},"timers":{},"inputs":{},"other_irqs":{},"faults":{},"probes":{},"clean_checks":{},"user_checks":{},"x87_timers":{},"mmx_timers":{},"probe_complete":{complete},"controls_restored":true,"storage_cleared":true}}"#,
+            value.gates,
+            value.timers,
+            value.inputs,
+            value.other_irqs,
+            value.faults,
+            value.probes,
+            value.clean_checks,
+            value.user_checks,
+            value.x87_timers,
+            value.mmx_timers
+        );
+    }
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"owned_workspace.released","level":"info","scenario":"{scenario_name}","reason":"{reason}","frames_presented":{frames},"wide_data_probe":true,"wide_stack_probe":true,"root_restored":true,"resources_restored":true}}"#
@@ -462,6 +560,33 @@ pub(super) fn user_frame_valid(frame: *const interrupts::interrupt_frame) -> boo
     !current.is_null() && unsafe { frame_owned(&*current, frame.cast()) }
 }
 
+/// Capture before IRQ source processing, after integer-only frame provenance.
+/// CPL0 idle interrupts never call this function or borrow the live runtime.
+#[cfg(feature = "owned_workspace_cpu_test")]
+pub(super) fn capture_interrupt(frame: *mut interrupts::interrupt_frame, irq: u8) {
+    let state = unsafe { &mut *active.load(Ordering::Acquire) };
+    if !frame_owned(state, frame.cast())
+        || !unsafe {
+            state.cpu.capture(match irq {
+                0 => capture_kind::timer,
+                1 | 12 => capture_kind::input,
+                _ => capture_kind::other_irq,
+            })
+        }
+    {
+        fatal("workspace_cpu_interrupt_capture");
+    }
+}
+
+/// Capture a user exception before any exception policy or terminal mutation.
+#[cfg(feature = "owned_workspace_cpu_test")]
+pub(super) fn capture_fault(frame: *mut exceptions::exception_frame) {
+    let state = unsafe { &mut *active.load(Ordering::Acquire) };
+    if !frame_owned(state, frame.cast()) || !unsafe { state.cpu.capture(capture_kind::fault) } {
+        fatal("workspace_cpu_fault_capture");
+    }
+}
+
 /// Called after the external source has been acknowledged. Withdrawing before
 /// PIC acknowledgement would leave that source blocked in the fallback shell.
 pub(super) fn resume_interrupt(
@@ -473,6 +598,15 @@ pub(super) fn resume_interrupt(
     }
     if !user_return_valid(state, frame.cast()) {
         stop(state, "user_fault", true);
+    }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    {
+        if !state.cpu.check_stable() {
+            fatal("workspace_cpu_user_image");
+        }
+        if !unsafe { state.cpu.restore() } {
+            fatal("workspace_cpu_interrupt_restore");
+        }
     }
     frame
 }
@@ -491,6 +625,25 @@ pub(super) fn timer(
     if tick.saturating_sub(state.progress_tick) > watchdog_ticks {
         stop(state, "watchdog", true);
     }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    {
+        if !state.cpu.check_stable() {
+            fatal("workspace_cpu_user_image");
+        }
+        if let Some(value) = state
+            .cpu
+            .timer_tick()
+            .unwrap_or_else(|reason| fatal(reason))
+        {
+            state
+                .execution
+                .write_data(0, super::workspace_cpu::tick_offset, value)
+                .unwrap_or_else(|reason| fatal(reason));
+        }
+        if !unsafe { state.cpu.restore() } {
+            fatal("workspace_cpu_interrupt_restore");
+        }
+    }
     frame
 }
 
@@ -502,6 +655,10 @@ pub(super) fn fault(
     let state = unsafe { &mut *active.load(Ordering::Acquire) };
     if !frame_owned(state, frame.cast()) {
         fatal("workspace_fault_frame");
+    }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    if !state.cpu.check_stable() {
+        fatal("workspace_cpu_fault_image");
     }
     let reason = if let Some(reason) = super::owned_workspace_fault::classify_probe(
         state.scenario,
@@ -543,9 +700,20 @@ fn stop(state: &mut runtime, reason: &'static str, faulted: bool) -> ! {
             .restore_bootstrap()
             .unwrap_or_else(|_| fatal("workspace_stack_restore"));
     }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    if !unsafe { state.cpu.finish() } {
+        fatal("workspace_cpu_finish");
+    }
     gate_active.store(false, Ordering::Release);
     active.store(ptr::null_mut(), Ordering::Release);
-    unsafe { x86_64_scheduler_resume_kernel(1, state.kernel_stack, state.original_ts) }
+    #[cfg(not(feature = "owned_workspace_cpu_test"))]
+    unsafe {
+        x86_64_scheduler_resume_kernel(1, state.kernel_stack, state.original_ts)
+    }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    unsafe {
+        x86_64_application_resume_kernel(1, state.kernel_stack)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -560,10 +728,43 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     if !frame_owned(state, frame) {
         fatal("workspace_gate_frame");
     }
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    if !unsafe { state.cpu.capture(capture_kind::gate) } {
+        fatal("workspace_cpu_gate_capture");
+    }
     if !user_return_valid(state, frame) || unsafe { (*frame).register_15 } != mailbox_address {
         stop(state, "user_fault", true);
     }
     state.frame = frame;
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    {
+        // This build-time marker is not a Rite operation or a user grant.
+        let value = unsafe { ptr::read(frame) };
+        if value.instruction_pointer == state.cpu_probe_return {
+            if value.accumulator != super::workspace_cpu::probe_magic
+                || !state.cpu.probe(value.destination_index)
+            {
+                stop(state, "user_fault", true);
+            }
+            if matches!(value.destination_index, 1 | 3) {
+                state
+                    .execution
+                    .write_data(0, super::workspace_cpu::tick_offset, 0)
+                    .unwrap_or_else(|reason| fatal(reason));
+            }
+            unsafe {
+                (*frame).accumulator = 0;
+            }
+            gate_active.store(false, Ordering::Release);
+            if !unsafe { state.cpu.restore() } {
+                fatal("workspace_cpu_probe_restore");
+            }
+            return frame;
+        }
+        if !state.cpu.complete() || !state.cpu.check_stable() {
+            stop(state, "user_fault", true);
+        }
+    }
     // A malformed request belongs to this already validated isolated task.
     // Return to the bootstrap continuation before reclaiming its resources.
     let exit = match handle_call(state) {
@@ -575,6 +776,10 @@ unsafe extern "C" fn x86_64_workspace_rite_dispatch(
     }
     state.scratch.fill(0);
     gate_active.store(false, Ordering::Release);
+    #[cfg(feature = "owned_workspace_cpu_test")]
+    if !unsafe { state.cpu.restore() } {
+        fatal("workspace_cpu_gate_restore");
+    }
     frame
 }
 

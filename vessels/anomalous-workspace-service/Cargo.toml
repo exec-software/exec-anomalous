@@ -15,6 +15,7 @@ bench = false
 [features]
 default = []
 owned_admission = []
+owned_cpu_probe = ["owned_admission"]
 
 [dependencies]
 anomalous-window-surface.workspace = true

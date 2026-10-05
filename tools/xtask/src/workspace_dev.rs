@@ -24,6 +24,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "owned_workspace_test"
+                    | "owned_workspace_cpu_test"
                     | "dispatcher_test"
                     | "owned_dispatcher_test"
                     | "fault_test"
@@ -369,12 +370,28 @@ const frame_length: usize = 16 + 1024 * 768 * 3;
 pub(super) enum workspace_profile {
     legacy,
     owned,
+    owned_cpu,
 }
 impl workspace_profile {
+    fn cpu_arguments(self) -> &'static [&'static str] {
+        if self == Self::owned_cpu {
+            &["-accel", "tcg", "-cpu", "qemu64,vendor=GenuineIntel"]
+        } else {
+            &[]
+        }
+    }
+    fn normalize(self, transcript: &str) -> Result<Option<String>, String> {
+        if self == Self::owned_cpu {
+            owned_workspace_cpu::normalize(transcript)
+        } else {
+            Ok(Some(transcript.to_owned()))
+        }
+    }
     fn directory(self, root: &Path, name: &str) -> PathBuf {
         match self {
             Self::legacy => root.join("build").join(name),
             Self::owned => root.join("build/owned-workspace/smoke").join(name),
+            Self::owned_cpu => root.join("build/owned-workspace-cpu/smoke").join(name),
         }
     }
     fn verify(
@@ -387,11 +404,14 @@ impl workspace_profile {
         match self {
             Self::legacy => verify_transcript(transcript, pages, frames, fallback),
             Self::owned => owned_workspace::verify_transcript(transcript, pages, frames, fallback),
+            Self::owned_cpu => {
+                owned_workspace_cpu::verify_transcript(transcript, pages, frames, fallback)
+            }
         }
     }
     fn pages(self, root: &Path) -> Result<u64, String> {
         match self {
-            Self::owned => Ok(32),
+            Self::owned | Self::owned_cpu => Ok(32),
             Self::legacy => Ok(fs::metadata(root.join("build/workspace_service.bin"))
                 .map_err(|_| "inspect workspace payload extent")?
                 .len()
@@ -635,6 +655,7 @@ pub(super) fn smoke_image(image: &built_image, profile: workspace_profile) -> Re
     fs::create_dir_all(&directory).map_err(|_| "create workspace smoke directory")?;
     let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
+        .args(profile.cpu_arguments())
         .current_dir(&root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
         .arg(format!("format=raw,file={}", image.path.display()))
@@ -769,6 +790,7 @@ fn terminal_smoke(
     fs::create_dir_all(&directory).map_err(|_| "create workspace termination smoke directory")?;
     let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
+        .args(profile.cpu_arguments())
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
         .arg(format!("format=raw,file={}", image.display()))

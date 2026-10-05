@@ -552,6 +552,7 @@ pub(super) fn smoke_image(image: &built_image, profile: workspace_profile) -> Re
     let pages = profile.pages(&root)?;
     let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
+        .args(profile.cpu_arguments())
         .current_dir(&root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
         .arg(format!("format=raw,snapshot=on,file={}", boot.display()))

@@ -669,6 +669,33 @@ unsafe extern "C" fn x86_64_exception_dispatch(
     // processor-pushed SS:RSP tail. The snapshot does not outlive that frame.
     let snapshot = unsafe { snapshot_from_frame(frame) };
     #[cfg(all(
+        feature = "owned_workspace_cpu_test",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::workspace_runtime::is_active()
+        && snapshot.code_segment == u64::from(super::descriptors::user_code_selector)
+    {
+        super::workspace_runtime::capture_fault(frame);
+    }
+
+    #[cfg(all(
         feature = "memory_test",
         not(test),
         not(any(

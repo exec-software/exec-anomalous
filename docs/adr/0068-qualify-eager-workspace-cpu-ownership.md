@@ -51,7 +51,12 @@ dispatch; it runs while the clean handler image is active.
 An explicitly selected workspace vessel adds inspected assembly probes. They
 observe a clean initial legacy state and retain distinct x87/MMX, XMM and MXCSR
 patterns across actual workspace transitions. Probe scratch is bounded private
-data, separate from the rite mailbox and admission canaries. No uninspected
+data, separate from the rite mailbox and admission canaries. Four sealed startup
+transitions distinguish stable x87 state, the interval that changes the pattern,
+stable MMX state, and completion. Each stable phase requires at least two real
+user timer captures. Captures during setup still preserve CPU state, but do not
+assert that a partially installed pattern already equals its final value.
+No uninspected
 compiler-generated SIMD is admitted by relaxing the artifact inspector.
 
 The feature emits strict per-owner CPU preparation and retirement evidence in

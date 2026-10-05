@@ -13,6 +13,7 @@ const symbol_prefix: &str = "anomalous_workspace_service";
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&owned_workspace_cpu::feature)
         && workspace_dev::selected(
             &features
                 .iter()
@@ -30,6 +31,8 @@ pub(super) struct artifact {
     fault_offset: u64,
     guard_offset: u64,
     nx_offset: u64,
+    prefix: &'static str,
+    probe_aliases: Vec<(&'static str, u64)>,
 }
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -39,7 +42,21 @@ pub(super) fn build() -> Result<built_image, String> {
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
-    let build = build.join("owned-workspace");
+    package_profile(root, build, false)
+}
+
+pub(super) fn package_profile(root: &Path, build: &Path, cpu: bool) -> Result<artifact, String> {
+    let directory = if cpu {
+        "owned-workspace-cpu"
+    } else {
+        "owned-workspace"
+    };
+    let prefix = if cpu {
+        "x86_64_owned_workspace_cpu_service"
+    } else {
+        "x86_64_owned_workspace_service"
+    };
+    let build = build.join(directory);
     fs::create_dir_all(&build).map_err(|_| "create owned workspace artifact directory")?;
     let build = build.as_path();
     let target = root.join(format!("targets/{target_name}.json"));
@@ -61,7 +78,11 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             OsString::from("--locked"),
             OsString::from("--no-default-features"),
             OsString::from("--features"),
-            OsString::from("owned_admission"),
+            OsString::from(if cpu {
+                "owned_cpu_probe"
+            } else {
+                "owned_admission"
+            }),
         ],
     )?;
     let cargo_elf = root
@@ -114,11 +135,16 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     let guard_offset =
         instruction_offset(&image, symbol("guard_instruction")?, &[0x48, 0x89, 0x02])?;
     let nx_offset = instruction_offset(&image, symbol("nx_instruction")?, &[0xff, 0xe0])?;
+    let probe_aliases = if cpu {
+        owned_workspace_cpu::inspect_probe(root, build, &elf, &bytes, &parsed, &listing, &image)?
+    } else {
+        Vec::new()
+    };
     fs::write(build.join("workspace_service.bin"), &image)
         .map_err(|_| "write workspace RX payload")?;
     fs::write(build.join("workspace_service_data.bin"), &data)
         .map_err(|_| "write workspace data payload")?;
-    let source = format!(
+    let mut source = format!(
         r#".section .rodata.owned_workspace_service,"a",@progbits
 .balign 16
 .global x86_64_owned_workspace_service_payload_start
@@ -141,6 +167,19 @@ x86_64_owned_workspace_service_data_end:
 .section .note.GNU-stack,"",@progbits
 "#
     );
+    if cpu {
+        source = source
+            .replace("x86_64_owned_workspace_service", prefix)
+            .replace(
+                ".rodata.owned_workspace_service",
+                ".rodata.owned_workspace_cpu_service",
+            );
+        for (name, offset) in &probe_aliases {
+            source.push_str(&format!(
+                ".global {prefix}_{name}\n.set {prefix}_{name}, {prefix}_payload_start + {offset}\n"
+            ));
+        }
+    }
     let source_path = build.join("workspace_service_payload.S");
     let object = build.join("workspace_service_payload.o");
     fs::write(&source_path, source).map_err(|_| "write workspace payload wrapper")?;
@@ -161,6 +200,8 @@ x86_64_owned_workspace_service_data_end:
         fault_offset,
         guard_offset,
         nx_offset,
+        prefix,
+        probe_aliases,
     })
 }
 
@@ -267,8 +308,8 @@ pub(super) fn inspect_linked(root: &Path, elf: &Path, artifact: &artifact) -> Re
     )?)
     .map_err(|_| "linked workspace symbols are not UTF-8")?;
     for (prefix, payload) in [
-        ("x86_64_owned_workspace_service_payload", &artifact.image),
-        ("x86_64_owned_workspace_service_data", &artifact.data),
+        (format!("{}_payload", artifact.prefix), &artifact.image),
+        (format!("{}_data", artifact.prefix), &artifact.data),
     ] {
         let start = exact_symbol(&listing, &format!("{prefix}_start"))?;
         let end = exact_symbol(&listing, &format!("{prefix}_end"))?;
@@ -293,8 +334,8 @@ pub(super) fn inspect_linked(root: &Path, elf: &Path, artifact: &artifact) -> Re
             return Err("linked workspace payload bytes changed".into());
         }
     }
-    let start = exact_symbol(&listing, "x86_64_owned_workspace_service_payload_start")?;
-    if exact_symbol(&listing, "x86_64_owned_workspace_service_fault_instruction")?
+    let start = exact_symbol(&listing, &format!("{}_payload_start", artifact.prefix))?;
+    if exact_symbol(&listing, &format!("{}_fault_instruction", artifact.prefix))?
         != start + artifact.fault_offset
     {
         return Err("workspace controlled fault alias moved".into());
@@ -302,19 +343,18 @@ pub(super) fn inspect_linked(root: &Path, elf: &Path, artifact: &artifact) -> Re
     for (suffix, offset) in [
         ("guard_instruction", artifact.guard_offset),
         ("nx_instruction", artifact.nx_offset),
-    ] {
-        if exact_symbol(
-            &listing,
-            &format!("x86_64_owned_workspace_service_{suffix}"),
-        )? != start + offset
-        {
+    ]
+    .into_iter()
+    .chain(artifact.probe_aliases.iter().copied())
+    {
+        if exact_symbol(&listing, &format!("{}_{suffix}", artifact.prefix))? != start + offset {
             return Err("owned workspace probe alias moved".into());
         }
     }
     Ok(())
 }
 
-fn exact_symbol(listing: &str, name: &str) -> Result<u64, String> {
+pub(super) fn exact_symbol(listing: &str, name: &str) -> Result<u64, String> {
     let mut found = None;
     for line in listing.lines() {
         let fields = line.split_whitespace().collect::<Vec<_>>();

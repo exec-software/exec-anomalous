@@ -255,6 +255,7 @@ pub(super) fn run(
     fs::create_dir_all(&directory).map_err(|_| "create graphics smoke artifact directory")?;
     let mut files = captures::new_profile(&directory, profile)?;
     let child = Command::new("qemu-system-x86_64")
+        .args(profile.cpu_arguments())
         .current_dir(root)
         .args(["-machine", "q35", "-m", "256M", "-drive"])
         .arg(format!("format=raw,file={}", image.display()))

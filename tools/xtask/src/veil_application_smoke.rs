@@ -306,6 +306,7 @@ mod tests {
             "dispatcher_test",
             "workspace_dev",
             "owned_workspace_test",
+            "owned_workspace_cpu_test",
         ] {
             let combined = [feature, lower];
             assert!(selected(&combined));

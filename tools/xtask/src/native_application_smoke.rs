@@ -955,6 +955,7 @@ pub(super) mod tests {
             "smoke_test",
             "workspace_dev",
             "owned_workspace_test",
+            "owned_workspace_cpu_test",
         ]));
         for lower in [
             "ny_object_test",
@@ -963,6 +964,7 @@ pub(super) mod tests {
             "dispatcher_test",
             "workspace_dev",
             "owned_workspace_test",
+            "owned_workspace_cpu_test",
         ] {
             let combined = [feature, lower];
             assert!(selected(&combined));

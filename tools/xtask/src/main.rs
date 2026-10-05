@@ -43,6 +43,7 @@ mod ny_object_artifact;
 mod ny_object_smoke;
 mod owned_dispatcher_smoke;
 mod owned_workspace;
+mod owned_workspace_cpu;
 mod shared_veil_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
@@ -794,6 +795,7 @@ const all_kernel_features: &[&str] = &[
     semantic_surface_presentation_feature,
     desktop_dev::feature,
     workspace_dev::feature,
+    owned_workspace_cpu::feature,
     owned_workspace::feature,
     dispatcher_smoke::feature,
     owned_dispatcher_smoke::feature,
@@ -2805,6 +2807,19 @@ fn run() -> Result<(), String> {
             let image = build_image(&[semantic_surface_transport_feature])?;
             run_qemu_semantic_surface_transport_smoke(&image)
         }
+        Some("owned-workspace-cpu-build" | "owned-workspace-cpu-image") => {
+            reject_extra_arguments(arguments)?;
+            owned_workspace_cpu::build().map(|_| ())
+        }
+        Some("owned-workspace-cpu-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            owned_workspace_cpu::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("owned-workspace-cpu-smoke") => {
+            reject_extra_arguments(arguments)?;
+            owned_workspace_cpu::smoke()
+        }
         Some("owned-workspace-build" | "owned-workspace-image") => {
             reject_extra_arguments(arguments)?;
             owned_workspace::build().map(|_| ())
@@ -3109,7 +3124,9 @@ fn build_image_with_context(
     } else {
         None
     };
-    let owned_workspace_payload = if owned_workspace::selected(kernel_features) {
+    let owned_workspace_payload = if owned_workspace_cpu::selected(kernel_features) {
+        Some(owned_workspace_cpu::package_image(&root, &build)?)
+    } else if owned_workspace::selected(kernel_features) {
         Some(owned_workspace::package_image(&root, &build)?)
     } else {
         None
@@ -3461,6 +3478,8 @@ fn build_image_with_context(
         "owned-dispatcher-test.img"
     } else if dispatcher_smoke::selected(kernel_features) {
         "dispatcher-test.img"
+    } else if owned_workspace_cpu::selected(kernel_features) {
+        "owned-workspace-cpu-test.img"
     } else if owned_workspace::selected(kernel_features) {
         "owned-workspace-test.img"
     } else if workspace_dev::selected(kernel_features) {
@@ -6294,6 +6313,7 @@ fn inspect_normal_feature_exclusion(
     desktop_dev::verify_bytes_absent(&bytes)?;
     workspace_dev::verify_absent(&symbol_listing, &bytes)?;
     owned_workspace::verify_absent(&symbol_listing, &bytes)?;
+    owned_workspace_cpu::verify_absent(&symbol_listing, &bytes)?;
     dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
@@ -15743,6 +15763,9 @@ Usage:\n\
   cargo xtask verify-input-wait-transcript LOG verify a captured input-wait log\n\
   cargo xtask display-vessel-smoke prove bounded ring-3 display presentation\n\
   cargo xtask display-demo boot the display-vessel fixture in a visible QEMU window\n\
+  cargo xtask owned-workspace-cpu-inspect inspect the bounded legacy CPU probe artifact\n\
+  cargo xtask owned-workspace-cpu-image build the eager CPU ownership workspace\n\
+  cargo xtask owned-workspace-cpu-smoke verify CPU ownership and full desktop interaction\n\
   cargo xtask owned-workspace-inspect inspect the opt-in low-address workspace artifact\n\
   cargo xtask owned-workspace-build build its retained-owner kernel image\n\
   cargo xtask owned-workspace-smoke verify its entry, input, pixels and cleanup\n\
@@ -18716,6 +18739,7 @@ mod tests {
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
         ];
         assert!(!elf_relaunch_smoke::selected(&[]));
         assert!(elf_relaunch_smoke::selected(&[feature]));
@@ -18886,6 +18910,7 @@ mod tests {
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
         ];
         for (feature, selected) in lower {
             let features = [document, feature];
@@ -18942,6 +18967,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
+            owned_workspace_cpu::feature,
             owned_workspace::feature,
         ] {
             let features = [runtime, lower];
@@ -18953,6 +18979,7 @@ mod tests {
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));
+            assert!(!owned_workspace_cpu::selected(&features));
         }
         for (higher, selected) in [
             (
@@ -18998,6 +19025,7 @@ mod tests {
             native_runtime_smoke::feature,
             native_application_smoke::feature,
             workspace_dev::feature,
+            owned_workspace_cpu::feature,
             owned_workspace::feature,
         ] {
             let features = [durable, lower];
@@ -19007,6 +19035,7 @@ mod tests {
             assert!(!native_application_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));
+            assert!(!owned_workspace_cpu::selected(&features));
         }
         for (higher, selected) in [
             (
@@ -19084,6 +19113,7 @@ mod tests {
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
         ];
         let mut expanded = vec![failure];
         for (lower, selected) in lower_profiles {
@@ -19181,6 +19211,7 @@ mod tests {
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
         ];
         let mut expanded = vec![repeated];
         for (lower, selected) in lower_profiles {
@@ -19280,6 +19311,7 @@ mod tests {
         const development_features: &[&str] = &[
             desktop_dev::feature,
             workspace_dev::feature,
+            owned_workspace_cpu::feature,
             owned_workspace::feature,
             dispatcher_smoke::feature,
             owned_dispatcher_smoke::feature,

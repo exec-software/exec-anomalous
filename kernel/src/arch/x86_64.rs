@@ -41,7 +41,11 @@ use core::arch::{asm, global_asm};
 ))]
 mod active_mapping_test;
 mod address_space;
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(
+    test,
+    feature = "application_profile_test",
+    feature = "owned_workspace_cpu_test"
+))]
 mod application_cpu;
 #[cfg(any(test, feature = "application_profile_test"))]
 mod application_fault;
@@ -245,6 +249,8 @@ mod user_fault_gate;
     ))
 ))]
 mod user_mapping_test;
+#[cfg(any(test, feature = "owned_workspace_cpu_test"))]
+mod workspace_cpu;
 #[cfg(all(
     feature = "memory_test",
     not(test),

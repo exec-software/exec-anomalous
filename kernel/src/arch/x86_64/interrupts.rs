@@ -813,6 +813,30 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     if usize::from(irq) >= pic_vector_count {
         interrupt_fatal(interrupt_fatal_reason::invalid_vector);
     }
+    #[cfg(all(
+        feature = "owned_workspace_cpu_test",
+        not(feature = "dispatcher_test"),
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if origin == interrupt_origin::user && super::workspace_runtime::is_active() {
+        super::workspace_runtime::capture_interrupt(frame_address, irq);
+    }
     let _interactive_input = false;
     #[cfg(all(
         feature = "native_interactive_editor_test",
