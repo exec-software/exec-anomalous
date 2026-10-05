@@ -12,22 +12,42 @@ use anomalous_desktop_workspace::{
 };
 
 pub(crate) fn compose(frame: &crate::composition_frame<'_, '_>, canvas: &mut row_canvas<'_>) {
+    compose_with_row_culling::<true>(frame, canvas);
+}
+
+#[cfg(test)]
+pub(crate) fn compose_unculled(
+    frame: &crate::composition_frame<'_, '_>,
+    canvas: &mut row_canvas<'_>,
+) {
+    compose_with_row_culling::<false>(frame, canvas);
+}
+
+fn compose_with_row_culling<const cull: bool>(
+    frame: &crate::composition_frame<'_, '_>,
+    canvas: &mut row_canvas<'_>,
+) {
     let view = frame.view();
     let theme = view.theme_definition();
     canvas.fill(theme.colors.background);
-    desktop(canvas, view, theme);
+    desktop::<cull>(canvas, view, theme);
     for window in view.windows() {
-        window_surface(canvas, view, window, theme, frame.surface(window.id()));
+        window_surface::<cull>(canvas, view, window, theme, frame.surface(window.id()));
     }
-    status(canvas, view, theme);
-    panel(canvas, view, theme);
+    status::<cull>(canvas, view, theme);
+    panel::<cull>(canvas, view, theme);
+    crate::launcher::paint::<cull>(canvas, view);
     pointer(canvas, view, theme);
 }
 
-fn desktop(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_definition) {
+fn desktop<const cull: bool>(
+    canvas: &mut row_canvas<'_>,
+    view: &render_view<'_>,
+    theme: theme_definition,
+) {
     let c = theme.colors;
     let viewport = viewport();
-    if canvas.row < i64::from(theme.metrics.header_height) {
+    if !cull || canvas.row < i64::from(theme.metrics.header_height) {
         let header_offset = i64::from(theme.metrics.header_height.saturating_sub(32)) / 2;
         canvas.rectangle(
             rect::new(0, 0, 1024, i64::from(theme.metrics.header_height)),
@@ -46,24 +66,6 @@ fn desktop(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_def
             c.secondary_text,
             viewport,
         );
-        let launcher = chrome_bounds(view, chrome_target::appearance_launcher)
-            .expect("header control")
-            .paint();
-        let pointer = view.pointer();
-        let hovered = pointer.visible()
-            && hit_test_chrome(view, pointer.x(), pointer.y())
-                == chrome_target::appearance_launcher;
-        let ink = button_background(
-            canvas,
-            launcher,
-            false,
-            hovered,
-            hovered
-                && view.pointer_buttons() == 1
-                && view.pointer_armed() == Some(chrome_target::appearance_launcher),
-            theme,
-        );
-        centered_text(canvas, launcher, 2, "Appearance", ink);
         canvas.text(498, header_offset + 6, 1, theme.name, c.text, viewport);
         canvas.text(
             498,
@@ -103,7 +105,11 @@ fn desktop(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_def
             918,
             header_offset + 20,
             1,
-            "Esc shell",
+            if view.launcher_open() {
+                "Esc close"
+            } else {
+                "Esc shell"
+            },
             c.secondary_text,
             viewport,
         );
@@ -114,7 +120,7 @@ fn desktop(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_def
             326,
             324,
             2,
-            "Open a demo with + New below.",
+            "Open Applications below.",
             c.secondary_text,
             viewport,
         );
@@ -129,7 +135,11 @@ fn desktop(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_def
     }
 }
 
-fn status(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_definition) {
+fn status<const cull: bool>(
+    canvas: &mut row_canvas<'_>,
+    view: &render_view<'_>,
+    theme: theme_definition,
+) {
     let c = theme.colors;
     let viewport = viewport();
     let panel_y = panel_bounds(view).y;
@@ -138,7 +148,7 @@ fn status(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_defi
     let band_y = panel_y - band_height;
     // Valid metrics leave at least eight rows here, so the seven-row status
     // text is entirely within this band, including the smallest custom inset.
-    if canvas.row < i64::from(band_y) || canvas.row >= i64::from(panel_y) {
+    if cull && (canvas.row < i64::from(band_y) || canvas.row >= i64::from(panel_y)) {
         return;
     }
     canvas.rectangle(
@@ -157,7 +167,7 @@ fn status(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_defi
         770,
         status_y,
         1,
-        "Tab focus / N new / T tile / C theme",
+        "Applications / P Appearance",
         c.secondary_text,
         viewport,
     );
@@ -172,7 +182,9 @@ fn target_hint(target: chrome_target) -> &'static str {
         maximize(_) => "Maximize or restore this window",
         close(_) => "Close this public demo window",
         task(_) => "Focus this window / restore if minimized",
-        launcher => "Open another public demonstration window (maximum four)",
+        launcher => "Choose an application / open or close the launcher",
+        launcher_item(_) => "Open this application / existing windows are restored",
+        launcher_background => "Choose an application / Esc closes the launcher",
         appearance_launcher => "Open Appearance / P / maximum four windows",
         appearance_choice(_, _) => "Apply this appearance choice to the current session",
         theme => "Cycle official Light, Dark and High Contrast themes",
@@ -185,7 +197,11 @@ fn target_hint(target: chrome_target) -> &'static str {
     }
 }
 
-fn panel(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_definition) {
+fn panel<const cull: bool>(
+    canvas: &mut row_canvas<'_>,
+    view: &render_view<'_>,
+    theme: theme_definition,
+) {
     let c = theme.colors;
     let bounds = panel_bounds(view).paint();
     let radius = i64::from(theme.frame.radius);
@@ -199,7 +215,7 @@ fn panel(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_defin
             2,
         );
     }
-    if canvas.row < bounds.y || canvas.row >= bounds.y + bounds.height {
+    if cull && (canvas.row < bounds.y || canvas.row >= bounds.y + bounds.height) {
         return;
     }
     canvas.rounded_frame(
@@ -219,7 +235,8 @@ fn panel(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_defin
         let Some(bounds) = chrome_bounds(view, target) else {
             continue;
         };
-        let active = matches!(target, chrome_target::workspace(workspace) if workspace == view.active_workspace());
+        let active = matches!(target, chrome_target::workspace(workspace) if workspace == view.active_workspace())
+            || (target == chrome_target::launcher && view.launcher_open());
         let ink = button_background(
             canvas,
             bounds.paint(),
@@ -229,18 +246,10 @@ fn panel(canvas: &mut row_canvas<'_>, view: &render_view<'_>, theme: theme_defin
             theme,
         );
         let label = match target {
-            chrome_target::launcher => "+ New",
+            chrome_target::launcher => "Applications",
             chrome_target::workspace(workspace_id::first) => "1",
             chrome_target::workspace(workspace_id::second) => "2",
-            chrome_target::theme => match view.theme() {
-                theme_mode::light => "Light",
-                theme_mode::dark => "Dark",
-                theme_mode::high_contrast => "HiCon",
-            },
-            chrome_target::density => "Gap",
-            chrome_target::font => "Aa",
-            chrome_target::cursor => "Ptr",
-            chrome_target::layout => "Tile",
+            chrome_target::appearance_launcher => "Appearance",
             _ => "",
         };
         centered_text(canvas, bounds.paint(), 2, label, ink);
@@ -353,7 +362,7 @@ fn button_background(
     ink
 }
 
-fn window_surface(
+fn window_surface<const cull: bool>(
     canvas: &mut row_canvas<'_>,
     view: &render_view<'_>,
     window: window_view,
@@ -377,7 +386,7 @@ fn window_surface(
             i64::from(theme.metrics.shadow_offset),
         );
     }
-    if canvas.row < bounds.y || canvas.row >= bounds.y + bounds.height {
+    if cull && (canvas.row < bounds.y || canvas.row >= bounds.y + bounds.height) {
         return;
     }
     let border_width = i64::from(theme.frame.border_width) + i64::from(window.focused());
@@ -651,7 +660,7 @@ fn welcome(canvas: &mut row_canvas<'_>, content: rect, theme: theme_definition) 
         content,
         y + 16,
         2 * scale,
-        "Use the panel for windows, workspaces and appearance.",
+        "Open Applications below. Use Appearance to make this space yours.",
         c.secondary_text,
     );
     canvas.clipped_rectangle(

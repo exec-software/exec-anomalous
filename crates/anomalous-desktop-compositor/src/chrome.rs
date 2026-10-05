@@ -1,5 +1,6 @@
 use anomalous_desktop_workspace::{
-    appearance_choice, density_mode, layout_mode, render_view, window_view, workspace_id,
+    appearance_choice, density_mode, launcher_choice, layout_mode, render_view, window_view,
+    workspace_id,
 };
 
 /// Logical pixel bounds shared by composition and human input routing.
@@ -28,15 +29,11 @@ impl chrome_rect {
 /// compositor name as an alias so existing geometry callers use one identity.
 pub use anomalous_desktop_workspace::desktop_target as chrome_target;
 
-pub(crate) const panel_targets: [chrome_target; 8] = [
+pub(crate) const panel_targets: [chrome_target; 4] = [
     chrome_target::launcher,
     chrome_target::workspace(workspace_id::first),
     chrome_target::workspace(workspace_id::second),
-    chrome_target::layout,
-    chrome_target::theme,
-    chrome_target::density,
-    chrome_target::font,
-    chrome_target::cursor,
+    chrome_target::appearance_launcher,
 ];
 
 pub(crate) fn panel_bounds(view: &render_view<'_>) -> chrome_rect {
@@ -107,25 +104,14 @@ pub fn chrome_bounds(view: &render_view<'_>, target: chrome_target) -> Option<ch
             width: view.width(),
             height: view.height(),
         }),
-        launcher => button(24, 88),
-        appearance_launcher => Some(chrome_rect {
-            x: 316,
-            y: 6,
-            width: 160,
-            height: view
-                .theme_definition()
-                .metrics
-                .header_height
-                .saturating_sub(12),
-        }),
+        launcher => button(24, 168),
+        launcher_background => crate::launcher::bounds(view),
+        launcher_item(choice) => crate::launcher::choice_bounds(view, choice),
+        appearance_launcher => button(840, 152),
         appearance_choice(id, choice) => crate::appearance::choice_bounds(view, id, choice),
-        workspace(workspace_id::first) => button(124, 32),
-        workspace(workspace_id::second) => button(164, 32),
-        layout => button(668, 64),
-        theme => button(740, 76),
-        density => button(824, 48),
-        font => button(880, 40),
-        cursor => button(928, 64),
+        workspace(workspace_id::first) => button(752, 32),
+        workspace(workspace_id::second) => button(792, 32),
+        layout | theme | density | font | cursor => None,
         task(id) => {
             let item = view.window(id)?;
             if item.workspace() != view.active_workspace() {
@@ -192,16 +178,25 @@ pub fn chrome_bounds(view: &render_view<'_>, target: chrome_target) -> Option<ch
     }
 }
 
-/// Pick panel controls first, then the topmost opaque window and its controls.
+/// Pick the launcher overlay, panel, then the topmost opaque window and controls.
 /// A lower window can never receive a click through a higher window's content.
 pub fn hit_test_chrome(view: &render_view<'_>, x: u32, y: u32) -> chrome_target {
     if x >= view.width() || y >= view.height() {
         return chrome_target::desktop;
     }
-    if chrome_bounds(view, chrome_target::appearance_launcher)
+    if chrome_bounds(view, chrome_target::launcher_background)
         .is_some_and(|bounds| bounds.contains(x, y))
     {
-        return chrome_target::appearance_launcher;
+        for choice in launcher_choice::all {
+            let target = chrome_target::launcher_item(choice);
+            if chrome_bounds(view, target).is_some_and(|bounds| bounds.contains(x, y))
+                && view.launcher_enabled(choice)
+            {
+                return target;
+            }
+        }
+        // Disabled entries, padding and header consume the overlay hit too.
+        return chrome_target::launcher_background;
     }
     if panel_bounds(view).contains(x, y) {
         for target in panel_targets {

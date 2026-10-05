@@ -19,7 +19,8 @@ use anomalous_window_surface::{
     graphics_demo_label,
 };
 use anomalous_workspace_service::{
-    command_for, expected_policy_rejection, keyboard_state, pointer_state, prepare_keyboard_update,
+    command_for_with_graphics, expected_policy_rejection, keyboard_state, pointer_state,
+    prepare_keyboard_update,
 };
 use core::arch::{asm, global_asm};
 use core::{mem, panic::PanicInfo};
@@ -92,7 +93,7 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
     let mut bridge = rite_bridge { sequence: 0 };
     present(&mut model, &control, initial, &mut bridge, frames)?;
     let mut keyboard = keyboard_state::new();
-    let mut pointer = pointer_state::new();
+    let mut pointer = pointer_state::with_graphics_surface(frames[0].descriptor());
     let mut pending = None;
     loop {
         let Some(input) = (match pending.take() {
@@ -147,7 +148,8 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
             }
             continue;
         };
-        if !extended {
+        let view = model.observe(&human).map_err(|_| ())?;
+        if !extended && !view.launcher_open() {
             match code {
                 0x01 => return bridge.exit(),
                 // Public development controls exercise containment, without
@@ -161,11 +163,11 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
                 _ => {}
             }
         }
-        let view = model.observe(&human).map_err(|_| ())?;
         let revision = view.revision();
         // F2 opens the public graphics client. F3 replaces its entire immutable
         // content through the same scoped producer API available to local agents.
         if !extended
+            && !view.launcher_open()
             && code == 0x3d
             && let Some(window) = view
                 .focused_window()
@@ -181,10 +183,16 @@ fn run_desktop(frames: &[frame<'_>; 2]) -> Result<(), ()> {
             present(&mut model, &control, ticket, &mut bridge, frames)?;
             continue;
         }
-        let command = if !extended && code == 0x3c {
+        let command = if !extended && !view.launcher_open() && code == 0x3c {
             Some(desktop_command::open_graphics(frames[0].descriptor()))
         } else {
-            command_for(&view, code, extended, keyboard.shift())
+            command_for_with_graphics(
+                &view,
+                code,
+                extended,
+                keyboard.shift(),
+                Some(frames[0].descriptor()),
+            )
         };
         let Some(ticket) = prepare_keyboard_update(
             &mut model,

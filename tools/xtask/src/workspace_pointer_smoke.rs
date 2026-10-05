@@ -3,8 +3,8 @@
 use super::*;
 use anomalous_desktop_compositor::{appearance_controls_visible, chrome_bounds, chrome_target};
 use anomalous_desktop_workspace::{
-    appearance_choice, client_endpoint, client_grants, client_origin, cursor_style, demo_content,
-    density_mode, desktop, desktop_command as command, desktop_control, layout_mode, theme_mode,
+    appearance_choice, client_endpoint, client_grants, client_origin, demo_content, density_mode,
+    desktop, desktop_command as command, desktop_control, launcher_choice, layout_mode, theme_mode,
     theme_settings, update_ticket, window_id, window_rect, workspace_id,
 };
 
@@ -339,6 +339,90 @@ fn appearance_click(
     appearance_selection(driver, window, choice)
 }
 
+fn launcher_click(driver: &mut pointer_driver<'_>, choice: launcher_choice) -> Result<(), String> {
+    driver.click(
+        chrome_target::launcher_item(choice),
+        &[
+            command::select_launcher(choice),
+            command::activate_launcher {
+                choice,
+                graphics: None,
+            },
+        ],
+    )
+}
+
+fn launcher_sequence(driver: &mut pointer_driver<'_>) -> Result<Vec<u8>, String> {
+    let count = driver.view()?.all_windows().count();
+    let focused = driver.view()?.focused_window().unwrap().id();
+    let settings = driver.view()?.theme_settings();
+    driver.target(chrome_target::launcher)?;
+    driver.button(1, &[command::arm_pointer(chrome_target::launcher)])?;
+    if driver.view()?.launcher_open() {
+        return Err("launcher opened on press".into());
+    }
+    driver.motion(0, -64, &[command::arm_pointer(chrome_target::launcher)])?;
+    driver.button(0, &[])?;
+    if driver.view()?.launcher_open() {
+        return Err("launcher opened after a drag-away release".into());
+    }
+    driver.target(chrome_target::launcher)?;
+    driver.button(1, &[command::arm_pointer(chrome_target::launcher)])?;
+    driver.motion(0, -64, &[command::arm_pointer(chrome_target::launcher)])?;
+    driver.motion(0, 64, &[command::arm_pointer(chrome_target::launcher)])?;
+    driver.button(0, &[command::toggle_launcher])?;
+    let capture = driver.capture()?;
+    if !driver.view()?.launcher_open()
+        || driver.view()?.all_windows().count() != count
+        || driver.view()?.focused_window().unwrap().id() != focused
+    {
+        return Err("launcher opening changed application ownership or focus".into());
+    }
+    driver.key("down", command::select_launcher(launcher_choice::inspector))?;
+    driver.key("tab", command::select_launcher(launcher_choice::activity))?;
+    driver.key(
+        "shift-tab",
+        command::select_launcher(launcher_choice::inspector),
+    )?;
+    for key in ["n", "c", "t", "f2", "f3"] {
+        driver.ignored_key(key)?;
+    }
+    if driver.view()?.all_windows().count() != count || driver.view()?.theme_settings() != settings
+    {
+        return Err("launcher navigation leaked into application shortcuts".into());
+    }
+    driver.key("esc", command::dismiss_launcher)?;
+    if driver.view()?.launcher_open() || driver.view()?.focused_window().unwrap().id() != focused {
+        return Err("Escape failed to dismiss launcher without changing focus".into());
+    }
+
+    // Press outside on a real underlying Close control. Dismissal consumes
+    // the complete gesture, so release must leave the application alive.
+    let close = chrome_bounds(&driver.view()?, chrome_target::close(focused))
+        .ok_or("launcher outside-click fixture has no Close control")?;
+    driver.key("f1", command::toggle_launcher)?;
+    driver.move_to(close.x + close.width / 2, close.y + close.height / 2)?;
+    driver.button(1, &[command::dismiss_launcher])?;
+    driver.button(0, &[])?;
+    if driver.view()?.window(focused).is_none() || driver.view()?.launcher_open() {
+        return Err("outside launcher dismissal clicked through to Close".into());
+    }
+
+    // A held menu item cannot survive close and reopen through the keyboard.
+    driver.key("f1", command::toggle_launcher)?;
+    let item = chrome_target::launcher_item(launcher_choice::activity);
+    driver.target(item)?;
+    driver.button(1, &[command::arm_pointer(item)])?;
+    driver.key("esc", command::dismiss_launcher)?;
+    driver.key("f1", command::toggle_launcher)?;
+    driver.button(0, &[])?;
+    if driver.view()?.all_windows().count() != count {
+        return Err("stale launcher release created an application".into());
+    }
+    driver.click(chrome_target::launcher, &[command::toggle_launcher])?;
+    Ok(capture)
+}
+
 fn resize_appearance(
     driver: &mut pointer_driver<'_>,
     window: window_id,
@@ -415,6 +499,20 @@ fn appearance_sequence(driver: &mut pointer_driver<'_>) -> Result<(Vec<u8>, Vec<
         return Err("rejected Appearance capacity action changed canonical state".into());
     }
     driver.ignored_key("p")?;
+    driver.key("f1", command::toggle_launcher)?;
+    if !driver.view()?.launcher_enabled(launcher_choice::welcome)
+        || driver.view()?.launcher_enabled(launcher_choice::appearance)
+    {
+        return Err("full-capacity launcher availability is incorrect".into());
+    }
+    driver.key("down", command::select_launcher(launcher_choice::inspector))?;
+    driver.key("down", command::select_launcher(launcher_choice::activity))?;
+    driver.key(
+        "down",
+        command::select_launcher(launcher_choice::appearance),
+    )?;
+    driver.ignored_key("ret")?;
+    driver.key("esc", command::dismiss_launcher)?;
     for window in temporary.into_iter().rev() {
         if driver.view()?.focused_window().map(|window| window.id()) != Some(window) {
             return Err("capacity fixture lost its expected Activity focus".into());
@@ -800,51 +898,28 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
             &[command::restore(window), command::focus(window)],
         )?;
         let light = driver.capture()?;
-        driver.click(
-            chrome_target::theme,
-            &[command::set_theme(theme_mode::dark)],
-        )?;
+        let launcher_light = launcher_sequence(&mut driver)?;
+        driver.click(chrome_target::launcher, &[command::toggle_launcher])?;
+        launcher_click(&mut driver, launcher_choice::appearance)?;
+        let appearance = appearance_window(&driver)?;
+        appearance_click(&mut driver, appearance, appearance_choice::dark)?;
         let dark = driver.capture()?;
-        driver.click(
-            chrome_target::density,
-            &[command::set_density(density_mode::compact)],
-        )?;
-        let mut settings = driver.view()?.theme_settings();
-        settings.font_scale = 2;
-        driver.click(
-            chrome_target::font,
-            &[command::set_theme_settings(settings)],
-        )?;
-        settings = driver.view()?.theme_settings();
-        settings.cursor = cursor_style::crosshair;
-        driver.click(
-            chrome_target::cursor,
-            &[command::set_theme_settings(settings)],
-        )?;
-        driver.click(
-            chrome_target::layout,
-            &[command::set_layout(layout_mode::horizontal)],
-        )?;
-        driver.click(
-            chrome_target::layout,
-            &[command::set_layout(layout_mode::vertical)],
-        )?;
-        driver.click(
-            chrome_target::layout,
-            &[command::set_layout(layout_mode::floating)],
-        )?;
+        driver.key("f1", command::toggle_launcher)?;
+        let launcher_dark = driver.capture()?;
+        driver.key("esc", command::dismiss_launcher)?;
+        appearance_click(&mut driver, appearance, appearance_choice::compact)?;
+        appearance_click(&mut driver, appearance, appearance_choice::large_text)?;
+        appearance_click(&mut driver, appearance, appearance_choice::crosshair_cursor)?;
+        driver.key("q", command::close(appearance))?;
+        driver.key("t", command::set_layout(layout_mode::horizontal))?;
+        driver.key("t", command::set_layout(layout_mode::vertical))?;
+        driver.key("t", command::set_layout(layout_mode::floating))?;
         driver.click(
             chrome_target::workspace(workspace_id::second),
             &[command::switch_workspace(workspace_id::second)],
         )?;
-        driver.click(
-            chrome_target::launcher,
-            &[command::create {
-                content: demo_content::activity,
-                workspace: workspace_id::second,
-                bounds: window_rect::try_new(120, 140, 480, 320).map_err(|e| e.code())?,
-            }],
-        )?;
+        driver.click(chrome_target::launcher, &[command::toggle_launcher])?;
+        launcher_click(&mut driver, launcher_choice::activity)?;
         let created = driver
             .view()?
             .focused_window()
@@ -867,6 +942,11 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
         driver.restart()?;
         // The second session must accept source generation two and have exact
         // initial model, hidden cursor, and entirely reclaimed prior resources.
+        if driver.view()?.launcher_open()
+            || driver.view()?.launcher_selection() != launcher_choice::welcome
+        {
+            return Err("fresh desktop retained a launcher session".into());
+        }
         driver.motion(16, 8, &[])?;
         let fresh_start = driver.frames;
         driver.key("p", command::open_appearance)?;
@@ -881,6 +961,8 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
         Ok::<_, String>((
             light,
             dark,
+            launcher_light,
+            launcher_dark,
             appearance_light,
             appearance_dark,
             driver.records,
@@ -893,6 +975,8 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
     let (
         light,
         dark,
+        launcher_light,
+        launcher_dark,
         appearance_light,
         appearance_dark,
         records,
@@ -908,6 +992,8 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
         (&files.log, transcript.as_bytes()),
         (&files.initial, light.as_slice()),
         (&files.customized, dark.as_slice()),
+        (&files.launcher_light, launcher_light.as_slice()),
+        (&files.launcher_dark, launcher_dark.as_slice()),
         (&files.appearance_light, appearance_light.as_slice()),
         (&files.appearance_dark, appearance_dark.as_slice()),
     ] {
@@ -944,6 +1030,8 @@ mod tests {
                 files.log.clone(),
                 files.initial.clone(),
                 files.customized.clone(),
+                files.launcher_light.clone(),
+                files.launcher_dark.clone(),
                 files.appearance_light.clone(),
                 files.appearance_dark.clone(),
             ];

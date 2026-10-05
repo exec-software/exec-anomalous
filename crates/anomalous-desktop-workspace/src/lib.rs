@@ -49,6 +49,8 @@ pub enum desktop_error {
     invalid_pointer_target,
     invalid_theme,
     invalid_batch,
+    launcher_closed,
+    invalid_launcher_graphics,
     not_appearance_window,
     not_graphics_window,
     appearance_window_exists,
@@ -81,6 +83,8 @@ impl desktop_error {
             Self::invalid_pointer_target => "invalid_pointer_target",
             Self::invalid_theme => "invalid_theme",
             Self::invalid_batch => "invalid_batch",
+            Self::launcher_closed => "launcher_closed",
+            Self::invalid_launcher_graphics => "invalid_launcher_graphics",
             Self::not_appearance_window => "not_appearance_window",
             Self::not_graphics_window => "not_graphics_window",
             Self::appearance_window_exists => "appearance_window_exists",
@@ -145,6 +149,61 @@ impl demo_content {
             Self::activity => "Activity",
             Self::appearance => "Appearance",
             Self::graphics => "Graphics Lab",
+        }
+    }
+}
+
+/// The complete catalogue of public built-ins that this workspace can open.
+/// Selection and labels describe an action; they grant no client authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum launcher_choice {
+    welcome,
+    inspector,
+    activity,
+    appearance,
+    graphics,
+}
+
+impl launcher_choice {
+    pub const all: [Self; 5] = [
+        Self::welcome,
+        Self::inspector,
+        Self::activity,
+        Self::appearance,
+        Self::graphics,
+    ];
+
+    pub const fn title(self) -> &'static str {
+        self.content().title()
+    }
+
+    pub const fn content(self) -> demo_content {
+        match self {
+            Self::welcome => demo_content::welcome,
+            Self::inspector => demo_content::inspector,
+            Self::activity => demo_content::activity,
+            Self::appearance => demo_content::appearance,
+            Self::graphics => demo_content::graphics,
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::welcome => Self::inspector,
+            Self::inspector => Self::activity,
+            Self::activity => Self::appearance,
+            Self::appearance => Self::graphics,
+            Self::graphics => Self::welcome,
+        }
+    }
+
+    pub const fn previous(self) -> Self {
+        match self {
+            Self::welcome => Self::graphics,
+            Self::inspector => Self::welcome,
+            Self::activity => Self::inspector,
+            Self::appearance => Self::activity,
+            Self::graphics => Self::appearance,
         }
     }
 }
@@ -330,6 +389,8 @@ pub enum desktop_target {
     close(window_id),
     task(window_id),
     launcher,
+    launcher_item(launcher_choice),
+    launcher_background,
     appearance_launcher,
     appearance_choice(window_id, appearance_choice),
     theme,
@@ -342,6 +403,13 @@ pub enum desktop_target {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum desktop_command {
+    toggle_launcher,
+    dismiss_launcher,
+    select_launcher(launcher_choice),
+    activate_launcher {
+        choice: launcher_choice,
+        graphics: Option<surface_descriptor>,
+    },
     open_appearance,
     open_graphics(surface_descriptor),
     select_appearance {
@@ -396,6 +464,14 @@ pub enum desktop_command {
 impl desktop_command {
     const fn grant(self) -> client_grants {
         match self {
+            Self::activate_launcher { choice, .. } => {
+                let grants = client_grants::manage.union(client_grants::arrange);
+                if matches!(choice, launcher_choice::graphics) {
+                    grants.union(client_grants::present)
+                } else {
+                    grants
+                }
+            }
             Self::open_appearance => client_grants::manage.union(client_grants::arrange),
             Self::open_graphics(_) => client_grants::manage
                 .union(client_grants::arrange)
@@ -511,8 +587,58 @@ struct snapshot {
     pointer: pointer_position,
     pointer_buttons: u8,
     pointer_armed: Option<desktop_target>,
+    launcher_open: bool,
+    launcher_selection: launcher_choice,
 }
 impl snapshot {
+    /// Only candidate state is changed. A caller must normalize it and publish
+    /// through the ordinary transaction before this action becomes observable.
+    fn launcher_window(
+        &mut self,
+        choice: launcher_choice,
+    ) -> Result<(window_id, Option<window_id>), desktop_error> {
+        let existing = self
+            .windows
+            .iter()
+            .flatten()
+            .find(|window| window.content == choice.content())
+            .map(|window| window.id);
+        let (id, created) = if let Some(id) = existing {
+            let active = self.active;
+            let window = self.window_mut(id)?;
+            window.workspace = active;
+            window.minimized = false;
+            (id, None)
+        } else {
+            let area = self.work_area();
+            let (width, height) = match choice {
+                launcher_choice::appearance => (840, 568),
+                launcher_choice::graphics => (640, 448),
+                _ => (480, 320),
+            };
+            let width = area.width.min(width);
+            let height = area.height.min(height);
+            let bounds = window_rect::try_new(
+                area.x + (area.width - width) / 2,
+                area.y + (area.height - height) / 2,
+                width,
+                height,
+            )?;
+            let id = self.create(choice.content(), self.active, bounds)?;
+            (id, Some(id))
+        };
+        self.workspaces[self.active.index()].focus = Some(id);
+        self.raise(id);
+        Ok((id, created))
+    }
+
+    fn launcher_enabled(&self, choice: launcher_choice) -> bool {
+        // This checks window policy only. The trusted service still supplies
+        // the initial Graphics descriptor and the presenter binds its bytes.
+        let mut candidate = *self;
+        candidate.launcher_window(choice).is_ok() && candidate.normalize().is_ok()
+    }
+
     const fn work_area(&self) -> window_rect {
         window_rect {
             x: self.definition.metrics.workarea_margin,
@@ -643,6 +769,41 @@ impl snapshot {
         }
         let mut created = None;
         match command {
+            desktop_command::toggle_launcher => {
+                self.launcher_open = !self.launcher_open;
+                if self.launcher_open {
+                    self.launcher_selection = launcher_choice::welcome;
+                }
+            }
+            desktop_command::dismiss_launcher => {
+                self.launcher_open = false;
+            }
+            desktop_command::select_launcher(choice) => {
+                if !self.launcher_open {
+                    return Err(desktop_error::launcher_closed);
+                }
+                self.launcher_selection = choice;
+            }
+            desktop_command::activate_launcher { choice, graphics } => {
+                if !self.launcher_open {
+                    return Err(desktop_error::launcher_closed);
+                }
+                if choice != launcher_choice::graphics && graphics.is_some() {
+                    return Err(desktop_error::invalid_launcher_graphics);
+                }
+                let (id, new_window) = self.launcher_window(choice)?;
+                if choice == launcher_choice::graphics {
+                    let window = self.window_mut(id)?;
+                    if window.surface.is_none() {
+                        window.surface =
+                            Some(graphics.ok_or(desktop_error::invalid_launcher_graphics)?);
+                        window.surface_sequence = 1;
+                    }
+                }
+                created = new_window;
+                self.launcher_selection = choice;
+                self.launcher_open = false;
+            }
             desktop_command::open_graphics(frame) => {
                 let existing = self
                     .windows
@@ -840,9 +1001,19 @@ impl snapshot {
             return Err(desktop_error::invalid_pointer_target);
         }
         use desktop_target::*;
+        if self.launcher_open && !matches!(target, launcher | launcher_item(_)) {
+            return Err(desktop_error::invalid_pointer_target);
+        }
         match target {
-            desktop | window(_) | titlebar(_) | resize(_) => {
+            desktop | window(_) | titlebar(_) | resize(_) | launcher_background => {
                 Err(desktop_error::invalid_pointer_target)
+            }
+            launcher_item(choice) => {
+                if self.launcher_open && self.launcher_enabled(choice) {
+                    Ok(())
+                } else {
+                    Err(desktop_error::invalid_pointer_target)
+                }
             }
             minimize(id) | close(id) => self.visible(id),
             maximize(id) => {
@@ -1005,6 +1176,18 @@ pub struct render_view<'a> {
     snapshot: &'a snapshot,
 }
 impl render_view<'_> {
+    pub const fn launcher_open(&self) -> bool {
+        self.snapshot.launcher_open
+    }
+
+    pub const fn launcher_selection(&self) -> launcher_choice {
+        self.snapshot.launcher_selection
+    }
+
+    pub fn launcher_enabled(&self, choice: launcher_choice) -> bool {
+        self.snapshot.launcher_enabled(choice)
+    }
+
     /// Whether these preferences and all existing window geometry can form a
     /// valid successor. This bounded public-state copy changes no owner state.
     /// Visibility, grants and revision are still checked on submission; this
@@ -1296,6 +1479,8 @@ impl desktop {
             },
             pointer_buttons: 0,
             pointer_armed: None,
+            launcher_open: false,
+            launcher_selection: launcher_choice::welcome,
         };
         let mut candidate = committed;
         candidate.revision = 1;
@@ -1422,7 +1607,8 @@ impl desktop {
                 .filter(|c| {
                     matches!(
                         c,
-                        desktop_command::create { .. }
+                        desktop_command::activate_launcher { .. }
+                            | desktop_command::create { .. }
                             | desktop_command::open_appearance
                             | desktop_command::open_graphics(_)
                     )
@@ -1713,6 +1899,8 @@ impl desktop {
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+mod launcher_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]

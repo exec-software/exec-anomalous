@@ -291,23 +291,22 @@ fn keyboard_focus_and_chosen_value_are_distinct_canonical_visible_states() {
 }
 
 #[test]
-fn appearance_launcher_stays_between_header_labels_and_above_work_area() {
-    for header_height in [32, 48, 64] {
+fn appearance_shortcut_stays_inside_the_panel_and_below_work_area() {
+    for panel_height in [40, 56, 64] {
         let mut settings = theme_settings::initial;
         let mut metrics = settings.validate().unwrap().metrics;
-        metrics.header_height = header_height;
-        metrics.workarea_top = (header_height + 8).max(48);
+        metrics.panel_height = panel_height;
+        metrics.workarea_bottom_inset = panel_height + 24;
         settings.overrides.metrics = Some(metrics);
         let f = fixture::new(settings);
         let view = f.view();
         let bounds = chrome_bounds(&view, chrome_target::appearance_launcher).unwrap();
-        assert!(bounds.height >= 14);
-        // Header label widths are independently bounded by 6 px cells: the
-        // preceding label ends at 243 and the next starts at 498.
-        assert!(bounds.x >= 244);
-        assert!(bounds.x + bounds.width < 498);
-        assert!(bounds.y + bounds.height < header_height);
-        assert!(bounds.y + bounds.height < view.work_area().y());
+        assert!(bounds.height >= 24);
+        assert!(bounds.x >= 840);
+        assert!(bounds.x + bounds.width <= 992);
+        assert!(bounds.y >= frame_height - panel_height);
+        assert!(bounds.y > view.work_area().y() + view.work_area().height());
+        assert!(bounds.y + bounds.height <= frame_height - 16);
         let (x, y) = (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         assert_eq!(
             hit_test_chrome(&view, x, y),
@@ -326,7 +325,7 @@ fn appearance_launcher_stays_between_header_labels_and_above_work_area() {
         }
         assert!(
             ink_pixels > 80,
-            "header launcher must retain its visible label"
+            "panel shortcut must retain its visible label"
         );
     }
 }

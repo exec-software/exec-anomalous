@@ -6,15 +6,18 @@ use super::*;
 use anomalous_desktop_compositor::{composition_frame, surface_binding};
 use anomalous_desktop_workspace::{
     client_endpoint, client_grants, client_origin, demo_content, desktop,
-    desktop_command as command, desktop_control, render_view, update_ticket, window_id,
+    desktop_command as command, desktop_control, launcher_choice, render_view, update_ticket,
+    window_id,
 };
 use anomalous_window_surface::{
     canvas, demo_byte_count, demo_height, demo_stride, demo_width, draw_graphics_demo, frame,
     graphics_demo_label,
 };
 
-const keys: [&str; 22] = [
-    "f2",
+const keys: [&str; 24] = [
+    "f1",
+    "up",
+    "ret",
     "f3",
     "f3",
     "right",
@@ -103,6 +106,12 @@ impl<'a> reference<'a> {
             return Ok(ticket);
         }
         let action = match key {
+            "f1" => command::toggle_launcher,
+            "up" => command::select_launcher(launcher_choice::graphics),
+            "ret" => command::activate_launcher {
+                choice: launcher_choice::graphics,
+                graphics: Some(self.sources[0].descriptor()),
+            },
             "f2" => command::open_graphics(self.sources[0].descriptor()),
             "x" => {
                 let window = view
@@ -120,7 +129,7 @@ impl<'a> reference<'a> {
             .model
             .prepare(&self.human, revision, action)
             .map_err(|e| e.code())?;
-        if key == "f2" && self.expected.is_none() {
+        if matches!(key, "f2" | "ret") && self.expected.is_none() {
             let window = self
                 .model
                 .candidate(&ticket)
@@ -286,9 +295,9 @@ pub(super) fn run(root: &Path, image: &Path, pages: u64) -> Result<usize, String
             let expected = reference.frame(&ticket)?;
             let captured = capture_frame(child, &mut monitor, &files, &expected, deadline)
                 .map_err(|error| format!("graphics frame {sequence}: {error}"))?;
-            if sequence == 2 {
+            if sequence == 4 {
                 gradient = captured;
-            } else if sequence == 3 {
+            } else if sequence == 5 {
                 chart = captured;
             }
             reference.publish(ticket)?;

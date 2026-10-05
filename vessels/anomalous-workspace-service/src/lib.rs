@@ -9,7 +9,8 @@ use anomalous_abi::rite_physical_input_v1;
 use anomalous_desktop_compositor::appearance_controls_visible;
 use anomalous_desktop_workspace::{
     client_endpoint, cursor_style, demo_content, density_mode, desktop, desktop_command,
-    desktop_error, layout_mode, render_view, theme_mode, update_ticket, window_rect, workspace_id,
+    desktop_error, launcher_choice, layout_mode, render_view, surface_descriptor, theme_mode,
+    update_ticket, window_rect, workspace_id,
 };
 
 mod pointer;
@@ -66,6 +67,45 @@ pub fn command_for(
     extended: bool,
     shift: bool,
 ) -> Option<desktop_command> {
+    command_for_with_graphics(view, code, extended, shift, None)
+}
+
+/// The public Graphics descriptor is supplied by the service that retains its
+/// immutable pixels. The launcher never invents a surface or a window identity.
+pub fn command_for_with_graphics(
+    view: &render_view<'_>,
+    code: u8,
+    extended: bool,
+    shift: bool,
+    graphics: Option<surface_descriptor>,
+) -> Option<desktop_command> {
+    if !extended && code == 0x3b {
+        return Some(desktop_command::toggle_launcher);
+    }
+    if view.launcher_open() {
+        let selected = view.launcher_selection();
+        return match (code, extended) {
+            (0x01, false) => Some(desktop_command::dismiss_launcher),
+            (0x48 | 0x4b, true) => Some(desktop_command::select_launcher(selected.previous())),
+            (0x50 | 0x4d, true) => Some(desktop_command::select_launcher(selected.next())),
+            (0x0f, false) => Some(desktop_command::select_launcher(if shift {
+                selected.previous()
+            } else {
+                selected.next()
+            })),
+            (0x1c, _) | (0x39, false) if launcher_available(view, selected, graphics) => {
+                Some(desktop_command::activate_launcher {
+                    choice: selected,
+                    graphics: if selected == launcher_choice::graphics {
+                        graphics
+                    } else {
+                        None
+                    },
+                })
+            }
+            _ => None,
+        };
+    }
     if extended && matches!(code, 0x48 | 0x50 | 0x4b | 0x4d) {
         let window = view.focused_window()?;
         let bounds = window.floating_bounds();
@@ -187,6 +227,19 @@ pub fn command_for(
     })
 }
 
+fn launcher_available(
+    view: &render_view<'_>,
+    choice: launcher_choice,
+    graphics: Option<surface_descriptor>,
+) -> bool {
+    view.launcher_enabled(choice)
+        && (choice != launcher_choice::graphics
+            || graphics.is_some()
+            || view.all_windows().any(|window| {
+                window.content() == demo_content::graphics && window.surface().is_some()
+            }))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum keyboard_error {
     wrong_input_kind,
@@ -299,7 +352,7 @@ mod tests {
                                 desktop_command::set_pointer { x: 600, y: 700 },
                                 desktop_command::set_pointer_buttons(1),
                                 desktop_command::arm_pointer(
-                                    anomalous_desktop_workspace::desktop_target::theme,
+                                    anomalous_desktop_workspace::desktop_target::launcher,
                                 ),
                             ],
                         )
@@ -348,7 +401,7 @@ mod tests {
                     desktop_command::set_pointer { x: 600, y: 700 },
                     desktop_command::set_pointer_buttons(1),
                     desktop_command::arm_pointer(
-                        anomalous_desktop_workspace::desktop_target::theme,
+                        anomalous_desktop_workspace::desktop_target::launcher,
                     ),
                 ],
             )
@@ -677,5 +730,196 @@ mod tests {
         ] {
             assert!(!expected_policy_rejection(error));
         }
+    }
+    #[test]
+    fn launcher_keyboard_navigation_is_modal_and_escape_returns_to_normal_handling() {
+        let (mut model, control, initial) = desktop::new_demo(1024, 768).unwrap();
+        let human = model
+            .bind_client(&control, client_origin::human, client_grants::all)
+            .unwrap();
+        publish(&mut model, &control, initial);
+        let open = command_for(&model.observe(&human).unwrap(), 0x3b, false, false).unwrap();
+        assert_eq!(open, desktop_command::toggle_launcher);
+        apply(&mut model, &control, &human, open);
+        let view = model.observe(&human).unwrap();
+        let id = view.focused_window().unwrap().id();
+        let bounds = view.window(id).unwrap().bounds();
+        assert!(view.launcher_open());
+        for (code, extended, shift, expected) in [
+            (0x48, true, false, launcher_choice::graphics),
+            (0x4b, true, true, launcher_choice::graphics),
+            (0x50, true, false, launcher_choice::inspector),
+            (0x4d, true, true, launcher_choice::inspector),
+            (0x0f, false, false, launcher_choice::inspector),
+            (0x0f, false, true, launcher_choice::graphics),
+        ] {
+            assert_eq!(
+                command_for(&view, code, extended, shift),
+                Some(desktop_command::select_launcher(expected))
+            );
+        }
+        for code in [
+            0x02, 0x03, 0x10, 0x11, 0x13, 0x14, 0x19, 0x1e, 0x20, 0x21, 0x22, 0x2d, 0x2e, 0x2f,
+            0x31, 0x32, 0x3c, 0x3d, 0x40, 0x44, 0x57, 0x58,
+        ] {
+            for shift in [false, true] {
+                assert_eq!(
+                    command_for(&view, code, false, shift),
+                    None,
+                    "modal scan code {code}"
+                );
+            }
+        }
+        assert_eq!(view.window(id).unwrap().bounds(), bounds);
+        let dismiss = command_for(&view, 0x01, false, false).unwrap();
+        assert_eq!(dismiss, desktop_command::dismiss_launcher);
+        apply(&mut model, &control, &human, dismiss);
+        let view = model.observe(&human).unwrap();
+        assert!(!view.launcher_open());
+        // With no popup, Escape is left to the service's normal exit path.
+        assert_eq!(command_for(&view, 0x01, false, false), None);
+        assert!(matches!(
+            command_for(&view, 0x4d, true, false),
+            Some(desktop_command::move_window { .. })
+        ));
+    }
+
+    #[test]
+    fn launcher_keyboard_activates_every_choice_with_only_graphics_receiving_a_surface() {
+        let pixels = [0u8; 3];
+        let frame = anomalous_window_surface::frame::try_new(1, 1, 3, "Public", &pixels).unwrap();
+        for choice in launcher_choice::all {
+            let (mut model, control, initial) = desktop::new_demo(1024, 768).unwrap();
+            let human = model
+                .bind_client(&control, client_origin::human, client_grants::all)
+                .unwrap();
+            publish(&mut model, &control, initial);
+            apply(
+                &mut model,
+                &control,
+                &human,
+                desktop_command::toggle_launcher,
+            );
+            apply(
+                &mut model,
+                &control,
+                &human,
+                desktop_command::select_launcher(choice),
+            );
+            let view = model.observe(&human).unwrap();
+            let expected = desktop_command::activate_launcher {
+                choice,
+                graphics: (choice == launcher_choice::graphics).then_some(frame.descriptor()),
+            };
+            for (code, extended) in [(0x1c, false), (0x1c, true), (0x39, false)] {
+                assert_eq!(
+                    command_for_with_graphics(
+                        &view,
+                        code,
+                        extended,
+                        false,
+                        Some(frame.descriptor())
+                    ),
+                    Some(expected)
+                );
+            }
+            if choice == launcher_choice::graphics {
+                assert_eq!(command_for(&view, 0x1c, false, false), None);
+            }
+            apply(&mut model, &control, &human, expected);
+            let view = model.observe(&human).unwrap();
+            assert!(!view.launcher_open());
+            assert_eq!(view.focused_window().unwrap().content(), choice.content());
+            let id = view.focused_window().unwrap().id();
+            if choice == launcher_choice::graphics {
+                assert_eq!(view.window(id).unwrap().surface(), Some(frame.descriptor()));
+                apply(
+                    &mut model,
+                    &control,
+                    &human,
+                    desktop_command::toggle_launcher,
+                );
+                apply(
+                    &mut model,
+                    &control,
+                    &human,
+                    desktop_command::select_launcher(choice),
+                );
+                // Existing Graphics may be focused without replacing its immutable surface.
+                let command =
+                    command_for(&model.observe(&human).unwrap(), 0x1c, false, false).unwrap();
+                apply(&mut model, &control, &human, command);
+                assert_eq!(
+                    model
+                        .observe(&human)
+                        .unwrap()
+                        .focused_window()
+                        .unwrap()
+                        .id(),
+                    id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_launcher_choice_can_be_selected_but_enter_does_not_reserve_a_transaction() {
+        let (mut model, control, initial) = desktop::new_demo(1024, 768).unwrap();
+        let human = model
+            .bind_client(&control, client_origin::human, client_grants::all)
+            .unwrap();
+        publish(&mut model, &control, initial);
+        for _ in 2..anomalous_desktop_workspace::window_capacity {
+            apply(
+                &mut model,
+                &control,
+                &human,
+                desktop_command::create {
+                    content: demo_content::activity,
+                    workspace: workspace_id::first,
+                    bounds: window_rect::try_new(120, 140, 480, 320).unwrap(),
+                },
+            );
+        }
+        apply(
+            &mut model,
+            &control,
+            &human,
+            desktop_command::toggle_launcher,
+        );
+        apply(
+            &mut model,
+            &control,
+            &human,
+            desktop_command::select_launcher(launcher_choice::appearance),
+        );
+        let view = model.observe(&human).unwrap();
+        assert!(!view.launcher_enabled(launcher_choice::appearance));
+        let revision = view.revision();
+        let command = command_for(&view, 0x1c, false, false);
+        assert_eq!(command, None);
+        assert!(
+            prepare_keyboard_update(&mut model, &human, revision, command, false)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(model.observe(&human).unwrap().revision(), revision);
+        // F1 closes; its next opening resets selection to the first public app.
+        apply(
+            &mut model,
+            &control,
+            &human,
+            desktop_command::toggle_launcher,
+        );
+        apply(
+            &mut model,
+            &control,
+            &human,
+            desktop_command::toggle_launcher,
+        );
+        assert_eq!(
+            model.observe(&human).unwrap().launcher_selection(),
+            launcher_choice::welcome
+        );
     }
 }

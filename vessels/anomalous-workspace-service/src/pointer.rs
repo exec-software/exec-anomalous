@@ -3,8 +3,8 @@
 use anomalous_abi::rite_physical_input_v1;
 use anomalous_desktop_compositor::{chrome_bounds, chrome_target, hit_test_chrome};
 use anomalous_desktop_workspace::{
-    demo_content, desktop_command, layout_mode, minimum_window_height, minimum_window_width,
-    render_view, window_id, window_rect,
+    demo_content, desktop_command, launcher_choice, layout_mode, minimum_window_height,
+    minimum_window_width, render_view, surface_descriptor, window_id, window_rect,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +73,7 @@ pub struct pointer_state {
     await_release: bool,
     capture: Option<pointer_capture>,
     control: Option<control_capture>,
+    graphics: Option<surface_descriptor>,
 }
 impl Default for pointer_state {
     fn default() -> Self {
@@ -91,6 +92,14 @@ impl pointer_state {
             await_release: true,
             capture: None,
             control: None,
+            graphics: None,
+        }
+    }
+    /// Configure the descriptor whose immutable pixels the caller retains.
+    pub const fn with_graphics_surface(graphics: surface_descriptor) -> Self {
+        Self {
+            graphics: Some(graphics),
+            ..Self::new()
         }
     }
     /// A keyboard action, failed transaction, or another actor changing the
@@ -259,10 +268,25 @@ impl pointer_state {
             self.cancel_capture();
             return batch;
         }
+        // Dismiss on the outside press, then suppress its entire gesture. The
+        // release must not reach the window or panel control now underneath.
+        if pressed
+            && view.launcher_open()
+            && !matches!(
+                hit_test_chrome(view, x, y),
+                chrome_target::launcher
+                    | chrome_target::launcher_item(_)
+                    | chrome_target::launcher_background
+            )
+        {
+            batch.push(desktop_command::dismiss_launcher);
+            self.cancel_capture();
+            return batch;
+        }
         if let Some(mut control) = self.control {
             let valid = control.expected_revision == view.revision()
                 && view.pointer_armed() == Some(control.target)
-                && control_available(view, control.target);
+                && control_available(view, control.target, self.graphics);
             if !valid {
                 self.cancel_capture();
             } else if left {
@@ -272,7 +296,7 @@ impl pointer_state {
                 control.expected_revision = view.revision().saturating_add(1);
                 self.control = Some(control);
             } else if released && hit_test_chrome(view, x, y) == control.target {
-                activate(view, control.target, &mut batch);
+                activate(view, control.target, self.graphics, &mut batch);
             }
         } else if let Some(mut capture) = self.capture {
             let valid = capture.expected_revision == view.revision()
@@ -346,7 +370,7 @@ impl pointer_state {
                     }
                 }
                 desktop => {}
-                _ if control_available(view, target) => {
+                _ if control_available(view, target, self.graphics) => {
                     batch.push(desktop_command::arm_pointer(target));
                     self.control = Some(control_capture {
                         target,
@@ -365,15 +389,23 @@ impl pointer_state {
 
 /// Pixel visibility comes from the shared compositor layout; semantic action
 /// validity remains enforced by the model again during preparation.
-fn control_available(view: &render_view<'_>, target: chrome_target) -> bool {
+fn control_available(
+    view: &render_view<'_>,
+    target: chrome_target,
+    graphics: Option<surface_descriptor>,
+) -> bool {
     if chrome_bounds(view, target).is_none() {
         return false;
     }
     use chrome_target::*;
     match target {
-        desktop | window(_) | titlebar(_) | resize(_) => false,
+        desktop | window(_) | titlebar(_) | resize(_) | launcher_background | theme | density
+        | font | cursor | layout => false,
         maximize(_) => view.layout() == layout_mode::floating,
-        launcher => view.all_windows().count() < anomalous_desktop_workspace::window_capacity,
+        launcher => true,
+        launcher_item(choice) => {
+            view.launcher_open() && super::launcher_available(view, choice, graphics)
+        }
         appearance_launcher => {
             view.all_windows().count() < anomalous_desktop_workspace::window_capacity
                 || view
@@ -385,7 +417,12 @@ fn control_available(view: &render_view<'_>, target: chrome_target) -> bool {
     }
 }
 
-fn activate(view: &render_view<'_>, target: chrome_target, batch: &mut command_batch) {
+fn activate(
+    view: &render_view<'_>,
+    target: chrome_target,
+    graphics: Option<surface_descriptor>,
+    batch: &mut command_batch,
+) {
     use chrome_target::*;
     match target {
         minimize(id) => batch.push(desktop_command::minimize(id)),
@@ -407,20 +444,20 @@ fn activate(view: &render_view<'_>, target: chrome_target, batch: &mut command_b
         appearance_choice(id, choice) => {
             batch.push(desktop_command::activate_appearance { window: id, choice });
         }
-        launcher | theme | density | font | cursor | layout => {
-            let code = match target {
-                launcher => 0x31,
-                theme => 0x2e,
-                density => 0x20,
-                font => 0x21,
-                cursor => 0x2f,
-                _ => 0x14,
-            };
-            if let Some(command) = super::command_for(view, code, false, false) {
-                batch.push(command);
-            }
+        launcher => batch.push(desktop_command::toggle_launcher),
+        launcher_item(choice) => {
+            batch.push(desktop_command::select_launcher(choice));
+            batch.push(desktop_command::activate_launcher {
+                choice,
+                graphics: if choice == launcher_choice::graphics {
+                    graphics
+                } else {
+                    None
+                },
+            });
         }
-        desktop | window(_) | titlebar(_) | resize(_) => {}
+        desktop | window(_) | titlebar(_) | resize(_) | launcher_background | theme | density
+        | font | cursor | layout => {}
     }
 }
 
@@ -591,6 +628,7 @@ mod tests {
                 .control
                 .map(|value| (value.target, value.expected_revision))
         };
+        assert_eq!(left.graphics, right.graphics);
         assert_eq!(capture(left), capture(right));
         assert_eq!(control(left), control(right));
     }
@@ -649,28 +687,25 @@ mod tests {
     #[test]
     fn ready_motion_retains_original_control_and_release_activates_once() {
         let mut f = fixture::new();
-        f.press(chrome_target::theme);
-        let before = f.view().theme();
+        f.press(chrome_target::launcher);
+        let before = f.view().launcher_open();
         let commands = f.ready_motion(&[(200, 0), (-200, 0)], 1);
         assert_eq!(
             commands[2],
-            desktop_command::arm_pointer(chrome_target::theme)
+            desktop_command::arm_pointer(chrome_target::launcher)
         );
-        assert_eq!(f.view().theme(), before);
-        assert_eq!(f.view().pointer_armed(), Some(chrome_target::theme));
-        assert_eq!(
-            f.input(0, 0, 0)[2],
-            desktop_command::set_theme(theme_mode::dark)
-        );
+        assert_eq!(f.view().launcher_open(), before);
+        assert_eq!(f.view().pointer_armed(), Some(chrome_target::launcher));
+        assert_eq!(f.input(0, 0, 0)[2], desktop_command::toggle_launcher);
         assert_eq!(f.input(0, 0, 0).len(), 2);
-        assert_eq!(f.view().theme(), theme_mode::dark);
+        assert!(f.view().launcher_open());
     }
 
     #[test]
     fn ready_motion_stops_before_every_input_boundary_and_returns_exact_lookahead() {
         for boundary in 0..7 {
             let mut f = fixture::new();
-            f.press(chrome_target::theme);
+            f.press(chrome_target::launcher);
             let first = rite_physical_input_v1::pointer(1, f.sequence, 1, 0, 1).unwrap();
             let next = match boundary {
                 0 => rite_physical_input_v1::pointer(1, f.sequence + 1, 0, 0, 0),
@@ -700,7 +735,7 @@ mod tests {
             assert_eq!(f.pointer.sequence, Some(f.sequence));
             assert_eq!(
                 batch.unwrap().commands()[2],
-                desktop_command::arm_pointer(chrome_target::theme)
+                desktop_command::arm_pointer(chrome_target::launcher)
             );
             assert_eq!(f.pointer.control.unwrap().expected_revision, revision + 1);
             assert_eq!(view.revision(), revision);
@@ -777,7 +812,7 @@ mod tests {
             for failure in 0..3 {
                 let mut f = fixture::new();
                 let target = if control {
-                    chrome_target::theme
+                    chrome_target::launcher
                 } else {
                     chrome_target::titlebar(f.focused())
                 };
@@ -830,7 +865,7 @@ mod tests {
         assert_eq!(f.view().window(id).unwrap().bounds(), bounds);
         assert!(f.pointer.await_release && f.pointer.capture.is_none());
         f.input(0, 0, 0);
-        f.press(chrome_target::theme);
+        f.press(chrome_target::launcher);
         f.input(0, 0, 3);
         assert_eq!(f.ready_motion(&[(1, 0), (-1, 0)], 3).len(), 2);
         assert!(f.pointer.await_release && f.pointer.control.is_none());
@@ -842,7 +877,7 @@ mod tests {
     #[test]
     fn fresh_source_requires_neutral_before_any_control_or_drag_press() {
         for target in [
-            chrome_target::theme,
+            chrome_target::launcher,
             chrome_target::titlebar(fixture::new().focused()),
         ] {
             let mut f = fixture::new();
@@ -866,7 +901,7 @@ mod tests {
     fn accepted_keyboard_make_and_loss_cancel_local_and_canonical_control_state() {
         for loss in [false, true] {
             let mut f = fixture::new();
-            f.press(chrome_target::theme);
+            f.press(chrome_target::launcher);
             let mut keyboard = super::super::keyboard_state::new();
             let input = if loss {
                 rite_physical_input_v1::loss(1, 2, 0, 0, 1).unwrap()
@@ -898,7 +933,7 @@ mod tests {
             assert_eq!(f.view().pointer_armed(), None);
             assert_eq!(f.input(0, 0, 1).len(), 2);
             assert_eq!(f.input(0, 0, 0).len(), 2);
-            assert_eq!(f.view().theme(), theme_mode::light);
+            assert!(!f.view().launcher_open());
             let view = f.model.observe(&f.endpoint).unwrap();
             assert_eq!(f.pointer.cancel_for_keyboard(&view), None);
         }
@@ -990,21 +1025,15 @@ mod tests {
     }
 
     #[test]
-    fn panel_controls_submit_the_same_commands_as_keyboard_controls() {
+    fn panel_launcher_and_appearance_use_the_same_commands_as_keyboard() {
         for (target, code) in [
-            (chrome_target::launcher, 0x31),
-            (chrome_target::theme, 0x2e),
-            (chrome_target::density, 0x20),
-            (chrome_target::font, 0x21),
-            (chrome_target::cursor, 0x2f),
-            (chrome_target::layout, 0x14),
+            (chrome_target::launcher, 0x3b),
             (chrome_target::appearance_launcher, 0x19),
         ] {
             let mut f = fixture::new();
             let expected = super::super::command_for(&f.view(), code, false, false).unwrap();
             let commands = f.click(target);
-            assert_eq!(commands[2], expected);
-            assert_eq!(commands.len(), 3);
+            assert_eq!(commands[2..], [expected]);
             assert!(f.pointer.capture.is_none());
         }
         let mut f = fixture::new();
@@ -1015,6 +1044,15 @@ mod tests {
         );
         assert_eq!(f.view().active_workspace(), workspace_id::second);
         assert_eq!(f.view().windows().count(), 0);
+        for removed in [
+            chrome_target::theme,
+            chrome_target::density,
+            chrome_target::font,
+            chrome_target::cursor,
+            chrome_target::layout,
+        ] {
+            assert_eq!(chrome_bounds(&f.view(), removed), None);
+        }
     }
 
     #[test]
@@ -1133,7 +1171,7 @@ mod tests {
     }
 
     #[test]
-    fn full_launcher_capacity_keeps_pointer_update_without_attempting_create() {
+    fn full_capacity_launcher_opens_and_reuses_apps_but_disabled_rows_consume_input() {
         let mut f = fixture::new();
         for _ in 2..window_capacity {
             f.apply(desktop_command::create {
@@ -1142,10 +1180,42 @@ mod tests {
                 bounds: window_rect::try_new(120, 140, 480, 320).unwrap(),
             });
         }
-        let commands = f.click(chrome_target::launcher);
-        assert_eq!(commands.len(), 2);
+        assert_eq!(
+            f.click(chrome_target::launcher)[2],
+            desktop_command::toggle_launcher
+        );
+        assert!(f.view().launcher_open());
         assert_eq!(f.view().all_windows().count(), window_capacity);
-        assert!(f.view().pointer().visible());
+        assert!(!f.view().launcher_enabled(launcher_choice::appearance));
+        let disabled = chrome_bounds(
+            &f.view(),
+            chrome_target::launcher_item(launcher_choice::appearance),
+        )
+        .unwrap();
+        let (x, y) = (
+            disabled.x + disabled.width / 2,
+            disabled.y + disabled.height / 2,
+        );
+        assert_eq!(
+            hit_test_chrome(&f.view(), x, y),
+            chrome_target::launcher_background
+        );
+        assert_eq!(f.at(x, y, 1).len(), 2);
+        let (x, y) = f.point(chrome_target::launcher_item(launcher_choice::welcome));
+        assert_eq!(f.at(x, y, 1).len(), 2);
+        assert_eq!(f.input(0, 0, 0).len(), 2);
+        assert!(f.view().launcher_open());
+        assert_eq!(
+            f.click(chrome_target::launcher_item(launcher_choice::welcome))
+                .len(),
+            4
+        );
+        assert!(!f.view().launcher_open());
+        assert_eq!(f.view().all_windows().count(), window_capacity);
+        assert_eq!(
+            f.view().focused_window().unwrap().content(),
+            demo_content::welcome
+        );
     }
 
     #[test]
@@ -1184,8 +1254,8 @@ mod tests {
     fn leaving_control_allows_reentry_but_never_switches_target() {
         for reenter in [false, true] {
             let mut f = fixture::new();
-            let original = chrome_target::theme;
-            let other = chrome_target::density;
+            let original = chrome_target::launcher;
+            let other = chrome_target::workspace(workspace_id::second);
             let (original_x, original_y) = f.point(original);
             let (other_x, other_y) = f.point(other);
             f.press(original);
@@ -1194,7 +1264,7 @@ mod tests {
                 desktop_command::arm_pointer(original)
             );
             assert_eq!(f.view().pointer_armed(), Some(original));
-            assert_eq!(f.view().theme(), theme_mode::light);
+            assert!(!f.view().launcher_open());
             if reenter {
                 assert_eq!(
                     f.at(original_x, original_y, 1)[2],
@@ -1203,18 +1273,8 @@ mod tests {
             }
             let commands = f.input(0, 0, 0);
             assert_eq!(commands.len(), if reenter { 3 } else { 2 });
-            assert_eq!(
-                f.view().theme(),
-                if reenter {
-                    theme_mode::dark
-                } else {
-                    theme_mode::light
-                }
-            );
-            assert_eq!(
-                f.view().density(),
-                anomalous_desktop_workspace::density_mode::comfortable
-            );
+            assert_eq!(f.view().launcher_open(), reenter);
+            assert_eq!(f.view().active_workspace(), workspace_id::first);
             assert_eq!(f.view().pointer_armed(), None);
         }
     }
@@ -1232,11 +1292,11 @@ mod tests {
             } else {
                 f.press(start);
             }
-            let (x, y) = f.point(chrome_target::theme);
+            let (x, y) = f.point(chrome_target::launcher);
             assert_eq!(f.at(x, y, 1).len(), 2);
             assert_eq!(f.view().pointer_armed(), None);
             assert_eq!(f.input(0, 0, 0).len(), 2);
-            assert_eq!(f.view().theme(), theme_mode::light);
+            assert!(!f.view().launcher_open());
         }
     }
 
@@ -1244,7 +1304,7 @@ mod tests {
     fn every_nonleft_chord_cancels_controls_and_requires_complete_release() {
         for chord in [2, 3, 4, 5, 6, 7] {
             let mut f = fixture::new();
-            f.press(chrome_target::theme);
+            f.press(chrome_target::launcher);
             assert_eq!(f.input(0, 0, chord).len(), 2);
             assert_eq!(f.view().pointer_armed(), None);
             assert!(f.pointer.await_release);
@@ -1253,10 +1313,10 @@ mod tests {
             assert_eq!(f.input(0, 0, 3).len(), 2);
             assert_eq!(f.input(0, 0, 1).len(), 2);
             assert_eq!(f.input(0, 0, 0).len(), 2);
-            assert_eq!(f.view().theme(), theme_mode::light);
+            assert!(!f.view().launcher_open());
             assert!(!f.pointer.await_release);
-            f.click(chrome_target::theme);
-            assert_eq!(f.view().theme(), theme_mode::dark);
+            f.click(chrome_target::launcher);
+            assert!(f.view().launcher_open());
         }
     }
 
@@ -1264,7 +1324,7 @@ mod tests {
     fn revision_change_or_explicit_cancellation_ends_control_until_release() {
         for explicit in [false, true] {
             let mut f = fixture::new();
-            f.press(chrome_target::theme);
+            f.press(chrome_target::launcher);
             if explicit {
                 f.pointer.cancel_capture();
             } else {
@@ -1273,10 +1333,10 @@ mod tests {
             }
             assert_eq!(f.input(0, 0, 1).len(), 2);
             assert_eq!(f.input(0, 0, 0).len(), 2);
-            assert_eq!(f.view().theme(), theme_mode::light);
+            assert!(!f.view().launcher_open());
             assert_eq!(f.view().pointer_armed(), None);
-            f.click(chrome_target::theme);
-            assert_eq!(f.view().theme(), theme_mode::dark);
+            f.click(chrome_target::launcher);
+            assert!(f.view().launcher_open());
         }
     }
 
@@ -1328,7 +1388,7 @@ mod tests {
     #[test]
     fn pointer_loss_disarms_control_and_never_activates_it() {
         let mut f = fixture::new();
-        f.press(chrome_target::theme);
+        f.press(chrome_target::launcher);
         let loss = rite_physical_input_v1::pointer_loss(1, 2, f.sequence, f.sequence, 1).unwrap();
         let view = f.model.observe(&f.endpoint).unwrap();
         let revision = view.revision();
@@ -1340,14 +1400,14 @@ mod tests {
             .unwrap();
         publish(&mut f.model, &f.control, ticket);
         assert_eq!(f.view().pointer_armed(), None);
-        assert_eq!(f.view().theme(), theme_mode::light);
+        assert!(!f.view().launcher_open());
         f.generation = 2;
         f.sequence = 0;
         assert_eq!(f.input(0, 0, 1).len(), 2);
         assert_eq!(f.input(0, 0, 0).len(), 2);
-        assert_eq!(f.view().theme(), theme_mode::light);
-        f.click(chrome_target::theme);
-        assert_eq!(f.view().theme(), theme_mode::dark);
+        assert!(!f.view().launcher_open());
+        f.click(chrome_target::launcher);
+        assert!(f.view().launcher_open());
     }
 
     #[test]
@@ -1502,5 +1562,131 @@ mod tests {
         );
         assert_eq!(state.sequence, Some(0));
         assert!(!state.await_release);
+    }
+    #[test]
+    fn launcher_rows_activate_all_five_apps_only_on_matching_release_and_reuse_identity() {
+        let pixels = [0u8; 3];
+        let frame = anomalous_window_surface::frame::try_new(1, 1, 3, "Public", &pixels).unwrap();
+        for choice in launcher_choice::all {
+            let mut f = fixture::new();
+            f.pointer = pointer_state::with_graphics_surface(frame.descriptor());
+            f.input(0, 0, 0);
+            f.click(chrome_target::launcher);
+            let count = f.view().all_windows().count();
+            let focus = f.focused();
+            let target = chrome_target::launcher_item(choice);
+            assert_eq!(f.press(target)[2], desktop_command::arm_pointer(target));
+            assert!(f.view().launcher_open());
+            assert_eq!(f.focused(), focus);
+            assert_eq!(f.view().all_windows().count(), count);
+            assert_eq!(f.input(0, 0, 1)[2], desktop_command::arm_pointer(target));
+            let commands = f.input(0, 0, 0);
+            assert_eq!(
+                commands[2..],
+                [
+                    desktop_command::select_launcher(choice),
+                    desktop_command::activate_launcher {
+                        choice,
+                        graphics: (choice == launcher_choice::graphics)
+                            .then_some(frame.descriptor()),
+                    }
+                ]
+            );
+            assert!(!f.view().launcher_open());
+            assert_eq!(
+                f.view().focused_window().unwrap().content(),
+                choice.content()
+            );
+            if choice == launcher_choice::graphics {
+                assert_eq!(
+                    f.view().focused_window().unwrap().surface(),
+                    Some(frame.descriptor())
+                );
+            }
+            let id = f.focused();
+            let count = f.view().all_windows().count();
+            f.click(chrome_target::launcher);
+            f.click(target);
+            assert_eq!(f.focused(), id);
+            assert_eq!(f.view().all_windows().count(), count);
+        }
+    }
+
+    #[test]
+    fn outside_dismissal_consumes_window_panel_and_drag_gesture_until_release() {
+        for target_index in 0..4 {
+            let mut f = fixture::new();
+            let id = f.focused();
+            let window = f.view().window(id).unwrap();
+            let bounds = window.bounds();
+            let target = match target_index {
+                0 => chrome_target::close(id),
+                1 => chrome_target::titlebar(id),
+                2 => chrome_target::workspace(workspace_id::second),
+                _ => chrome_target::appearance_launcher,
+            };
+            // Record the ordinary target before the overlay becomes topmost.
+            let (x, y) = f.point(target);
+            f.click(chrome_target::launcher);
+            assert_eq!(hit_test_chrome(&f.view(), x, y), target);
+            assert_eq!(f.at(x, y, 1)[2..], [desktop_command::dismiss_launcher]);
+            assert!(!f.view().launcher_open());
+            assert!(f.pointer.await_release);
+            assert_eq!(f.input(20, 0, 1).len(), 2);
+            assert_eq!(f.input(0, 0, 0).len(), 2);
+            assert_eq!(f.focused(), id);
+            assert_eq!(f.view().window(id).unwrap().bounds(), bounds);
+            assert_eq!(f.view().active_workspace(), workspace_id::first);
+            assert_eq!(f.view().all_windows().count(), 2);
+            assert!(f.pointer.capture.is_none() && f.pointer.control.is_none());
+        }
+    }
+
+    #[test]
+    fn launcher_row_release_cannot_retarget_or_survive_keyboard_revision_or_source_loss() {
+        for cancellation in 0..4 {
+            let mut f = fixture::new();
+            f.click(chrome_target::launcher);
+            let target = chrome_target::launcher_item(launcher_choice::activity);
+            f.press(target);
+            match cancellation {
+                0 => {
+                    let (x, y) = f.point(chrome_target::launcher_item(launcher_choice::welcome));
+                    f.at(x, y, 1);
+                }
+                1 => {
+                    f.apply(desktop_command::select_launcher(
+                        launcher_choice::appearance,
+                    ));
+                }
+                2 => {
+                    let view = f.model.observe(&f.endpoint).unwrap();
+                    assert_eq!(
+                        f.pointer.cancel_for_keyboard(&view),
+                        Some(desktop_command::cancel_pointer)
+                    );
+                    f.apply(desktop_command::cancel_pointer);
+                }
+                _ => {
+                    let loss =
+                        rite_physical_input_v1::pointer_loss(1, 2, f.sequence, f.sequence, 1)
+                            .unwrap();
+                    let view = f.model.observe(&f.endpoint).unwrap();
+                    let revision = view.revision();
+                    let batch = f.pointer.consume(&view, &loss).unwrap().unwrap();
+                    let ticket = f
+                        .model
+                        .prepare_batch(&f.endpoint, revision, batch.commands())
+                        .unwrap();
+                    publish(&mut f.model, &f.control, ticket);
+                    f.generation = 2;
+                    f.sequence = 0;
+                }
+            }
+            assert_eq!(f.input(0, 0, 0).len(), 2);
+            assert!(f.view().launcher_open());
+            assert_eq!(f.view().all_windows().count(), 2);
+            assert_eq!(f.view().pointer_armed(), None);
+        }
     }
 }

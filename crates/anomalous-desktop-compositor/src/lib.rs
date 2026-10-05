@@ -13,6 +13,7 @@
 mod appearance;
 mod chrome;
 mod font;
+mod launcher;
 mod paint;
 mod render;
 mod surfaces;
@@ -76,6 +77,9 @@ mod frame_tests;
 
 #[cfg(test)]
 mod appearance_tests;
+
+#[cfg(test)]
+mod launcher_tests;
 
 #[cfg(test)]
 mod paint_equivalence_tests;

@@ -72,7 +72,7 @@ pub(super) fn run(guard: workspace_lock) -> Result<(), String> {
         &image.path,
         guard,
         "Anomalous Workspace Development",
-        "Mouse: drag title bars, resize corners, and use window/panel controls. Tab focus; T layout; C/D/F/V theme/density/font/cursor; Esc opens shell; desktop returns.",
+        "Applications / F1 opens the launcher; arrows or Tab select; Enter opens; Esc closes the menu, then returns to shell. P opens Appearance; T changes layout; desktop returns from shell.",
     )
 }
 
@@ -353,7 +353,9 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-const transcript_limit: usize = 64 * 1024;
+// Launcher gestures add complete-frame records to the existing Appearance and
+// pointer lifecycle run. Keep capture bounded without truncating that evidence.
+const transcript_limit: usize = 128 * 1024;
 const frame_length: usize = 16 + 1024 * 768 * 3;
 
 struct captures {
@@ -362,6 +364,8 @@ struct captures {
     log: PathBuf,
     initial: PathBuf,
     customized: PathBuf,
+    launcher_light: PathBuf,
+    launcher_dark: PathBuf,
     appearance_light: PathBuf,
     appearance_dark: PathBuf,
     published: bool,
@@ -374,6 +378,8 @@ impl captures {
             log: build.join("workspace_smoke.log"),
             initial: build.join("workspace_initial.ppm"),
             customized: build.join("workspace_customized.ppm"),
+            launcher_light: build.join("workspace_launcher_light.ppm"),
+            launcher_dark: build.join("workspace_launcher_dark.ppm"),
             appearance_light: build.join("workspace_appearance_light.ppm"),
             appearance_dark: build.join("workspace_appearance_dark.ppm"),
             published: false,
@@ -384,6 +390,8 @@ impl captures {
             &result.log,
             &result.initial,
             &result.customized,
+            &result.launcher_light,
+            &result.launcher_dark,
             &result.appearance_light,
             &result.appearance_dark,
         ] {
@@ -404,6 +412,8 @@ impl Drop for captures {
                 &self.log,
                 &self.initial,
                 &self.customized,
+                &self.launcher_light,
+                &self.launcher_dark,
                 &self.appearance_light,
                 &self.appearance_dark,
             ] {

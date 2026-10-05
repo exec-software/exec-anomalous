@@ -641,7 +641,16 @@ canonical state shared with human, accessibility, and machine views. See
 [Desktop Click Lifecycle Log](notebook/Development/2026-09-26%20Desktop%20Click%20Lifecycle%20Log.md)
 for the checkpoint and validation status.
 
-The **Appearance** header button or **P** opens a settings window with explicit
+The **Applications** panel button or **F1** opens a launcher for Welcome, System
+Inspector, Activity, Appearance, and Graphics Lab. Arrow keys or Tab select;
+Enter or Space opens the selected app. Escape closes the menu before a second
+Escape returns to the shell. Outside clicks dismiss without activating a window
+underneath. Existing app windows are restored on the current workspace; absent
+apps are disabled when the four window slots are full. These are built-ins,
+not general executable loading. See the [launcher contract](docs/architecture/desktop-launcher.md).
+
+The panel now contains Applications, running windows, workspace switching and
+Appearance. The **Appearance** panel button, launcher entry or **P** opens a settings window with explicit
 theme, density, bitmap text size, cursor shape, frame-corner, shadow, and motion
 choices, plus reset. Reopening restores the same window on the current
 workspace. Its default 840×568 geometry shrinks to fit the work area; very small
@@ -656,7 +665,7 @@ Light** interprets the same roles with warm light surfaces and darker chromatic
 inks. High Contrast remains an accessibility preset, and Light remains the
 initial theme. Colors, chrome metrics, decoration-state colors, and frame style
 can be overridden independently in the typed model after complete validation.
-The live panel cycles density, embedded bitmap window-text size, and cursor
+Appearance contains density, embedded bitmap window-text size, and cursor
 style. Panel controls retain a bounded readable size. The desktop itself will
 receive a separate name later.
 

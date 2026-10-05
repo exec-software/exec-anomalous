@@ -548,7 +548,8 @@ fn font_and_cursor_customization_change_real_pixels_without_changing_control_tar
     settings.font_scale = 2;
     settings.cursor = cursor_style::crosshair;
     settings.cursor_size = 3;
-    let font_button = chrome_bounds(&view, chrome_target::font).expect("font control");
+    let appearance_button =
+        chrome_bounds(&view, chrome_target::appearance_launcher).expect("Appearance control");
     let title = view.focused_window().expect("focus");
     let y = title.bounds().y() + 14;
     let mut before = [0; row_byte_count];
@@ -564,7 +565,10 @@ fn font_and_cursor_customization_change_real_pixels_without_changing_control_tar
         )
         .expect("font and cursor settings");
     let view = desktop.candidate(&ticket).expect("candidate");
-    assert_eq!(chrome_bounds(&view, chrome_target::font), Some(font_button));
+    assert_eq!(
+        chrome_bounds(&view, chrome_target::appearance_launcher),
+        Some(appearance_button)
+    );
     let mut after = [0; row_byte_count];
     compose_row(&view, y, &mut after).expect("large type");
     assert_ne!(before, after);
@@ -578,8 +582,8 @@ fn font_and_cursor_customization_change_real_pixels_without_changing_control_tar
         view.theme_definition().colors.cursor_outline
     );
     assert_eq!(
-        hit_test_chrome(&view, font_button.x + 5, font_button.y + 5),
-        chrome_target::font
+        hit_test_chrome(&view, appearance_button.x + 5, appearance_button.y + 5),
+        chrome_target::appearance_launcher
     );
 }
 

@@ -314,13 +314,8 @@ fn every_control_requires_its_own_arm_and_current_hover_for_pressed_pixels() {
             chrome_target::task(id),
             chrome_target::launcher,
             chrome_target::appearance_launcher,
-            chrome_target::theme,
-            chrome_target::density,
-            chrome_target::font,
-            chrome_target::cursor,
             chrome_target::workspace(workspace_id::first),
             chrome_target::workspace(workspace_id::second),
-            chrome_target::layout,
         ];
         for target in targets.into_iter().chain(
             appearance_choice::all
@@ -346,7 +341,7 @@ fn every_control_requires_its_own_arm_and_current_hover_for_pressed_pixels() {
             f.apply(&[at, desktop_command::set_pointer_buttons(1)]);
             assert_eq!(sample(&f), hovered, "unarmed {theme:?} {target:?}");
             let other = if target == chrome_target::appearance_launcher {
-                chrome_target::theme
+                chrome_target::workspace(workspace_id::first)
             } else {
                 chrome_target::appearance_launcher
             };
@@ -562,37 +557,18 @@ fn thick_focused_border_keeps_its_inner_keyline_over_a_contrasting_title() {
 
 #[test]
 fn row_culling_preserves_complete_frames_at_custom_metric_extremes() {
-    // FNV-1a references captured before surface row culling. Empty desktops,
-    // Appearance and a maximized public window cover every header/status/panel
-    // boundary at both legal metric extremes, including a clipped 2x cursor.
-    let expected = [
-        0x7ba13e4076913b58,
-        0x248b7484add9dfe7,
-        0xe072c66156e3708a,
-        0xc21d7a2524ff5468,
-        0xa6b666528be6aee3,
-        0x688a19f4058c122d,
-        0x18dd4601de4ac882,
-        0xe3dd8afcadaf37ed,
-        0xb211d90417ce750e,
-        0x7c2c92ac37ca6996,
-        0x27ae0ccf23e68d65,
-        0x16ac2f5ce2c451b5,
-        0x500becd7df6f8bc9,
-        0x8548b4b1a24ad2df,
-        0x6a09d80f15d17d85,
-        0xaf584504cf02d74d,
-        0x67f8f25d090d933f,
-        0x74b7bae3a3cecd5f,
-    ];
-    let mut case = 0;
+    // Compare against the complete paint path without surface-level culling,
+    // retaining primitive clipping. This keeps the optimization check valid
+    // when intentional UI changes supersede old whole-frame hash fixtures.
+    // The original eighteen metric/palette/scene cases remain, plus a launcher
+    // over a maximized window at both extremes, including a clipped 2x cursor.
     for theme in [
         theme_mode::light,
         theme_mode::dark,
         theme_mode::high_contrast,
     ] {
         for large in [false, true] {
-            for scene in 0..3 {
+            for scene in 0..4 {
                 let mut f = fixture::new();
                 let view = f.view();
                 let mut settings = view.theme_settings();
@@ -641,22 +617,28 @@ fn row_culling_preserves_complete_frames_at_custom_metric_extremes() {
                             bounds: f.view().work_area(),
                         }
                     }]);
-                    if scene == 2 {
+                    if scene >= 2 {
                         let id = f.view().windows().next().unwrap().id();
                         f.apply(&[desktop_command::maximize(id)]);
                     }
                 }
-                let mut hash = 0xcbf29ce484222325u64;
-                for row in 0..frame_height {
-                    for byte in f.row(row) {
-                        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-                    }
+                if scene == 3 {
+                    f.apply(&[desktop_command::toggle_launcher]);
                 }
-                assert_eq!(
-                    hash, expected[case],
-                    "theme={theme:?} large={large} scene={scene}"
-                );
-                case += 1;
+                let view = f.view();
+                let frame = composition_frame::try_new(&view, &[]).unwrap();
+                for row in 0..frame_height {
+                    let mut expected = [0; row_byte_count];
+                    crate::render::compose_unculled(
+                        &frame,
+                        &mut row_canvas::new(row, &mut expected),
+                    );
+                    assert_eq!(
+                        f.row(row),
+                        expected,
+                        "theme={theme:?} large={large} scene={scene} row={row}"
+                    );
+                }
             }
         }
     }
