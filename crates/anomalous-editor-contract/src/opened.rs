@@ -172,6 +172,9 @@ impl opened_editor_state {
     pub(crate) fn insert_repeated(&mut self, text: &[u8]) -> Result<edit_effect, editor_error> {
         self.inner.insert_repeated(text)
     }
+    pub(crate) fn delete_repeated(&mut self, forward: bool) -> Result<edit_effect, editor_error> {
+        self.inner.delete_repeated(forward)
+    }
     pub fn undo(&mut self) -> Result<(), editor_error> {
         self.inner.undo()
     }

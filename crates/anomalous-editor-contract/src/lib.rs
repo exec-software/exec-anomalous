@@ -16,11 +16,22 @@
 //! an Electron port, a filesystem, or a stable editor/application ABI.
 
 mod font;
+mod interactive;
+mod interactive_render;
 mod loaded;
 mod local;
 mod opened;
 mod render;
 mod repeated;
+pub use interactive::{
+    interactive_close_result, interactive_editor_action, interactive_editor_error,
+    interactive_editor_feedback, interactive_editor_session, interactive_editor_view,
+};
+pub use interactive_render::{
+    interactive_audit, interactive_audit_error, interactive_audit_size,
+    interactive_frame_byte_count, interactive_frame_height, interactive_frame_width,
+    render_interactive, render_interactive_audit,
+};
 pub use loaded::{loaded_editor_state, render_loaded};
 pub use local::{caret_motion, local_editor_state};
 pub use opened::{

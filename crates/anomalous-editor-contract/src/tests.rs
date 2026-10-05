@@ -189,6 +189,13 @@ fn repeated_edit_revision_exhaustion_never_evicts_history_or_changes_selection()
     assert_eq!(state, stable);
     assert_eq!(state.undo(), Err(editor_error::revision_exhausted));
     assert_eq!(state, stable);
+    for forward in [false, true] {
+        assert_eq!(
+            state.delete_repeated(forward),
+            Err(editor_error::revision_exhausted)
+        );
+        assert_eq!(state, stable);
+    }
     // A content no-op remains possible at revision exhaustion and keeps the
     // occupied undo slot even though it collapses the current selection.
     assert_eq!(state.insert_repeated(b"after"), Ok(edit_effect::unchanged));

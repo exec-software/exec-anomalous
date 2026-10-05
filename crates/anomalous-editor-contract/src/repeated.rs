@@ -1,6 +1,6 @@
 use crate::{
-    editor_error, opened_editor_error, opened_editor_state, save_acknowledgement, save_snapshot,
-    theme,
+    caret_motion, editor_error, opened_editor_error, opened_editor_state, save_acknowledgement,
+    save_snapshot, theme,
 };
 
 /// Result of an opt-in repeated edit. `unchanged` means unchanged text: the
@@ -52,6 +52,28 @@ impl repeated_opened_editor_state {
 
     pub fn insert(&mut self, text: &[u8]) -> Result<edit_effect, editor_error> {
         self.inner.insert_repeated(text)
+    }
+
+    pub fn backspace(&mut self) -> Result<edit_effect, editor_error> {
+        self.inner.delete_repeated(false)
+    }
+
+    pub fn delete_forward(&mut self) -> Result<edit_effect, editor_error> {
+        self.inner.delete_repeated(true)
+    }
+
+    pub fn move_caret(&mut self, motion: caret_motion, extend: bool) -> Result<(), editor_error> {
+        let (anchor, head) = self.inner.selection();
+        let next = match motion {
+            caret_motion::left if !extend && anchor != head => anchor.min(head),
+            caret_motion::right if !extend && anchor != head => anchor.max(head),
+            caret_motion::left => head.saturating_sub(1),
+            caret_motion::right => head.saturating_add(1).min(self.inner.text().len()),
+            caret_motion::start => 0,
+            caret_motion::end => self.inner.text().len(),
+        };
+        self.inner
+            .set_selection(if extend { anchor } else { next }, next)
     }
 
     pub fn undo(&mut self) -> Result<(), editor_error> {
