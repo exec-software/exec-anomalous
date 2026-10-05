@@ -12,10 +12,11 @@ domain: foundations
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical
-five-app launcher and simplified bottom panel are now qualified, including 462
-pointer/Appearance frames, 25 Graphics frames and a matching VirtualBox initial
-frame. The [Workspace Launcher Log](../Development/2026-10-04%20Workspace%20Launcher%20Log.md)
-records the tests and memory guard results. General executable launch remains
+six-app launcher and simplified bottom panel are now qualified, including 465
+pointer/Appearance frames, 26 Graphics frames and a matching VirtualBox initial
+frame. Editor Lab adds 95 physical-editing frames under the gate described below.
+The [Keyboard Editor Workspace Log](../Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md)
+records the current tests and memory guard results. General executable launch remains
 open. Reliquary's selected
 extension is `.re`; native paths must avoid fixed global length/depth ceilings
 while retaining explicit resource accounting. Accepted
@@ -95,8 +96,10 @@ memory-only; Ctrl+S reports Save unavailable, and closing discards it.
 [ADR 0064](../../docs/adr/0064-add-a-public-keyboard-editor-workspace.md) records
 this co-located userspace gate. It reuses acknowledged row presentation and
 canonical transactions, adds no kernel operation, and leaves opened-document
-save ownership unchanged. The first QEMU editor trace passed 95 exact frames;
-full regression qualification is recorded in the
+save ownership unchanged. The QEMU editor trace passed 95 exact frames. All 16 required checks, existing
+workspace, repeated/durable and native/ELF replacement regressions passed, and
+VirtualBox matched the initial frame. Qualification and zero-OOM results are
+recorded in the
 [Keyboard Editor Workspace Log](../Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md).
 The emitted user-stack bound is 61,240/65,536 bytes, so later work must preserve
 that budget or explicitly requalify a changed profile.

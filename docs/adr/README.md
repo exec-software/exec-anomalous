@@ -78,4 +78,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0062: Design a native object filesystem](0062-design-native-object-filesystem.md) — Accepted architectural direction; stable identity, streamed names, transactions and separate snapshot/replica/backup contracts. Filesystem implementation remains open.
 - [0063: Prove native durable document storage](0063-prove-native-durable-document-storage.md) — Proposed; scoped device transport, full service destruction, cold-VM recovery, failure cuts and repeated editing qualified as bounded native proofs.
 
-- [0064: Add a public keyboard editor workspace](0064-add-a-public-keyboard-editor-workspace.md) — Proposed; public memory-only scratch input, canonical feedback and acknowledged row rendering.
+- [0064: Add a public keyboard editor workspace](0064-add-a-public-keyboard-editor-workspace.md) — Proposed; public memory-only scratch input, canonical feedback and acknowledged row rendering qualified through physical QEMU input and existing desktop regressions.

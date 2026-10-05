@@ -84,15 +84,20 @@ Qualification evidence belongs in the
 
 ## Live integration gate
 
-The existing workspace already consumes copied physical input and presents
-acknowledged frames. A real editor integration must give the focused editor
-explicit input precedence, prevent text keys from triggering desktop shortcuts,
-handle input loss, and render live state within measured memory budgets.
-Legitimate edit rejection must produce semantic feedback rather than an unwrap
-or task fault; transport delivery acknowledgement does not mean the edit succeeded.
-Connecting that window to the isolated durable service remains additional work.
-A co-located workspace component must not be described as independently isolated
-Antimatter or given a pretend Save action without a real service connection.
+Editor Lab consumes copied physical input and presents acknowledged complete
+frames through the existing workspace. Focused editor routing prevents text keys
+from triggering desktop shortcuts, handles input loss, and blocks physical
+editing when the chosen text scale cannot fit. Legitimate edit rejection produces
+canonical feedback while preserving local document state. The emitted workspace
+has a qualified 61,240-byte conservative entry bound within its 64 KiB stack;
+future changes require artifact-specific review.
+
+The [Keyboard Editor Workspace Log](../../notebook/Development/2026-10-05%20Keyboard%20Editor%20Workspace%20Log.md)
+records the 95-frame QEMU trace, existing workspace regressions, VirtualBox
+initial-frame comparison and memory guard. Connecting a separately owned native
+editor to the isolated durable service remains additional work. The co-located
+public component has no save authority and is not independently isolated
+Antimatter.
 
 `local_editor_state` is the copyable scratch-only model used by that built-in.
 It shares staged repeated insertion and adds atomic Backspace/Delete helpers,
