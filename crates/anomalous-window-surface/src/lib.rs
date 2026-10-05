@@ -2,9 +2,9 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! OS-neutral, bounded RGB8 content for native windows. A frame borrows immutable
-//! caller-owned pixels; a canvas borrows mutable storage while drawing. Neither
-//! owns allocation, transport, display authority, or publication state. IDs are
+//! OS-neutral, bounded RGB8 content for native windows. Frames borrow immutable
+//! pixels or own immutable arrays; a canvas borrows mutable storage. None owns
+//! allocation, transport, display authority, or publication state. IDs are
 //! process-local immutable-content identities, never grants or wire handles.
 
 mod drawing;
@@ -191,6 +191,62 @@ impl<'a> frame<'a> {
     /// no readable span.
     pub fn row(&self, row: u32) -> Option<&[u8]> {
         Some(&self.pixels[self.descriptor.geometry.row_range(row)?])
+    }
+}
+
+/// One immutable RGB8 frame with inline, caller-supplied storage. Moving this
+/// owner preserves its content identity; borrowing it never mints a new one.
+/// It performs no allocation and grants no display or transport authority.
+///
+/// The pixel array can be reclaimed only by consuming the owner after its last
+/// borrowed frame use. Reusing those bytes in a new owner mints a fresh identity.
+///
+/// ```compile_fail
+/// use anomalous_window_surface::owned_frame;
+/// let owner = owned_frame::try_new(1, 1, 3, "Public sample", [0; 3]).unwrap();
+/// let content = owner.as_frame();
+/// let mut pixels = owner.into_pixels(); // Cannot move while content borrows it.
+/// pixels[0] = 255;
+/// assert_eq!(content.row(0).unwrap()[0], 0);
+/// ```
+///
+/// ```compile_fail
+/// use anomalous_window_surface::owned_frame;
+/// let owner = owned_frame::try_new(1, 1, 3, "Public sample", [0; 3]).unwrap();
+/// let content = owner.as_frame();
+/// content.row(0).unwrap()[0] = 255; // Borrowed pixels remain immutable.
+/// assert_eq!(content.row(0).unwrap()[0], 0);
+/// ```
+pub struct owned_frame<const size: usize> {
+    descriptor: surface_descriptor,
+    pixels: [u8; size],
+}
+
+impl<const size: usize> owned_frame<size> {
+    pub fn try_new(
+        width: u32,
+        height: u32,
+        stride: u32,
+        label: &str,
+        pixels: [u8; size],
+    ) -> Result<Self, surface_error> {
+        let descriptor = frame::try_new(width, height, stride, label, &pixels)?.descriptor();
+        Ok(Self { descriptor, pixels })
+    }
+
+    pub const fn descriptor(&self) -> surface_descriptor {
+        self.descriptor
+    }
+
+    pub fn as_frame(&self) -> frame<'_> {
+        frame {
+            descriptor: self.descriptor,
+            pixels: &self.pixels,
+        }
+    }
+
+    pub fn into_pixels(self) -> [u8; size] {
+        self.pixels
     }
 }
 

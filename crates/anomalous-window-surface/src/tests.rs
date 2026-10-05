@@ -20,6 +20,104 @@ fn frame_exposes_visible_rgb_rows_and_owned_label_metadata() {
 }
 
 #[test]
+fn owned_frame_retains_pixels_and_identity_across_borrows_and_moves() {
+    let mut pixels = [1, 2, 3, 4, 5, 6, 199, 199, 7, 8, 9, 10, 11, 12, 199, 199];
+    let original = pixels;
+    let owner = owned_frame::try_new(2, 2, 8, "Owned public image", pixels).unwrap();
+    pixels.fill(77);
+    let descriptor = owner.descriptor();
+    let first = owner.as_frame();
+    let second = owner.as_frame();
+    assert_eq!(first.descriptor(), descriptor);
+    assert_eq!(second.descriptor(), descriptor);
+    assert_eq!(first.row(0), Some(&original[..6]));
+    assert_eq!(second.row(1), Some(&original[8..14]));
+    assert_eq!(second.row(2), None);
+    assert_eq!(second.row(u32::MAX), None);
+    let moved = owner;
+    assert_eq!(moved.descriptor(), descriptor);
+    assert_eq!(moved.as_frame().descriptor(), descriptor);
+    assert_eq!(moved.into_pixels(), original);
+}
+
+#[test]
+fn reclaiming_and_reusing_owned_pixels_requires_a_new_content_identity() {
+    let owner = owned_frame::try_new(1, 1, 4, "Public image", [1, 2, 3, 199]).unwrap();
+    let descriptor = owner.descriptor();
+    let pixels = owner.into_pixels();
+    let replacement = owned_frame::try_new(1, 1, 4, "Public image", pixels).unwrap();
+    assert_ne!(replacement.descriptor().id(), descriptor.id());
+    assert_eq!(replacement.as_frame().row(0), Some(&pixels[..3]));
+    assert_eq!(replacement.into_pixels(), pixels);
+}
+
+#[test]
+fn owned_frame_uses_the_same_dimension_stride_length_and_label_boundaries() {
+    for (width, height) in [(0, 1), (1, 0), (1025, 1), (1, 769), (u32::MAX, u32::MAX)] {
+        assert_eq!(
+            owned_frame::try_new(width, height, 3, "Sample", []).err(),
+            Some(surface_error::invalid_dimensions)
+        );
+    }
+    for stride in [0, 1, 2, 4097, u32::MAX] {
+        assert_eq!(
+            owned_frame::try_new(1, 1, stride, "Sample", []).err(),
+            Some(surface_error::invalid_stride)
+        );
+    }
+    for error in [
+        owned_frame::try_new(1, 1, 3, "Sample", []).err(),
+        owned_frame::try_new(1, 1, 3, "Sample", [0; 2]).err(),
+        owned_frame::try_new(1, 1, 3, "Sample", [0; 4]).err(),
+        owned_frame::try_new(1, 2, 4, "Sample", [0; 7]).err(),
+    ] {
+        assert_eq!(error, Some(surface_error::invalid_length));
+    }
+    for label in ["", "line\nbreak", "nul\0", "delete\u{7f}", "café"] {
+        assert_eq!(
+            owned_frame::try_new(1, 1, 3, label, [0; 3]).err(),
+            Some(surface_error::invalid_label)
+        );
+    }
+    let too_long = "a".repeat(maximum_label_bytes + 1);
+    assert_eq!(
+        owned_frame::try_new(1, 1, 3, &too_long, [0; 3]).err(),
+        Some(surface_error::invalid_label)
+    );
+}
+
+#[test]
+fn owned_frame_admits_maximum_axes_and_retains_its_label() {
+    let label = "a".repeat(maximum_label_bytes);
+    let wide = owned_frame::try_new(
+        maximum_width,
+        1,
+        maximum_stride,
+        &label,
+        [99; maximum_stride as usize],
+    )
+    .unwrap();
+    drop(label);
+    assert_eq!(wide.descriptor().label().len(), maximum_label_bytes);
+    assert!(wide.descriptor().label().bytes().all(|byte| byte == b'a'));
+    assert_eq!(
+        wide.as_frame().row(0).unwrap().len(),
+        maximum_width as usize * 3
+    );
+    assert_eq!(wide.as_frame().row(1), None);
+    let tall = owned_frame::try_new(
+        1,
+        maximum_height,
+        3,
+        "Tall",
+        [88; maximum_height as usize * 3],
+    )
+    .unwrap();
+    assert_eq!(tall.as_frame().row(maximum_height - 1), Some(&[88; 3][..]));
+    assert_eq!(tall.as_frame().row(maximum_height), None);
+}
+
+#[test]
 fn malformed_dimensions_stride_and_lengths_are_rejected() {
     for (width, height) in [(0, 1), (1, 0), (1025, 1), (1, 769), (u32::MAX, u32::MAX)] {
         assert_eq!(
