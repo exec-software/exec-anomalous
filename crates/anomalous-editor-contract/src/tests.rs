@@ -154,3 +154,26 @@ fn full_line_keeps_the_caret_in_the_bounded_viewport() {
     let caret = 126 * 3;
     assert_eq!(&pixels[caret..caret + 3], &[0xf2, 0x66, 0x1a]);
 }
+
+#[test]
+fn repeated_edit_revision_exhaustion_never_evicts_history_or_changes_selection() {
+    let mut state = editor_state::new();
+    state.set_selection(6, 12).unwrap();
+    state.insert(b"after").unwrap();
+    state.set_selection(11, 6).unwrap();
+    state.revision = u64::MAX;
+    let stable = state;
+    assert_eq!(
+        state.insert_repeated(b"later"),
+        Err(editor_error::revision_exhausted)
+    );
+    assert_eq!(state, stable);
+    assert_eq!(state.undo(), Err(editor_error::revision_exhausted));
+    assert_eq!(state, stable);
+    // A content no-op remains possible at revision exhaustion and keeps the
+    // occupied undo slot even though it collapses the current selection.
+    assert_eq!(state.insert_repeated(b"after"), Ok(edit_effect::unchanged));
+    assert_eq!(state.previous, stable.previous);
+    assert_eq!(state.revision(), u64::MAX);
+    assert_eq!(state.selection(), (11, 11));
+}

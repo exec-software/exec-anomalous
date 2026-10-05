@@ -30,6 +30,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *v,
                 "native_durable_failure_test"
+                    | "native_repeated_editor_test"
                     | "native_relaunch_test"
                     | "elf_relaunch_test"
                     | "elf_document_test"

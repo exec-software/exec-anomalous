@@ -8,6 +8,7 @@ publish = false
 
 [features]
 failure_proof = []
+repeated_proof = []
 
 [[bin]]
 name = "anomalous-native-durable-client"

@@ -33,7 +33,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             &features
                 .iter()
                 .copied()
-                .filter(|v| *v != feature)
+                .filter(|v| *v != feature && *v != native_repeated_smoke::feature)
                 .chain(core::iter::once(native_durable_smoke::feature))
                 .collect::<Vec<_>>(),
         )

@@ -19,12 +19,14 @@ mod font;
 mod loaded;
 mod opened;
 mod render;
+mod repeated;
 pub use loaded::{loaded_editor_state, render_loaded};
 pub use opened::{
     opened_editor_error, opened_editor_state, render_opened, save_acknowledgement, save_outcome,
     save_snapshot,
 };
 pub use render::{frame_byte_count, frame_height, frame_metadata, frame_width, render};
+pub use repeated::{edit_effect, repeated_opened_editor_state};
 
 pub const text_capacity: usize = 31;
 pub const initial_text: &[u8] = b"const before = 1;";
@@ -178,6 +180,26 @@ impl editor_state {
         self.document = candidate;
         self.revision = revision;
         Ok(())
+    }
+
+    /// The opt-in repeated editor stages a complete candidate before replacing
+    /// its single undo entry. Legacy `insert` keeps its rejecting policy.
+    fn insert_repeated(&mut self, text: &[u8]) -> Result<edit_effect, editor_error> {
+        let mut candidate = *self;
+        let previous = candidate.previous.take();
+        candidate.insert(text)?;
+        let effect = if candidate.revision == self.revision {
+            // A content no-op may move the selection, but must not discard the
+            // earlier text edit's undo entry.
+            candidate.previous = previous;
+            edit_effect::unchanged
+        } else {
+            edit_effect::changed {
+                discarded_undo: previous.is_some(),
+            }
+        };
+        *self = candidate;
+        Ok(effect)
     }
 
     /// Restore the previous document/selection while retaining current theme.

@@ -39,6 +39,14 @@ global_asm!(include_str!("failure_entry.S"), options(att_syntax));
 mod failure;
 #[cfg(feature = "failure_proof")]
 use failure::{service, source};
+#[cfg(all(feature = "repeated_proof", not(feature = "failure_proof")))]
+mod repeated;
+#[cfg(all(feature = "repeated_proof", not(feature = "failure_proof")))]
+use anomalous_editor_contract::repeated_opened_editor_state as active_editor_state;
+#[cfg(all(feature = "repeated_proof", not(feature = "failure_proof")))]
+use repeated::{service, source};
+#[cfg(any(not(feature = "repeated_proof"), feature = "failure_proof"))]
+type active_editor_state = opened_editor_state;
 const scaled_row_bytes: usize = frame_width * 3 * 3;
 const wait_limit: usize = 256;
 
@@ -233,6 +241,7 @@ fn save_record(snapshot: &save_snapshot) -> record {
     .unwrap()
 }
 
+#[cfg(any(not(feature = "repeated_proof"), feature = "failure_proof"))]
 fn accept_save(state: &mut opened_editor_state, reply: record) {
     assert_eq!(reply.kind(), operation::saved);
     assert_eq!(reply.status(), None);
@@ -363,6 +372,7 @@ fn negative_document(ready: mount_ready, sequence: u64) -> (record, service_erro
     }
 }
 
+#[cfg(any(not(feature = "repeated_proof"), feature = "failure_proof"))]
 fn initialize_state(
     slot: &mut MaybeUninit<opened_editor_state>,
     opened: record,
@@ -381,7 +391,7 @@ fn initialize_state(
     )
 }
 
-#[cfg(not(feature = "failure_proof"))]
+#[cfg(not(any(feature = "failure_proof", feature = "repeated_proof")))]
 fn source(
     startup: &startup_descriptor,
     buffers: &mut client_buffers<'_>,
@@ -524,7 +534,7 @@ fn inspect_surface(
     acknowledge(handles[0], sequence);
 }
 
-#[cfg(not(feature = "failure_proof"))]
+#[cfg(not(any(feature = "failure_proof", feature = "repeated_proof")))]
 fn service(
     startup: &startup_descriptor,
     buffers: &mut client_buffers<'_>,
@@ -633,7 +643,7 @@ extern "C" fn anomalous_native_durable_client_run(pointer: *const u8, length: us
     }
     let mut allocator = arena::new(storage);
     let state_storage = allocator
-        .allocate(core::mem::size_of::<MaybeUninit<opened_editor_state>>(), 64)
+        .allocate(core::mem::size_of::<MaybeUninit<active_editor_state>>(), 64)
         .unwrap();
     // SAFETY: One aligned arena allocation of exactly this size, disjoint from
     // all following allocations. MaybeUninit permits the not-yet-written state;
@@ -641,7 +651,7 @@ extern "C" fn anomalous_native_durable_client_run(pointer: *const u8, length: us
     let state_slot = unsafe {
         &mut *state_storage
             .as_mut_ptr()
-            .cast::<MaybeUninit<opened_editor_state>>()
+            .cast::<MaybeUninit<active_editor_state>>()
     };
     let pixels = allocator
         .allocate(frame_byte_count, 64)

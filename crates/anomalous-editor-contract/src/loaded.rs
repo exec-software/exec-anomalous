@@ -1,5 +1,6 @@
 use crate::{
-    document, editor_error, editor_state, frame_byte_count, frame_metadata, text_capacity, theme,
+    document, edit_effect, editor_error, editor_state, frame_byte_count, frame_metadata,
+    text_capacity, theme,
 };
 
 /// A bounded document initialized from copied startup content. Its saved
@@ -74,6 +75,9 @@ impl loaded_editor_state {
     }
     pub fn insert(&mut self, text: &[u8]) -> Result<(), editor_error> {
         self.inner.insert(text)
+    }
+    pub(crate) fn insert_repeated(&mut self, text: &[u8]) -> Result<edit_effect, editor_error> {
+        self.inner.insert_repeated(text)
     }
     pub fn undo(&mut self) -> Result<(), editor_error> {
         self.inner.undo()

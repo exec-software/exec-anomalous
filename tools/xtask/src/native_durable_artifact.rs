@@ -153,14 +153,39 @@ pub(super) struct artifact {
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_variant(root, build, "native-durable", None, "native_durable_v1")
+}
+
+pub(super) fn package_repeated_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_variant(
+        root,
+        build,
+        "native-repeated-editor",
+        Some("repeated_proof"),
+        "native_repeated_editor_v1",
+    )
+}
+
+fn package_variant(
+    root: &Path,
+    build: &Path,
+    directory: &str,
+    client_feature: Option<&str>,
+    receipt_profile: &str,
+) -> Result<artifact, String> {
     let baseline = native_application_artifact::package_image(root, build)?;
-    let output = build.join("native-durable");
+    let output = build.join(directory);
     fs::create_dir_all(&output).map_err(|e| format!("create durable artifact directory: {e}"))?;
     let output = fs::canonicalize(output).map_err(|e| e.to_string())?;
     for name in ["qualification.txt", "client.elf", "payload.o", "durable.o"] {
         remove_optional_file(&output.join(name))?;
     }
-    build_vessel(root, "anomalous-native-durable-client", None, None)?;
+    build_vessel(
+        root,
+        "anomalous-native-durable-client",
+        client_feature,
+        None,
+    )?;
     let path = retain_vessel(
         root,
         &output,
@@ -227,7 +252,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     };
     inspect_wrapper(root, &artifact)?;
     let mut receipt = format!(
-        "profile=native_durable_v1\nentry=0x400000\nstartup=0x801000\nstartup_bytes=192\narena_bytes=32768\nrx_bytes={}\nrw_bytes={}\n",
+        "profile={receipt_profile}\nentry=0x400000\nstartup=0x801000\nstartup_bytes=192\narena_bytes=32768\nrx_bytes={}\nrw_bytes={}\n",
         artifact.image.len(),
         client.headers[1].memory_size
     );

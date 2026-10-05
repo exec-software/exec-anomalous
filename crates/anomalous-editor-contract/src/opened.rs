@@ -1,6 +1,6 @@
 use crate::{
-    editor_error, frame_byte_count, frame_metadata, loaded_editor_state, render_loaded,
-    text_capacity, theme,
+    edit_effect, editor_error, frame_byte_count, frame_metadata, loaded_editor_state,
+    render_loaded, text_capacity, theme,
 };
 
 /// Correlation data for one copied save request, never service authority.
@@ -168,6 +168,9 @@ impl opened_editor_state {
     }
     pub fn insert(&mut self, text: &[u8]) -> Result<(), editor_error> {
         self.inner.insert(text)
+    }
+    pub(crate) fn insert_repeated(&mut self, text: &[u8]) -> Result<edit_effect, editor_error> {
+        self.inner.insert_repeated(text)
     }
     pub fn undo(&mut self) -> Result<(), editor_error> {
         self.inner.undo()
