@@ -116,13 +116,19 @@ scope/journal outcomes, including failed attempts.
 
 ## Remaining native gate
 
-One native runtime must admit the mixed workspace/editor/service layouts,
-provision frame storage, unify selected-task gate/IRQ/fault ownership and eager
-CPU state, install exact task-bound routes, and preserve role-specific grants
-and retirement. Qualify its final emitted user/kernel control and stack graphs,
-artifact geometry, physical input, composed pixels, disk recovery and complete
-cleanup under the selected VM matrix. The portable composition does not claim
-three isolated tasks, native window rendering, or an Electron/Antimatter port.
+[ADR 0070](0070-qualify-mixed-native-workspace-admission.md) now implements one
+runtime for three mixed layouts, a workspace frame arena, selected-task
+gate/IRQ/fault and eager CPU ownership, task-bound routes and role-specific
+retirement. Its small native probes are undergoing qualification. They do not
+execute this portable coordinator, the workspace renderer, an editor session or
+a document service; the portable qualification above remains a host result.
+
+The next integration must execute the real workspace, sole editor session and
+durable service through that owner. Qualify their final emitted user/kernel
+control and stack graphs, physical input, composed pixels, delayed saves,
+service-loss behavior, disk recovery and complete cleanup under the selected VM
+matrix. Admission of the probes does not establish native window rendering or
+an Electron/Antimatter port.
 
 The submitted/completed Rust owners are process-local capabilities, not wire
 packets. Native action/result admission and copied observations must derive

@@ -187,10 +187,11 @@ development images remain unchanged; six older ABI kernel image deltas have
 separate review. Guarded work recorded no OOM events, with a 4.001 GiB maximum
 peak and 14.771 GiB minimum available host memory across all attempts.
 
-Two editor content buffers still need qualified storage outside the nearly
-full workspace stack. The next coordinator must retain three independently
-mapped tasks, compose their CPU-state contracts and route focus/input,
-observations and document traffic without competing framebuffer owners.
+Two editor content buffers need storage outside the nearly full workspace
+stack. ADR 0070 below implements a separate nine-page arena and three retained
+task owners, with qualification in progress. Executing the real coordinator
+still needs focus/input, observation and document routing without competing
+framebuffer owners.
 The portable bridge remains disabled in native images, so workspace admission
 does not yet put the durable native reference editor inside a desktop window.
 
@@ -219,9 +220,10 @@ further pressure or OOM incidents. The [Eager Workspace CPU Log](../Development/
 retains exact successful and failed evidence, journal limits and source bindings.
 
 The split coordinator below implements the portable role routing, borrowed
-frame ownership and focus/publication barrier. Native mixed-owner admission
-and emitted qualification remain next. The native bridge remains disabled;
-Electron Antimatter and product Milestone 1 are still incomplete.
+frame ownership and focus/publication barrier. Native mixed-owner admission is
+implemented separately under ADR 0070 and is undergoing qualification. The
+native bridge remains disabled; Electron Antimatter and product Milestone 1 are
+still incomplete.
 
 ## Split editor coordinator — portable integration
 
@@ -248,10 +250,36 @@ passed; four rebuilt boot images remain byte-identical. Seven guarded scopes
 peaked at 2.155 GiB with no OOM kill or aborted job. A system pressure burst
 delayed admission between jobs until the quiet interval recovered.
 The [Split Editor Coordinator Log](../Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md)
-records validation and the memory-pressure guard. Native activation still needs
-one runtime for mixed workspace/application mappings, distinct entry gates,
-eager CPU ownership, task-bound transport and role-specific cleanup; no new
-guest launcher entry or Electron frontend is enabled by this portable gate.
+records validation and the memory-pressure guard. ADR 0070 now implements the
+mixed native admission prerequisite using small independent probes. The real
+workspace/editor/service payloads, copied action adapter and visible editor
+window remain the next integration; this portable gate enables no new guest
+launcher entry or Electron frontend.
+
+## Mixed native workspace admission — qualification in progress
+
+[ADR 0070](../../docs/adr/0070-qualify-mixed-native-workspace-admission.md)
+implements three isolated CPL3 probes with workspace/editor/service roles, one
+retained scheduler/root/TSS/CPU owner and four task-bound directed routes. The
+workspace has 32 RX, eight RW, nine arena and sixteen stack pages; the two
+application roles retain their eight RX, two RW, eight arena and two stack pages.
+Together they own 144 frames in eighteen leases. The arena can hold two future
+18,432-byte frames, but the current probes only write and check patterns.
+
+Each role proves distinct x87/XMM state across timer interrupts and dispatch.
+The probes check denied role calls and guard-crossing copies without consuming
+queued data. An exact service fault closes its empty incident routes, then the
+workspace and editor exchange two more packets before complete cleanup. No
+physical input, framebuffer or disk grants are installed, and no real editor,
+workspace renderer or durable service payload runs in this profile.
+
+The first candidate passed four TCG/KVM boots at 96 and 320 MiB. Full checks are
+still running, and the next candidate strengthens final workspace arena
+retention by removing a refill that could mask cross-root corruption. The final
+comparison must preserve all original pattern bytes except the two acknowledged
+workspace/editor packet words. Final emitted bounds, artifact comparisons,
+VirtualBox admission and regression results remain pending in the
+[Mixed Native Workspace Log](../Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
 
 ## Native filesystem — architecture selected, implementation pending
 

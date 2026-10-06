@@ -272,11 +272,12 @@ workspace stack; their mapping, metadata and complete emitted stack use remain
 part of the mixed native admission gate. The default owned-frame path remains
 available for existing host callers.
 
-No guest selects this coordinator yet. The next native runtime must combine
-mixed workspace/application mapping profiles, the different entry gates,
-eager CPU ownership, task-bound copies and routes, role-specific device/display
-grants, and terminal cleanup. The earlier single-workspace and editor/service
-proofs cannot be combined by merely increasing the task count.
+The portable coordinator is not yet connected to guest payloads. ADR 0070 below
+provides the mixed mapping, entry-gate, CPU, route and cleanup mechanism using
+small native probes. The real workspace/editor/service adapters and role-specific
+device/display grants remain to be integrated and qualified together. The earlier
+single-workspace and editor/service proofs cannot be combined by merely
+increasing the task count.
 
 Submitted/completed Rust owners are local capabilities, not packets to serialize.
 The native adapter must derive remote action/result authority from installed
@@ -287,3 +288,31 @@ or an ANUI sequence cannot reconstruct those capabilities.
 The [qualification log](../../notebook/Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md)
 records the composed host cases, all sixteen required checks, 512 existing native
 desktop frames, unchanged boot images and the guarded memory/journal audit.
+
+## Native mixed ownership gate
+
+[ADR 0070](../adr/0070-qualify-mixed-native-workspace-admission.md) selects a
+separate three-task admission proof. The retained workspace profile adds a
+nine-page RW/NX frame arena at `0x810000`, surrounded by an absent lower gap and
+upper guard. Its two pixel slots occupy that arena exactly; descriptors and
+other metadata stay in the ordinary data region. The editor and document roles
+retain their smaller private arenas and stacks. Legacy constructors retain their
+original geometry.
+
+One selected runtime owns the three roots, transition stacks, scheduler and
+eager CPU images. Four directed task-bound channels keep workspace/editor
+traffic separate from editor/service traffic. A contained service fault closes
+only its incident channels; the other two tasks must continue communicating
+before final restoration and release. The workspace checks its full 36,864-byte
+frame arena before and after peer execution without refilling it, including the
+exact two packet words that legitimately change. Service retirement is exercised
+with drained queues; pending-save failure remains a later integration case.
+
+This checkpoint uses small native assembly probes to qualify the combined
+mechanism. Its workspace `f3` entry is a proof operation, and its role capability
+probe performs no disk access. It does not execute the actual workspace, editor
+session, durable store, physical-input adapter or compositor. Those payloads,
+their remote observation/action adapter and their expanded emitted call graphs
+remain the next integration step. The
+[mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md)
+records implementation and qualification evidence.

@@ -1,6 +1,6 @@
 # ADR 0070: Qualify mixed native workspace admission
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Proposed; native mechanism implemented, qualification in progress
 - Date: 2026-10-05
 - Related: ADR 0048, ADR 0055, ADR 0067, ADR 0068, ADR 0069
 
@@ -38,14 +38,16 @@ copied role numbers or mapping counts cannot select this layout.
 | Service private arena | `0x814000` | 8 | User RW, NX |
 | Editor/service stacks | Existing user stack top minus 8 KiB | 2 each | User RW, NX |
 
-The nine workspace frame pages hold exactly two 18,432-byte pixel slots. Metadata
-belongs in the ordinary data region. Reserve the complete absent gap from
-`0x808000` to `0x810000` and the page at `0x819000`. This preserves both frame
-guards within the existing eight-reservation capacity. Other region guards and
+The nine workspace frame pages have room for exactly two 18,432-byte pixel slots.
+The current probes write patterns into this storage; they do not construct or
+publish editor frames. Metadata belongs in the ordinary data region. Reserve
+the complete absent gap from `0x808000` to `0x810000` and the page at `0x819000`.
+This preserves both frame guards within the existing eight-reservation capacity.
+Other region guards and
 the low supervisor exclusion remain mandatory. These are fixed proof layouts,
 not general application, filesystem-name or path limits.
 
-The expected three-task owner total is 144 frames in 18 leases: 27 table frames,
+The three-task owner total is 144 frames in 18 leases: 27 table frames,
 12 transition-stack frames and 105 user frames. A future full-screen presentation
 stage needs its own accounting and is not included here. Populate immutable
 payloads, clear every remaining owned byte and read back before publication.
@@ -55,8 +57,10 @@ profile, never from user claims.
 
 One scheduler, selected-task identity, retained root/TSS owner and resident
 three-image eager CPU session handle entry, dispatch and terminal restoration.
-Validate complete frame provenance before policy. Capture the outgoing user's
-CPU state before Rust dispatch and restore only the selected owner's image.
+Validate complete frame provenance before policy. Restrict the entry preflight
+to integer work, then capture the outgoing user's CPU state and install the
+clean kernel image before handler policy. Restore only the selected owner's
+image.
 Kernel-origin interrupts must not reborrow an active userspace gate. Restore
 bootstrap root, TSS, CPU controls and continuation before releasing any owner.
 
@@ -74,6 +78,33 @@ physical input, framebuffer or disk grant is installed by this admission proof.
 Unauthorized requests must return attributed rejection without consuming or
 publishing packet state.
 
+### Implemented probe contract
+
+Three independent leaf assembly payloads enter CPL3 under the actual role roots.
+Each proves initial clean CPU state, installs its own x87 value and XMM0 pattern,
+and remains selected for at least two checked user timer interrupts. Cooperative
+yield and terminal dispatch preserve those values. Only the timer IRQ is enabled;
+this does not qualify physical input or nested kernel idle interrupts.
+
+The four channels carry six known eight-byte packets. Wrong-role send/receive,
+editor/service `f3`, and workspace/editor service-probe calls are denied. Invalid
+copy spans at the workspace arena guards and at editor/workspace receive
+boundaries leave queued packets and destination sentinels unchanged. The
+service-only probe is a role check, not a storage-device operation.
+
+An exact service UD2 marker retires the service only after all first-round
+packets are acknowledged. Its two empty incident routes close; the workspace
+and editor then exchange two further packets before normal exit. There is no
+pending-packet discard, unknown-save, replacement or restart claim in this gate.
+Final cleanup must revoke the old task identities and return allocator, context,
+circle, scheduler and CPU ownership to the recorded baseline.
+
+The workspace arena is read back before and after service retirement. The final
+check must preserve its original pattern, allowing only the sent `WOR2` word at
+offset 64 and received `EDI2` word at offset 256. Do not refill the arena before
+this comparison: the service arena overlaps its virtual addresses, so retained
+bytes are part of the cross-root isolation evidence.
+
 ## Qualification
 
 Test exact geometry, incompatible legacy constructors, guard/PTE failures,
@@ -88,6 +119,13 @@ Run all sixteen repository-required checks and affected native/workspace
 regressions. Record final image hashes and compare existing profiles with their
 starting artifacts. Serialize builds and VMs under the established memory limits
 and system/ancestor PSI guard; retain failed attempts and journal evidence.
+
+The first candidate completed the four 96/320 MiB TCG/KVM boots. Full regression
+qualification remains in progress, and the strengthened final arena-retention
+check requires a fresh candidate and matrix. The first candidate's final refill
+did not establish retention across service activity. Final emitted bounds,
+artifact bindings, regression results and VirtualBox admission are pending in
+the [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
 
 ## Remaining integration
 
