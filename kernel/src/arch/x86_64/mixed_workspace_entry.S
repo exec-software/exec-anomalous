@@ -165,7 +165,6 @@ x86_64_mixed_workspace_\name\()_start:
     mixed_call \name, 4
     mixed_receive \name, 2, \arena, 0x45444932, 2
     mixed_call \name, 6, 1, 0, 0, 2
-    mixed_fill \words
     mixed_call \name, 1, 0, 0, 0, 0, 0, 0xf3
     mixed_call \name, 4
     mixed_call \name, 5

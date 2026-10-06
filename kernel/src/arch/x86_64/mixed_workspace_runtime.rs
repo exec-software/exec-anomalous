@@ -361,7 +361,12 @@ impl runtime {
         if value.accumulator != 1 || !no_arguments(value) {
             return (4, 0, 0);
         }
-        // Full checked copies cover both18,432-byte prospective frame slots.
+        if self.evidence.arena_checks >= 2 {
+            fail("workspace_arena_check_count");
+        }
+        // Full checked copies cover both 18,432-byte prospective frame slots.
+        // The second pass verifies retention across peer execution and service
+        // retirement, allowing only the two exact packet words to have changed.
         // No frame storage or array is placed on a userspace stack.
         let mut page = [0; 4096];
         for offset in (0..arena_lengths[0]).step_by(page.len()) {
@@ -375,11 +380,15 @@ impl runtime {
                     &mut page,
                 )
                 .unwrap_or_else(|_| fail("workspace_arena_copy"));
-            if page
-                .chunks_exact(8)
-                .any(|word| word != pattern_base.to_le_bytes())
-            {
-                fail("workspace_arena_readback");
+            for (index, word) in page.chunks_exact(8).enumerate() {
+                let expected = match (self.evidence.arena_checks, offset + index as u64 * 8) {
+                    (1, 64) => 0x574f5232_u64,
+                    (1, 256) => 0x45444932_u64,
+                    _ => pattern_base,
+                };
+                if word != expected.to_le_bytes() {
+                    fail("workspace_arena_readback");
+                }
             }
         }
         increment(&mut self.evidence.arena_checks);

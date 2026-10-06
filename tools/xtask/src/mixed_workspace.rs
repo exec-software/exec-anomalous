@@ -318,6 +318,7 @@ fn inspect_fixture(
     let mut initialized = 0;
     let mut loaded = 0;
     let mut seeded = 0;
+    let mut arena_fills = 0;
     for line in disassembly.lines() {
         let Some((address, body)) = line.split_once(':') else {
             continue;
@@ -425,7 +426,10 @@ fn inspect_fixture(
             "pause" if raw == [0xf3, 0x90] && operands.is_empty() => {}
             "rep"
                 if raw == [0xf3, 0x48, 0xab]
-                    && matches!(operands, "stos %rax,%es:(%rdi)" | "stos %rax,(%rdi)") => {}
+                    && matches!(operands, "stos %rax,%es:(%rdi)" | "stos %rax,(%rdi)") =>
+            {
+                arena_fills += 1;
+            }
             "int" if raw == [0xcd, 0xf3] && operands == "$0xf3" => gates[0] += 1,
             "int" if raw == [0xcd, 0xf4] && operands == "$0xf4" => gates[1] += 1,
             "ud2" if raw == [0x0f, 0x0b] && operands.is_empty() => {
@@ -447,6 +451,11 @@ fn inspect_fixture(
         "service" => ([1, 8], 11),
         _ => return Err("unknown mixed fixture role".into()),
     };
+    // Each role initializes its arena once. In particular, the workspace must
+    // not refill it before the retained-content check after its peers ran.
+    if arena_fills != 1 {
+        return Err("mixed fixture must initialize its arena exactly once".into());
+    }
     if cursor != end
         || fp != expected_fp
         || initialized != 1
@@ -946,6 +955,10 @@ mod tests {
     }
 
     fn fixture(role: &str) -> (Vec<u8>, String, Vec<u64>) {
+        fixture_with_fills(role, 1)
+    }
+
+    fn fixture_with_fills(role: &str, fills: usize) -> (Vec<u8>, String, Vec<u64>) {
         let mut instructions: Vec<(Vec<u8>, &str)> = vec![
             (vec![0xeb, 0], "jmp 400002"),
             (vec![0xdb, 0xe3], "fninit"),
@@ -955,8 +968,8 @@ mod tests {
                 _ => (vec![0xd9, 0xeb], "fldpi"),
             },
             (vec![0x66, 0x49, 0x0f, 0x6e, 0xc5], "movq %r13,%xmm0"),
-            (vec![0xf3, 0x48, 0xab], "rep stos %rax,(%rdi)"),
         ];
+        instructions.extend((0..fills).map(|_| (vec![0xf3, 0x48, 0xab], "rep stos %rax,(%rdi)")));
         let (f3, f4, reads) = match role {
             "workspace" => (2, 21, 22),
             "editor" => (1, 23, 23),
@@ -1033,6 +1046,25 @@ mod tests {
             assert!(inspect_fixture(&listing, &changed, &faults, role).is_err());
             assert!(inspect_fixture(&listing, &image, &[], role).is_err());
             assert!(inspect_fixture(&listing, &image, &faults, "foreign").is_err());
+        }
+    }
+
+    #[test]
+    fn fixture_inspection_requires_one_arena_fill_for_each_role() {
+        for role in role_names {
+            let (image, listing, faults) = fixture_with_fills(role, 1);
+            inspect_fixture(&listing, &image, &faults, role).unwrap();
+            for fills in [0, 2] {
+                // Regenerate addresses, bytes and fault offsets together, so
+                // rejection proves the fill invariant rather than a coverage
+                // gap, stale branch target or mismatched UD2 marker.
+                let (image, listing, faults) = fixture_with_fills(role, fills);
+                assert_eq!(
+                    inspect_fixture(&listing, &image, &faults, role),
+                    Err("mixed fixture must initialize its arena exactly once".into()),
+                    "{role}: {fills} fills"
+                );
+            }
         }
     }
 
