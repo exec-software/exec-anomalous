@@ -1,5 +1,11 @@
 # Bounded native editor models
 
+The user clarified the application target in
+[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md): run the
+existing Linux Antimatter build through the Linux compatibility backend.
+The native reference components below supply regression evidence; they are not
+a frontend port or a requirement to convert Antimatter to `.re`.
+
 The editor models are userspace prerequisites for the native Antimatter direction
 in [ADR 0045](../adr/0045-select-native-antimatter-ny-and-hag-direction.md).
 They are small Rust reference components, not the complete Electron/React/

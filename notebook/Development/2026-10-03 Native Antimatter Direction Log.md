@@ -2,6 +2,42 @@
 
 Date: 2026-10-03
 
+## Resolved application target — 2026-10-07
+
+The user tried the native reference and clarified that Antimatter can ship in
+its existing Linux form. The native-first work establishes an ABI baseline;
+it does not require a native Antimatter frontend or `.re` port. The first real
+application target is the existing Linux Antimatter build running through the
+ELF/Linux compatibility backend. Accepted
+[ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md)
+supersedes the earlier unresolved frontend choice and native-app expectation.
+The application UI and logic should remain shared with the working Linux build.
+
+Read-only inspection found Antimatter clean at
+`23b92422f87ae063c02fa07cb8f4ec5c35922754`, version 9.0.0. Its installed Electron
+44.3.0 executable is 228,130,120 bytes: ET_DYN/PIE, four LOAD segments, twelve
+program headers, `/lib64/ld-linux-x86-64.so.2` as interpreter, TLS, dynamic
+relocations and 34 direct shared-library dependencies. These include glibc, GTK,
+X11, GBM, NSS, D-Bus and ALSA. Static imports identify memory mapping/protection,
+thread/process, signal, socket, event and shared-memory needs. This is not a
+measured syscall trace or a claim that every imported feature is used at startup.
+
+Anomalous currently admits only a fixed sectionless ET_EXEC profile with two
+LOADs and a 64 KiB file bound. Its Linux policy supports five calls against
+custom preopened record devices, with no dynamic-loader/TLS or general Linux
+file/process/display environment. The next compatibility target is an unchanged,
+pinned distro `/usr/bin/true` with matching interpreter and libc, followed by a
+stock command using arguments/stdout. The local `true` is 35,288 bytes but already
+requires PIE, four LOADs, interpreter startup and libc, directly exercising
+dependencies relevant to Electron. This target has not booted in Anomalous.
+
+Artifact hashes and raw readelf headers/program headers/dynamic entries are
+retained in
+`/home/nathan/Documents/Codex/2026-10-03/let/work/linux-antimatter-target-20261007`.
+The inspection executed no target binary, build, install or VM. Antimatter source
+and installed profiles were not changed. The sections below preserve the
+historical decisions and native prerequisite evidence.
+
 ## Selected destination
 
 The user selected Antimatter as Anomalous's official editor, Ny as the official

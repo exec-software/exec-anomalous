@@ -88,3 +88,6 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0070: Qualify mixed native workspace admission](0070-qualify-mixed-native-workspace-admission.md) — Proposed; bounded three-task TCG/KVM admission, retained frame arena, one CPU/dispatch owner and surviving workspace/editor routes qualified; VirtualBox CPU admission refused, real application payloads still pending.
 
 - [0071: Compose a copied remote editor adapter](0071-compose-a-copied-remote-editor-adapter.md) — Proposed; opt-in copied action/result and observation adapter qualified on the host; real three-task payload selection remains separate.
+
+- [0072: Integrate a native editor workspace](0072-integrate-a-native-editor-workspace.md) — Proposed; bounded three-owner native desktop/editor/durable-service integration qualified. This is a reference application, not Antimatter.
+- [0073: Run Linux Antimatter through the Linux veil](0073-run-linux-antimatter-through-the-linux-veil.md) — Accepted product direction; run the existing Linux application through compatibility, with no native frontend rewrite or `.re` conversion prerequisite.

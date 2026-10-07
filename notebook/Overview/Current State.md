@@ -8,7 +8,19 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Selected next major slice — native Antimatter userspace
+## Selected next major slice — existing Linux Antimatter through the Linux veil
+
+On 2026-10-07, after trying the native reference, the user clarified that the
+application target is the existing Linux Antimatter build, shipped in its
+current Electron-based form. A native frontend or `.re` port is not expected.
+Accepted [ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md)
+resolves this direction. Product Milestone 1 is the actual application's launch,
+rendering and input inside Anomalous through its Linux compatibility backend.
+Native proofs remain the resource/service baseline. The next target is a small
+unmodified dynamically linked Linux executable, its interpreter and libc, before
+the larger process/file/display environment needed by Electron. The existing
+narrow ELF and five-syscall record-device proofs do not run general Linux apps.
+The dated native milestones below remain historical prerequisites.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

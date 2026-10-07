@@ -1,5 +1,11 @@
 # Native execution and compatibility readiness
 
+Current product direction (2026-10-07):
+[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selects the
+existing Linux Antimatter build through the Linux veil. No native Antimatter
+frontend port is required. The dated readiness audit below records prerequisites;
+its narrow native/ELF proofs do not establish ordinary Linux binary support.
+
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
 This audit separates implemented mechanisms from proposed formats and the

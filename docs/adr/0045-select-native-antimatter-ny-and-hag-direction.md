@@ -4,6 +4,17 @@
 - Date: 2026-10-03
 - Scope: Product direction; implementation gates remain open.
 
+## Clarified application target — 2026-10-07
+
+Accepted [ADR 0073](0073-run-linux-antimatter-through-the-linux-veil.md) records
+the user's resolved target: run the existing Linux Antimatter build through
+Anomalous's ELF/Linux compatibility backend. A native Antimatter frontend or
+`.re` port is not required. Native-first means proving the native ABI baseline
+before foreign compatibility; the small native reference is not the intended
+Antimatter deliverable. This supersedes the frontend expectation and unresolved
+frontend-choice wording below, while preserving the official editor, Ny/HAG
+directions and historical qualification evidence.
+
 ## Resolved baseline order — 2026-10-03
 
 The user has now selected the native ABI baseline first, a separately qualified
