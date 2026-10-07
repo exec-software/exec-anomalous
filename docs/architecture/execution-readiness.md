@@ -6,6 +6,15 @@ existing Linux Antimatter build through the Linux veil. No native Antimatter
 frontend port is required. The dated readiness audit below records prerequisites;
 its narrow native/ELF proofs do not establish ordinary Linux binary support.
 
+[ADR 0074](../adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
+opt-in, allocation-free Linux ELF64 multi-segment/PIE planning and initial-stack
+construction. Host tools inspect unchanged `true`, interpreter, libc and
+Electron bytes without executing them. Current fixed mapping capacity, a single
+executable interval, zero-TLS entry/return assumptions and the five-call
+record-device personality remain concrete guest blockers. The next owned
+mapping contract must represent disjoint executable regions and retain exact
+source/permission ownership; ELF interpretation stays outside the kernel.
+
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
 This audit separates implemented mechanisms from proposed formats and the

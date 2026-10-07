@@ -4,14 +4,22 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — kernel foundations, then native Antimatter
+## Current selected sequence — kernel foundations, then Linux Antimatter
 
-**Current product Milestone 1 is native Antimatter running and rendering on
-Anomalous.** Smaller native applications may prove launch, input, surfaces,
-storage, and recovery along the way. The same application through an explicitly
-named ELF personality supplies the next comparison; Windows and macOS follow
-later. A fixed ABI fixture does not itself meet the Antimatter milestone. The
-numbered capability milestones farther below retain their historical names.
+**Current product Milestone 1 is the existing Linux Antimatter application
+running, rendering and receiving input inside Anomalous.**
+[ADR 0073](adr/0073-run-linux-antimatter-through-the-linux-veil.md) supersedes the
+native frontend port expectation. Start with ordinary Linux executables and
+their unchanged interpreter/libraries; progress to Electron and the real
+Antimatter bundle. Native proofs remain the ownership/service baseline; Windows
+and macOS follow Linux. A fixed ABI fixture does not meet the application
+milestone. The numbered milestones farther below retain historical names.
+
+[ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) implements the first
+host-only image and startup planning slice. It handles actual multi-segment PIE
+artifacts and produces an independently decoded Linux initial stack. Next come
+owned multi-region mapping and executable intervals, per-task TLS, and Linux
+loader services. Neither `true` nor Antimatter runs in the guest yet.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching
@@ -34,8 +42,7 @@ Native device/service fault cuts, lost committed replies and newer unsaved
 edits remain the next durability cases. A full filesystem is not required
 before the first Antimatter application proof.
 
-The user selected kernel execution foundations, then native Antimatter running
-and rendering as the next major userspace slice. Antimatter is the official
+The earlier native-first sequence established the current baselines. Antimatter is the official
 editor, Ny is the official language direction for Anomalous and HAG, and HAG is
 the compute runtime intended to replace Vulkan. Accepted
 [ADR 0045](adr/0045-select-native-antimatter-ny-and-hag-direction.md) records
@@ -74,11 +81,11 @@ interactive frontend integration are open. The Linux Antimatter copy
 outside the VM remains the behavioral reference. Windows and macOS comparisons come later,
 each with its own execution/service personality.
 
-The [native Antimatter direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
-audits the sibling projects and proposes the application gates. Ny's host target,
-Antimatter's Electron renderer, and HAG's Linux transport require explicit native
-port work. Software reference rendering can precede HAG acceleration; existing
-verified Rust remains authoritative until independently qualified replacements.
+The [direction log](../notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
+records the sibling-project audit and the later Linux application decision.
+Ny and HAG retain separate target/runtime work; Antimatter's existing Linux
+frontend is the selected application. Software rendering can precede HAG
+acceleration; verified Rust remains authoritative until qualified replacements.
 
 The completed foundation checkpoints remain the starting evidence:
 Proposed [ADR 0039](adr/0039-prove-bounded-sustained-native-dispatch.md) selects a
@@ -278,12 +285,12 @@ boundaries and the source evidence. The next gates are:
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
-3. Extend the qualified editor-state comparison with the Linux Antimatter copy
-   on the host outside the VM, then add Windows and macOS comparisons. Foreign
-   startup, syscalls and runtime dependencies require separate coverage evidence.
-4. Expand the frontend and scoped workspace service toward open/edit/save/relaunch
-   of a `.ny` fixture with exact-byte verification. Reliquary framing, full
-   packaging, inference and HAG acceleration remain separate follow-ups.
+3. Run an unchanged small Linux executable with its matching interpreter and
+   libc, then qualify the process, file, synchronization, signal and display
+   services needed by the selected Electron build. Preserve the native baseline.
+4. Launch the existing Linux Antimatter bundle and compare its actual interface,
+   input and open/edit/save/relaunch behavior with the same host build. Windows
+   and macOS, Reliquary framing, inference and HAG acceleration follow separately.
 
 Permanent kernel placement, unsupported CPU/fault classes, and migration of
 legacy runtime owners remain separate gates. Rich parsers and foreign-platform

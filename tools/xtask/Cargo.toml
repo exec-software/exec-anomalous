@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 anomalous-document-protocol.workspace = true
 anomalous-native-runtime.workspace = true
-anomalous-elf-adapter.workspace = true
+anomalous-elf-adapter = { workspace = true, features = ["linux_image"] }
 anomalous-abi.workspace = true
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }
 anomalous-window-surface.workspace = true

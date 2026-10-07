@@ -25,6 +25,7 @@ mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod linux_application_artifact;
 mod linux_application_smoke;
+mod linux_process;
 mod mixed_workspace;
 mod native_application_artifact;
 mod native_application_smoke;
@@ -2251,6 +2252,16 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    // These host-only inspectors never build, map, or execute foreign images.
+    match env::args_os().nth(1).as_deref().and_then(OsStr::to_str) {
+        Some("linux-image-inspect") => {
+            return linux_process::inspect_image(env::args_os().skip(2).collect());
+        }
+        Some("linux-process-inspect") => {
+            return linux_process::inspect_process(env::args_os().skip(2).collect());
+        }
+        _ => {}
+    }
     // Pure stdin/stdout conversion also runs inside a proof holding the build
     // lock. It neither builds nor writes workspace artifacts.
     if env::args_os().nth(1).as_deref() == Some(OsStr::new("native-interactive-render")) {
@@ -15787,6 +15798,8 @@ Usage:\n\
   cargo xtask verify-veil-application-log <log> validate userspace veil comparison evidence\n\
   cargo xtask native-application-inspect inspect the bounded native client artifact\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
+  cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
+  cargo xtask linux-process-inspect PROGRAM INTERPRETER RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan an inert Linux startup\n\
   cargo xtask build-linux-application build the bounded Linux SYSCALL comparison image\n\
   cargo xtask smoke-linux-application prove the Linux producer/native service comparison\n\
   cargo xtask verify-linux-application-log <log> validate Linux comparison evidence\n\

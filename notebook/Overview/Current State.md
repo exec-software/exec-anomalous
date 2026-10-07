@@ -22,6 +22,16 @@ the larger process/file/display environment needed by Electron. The existing
 narrow ELF and five-syscall record-device proofs do not run general Linux apps.
 The dated native milestones below remain historical prerequisites.
 
+The first Linux artifact slice now implements host-only multi-segment/PIE image
+planning and failure-atomic initial-stack construction under
+[ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md). Actual
+`true`, interpreter, libc and Electron layouts pass independent structural
+inspection. This is preparation for owned multi-region mapping, executable
+intervals, TLS and Linux loader services; no ordinary Linux executable has run
+inside Anomalous yet. The
+[Linux Image and Startup Log](../Development/2026-10-07%20Linux%20Image%20and%20Startup%20Log.md)
+records exact qualification and memory evidence.
+
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical
 six-app launcher and simplified bottom panel are now qualified, including 465

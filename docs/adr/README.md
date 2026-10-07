@@ -91,3 +91,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 
 - [0072: Integrate a native editor workspace](0072-integrate-a-native-editor-workspace.md) — Proposed; bounded three-owner native desktop/editor/durable-service integration qualified. This is a reference application, not Antimatter.
 - [0073: Run Linux Antimatter through the Linux veil](0073-run-linux-antimatter-through-the-linux-veil.md) — Accepted product direction; run the existing Linux application through compatibility, with no native frontend rewrite or `.re` conversion prerequisite.
+- [0074: Plan Linux images and initial stacks without execution authority](0074-plan-linux-images-and-initial-stacks.md) — Accepted host-only ELF64 multi-segment/PIE planning and failure-atomic Linux startup construction; no guest Linux execution claim.

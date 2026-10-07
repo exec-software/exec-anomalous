@@ -252,6 +252,7 @@ check:
 	cargo fmt --all -- --check
 	python3 scripts/native-interactive-proof-test.py
 	python3 scripts/native-editor-workspace-proof-test.py
+	python3 -B -m unittest discover -s tools -p test_verify_linux_process.py
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-editor-contract --features remote_editor
@@ -259,6 +260,7 @@ check:
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter
+	cargo test --package anomalous-elf-adapter --features linux_image
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
 	cargo test --package anomalous-desktop-renderer
@@ -362,6 +364,8 @@ check:
 	cargo clippy --package anomalous-document-protocol --all-targets --features remote_workspace -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --all-targets --features linux_image -- -D warnings
+	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none --features linux_image -- -D warnings
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-runtime-client --target x86_64-unknown-none -- -D warnings

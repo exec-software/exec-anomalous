@@ -8,5 +8,9 @@ rust-version.workspace = true
 description = "Bounded inert ELF64 admission for an experimental Anomalous userspace adapter"
 publish = false
 
+[features]
+default = []
+linux_image = []
+
 [lib]
 path = "src/lib.rs"

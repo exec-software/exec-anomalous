@@ -11,6 +11,12 @@
 //! The kernel may decode and independently admit the inert plan; ELF parsing
 //! and executable/personality policy remain in the userspace adapter.
 
+/// Separate Linux image inspection; does not widen the qualified ANEL profile.
+#[cfg(feature = "linux_image")]
+pub mod linux_image;
+#[cfg(feature = "linux_image")]
+pub mod linux_startup;
+
 pub const encoded_plan_size: usize = 96;
 const image_limit: u64 = 65536;
 const header_end: u64 = 64 + 2 * 56;

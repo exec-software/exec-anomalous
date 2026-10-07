@@ -290,16 +290,20 @@ accepts this product direction without claiming native integration readiness.
 Existing verified Rust remains authoritative until qualified replacements
 meet the relevant ownership, ABI, failure, and validation gates.
 
-After the kernel execution prerequisites, the next major userspace milestone
-is a native Antimatter frontend running and rendering on Anomalous, followed by
-local file editing and persistence. Antimatter's current Electron/React and
-CodeMirror renderer needs an explicit native port. A bounded CPU reference
-renderer can establish correctness before HAG acceleration. Antimatter is the
-first intended application test of the ABI. ADR 0049 qualified one bounded Ny
-object/startup composition against the internal application profile.
-Task-bound surface/input and a bounded Rust frontend prototype are now qualified
-within that fixed proof; full Antimatter frontend and file-persistence integration
-remain open.
+The next major userspace milestone is the existing Linux Antimatter application
+launching, rendering and receiving input inside Anomalous through the Linux
+compatibility backend. [ADR 0073](docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md)
+selects its unchanged Electron/React/CodeMirror frontend; no native rewrite or
+`.re` conversion is required. Useful editing then requires real file open,
+edit, save and reopen. Software rendering may precede HAG acceleration.
+
+[ADR 0074](docs/adr/0074-plan-linux-images-and-initial-stacks.md) adds host-only
+ELF64 multi-segment/PIE planning and Linux initial-stack construction, checked
+against actual `true`, interpreter, libc and Electron artifacts. This prepares
+owned mapping and startup work; it does not execute those binaries in Anomalous.
+The native reference editor and the following bounded proofs remain regression
+baselines. ADR 0049 qualified one bounded Ny object/startup composition against
+the internal application profile.
 The selected ELF loading comparison is now qualified as a bounded proof under
 proposed ADR 0051. The Linux Antimatter copy outside the VM remains the
 behavioral reference; ADR 0052 qualifies the separate bounded guest Linux
@@ -313,8 +317,8 @@ ADR 0059 qualifies the same bounded retained-service replacement comparison
 through the userspace ELF loader. ADR 0063 now qualifies normal-path native disk
 save and cold recovery. Native fault cuts and lost-reply reconciliation remain
 the next durability gates. Windows and macOS comparisons remain later work.
-Generated code must fit the admitted CPU and runtime profile. Native Antimatter,
-a freestanding Ny application runtime, and HAG integration remain unimplemented. The
+Generated code must fit the admitted CPU and runtime profile. Linux Antimatter
+execution, a freestanding Ny application runtime, and HAG integration remain unimplemented. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
 records the source audit and milestone boundaries.
 
