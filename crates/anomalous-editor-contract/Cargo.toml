@@ -10,3 +10,6 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+remote_editor = []

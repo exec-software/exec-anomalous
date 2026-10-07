@@ -20,6 +20,10 @@ use anomalous_window_surface::{borrowed_frame, frame, owned_frame};
 #[path = "native_coordinator.rs"]
 pub mod native_coordinator;
 
+#[cfg(feature = "native_editor_remote")]
+#[path = "native_remote.rs"]
+pub mod native_remote;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum bridge_error {
     desktop(desktop_error),
@@ -443,15 +447,34 @@ impl desktop {
         frame: native_editor_frame<S>,
         _disclosure: editor_disclosure,
     ) -> Result<native_editor_bridge<S>, rejected_editor_frame<S>> {
+        if owner.key.is_some() {
+            return Err(rejected_editor_frame {
+                error: bridge_error::owner_already_bound,
+                frame,
+            });
+        }
+        if let Err(error) = matches_owner(owner, &frame) {
+            return Err(rejected_editor_frame { error, frame });
+        }
+        let bridge = self.bind_editor_frame(control, producer, window, frame)?;
+        owner.key = Some(bridge.key);
+        Ok(bridge)
+    }
+    // Only the local owner path or the separately authenticated remote path may
+    // call this common publication binding. Decoded ANUI alone is insufficient.
+    fn bind_editor_frame<S: native_editor_storage>(
+        &mut self,
+        control: &desktop_control,
+        producer: &client_endpoint,
+        window: window_id,
+        frame: native_editor_frame<S>,
+    ) -> Result<native_editor_bridge<S>, rejected_editor_frame<S>> {
         let check = (|| {
             self.check_control(control)?;
             self.require_available()?;
             self.require_action_resolved()?;
             if self.pending.is_some() {
                 return Err(bridge_error::backpressure);
-            }
-            if owner.key.is_some() {
-                return Err(bridge_error::owner_already_bound);
             }
             let client = self.check_client(producer)?;
             if !client
@@ -467,7 +490,6 @@ impl desktop {
             if content.surface != Some(frame.descriptor()) || frame.observation().closed {
                 return Err(bridge_error::observation_mismatch);
             }
-            matches_owner(owner, &frame)?;
             let generation = self
                 .native_editor_binding
                 .checked_add(1)
@@ -486,7 +508,6 @@ impl desktop {
             producer_generation: producer.generation,
         };
         self.native_editor_binding = generation;
-        owner.key = Some(key);
         Ok(native_editor_bridge {
             key,
             displayed: frame,
@@ -612,15 +633,28 @@ impl<S: native_editor_storage> native_editor_bridge<S> {
         expected_revision: u64,
         frame: native_editor_frame<S>,
     ) -> Result<native_editor_update<S>, rejected_editor_frame<S>> {
+        if owner.key != Some(self.key) {
+            return Err(rejected_editor_frame {
+                error: bridge_error::wrong_binding,
+                frame,
+            });
+        }
+        if let Err(error) = matches_owner(owner, &frame) {
+            return Err(rejected_editor_frame { error, frame });
+        }
+        self.prepare_frame_update(model, expected_revision, frame)
+    }
+    fn prepare_frame_update(
+        &mut self,
+        model: &mut desktop,
+        expected_revision: u64,
+        frame: native_editor_frame<S>,
+    ) -> Result<native_editor_update<S>, rejected_editor_frame<S>> {
         let check = (|| {
             self.check_binding(model)?;
             if self.in_flight.is_some() {
                 return Err(bridge_error::backpressure);
             }
-            if owner.key != Some(self.key) {
-                return Err(bridge_error::wrong_binding);
-            }
-            matches_owner(owner, &frame)?;
             let view = frame.observation();
             if view.sequence <= self.displayed.observation().sequence {
                 return Err(bridge_error::stale_observation);

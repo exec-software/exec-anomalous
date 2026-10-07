@@ -256,3 +256,11 @@ impl editor_state {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "remote_editor")]
+pub use remote_protocol::{
+    remote_action, remote_editor_session, remote_effect, remote_error, remote_execution,
+    remote_message, remote_message_size, remote_outcome, remote_request, remote_request_size,
+};
+#[cfg(feature = "remote_editor")]
+pub mod remote_protocol;

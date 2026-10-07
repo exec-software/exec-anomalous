@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-05
+date: 2026-10-07
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -253,8 +253,8 @@ delayed admission between jobs until the quiet interval recovered.
 The [Split Editor Coordinator Log](../Development/2026-10-05%20Split%20Editor%20Coordinator%20Log.md)
 records validation and the memory-pressure guard. ADR 0070 now implements the
 mixed native admission prerequisite using small independent probes. The real
-workspace/editor/service payloads, copied action adapter and visible editor
-window remain the next integration; this portable gate enables no new guest
+workspace/editor/service payloads and visible editor window remain the next
+native integration; ADR 0071 below adds the copied host adapter; this portable gate enables no new guest
 launcher entry or Electron frontend.
 
 ## Mixed native workspace admission — bounded native proof
@@ -287,6 +287,27 @@ differ only in diagnostic line metadata and corresponding manifest hashes. No
 OOM kill or guard abort was observed; the earlier full check recorded soft-limit
 reclaim events. Exact comparisons and memory/journal evidence are recorded in the
 [Mixed Native Workspace Log](../Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
+
+## Copied remote editor adapter — host integration
+
+[ADR 0071](../../docs/adr/0071-compose-a-copied-remote-editor-adapter.md) adds an
+opt-in copied request/result protocol and remote workspace bridge. The editor
+owns the sole mutable session and save snapshot. The workspace retains only
+checked observations, action correlation and two borrowed frame slots. Exact
+completion releases the desktop publication fence; newer observations can drain
+while fenced, older completions cannot roll them back, and input waits until the
+latest accepted view is displayed. Save reservation remains distinct from durable
+acknowledgement. Service loss preserves unknown state and live editor/workspace
+communication.
+
+The codec and adapter are under qualification with the real editor, durable
+store and complete compositor. The
+[Remote Editor Adapter Log](../Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
+records the evidence and memory limits. This does not yet select real guest
+payloads: checked native receive bindings, workspace-only input/display,
+service-specific route adaptation, emitted stack/capacity review and a visible
+three-task editor window remain the next integration. Full Antimatter/Electron
+execution remains open.
 
 ## Native filesystem — architecture selected, implementation pending
 

@@ -231,8 +231,8 @@ records the evidence. ADR 0070 below qualifies a separate nine-page arena for
 the two 18,432-byte content frames outside its remaining stack margin.
 [ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate eager workspace CPU profile so workspace, editor and service
 can share an explicit CPU ownership contract. ADR 0070 qualifies one three-owner
-runtime and task-bound routes with small probes; the real cross-task action and
-focus adapter still follows. Workspace admission and CPU ownership alone do not
+runtime and task-bound routes with small probes; ADR 0071 below adds the opt-in copied action/observation adapter. Its native
+transport binding and real payload selection still follow. Workspace admission and CPU ownership alone do not
 connect the native editor window.
 
 The coordinator must keep workspace display/input, editor session ownership and
@@ -313,7 +313,35 @@ This checkpoint uses small native assembly probes to qualify the combined
 mechanism. Its workspace `f3` entry is a proof operation, and its role capability
 probe performs no disk access. It does not execute the actual workspace, editor
 session, durable store, physical-input adapter or compositor. Those payloads,
-their remote observation/action adapter and their expanded emitted call graphs
-remain the next integration step. The
+their native transport binding and expanded emitted call graphs remain the next
+integration step. ADR 0071 below composes the remote application adapter on the host. The
 [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md)
 records implementation and qualification evidence.
+
+## Copied remote editor adapter
+
+[ADR 0071](../adr/0071-compose-a-copied-remote-editor-adapter.md) implements an
+opt-in copied application boundary without borrowing the editor into the
+workspace. An experimental 64-byte ANEA request and 192-byte ANER response carry
+explicit action/sequence correlation and unchanged ANUI observations. Only the
+editor owns its interactive session and pending save snapshot. The workspace
+retains a controller-provisioned remote port, copied observations and borrowed
+frames. Neither a public connection ID nor decoding ANUI proves sender authority.
+The trusted transport embedding must authenticate the installed task/channel
+incarnation before invoking checked admission or editor execution.
+
+Exact completion clears the existing desktop action fence. A newer observation
+may be received while fenced or while an older frame is pending; an older exact
+completion never rolls it back. Further input waits until the newest accepted
+view is displayed. Identical observations are idempotent; conflicting bytes and
+reopening closed state are rejected. Frame admission checks against the latest
+receipt, and pending/displayed buffers remain exclusively retained until normal
+publication or cancellation. Terminal editor withdrawal invalidates its route
+before releasing the fence and cannot imply a durable save.
+
+The [Remote Editor Adapter Log](../../notebook/Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
+tracks the copied host composition with the actual editor, durable store and row
+compositor. No guest profile selects these opt-in features yet. Real native
+integration must replace pair-specific route assumptions, assign workspace-only
+input/display and service-only disk rights, and qualify final emitted ownership,
+stacks, physical input, composed pixels, late saves and cold recovery together.

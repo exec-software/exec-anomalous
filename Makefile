@@ -253,6 +253,7 @@ check:
 	python3 scripts/native-interactive-proof-test.py
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-editor-contract
+	cargo test --package anomalous-editor-contract --features remote_editor
 	cargo test --package anomalous-native-runtime
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-elf-adapter
@@ -268,9 +269,11 @@ check:
 	cargo run --package anomalous-desktop-theme --example export_assets --target x86_64-unknown-linux-gnu -- --check
 	cargo test --package anomalous-desktop-workspace
 	cargo test --package anomalous-desktop-workspace --features native_editor_bridge
+	cargo test --package anomalous-desktop-workspace --features native_editor_remote
 	cargo test --package anomalous-window-surface
 	cargo test --package anomalous-desktop-compositor
 	cargo test --package anomalous-desktop-compositor --features native_editor_bridge
+	cargo test --package anomalous-desktop-compositor --features native_editor_remote
 	cargo check --package anomalous-desktop-workspace --package anomalous-desktop-compositor --features anomalous-desktop-workspace/native_editor_bridge
 	cargo test --package anomalous-workspace-service --lib
 	mkdir -p target
@@ -347,6 +350,8 @@ check:
 	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
+	cargo clippy --package anomalous-editor-contract --all-targets --features remote_editor -- -D warnings
+	cargo clippy --package anomalous-editor-contract --target x86_64-unknown-none --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
@@ -371,11 +376,15 @@ check:
 	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --all-targets --features native_editor_bridge -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none --features native_editor_bridge -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --all-targets --features native_editor_remote -- -D warnings
+	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none --features native_editor_remote -- -D warnings
 	cargo clippy --package anomalous-window-surface --all-targets -- -D warnings
 	cargo clippy --package anomalous-window-surface --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --all-targets --features native_editor_bridge -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none --features native_editor_bridge -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --all-targets --features native_editor_remote -- -D warnings
+	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none --features native_editor_remote -- -D warnings
 	cargo clippy --package anomalous-workspace-service --lib -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none -- -D warnings

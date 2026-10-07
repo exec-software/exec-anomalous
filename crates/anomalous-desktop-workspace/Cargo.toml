@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [features]
 native_editor_bridge = []
+native_editor_remote = ["native_editor_bridge", "anomalous-editor-contract/remote_editor"]
 
 [dependencies]
 anomalous-editor-contract = { path = "../anomalous-editor-contract" }
