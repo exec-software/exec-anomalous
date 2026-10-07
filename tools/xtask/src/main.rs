@@ -47,6 +47,7 @@ mod ny_object_smoke;
 mod owned_dispatcher_smoke;
 mod owned_multi_region_smoke;
 mod owned_source_smoke;
+mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
 mod shared_veil_smoke;
@@ -806,6 +807,7 @@ const all_kernel_features: &[&str] = &[
     owned_dispatcher_smoke::feature,
     owned_multi_region_smoke::feature,
     owned_source_smoke::feature,
+    owned_tls_smoke::feature,
     application_profile_smoke::feature,
     mixed_workspace::feature,
     native_editor_workspace::feature,
@@ -2701,6 +2703,24 @@ fn run() -> Result<(), String> {
                 read_bounded_optional_utf8_file(&path, owned_source_smoke::transcript_byte_limit)?;
             owned_source_smoke::verify_transcript(&transcript)
         }
+        Some("build-owned-tls") => {
+            reject_extra_arguments(arguments)?;
+            owned_tls_smoke::build().map(|_| ())
+        }
+        Some("smoke-owned-tls") => {
+            reject_extra_arguments(arguments)?;
+            owned_tls_smoke::smoke()
+        }
+        Some("verify-owned-tls-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-owned-tls-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript =
+                read_bounded_optional_utf8_file(&path, owned_tls_smoke::transcript_byte_limit)?;
+            owned_tls_smoke::verify_transcript(&transcript)
+        }
         Some("owned-multi-region-smoke") => {
             reject_extra_arguments(arguments)?;
             owned_multi_region_smoke::smoke()
@@ -3579,6 +3599,8 @@ fn build_image_with_context(
         "application-profile-test.img"
     } else if owned_source_smoke::selected(kernel_features) {
         "owned-source-test.img"
+    } else if owned_tls_smoke::selected(kernel_features) {
+        "owned-tls-test.img"
     } else if owned_multi_region_smoke::selected(kernel_features) {
         "owned-multi-region-test.img"
     } else if owned_dispatcher_smoke::selected(kernel_features) {
@@ -6425,6 +6447,7 @@ fn inspect_normal_feature_exclusion(
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_multi_region_smoke::verify_absent(&symbol_listing, &bytes)?;
     owned_source_smoke::verify_absent(&symbol_listing, &bytes)?;
+    owned_tls_smoke::verify_absent(&symbol_listing, &bytes)?;
     application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
     mixed_workspace::verify_absent(&symbol_listing, &bytes)?;
     native_editor_workspace::verify_absent(&symbol_listing, &bytes)?;
@@ -15874,6 +15897,9 @@ Usage:\n\
   cargo xtask build-owned-source build the sealed source transfer proof\n\
   cargo xtask smoke-owned-source prove upload, producer retirement and sealed consumption\n\
   cargo xtask verify-owned-source-transcript LOG verify retained sealed-source evidence\n\
+  cargo xtask build-owned-tls build the task-owned FS-base proof\n\
+  cargo xtask smoke-owned-tls prove FS isolation across gates, switches and retirement\n\
+  cargo xtask verify-owned-tls-transcript LOG verify retained task TLS evidence\n\
   cargo xtask owned-multi-region-smoke prove disjoint RX returns and owned cleanup\n\
   cargo xtask verify-owned-multi-region-transcript LOG verify retained native evidence\n\
   cargo xtask verify-owned-dispatcher-transcript <log> validate owned-root scheduling evidence\n\
@@ -18865,6 +18891,7 @@ mod tests {
                 owned_multi_region_smoke::selected,
             ),
             (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
@@ -18945,9 +18972,10 @@ mod tests {
             owned_dispatcher_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_source_smoke::feature,
+            owned_tls_smoke::feature,
             dispatcher_smoke::feature,
         ];
-        let selectors: [fn(&[&str]) -> bool; 11] = [
+        let selectors: [fn(&[&str]) -> bool; 12] = [
             native_application_smoke::selected,
             native_runtime_smoke::selected,
             native_document_smoke::selected,
@@ -18958,6 +18986,7 @@ mod tests {
             owned_dispatcher_smoke::selected,
             owned_multi_region_smoke::selected,
             owned_source_smoke::selected,
+            owned_tls_smoke::selected,
             dispatcher_smoke::selected,
         ];
         assert!(native_relaunch_smoke::selected(&[feature]));
@@ -19045,6 +19074,7 @@ mod tests {
                 owned_multi_region_smoke::selected,
             ),
             (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
@@ -19105,6 +19135,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_source_smoke::feature,
+            owned_tls_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
             owned_workspace_cpu::feature,
@@ -19118,6 +19149,7 @@ mod tests {
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!owned_multi_region_smoke::selected(&features));
             assert!(!owned_source_smoke::selected(&features));
+            assert!(!owned_tls_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));
@@ -19257,6 +19289,7 @@ mod tests {
                 owned_multi_region_smoke::selected,
             ),
             (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
@@ -19360,6 +19393,7 @@ mod tests {
                 owned_multi_region_smoke::selected,
             ),
             (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),
@@ -19469,6 +19503,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_source_smoke::feature,
+            owned_tls_smoke::feature,
             application_profile_smoke::feature,
             mixed_workspace::feature,
             native_editor_workspace::feature,

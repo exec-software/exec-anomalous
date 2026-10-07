@@ -61,6 +61,10 @@ x86_64_scheduler_enter:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_restore_user
+.endif
     popq %rax
     popq %rbx
     popq %rcx
@@ -104,6 +108,9 @@ x86_64_scheduler_resume_kernel:
     movw %ax, %ss
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    callq x86_64_task_tls_resume_kernel
+.endif
     movq %rsi, %rsp
     popq %r15
     popq %r14
@@ -142,6 +149,10 @@ x86_64_scheduler_gate_entry:
     pushq %rcx
     pushq %rbx
     pushq %rax
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_capture_entry
+.endif
     movw $scheduler_kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -165,6 +176,10 @@ x86_64_scheduler_gate_entry:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_restore_user
+.endif
     popq %rax
     popq %rbx
     popq %rcx

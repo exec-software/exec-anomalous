@@ -548,6 +548,7 @@ mod tests {
             "owned_dispatcher_test",
             "owned_multi_region_test",
             "owned_source_test",
+            "owned_tls_test",
             "dispatcher_test",
             "scheduler_test",
             "smoke_test",
@@ -563,6 +564,7 @@ mod tests {
                     | "owned_dispatcher_test"
                     | "owned_multi_region_test"
                     | "owned_source_test"
+                    | "owned_tls_test"
                     | "dispatcher_test"
                     | "scheduler_test"
                     | "smoke_test"
@@ -577,6 +579,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_source_smoke::feature,
+            owned_tls_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
             owned_workspace::feature,
@@ -586,6 +589,7 @@ mod tests {
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!owned_multi_region_smoke::selected(&features));
             assert!(!owned_source_smoke::selected(&features));
+            assert!(!owned_tls_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));

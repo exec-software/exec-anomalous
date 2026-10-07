@@ -13,6 +13,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 use super::owned_execution::{owned_execution, tls_bases_are_zero};
 #[cfg(feature = "owned_source_test")]
 use super::owned_source_runtime::{self as source_proof, source_phase, source_set};
+#[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+use super::owned_tls_runtime as tls_proof;
 use super::scheduler_test::{
     scheduler_frame, user_return_fields_are_valid_within_stack, x86_64_scheduler_enter,
     x86_64_scheduler_resume_kernel,
@@ -102,6 +104,8 @@ struct runtime {
     bootstrap_stack: u64,
     kernel_stack: u64,
     original_ts: u64,
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    tls: tls_proof::proof,
     // The outer run_owned frame retains this owner across both lifetimes.
     // While published, only the IRQ/gate nonreentry latch may dereference this
     // pointer: sole BSP, IF clear, NMI masked. No allocator or second mutable
@@ -141,8 +145,10 @@ pub(super) fn run() -> ! {
         Ok(initial) => initial,
         Err(error) => fail(error.reason()),
     };
-    #[cfg(not(feature = "owned_source_test"))]
+    #[cfg(not(any(feature = "owned_source_test", feature = "owned_tls_test")))]
     emit_evidence(initial);
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    tls_proof::emit_evidence(initial);
     #[cfg(feature = "owned_source_test")]
     source_proof::emit_evidence(initial);
     super::qemu_exit_success();
@@ -277,6 +283,8 @@ fn run_dispatch(
         bootstrap_stack,
         kernel_stack: 0,
         original_ts: u64::MAX,
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        tls: tls_proof::proof::new(),
         #[cfg(feature = "owned_source_test")]
         sources,
         #[cfg(feature = "owned_source_test")]
@@ -360,6 +368,10 @@ fn run_dispatch(
                 .unwrap_or_else(|reason| fail(reason));
         }
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    // SAFETY: Exact committed identities; no user execution or publication yet.
+    unsafe { state.tls.prepare(identities, &state.execution) }
+        .unwrap_or_else(|reason| fail(reason));
     for identity in identities {
         state
             .scheduler
@@ -443,6 +455,10 @@ fn run_dispatch(
     {
         fail("owned_multi_region_continuation_restore");
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    // SAFETY: Terminal assembly returned to restored bootstrap with a clean
+    // capsule. Retained task mappings still exist until execution.finish below.
+    unsafe { state.tls.finish() }.unwrap_or_else(|reason| fail(reason));
     for task in admitted {
         state
             .scheduler
@@ -654,7 +670,36 @@ impl runtime {
         if !self.frame_valid(frame, require_ts) {
             return Err("owned_multi_region_selected_frame");
         }
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        self.stage_tls(frame)?;
         Ok(frame)
+    }
+
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    fn consume_tls(&mut self, frame: *const scheduler_frame) -> Result<(), &'static str> {
+        let identity = self
+            .admitted
+            .as_ref()
+            .and_then(|tasks| tasks.get(self.selected))
+            .ok_or("owned_tls_current_identity")?
+            .identity;
+        // SAFETY: Every caller first authenticated the current frame/root/TSS.
+        unsafe { self.tls.consume(identity, frame) }
+    }
+
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    fn stage_tls(&mut self, frame: *const scheduler_frame) -> Result<(), &'static str> {
+        if !self.frame_valid(frame, false) {
+            return Err("owned_tls_selected_frame");
+        }
+        let identity = self
+            .admitted
+            .as_ref()
+            .and_then(|tasks| tasks.get(self.selected))
+            .ok_or("owned_tls_selected_identity")?
+            .identity;
+        // SAFETY: The selected frame/root/TSS and attached live task agree.
+        unsafe { self.tls.stage(identity, frame) }
     }
 
     fn sample(&mut self, frame: scheduler_frame) -> Result<(), &'static str> {
@@ -684,6 +729,16 @@ impl runtime {
             || frame.register_14 - progress > 1
         {
             return Err("owned_multi_region_private_state");
+        }
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        if task.ready {
+            self.tls.sample(
+                self.selected,
+                task.identity,
+                frame.register_14,
+                progress,
+                &self.execution,
+            )?;
         }
         task.progress = progress;
         Ok(())
@@ -722,6 +777,10 @@ pub(super) fn timer(
     if !state.frame_valid(frame.cast(), true) {
         fail("owned_multi_region_timer_frame");
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    state
+        .consume_tls(frame.cast())
+        .unwrap_or_else(|reason| fail(reason));
     let value = unsafe { ptr::read(frame.cast::<scheduler_frame>()) };
     let admitted = state
         .admitted
@@ -820,6 +879,10 @@ pub(super) fn timer(
                 .multi_write(1, mailbox_arm, 1)
                 .unwrap_or_else(|reason| fail(reason));
         }
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        state
+            .stage_tls(frame.cast())
+            .unwrap_or_else(|reason| fail(reason));
         frame.cast()
     };
     dispatch_active.store(false, Ordering::Release);
@@ -839,6 +902,10 @@ pub(super) fn fault(
     {
         fail("owned_multi_region_unexpected_fault");
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    state
+        .consume_tls(frame.cast())
+        .unwrap_or_else(|reason| fail(reason));
     let admitted = state
         .admitted
         .as_ref()
@@ -878,6 +945,11 @@ pub(super) fn fault(
     {
         fail("owned_multi_region_fault_dispatch");
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    state
+        .tls
+        .retire(0, admitted[0].identity)
+        .unwrap_or_else(|reason| fail(reason));
     state.faulted = true;
     state.peer_progress_at_fault = admitted[1].progress;
     let selected = state.select(1, true).unwrap_or_else(|reason| fail(reason));
@@ -894,11 +966,42 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
     if !state.frame_valid(frame, true) {
         fail("owned_multi_region_gate_frame");
     }
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    state
+        .consume_tls(frame)
+        .unwrap_or_else(|reason| fail(reason));
     let value = unsafe { ptr::read(frame) };
     if value.vector != gate_vector || value.error_code != 0 {
         fail("owned_multi_region_gate_vector");
     }
     state.sample(value).unwrap_or_else(|reason| fail(reason));
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    if matches!(value.accumulator, 12 | 13) {
+        let task = state
+            .admitted
+            .as_ref()
+            .and_then(|tasks| tasks.get(state.selected))
+            .unwrap_or_else(|| fail("owned_multi_region_admitted_missing"));
+        if task.ready || !task.crossed || task.progress != 1 || value.flags != 2 {
+            fail("owned_tls_request_phase");
+        }
+        let result = state
+            .tls
+            .request(
+                state.selected,
+                task.identity,
+                value,
+                task.payload_start,
+                &state.execution,
+            )
+            .unwrap_or_else(|reason| fail(reason));
+        // SAFETY: Exact authenticated retained frame; only the result register changes.
+        unsafe { ptr::addr_of_mut!((*frame).accumulator).write(result) };
+        compiler_fence(Ordering::SeqCst);
+        state.stage_tls(frame).unwrap_or_else(|reason| fail(reason));
+        dispatch_active.store(false, Ordering::Release);
+        return frame;
+    }
     #[cfg(feature = "owned_source_test")]
     if matches!(value.accumulator, 10 | 11) {
         let task = state
@@ -964,6 +1067,8 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
             fail("owned_multi_region_cross_gate");
         }
         task.crossed = true;
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        state.stage_tls(frame).unwrap_or_else(|reason| fail(reason));
         dispatch_active.store(false, Ordering::Release);
         return frame;
     }
@@ -999,9 +1104,16 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
             }
             .unwrap_or_else(|reason| fail(reason));
         }
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        state
+            .tls
+            .ready(state.selected, task.identity, &state.execution)
+            .unwrap_or_else(|reason| fail(reason));
         task.ready = true;
         unsafe { ptr::addr_of_mut!((*frame).flags).write(0x202) };
         compiler_fence(Ordering::SeqCst);
+        #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+        state.stage_tls(frame).unwrap_or_else(|reason| fail(reason));
         dispatch_active.store(false, Ordering::Release);
         return frame;
     }
@@ -1024,6 +1136,11 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
         .scheduler
         .complete_current(&mut state.tasks, admitted[1].identity)
         .unwrap_or_else(|_| fail("owned_multi_region_exit_transition"));
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    state
+        .tls
+        .retire(1, admitted[1].identity)
+        .unwrap_or_else(|reason| fail(reason));
     state.exited = true;
     #[cfg(not(feature = "owned_source_test"))]
     interrupts::disable_external_interrupts();
@@ -1065,7 +1182,7 @@ fn relocated_user_address(task: &admitted_task, symbol: u64) -> Option<u64> {
     (offset < task.payload_length).then_some(user_code_base.checked_add(offset)?)
 }
 
-#[cfg(not(feature = "owned_source_test"))]
+#[cfg(not(any(feature = "owned_source_test", feature = "owned_tls_test")))]
 fn emit_evidence(initial: frame_accounting) {
     let mut serial = serial_port::com1();
     for record in [
@@ -1091,7 +1208,7 @@ fn emit_evidence(initial: frame_accounting) {
 fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let mut serial = serial_port::com1();
-    #[cfg(not(feature = "owned_source_test"))]
+    #[cfg(not(any(feature = "owned_source_test", feature = "owned_tls_test")))]
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.owned_multi_region_test.failed","level":"fatal","reason":"{reason}"}}"#
@@ -1100,6 +1217,11 @@ fn fail(reason: &'static str) -> ! {
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.owned_source_test.failed","level":"fatal","reason":"{reason}"}}"#
+    );
+    #[cfg(all(feature = "owned_tls_test", not(feature = "owned_source_test")))]
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.owned_tls_test.failed","level":"fatal","reason":"{reason}"}}"#
     );
     super::qemu_exit_failure();
     super::halt_forever()

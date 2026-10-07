@@ -108,6 +108,10 @@ x86_64_exception_common:
     pushq %rcx
     pushq %rbx
     pushq %rax
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_capture_entry
+.endif
     movw $kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -140,6 +144,10 @@ x86_64_exception_common:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_restore_user
+.endif
 .Lexception_restore:
     popq %rax
     popq %rbx

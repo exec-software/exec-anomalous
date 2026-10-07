@@ -1365,6 +1365,7 @@ mod tests {
             "owned_dispatcher_test",
             "owned_multi_region_test",
             "owned_source_test",
+            "owned_tls_test",
             "dispatcher_test",
             "scheduler_test",
             "smoke_test"

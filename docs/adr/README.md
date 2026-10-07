@@ -94,3 +94,5 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0074: Plan Linux images and initial stacks without execution authority](0074-plan-linux-images-and-initial-stacks.md) — Accepted host-only ELF64 multi-segment/PIE planning and failure-atomic Linux startup construction; no guest Linux execution claim.
 - [0075: Prove owned multi-region launch](0075-prove-owned-multi-region-launch.md) — Proposed; bounded default-off native nine-region ownership and exact executable-interval proof qualified for main/interpreter-shaped layouts; unchanged Linux execution remains separate.
 - [0076: Prove owned loader sources](0076-prove-owned-loader-sources.md) — Accepted bounded proof; copied and sealed native source ownership across producer retirement, qualified under QEMU TCG/KVM and VirtualBox; no unchanged Linux execution claim.
+
+- [0077: Prove task-owned FS bases](0077-prove-task-owned-fs-bases.md) — Proposed bounded native TLS ownership proof; qualification in progress.

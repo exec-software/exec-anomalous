@@ -31,6 +31,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | owned_dispatcher_smoke::feature
                     | owned_multi_region_smoke::feature
                     | owned_source_smoke::feature
+                    | owned_tls_smoke::feature
                     | application_profile_smoke::feature
                     | ny_object_smoke::feature
                     | native_application_smoke::feature
@@ -835,6 +836,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_source_smoke::feature,
+            owned_tls_smoke::feature,
             "supervision_test",
             "shell_vessel_test",
             "input_wait_test",

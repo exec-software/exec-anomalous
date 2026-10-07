@@ -154,6 +154,13 @@ owned-source-image:
 owned-source-smoke:
 	cargo xtask smoke-owned-source
 
+.PHONY: owned-tls-image owned-tls-smoke
+owned-tls-image:
+	cargo xtask build-owned-tls
+
+owned-tls-smoke:
+	cargo xtask smoke-owned-tls
+
 scheduler-smoke:
 	cargo xtask scheduler-smoke
 
@@ -331,6 +338,10 @@ check:
 	cargo test --package kernel --lib --features owned_source_test
 	cargo test --package kernel --lib --features owned_source_test,workspace_dev
 	cargo test --package kernel --lib --features owned_source_test,application_profile_test
+	cargo test --package kernel --lib --features owned_tls_test
+	cargo test --package kernel --lib --features owned_tls_test,workspace_dev
+	cargo test --package kernel --lib --features owned_tls_test,application_profile_test
+	cargo test --package kernel --lib --features owned_tls_test,owned_source_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
 	cargo test --package kernel --lib --features memory_test
@@ -530,6 +541,10 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_source_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_source_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_source_test,application_profile_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test,application_profile_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_tls_test,owned_source_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py

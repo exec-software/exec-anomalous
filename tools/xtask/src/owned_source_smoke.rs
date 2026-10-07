@@ -639,6 +639,7 @@ mod tests {
         assert!(!application_profile_smoke::selected(&[feature]));
         assert!(selected(&[
             feature,
+            "owned_tls_test",
             "owned_multi_region_test",
             "owned_dispatcher_test",
             "dispatcher_test",
@@ -661,6 +662,7 @@ mod tests {
             !matches!(
                 **value,
                 "owned_source_test"
+                    | "owned_tls_test"
                     | "owned_multi_region_test"
                     | "owned_dispatcher_test"
                     | "dispatcher_test"
@@ -674,6 +676,7 @@ mod tests {
             assert!(!selected(&[feature, conflict]));
         }
         for other in [
+            owned_tls_smoke::feature,
             owned_multi_region_smoke::feature,
             owned_dispatcher_smoke::feature,
             dispatcher_smoke::feature,
@@ -682,6 +685,7 @@ mod tests {
             desktop_dev::feature,
         ] {
             let features = [feature, other];
+            assert!(!owned_tls_smoke::selected(&features));
             assert!(!owned_multi_region_smoke::selected(&features));
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));

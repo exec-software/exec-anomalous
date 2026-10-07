@@ -32,6 +32,10 @@ x86_64_owned_multi_region_gate_entry:
     pushq %rcx
     pushq %rbx
     pushq %rax
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_capture_entry
+.endif
     movw $owned_multi_region_kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -56,6 +60,10 @@ x86_64_owned_multi_region_gate_entry:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_restore_user
+.endif
     popq %rax
     popq %rbx
     popq %rcx
@@ -98,6 +106,29 @@ x86_64_owned_multi_region_gate_entry:
 .global x86_64_owned_source_\name\()_request_\step\()_return
 x86_64_owned_source_\name\()_request_\step\()_return:
     cmpq $\result, %rax
+    jne .Lmulti_\name\()_failed
+.endm
+.endif
+.if {owned_tls_proof_enabled}
+.set owned_tls_stack_base, 0x7fff00000000
+.set owned_tls_canary_a, 0x745153aaf00d0001
+.set owned_tls_canary_b, 0x745153bbface0001
+# Each exact post-INT label belongs to the admitted initialized RX interval.
+.macro tls_request name, step, operation, argument, result
+    movl $\operation, %eax
+    movabsq $\argument, %rdi
+    pushq $2
+    popfq
+    int $owned_multi_region_gate_vector
+.global x86_64_owned_tls_\name\()_request_\step\()_return
+x86_64_owned_tls_\name\()_request_\step\()_return:
+    movabsq $\result, %rcx
+    cmpq %rcx, %rax
+    jne .Lmulti_\name\()_failed
+.endm
+.macro tls_check_a name, role
+    movabsq $(owned_tls_canary_a + \role), %rcx
+    cmpq %rcx, %fs:0
     jne .Lmulti_\name\()_failed
 .endm
 .endif
@@ -153,6 +184,35 @@ x86_64_owned_multi_region_\name\()_start:
 .Lsource_\name\()_verified:
     movq $1, 40(%r15)
 .endif
+.if {owned_tls_proof_enabled}
+    tls_request \name, 0, 13, 0, 0
+    tls_request \name, 1, 12, 0x0000800000000000, 1
+    tls_request \name, 2, 12, 0xffff800000001000, 1
+    tls_request \name, 3, 12, (owned_tls_stack_base + 0x100 + \role*0x1000), 0
+    cmpq $0, %fs:0
+    jne .Lmulti_\name\()_failed
+    cmpq $0, %fs:8
+    jne .Lmulti_\name\()_failed
+    movabsq $(owned_tls_canary_a + \role), %rcx
+    movq %rcx, %fs:0
+    movq $1, %fs:8
+    tls_request \name, 4, 13, 0, (owned_tls_stack_base + 0x100 + \role*0x1000)
+    tls_check_a \name, \role
+    tls_request \name, 5, 12, (owned_tls_stack_base + 0x500 + \role*0x1000), 0
+    cmpq $0, %fs:0
+    jne .Lmulti_\name\()_failed
+    cmpq $0, %fs:8
+    jne .Lmulti_\name\()_failed
+    movabsq $(owned_tls_canary_b + \role), %rcx
+    movq %rcx, %fs:0
+    movq $1, %fs:8
+    tls_request \name, 6, 12, 0, 0
+    tls_request \name, 7, 13, 0, 0
+    tls_request \name, 8, 12, (owned_tls_stack_base + 0x100 + \role*0x1000), 0
+    tls_check_a \name, \role
+    tls_request \name, 9, 13, 0, (owned_tls_stack_base + 0x100 + \role*0x1000)
+    tls_check_a \name, \role
+.endif
     movl $1, %eax
     pushq $0x2
     popfq
@@ -160,6 +220,11 @@ x86_64_owned_multi_region_\name\()_start:
 .global x86_64_owned_multi_region_\name\()_ready_return
 x86_64_owned_multi_region_\name\()_ready_return:
 .Lmulti_\name\()_loop:
+.if {owned_tls_proof_enabled}
+    tls_check_a \name, \role
+    cmpq %r14, %fs:8
+    jne .Lmulti_\name\()_failed
+.endif
     cmpq %r12, 0(%r15)
     jne .Lmulti_\name\()_failed
     cmpq %r13, 8(%r15)
@@ -171,6 +236,10 @@ x86_64_owned_multi_region_\name\()_ready_return:
     incq %r14
     jz .Lmulti_\name\()_failed
     movq %r14, 24(%r15)
+.if {owned_tls_proof_enabled}
+    incq %fs:8
+    jz .Lmulti_\name\()_failed
+.endif
     pause
     jmp .Lmulti_\name\()_loop
 .Lmulti_\name\()_armed:
