@@ -26,11 +26,21 @@ The first Linux artifact slice now implements host-only multi-segment/PIE image
 planning and failure-atomic initial-stack construction under
 [ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md). Actual
 `true`, interpreter, libc and Electron layouts pass independent structural
-inspection. This is preparation for owned multi-region mapping, executable
-intervals, TLS and Linux loader services; no ordinary Linux executable has run
-inside Anomalous yet. The
+inspection. Owned mapping is the native prerequisite implemented below;
+TLS and Linux loader services remain open. No ordinary Linux executable has
+run inside Anomalous yet. The
 [Linux Image and Startup Log](../Development/2026-10-07%20Linux%20Image%20and%20Startup%20Log.md)
 records exact qualification and memory evidence.
+
+The native multi-region prerequisite is implemented under
+[ADR 0075](../../docs/adr/0075-prove-owned-multi-region-launch.md): nine owned
+regions per task, exact initialized executable intervals, high stacks and
+complete retained teardown. Two synthetic tasks use the inspected main/loader
+geometry; they do not execute Linux binaries. The
+[Owned Multi-region Launch Log](../Development/2026-10-07%20Owned%20Multi-region%20Launch%20Log.md)
+records physical qualification and the stack/timer issues found during testing.
+The next unchanged-`true` gates are copied loader-source admission, owned TLS/CPU
+state, dynamic mapping/protection and the loader's Linux file/startup services.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

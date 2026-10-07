@@ -301,6 +301,11 @@ edit, save and reopen. Software rendering may precede HAG acceleration.
 ELF64 multi-segment/PIE planning and Linux initial-stack construction, checked
 against actual `true`, interpreter, libc and Electron artifacts. This prepares
 owned mapping and startup work; it does not execute those binaries in Anomalous.
+[ADR 0075](docs/adr/0075-prove-owned-multi-region-launch.md) adds a default-off
+native nine-region launch proof with separate initialized executable intervals,
+high user stacks, retained initialization and complete cleanup. Its synthetic
+payloads exercise the main/interpreter layout; unchanged Linux execution still
+needs loader-source admission, TLS and Linux mapping/file services.
 The native reference editor and the following bounded proofs remain regression
 baselines. ADR 0049 qualified one bounded Ny object/startup composition against
 the internal application profile.
@@ -315,8 +320,9 @@ ADR 0057 qualifies the same bounded contract's ELF comparison. ADR 0058 adds
 native editor replacement with the service retained; bounded qualification is complete.
 ADR 0059 qualifies the same bounded retained-service replacement comparison
 through the userspace ELF loader. ADR 0063 now qualifies normal-path native disk
-save and cold recovery. Native fault cuts and lost-reply reconciliation remain
-the next durability gates. Windows and macOS comparisons remain later work.
+save and cold recovery, including bounded native fault cuts and lost-reply
+reconciliation. General filesystem services remain open. Windows and macOS
+comparisons remain later work.
 Generated code must fit the admitted CPU and runtime profile. Linux Antimatter
 execution, a freestanding Ny application runtime, and HAG integration remain unimplemented. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)

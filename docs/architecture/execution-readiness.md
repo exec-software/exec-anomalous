@@ -9,11 +9,14 @@ its narrow native/ELF proofs do not establish ordinary Linux binary support.
 [ADR 0074](../adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
 opt-in, allocation-free Linux ELF64 multi-segment/PIE planning and initial-stack
 construction. Host tools inspect unchanged `true`, interpreter, libc and
-Electron bytes without executing them. Current fixed mapping capacity, a single
-executable interval, zero-TLS entry/return assumptions and the five-call
-record-device personality remain concrete guest blockers. The next owned
-mapping contract must represent disjoint executable regions and retain exact
-source/permission ownership; ELF interpretation stays outside the kernel.
+Electron bytes without executing them.
+[ADR 0075](../adr/0075-prove-owned-multi-region-launch.md) supplies a separate
+native nine-region proof with exact initialized executable intervals, high user
+stacks, missing supervisor ancestry and retained source/permission ownership.
+Its synthetic GPR-only tasks do not run the inspected Linux images. A copied
+userspace loader-source boundary, task-owned TLS/CPU state, larger dynamic
+mapping/protection operations and Linux filesystem/descriptor services remain
+concrete guest blockers. ELF interpretation stays outside the kernel.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
@@ -110,7 +113,7 @@ parser in userspace; privileged admission decodes only the inert native plan.
 | Sustained dispatch | ADR 0039 proved 64 switches, one exact fault, and 16 sole-runnable ticks under TCG/KVM. Proposed ADR 0047 composes that behavior with retained prepared launches and owned low roots; focused tests, two-size TCG/KVM, and all 26 regression targets qualified across documented phases. | Bounded two-task GPR-only feature proof, not a production dispatcher or general execution profile; no new VirtualBox evidence. |
 | User/kernel address separation | The legacy live mapper reserves all of PML4 slot zero (512 GiB) for a borrowed supervisor branch, although the bootstrap identity map covers only the first 4 GiB. The kernel is linked at physical/virtual 1 MiB, and allocator/table access uses physical addresses as pointers. | ADR 0043 demonstrates a bounded low supervisor island plus an independent high alias under two active low-user roots. Durable placement and migration of the live runtime remain open; raising capacities or clearing a reserved-slot check is insufficient. |
 | User mapping geometry | The legacy live address-space manager still admits three extents in one leaf-table branch. ADRs 0042/0043 separately prove retained multi-branch ownership and CPL0 activation; ADRs 0044/0046 exercise two real ring-3 task/circle lifetimes and retained launch cancellation. | General failure-atomic launch and legacy-runtime migration remain open. The bounded three-region user fixture does not make arbitrary admitted plans runnable. |
-| Executable return bounds | `task_bounds` describes one contiguous code interval. ADR 0044 admits one declared initialized executable interval and noninitial stack returns; ADR 0047 uses that admission for scheduled nested RSP at stack top minus 24 bytes. Legacy fixed-runtime return checks remain. | Extend the selected application profile to every supported executable interval, preserving gaps and complete operation bounds; this proof does not migrate all legacy runtime checks. |
+| Executable return bounds | ADR 0075 adds an opt-in exact initialized interval set to `task_bounds` and entry/return admission, preserving holes between main/interpreter-shaped regions. Legacy profiles retain their single-interval constructors and fixed-runtime checks. | General loader admission and migration of legacy profiles remain open; the nine-region fixture does not make arbitrary application layouts runnable. |
 | Execution state | Earlier fixtures are GPR-only with CR0.TS set. ADR 0048 qualifies an isolated eager x87/SSE2 owner and exact kernel-state restoration under TCG and AMD-host KVM; ADR 0049 qualifies one generated Ny scalar object with actual timer returns. Zero FS/GS/KERNEL_GS bases remain required. | Additional Ny code/runtime needs require explicit qualification; TLS, AVX/XSAVE and other extended state need separate ownership and evidence. |
 | User memory access | ADR 0048 qualifies complete owner/identity/permission/page-path preflight for nonempty copies up to 4096 bytes through retained supervisor aliases, including 20 successful/40 rejected operations per native run. | This is tied to the retained three-region owner and sole-BSP exclusion. Arbitrary hardware-fault recovery, concurrent mutation and a general foreign pointer ABI remain unqualified. |
 | Fault and lifecycle policy | ADR 0048 qualifies selected CPL3 #DE/#UD/#GP/#PF attribution separately from return admission, including invalid-RIP/RSP terminal fixtures and last-current fault cleanup. | #MF/#XM and other unsupported classes remain fatal, as do CPL0/nested or corrupt-owner failures. This is not a complete untrusted-application fault profile. |
@@ -163,8 +166,9 @@ supervisor RW+NX alias can still write executable physical storage.
    comparison. ADR 0058 adds native editor replacement while retaining the RAM
    service; bounded qualification is complete. ADR 0059 qualifies that same
    bounded replacement through the userspace ELF loader against the native
-   baseline. Next add scoped filesystem persistence with explicit durability
-   semantics. Signals, threads,
+   baseline. ADR 0063 subsequently qualifies bounded native disk persistence,
+   fault cuts, lost-reply reconciliation and cold recovery; general filesystem
+   services remain open. Signals, threads,
    dynamic linking and general runtime behavior remain exclusions.
 3. **Compare matching behavior against the host reference.** Run the Linux copy
    of Antimatter outside the VM as a reference for document, selection, undo,

@@ -69,11 +69,11 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 
 - [0058: Prove native editor replacement with a retained document service](0058-prove-native-editor-replacement-with-a-retained-document-service.md) — Proposed; bounded native editor replacement qualified through 50 checks and two development-image restorations.
   ADR 0059 qualifies the corresponding bounded userspace ELF comparison.
-  Scoped filesystem durability remains the next separate gate.
+  ADR 0063 subsequently qualifies bounded native disk durability and recovery.
 
 - [0059: Prove ELF editor replacement against the native baseline](0059-prove-elf-editor-replacement-against-the-native-baseline.md) — Proposed; bounded native/ELF editor replacement comparison qualified through 52 checks and two development-image restorations, preserving native personality and known-byte lifecycle expectations.
 
-- [0060: Model bounded durable document recovery](0060-model-bounded-durable-document-recovery.md) — Proposed; portable five-sector recovery model qualified, native device integration pending.
+- [0060: Model bounded durable document recovery](0060-model-bounded-durable-document-recovery.md) — Proposed; portable five-sector recovery model qualified; ADR 0063 subsequently qualifies bounded native device integration.
 - [0061: Select `.re` and avoid fixed native path limits](0061-select-re-extension-and-path-policy.md) — Accepted; naming and path policy only, no stable serialized format.
 - [0062: Design a native object filesystem](0062-design-native-object-filesystem.md) — Accepted architectural direction; stable identity, streamed names, transactions and separate snapshot/replica/backup contracts. Filesystem implementation remains open.
 - [0063: Prove native durable document storage](0063-prove-native-durable-document-storage.md) — Proposed; scoped device transport, full service destruction, cold-VM recovery, failure cuts and repeated editing qualified as bounded native proofs.
@@ -92,3 +92,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0072: Integrate a native editor workspace](0072-integrate-a-native-editor-workspace.md) — Proposed; bounded three-owner native desktop/editor/durable-service integration qualified. This is a reference application, not Antimatter.
 - [0073: Run Linux Antimatter through the Linux veil](0073-run-linux-antimatter-through-the-linux-veil.md) — Accepted product direction; run the existing Linux application through compatibility, with no native frontend rewrite or `.re` conversion prerequisite.
 - [0074: Plan Linux images and initial stacks without execution authority](0074-plan-linux-images-and-initial-stacks.md) — Accepted host-only ELF64 multi-segment/PIE planning and failure-atomic Linux startup construction; no guest Linux execution claim.
+- [0075: Prove owned multi-region launch](0075-prove-owned-multi-region-launch.md) — Proposed; bounded default-off native nine-region ownership and exact executable-interval proof qualified for main/interpreter-shaped layouts; unchanged Linux execution remains separate.

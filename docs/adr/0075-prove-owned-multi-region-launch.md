@@ -1,6 +1,6 @@
 # ADR 0075: Prove owned multi-region launch
 
-- Status: Proposed; implementation under qualification
+- Status: Proposed; bounded native mechanism qualified
 - Date: 2026-10-07
 - Related: ADR 0041, ADR 0042, ADR 0043, ADR 0046, ADR 0047, ADR 0073, ADR 0074
 
@@ -113,7 +113,8 @@ at 96/320 MiB under TCG and KVM where available, a VirtualBox observation where
 supported, all sixteen repository checks and affected native/ELF regressions.
 Builds and VMs remain serialized under the memory guard. Verify default image
 exclusion and compare saved baseline bytes. The dated notebook records exact
-source, artifact, memory and failure evidence before accepting this proof.
+source, artifact, memory and failure evidence. The bounded qualification is
+recorded in the [owned multi-region launch log](../../notebook/Development/2026-10-07%20Owned%20Multi-region%20Launch%20Log.md).
 
 This increment supplies a native prerequisite for unchanged Linux loading. It
 does not provide a general loader endpoint, TLS, extended CPU state, Linux
