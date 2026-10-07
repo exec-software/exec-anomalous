@@ -86,6 +86,10 @@ on the existing 64 KiB bootstrap stack: **400 bytes above** the unchanged
 16 KiB headroom requirement. The rollback chain is 43,056 bytes. Entry helpers
 remain small and run on the separate retained transition stacks. The narrow
 preparation margin requires renewed emitted inspection after later changes.
+The reserve is checked before deeper resident work; those normal helpers consume
+1,072 bytes of it, reaching 49,824 total and leaving 15,712 bytes. The largest
+normal transition path, including its 176-byte frame, uses 3,376 of the private
+16,384-byte stack. Neither stack size nor the admission reserve was widened.
 
 The final integer layout closes the identity-residue finding. Capture precedes
 all selector reloads; selected FS restoration follows the last null selector
@@ -109,3 +113,70 @@ transport evidence only; this slice makes no rendering claim.
 The first implementation checkpoint includes these focused and physical passes.
 The full required and affected regression matrix is still pending at that
 checkpoint; final acceptance is recorded after those commands finish.
+
+## Next integration boundary
+
+A source audit selects composition with the existing eager-CPU supervised veil
+runtime next. Add the same capture/restore ordering to application entry/resume,
+INT F4 and Linux SYSCALL after trusted-stack construction. Existing zero-base
+checks should remain strict because kernel Rust sees the scrubbed state.
+Linux `arch_prctl` decoding and errno policy remain in the userspace veil.
+
+The current setter is deliberately current-task-only. A veil must not use it
+to change its own FS on behalf of a blocked caller. The next native mechanism
+needs a sealed pending-caller FS query/staged effect, bound to the exact reply
+transaction and committed with `prepared_call_reply`. Failed copies, stale or
+replayed replies, service faults and retirement must discard the effect. The
+acceptance should preserve TLS, eager FP, GPR and red-zone state together.
+Use the existing veil's BSS placement for the eager owner; do not spend the
+multi-region preparation frame's remaining 400-byte surplus on large CPU state.
+
+That composition still leaves actual image/startup-source integration,
+dynamic mappings/protection and Linux file/descriptor/startup services before
+unchanged dynamic `true`. Antimatter/Electron follows that real executable
+baseline and its broader process/display requirements.
+
+## Required checks
+
+All sixteen AGENTS.md commands passed in the final `qualification-v1` scope:
+`make check`, `smoke`, `fault-smoke`, `circle-smoke`, `control-smoke`,
+`rite-smoke`, `scheduler-smoke`, `supervision-smoke`, `shell-vessel-smoke`,
+`memory-smoke`, `interrupt-smoke`, `input-wait-smoke`, `shell-smoke`,
+`semantic-surface-transport-smoke`, `semantic-presentation-smoke` and
+`normal-exclusion`. The ten affected regression results and final evidence audit
+are recorded after their completion below.
+
+## Completed qualification
+
+The implementation checkpoint `90b3b35` was committed and pushed after focused
+and physical qualification, before the broader matrix. All **26** final jobs
+then passed on the same **465 unchanged non-Markdown source/configuration
+files**. In addition to the sixteen required commands, the affected jobs were
+`owned-multi-region-smoke`, `owned-source-smoke`, `owned-dispatcher-smoke`,
+`application-profile-smoke`, `elf-application-smoke`, `linux-application-smoke`,
+`shared-veil-smoke`, `elf-relaunch-smoke`, `native-editor-workspace-smoke` and
+`owned-workspace-image`.
+
+Seven guarded scopes retain all developmental attempts, including the first
+lint failure. There were no pressure aborts or observed kernel/scope OOM events.
+The final audit below additionally binds transient-unit and accessible journal
+outcomes, exact image baselines, all selected jobs and both physical backends.
+
+The final read-only audit passed at `work/owned-tls/final-audit-v1/receipt.json`,
+SHA-256 `7f3aa2126b72e553d9fe2ed255ad808276b6b4edfc9fd5beb4de72b5bd5225ab`.
+Its manifest is `final-evidence.json`, SHA-256
+`5e2b9fbc02fd8ba71a1effcf93bcfe7fe95b609fd59a4042422916c1fdde2610`.
+It binds 36 selected final jobs, all seven attempts/47 executed jobs, final
+source/artifact reviews and the strict fifteen-record physical transcripts.
+All five saved development-image baselines are byte-identical after the suite.
+
+Peak scoped memory was **4,297,048,064 bytes (4.00194 GiB)**; minimum host
+available memory was **21,560,147,968 bytes (20.07945 GiB)**. Soft-limit reclaim
+occurred, but no hard-limit event, pressure abort or observed host/scope OOM
+delta occurred. Collected transient units and unavailable oomd journal history
+remain marked unavailable in the receipt; sampled zero counters do not certify
+unobservable historical oomd activity. No wider memory-safety claim is made.
+
+ADR 0077 is accepted for this bounded native proof. Current State and execution
+readiness now distinguish completed native FS ownership from the still-open
+TLS/eager-CPU/Linux-entry composition and unchanged Linux executable target.

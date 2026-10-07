@@ -1,6 +1,6 @@
 # ADR 0077: Prove task-owned FS bases
 
-- Status: Proposed bounded proof; focused and physical checks passed, regression qualification in progress
+- Status: Accepted bounded proof; TCG/KVM/VirtualBox and required/affected regressions qualified
 - Date: 2026-10-07
 - Builds on: ADRs 0047, 0048, 0073, 0075 and 0076
 

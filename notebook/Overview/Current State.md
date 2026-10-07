@@ -27,7 +27,7 @@ planning and failure-atomic initial-stack construction under
 [ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md). Actual
 `true`, interpreter, libc and Electron layouts pass independent structural
 inspection. Owned mapping is the native prerequisite implemented below;
-TLS and Linux loader services remain open. No ordinary Linux executable has
+TLS/Linux-entry composition and Linux loader services remain open. No ordinary Linux executable has
 run inside Anomalous yet. The
 [Linux Image and Startup Log](../Development/2026-10-07%20Linux%20Image%20and%20Startup%20Log.md)
 records exact qualification and memory evidence.
@@ -46,9 +46,25 @@ fresh consumers without retaining uploader pointers. The
 records the TCG/KVM/VirtualBox proofs, all sixteen required checks and affected
 regressions, including corrected lint/stack/format failures and a guarded
 memory-pressure abort before the successful retry. Operation budgets introduce no global
-path limits. Actual Linux image/startup integration, owned TLS/CPU state,
-dynamic mapping/protection and the loader's Linux file/startup services remain
-unchanged-`true` gates.
+path limits.
+
+Native task-owned FS bases are now qualified under
+[ADR 0077](../../docs/adr/0077-prove-task-owned-fs-bases.md). Two tasks preserve
+actual FS-relative data through native calls, 64 preemptions, a contained fault
+and sixteen survivor callbacks, then explicitly clear TLS ownership before
+mapping release. TCG/KVM at 96/320 MiB, VirtualBox at 320 MiB, all sixteen
+required checks and ten affected regressions passed. The
+[Task-owned FS Bases Log](../Development/2026-10-07%20Task-owned%20FS%20Bases%20Log.md)
+records the 96-byte owner, 72-byte entry capsule, corrected storage-clearing
+finding, emitted stack review and memory guard evidence.
+
+Next is composing TLS with the existing eager CPU owner and Linux SYSCALL path.
+The userspace veil needs a native sealed pending-caller FS effect; it must not
+change its own FS on the caller's behalf. Existing application/Linux zero-TLS
+rules stay intact until that composition is qualified. Actual Linux image/startup
+integration, dynamic mapping/protection and the loader's Linux file/startup
+services also remain unchanged-`true` gates. Antimatter/Electron remains the
+subsequent real application target.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

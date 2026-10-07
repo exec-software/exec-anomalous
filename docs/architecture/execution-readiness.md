@@ -17,9 +17,21 @@ Its synthetic GPR-only tasks do not run the inspected Linux images.
 [ADR 0076](../adr/0076-prove-owned-loader-sources.md) implements copied and sealed
 native sources that survive producer retirement, qualified under TCG/KVM and
 VirtualBox as recorded in the [Owned Loader Sources Log](../../notebook/Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md).
-Actual image/startup integration, task-owned TLS/CPU state, larger dynamic
-mapping/protection operations and Linux filesystem/descriptor services remain
-concrete guest blockers. ELF interpretation stays outside the kernel.
+[ADR 0077](../adr/0077-prove-task-owned-fs-bases.md) now qualifies native
+per-task FS bases across entry, timers, fault-to-peer return and retirement,
+with actual FS-relative memory checks under TCG/KVM and VirtualBox. All sixteen
+required checks and ten affected regressions passed; the
+[Task-owned FS Bases Log](../../notebook/Development/2026-10-07%20Task-owned%20FS%20Bases%20Log.md)
+records the source/artifact and memory evidence. This isolated GPR proof retains
+zero GS/KERNEL_GS bases and disables FSGSBASE. Existing application/Linux
+profiles still require zero TLS bases.
+
+The next composition joins this TLS mechanism to the eager CPU owner and Linux
+entry path, keeping Linux policy in the userspace veil and binding FS changes
+to the exact pending caller/reply. Actual image/startup integration, dynamic
+mapping/protection and Linux filesystem/descriptor services remain concrete
+guest blockers before unchanged dynamic `true`. ELF interpretation stays
+outside the kernel.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 

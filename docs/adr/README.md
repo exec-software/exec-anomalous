@@ -95,4 +95,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0075: Prove owned multi-region launch](0075-prove-owned-multi-region-launch.md) — Proposed; bounded default-off native nine-region ownership and exact executable-interval proof qualified for main/interpreter-shaped layouts; unchanged Linux execution remains separate.
 - [0076: Prove owned loader sources](0076-prove-owned-loader-sources.md) — Accepted bounded proof; copied and sealed native source ownership across producer retirement, qualified under QEMU TCG/KVM and VirtualBox; no unchanged Linux execution claim.
 
-- [0077: Prove task-owned FS bases](0077-prove-task-owned-fs-bases.md) — Proposed bounded native TLS ownership proof; qualification in progress.
+- [0077: Prove task-owned FS bases](0077-prove-task-owned-fs-bases.md) — Accepted bounded native FS ownership proof; qualified under TCG/KVM and VirtualBox, with explicit retirement and all required/affected regressions. Linux TLS composition remains open.
