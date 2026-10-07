@@ -273,12 +273,12 @@ workspace and editor exchange two more packets before complete cleanup. No
 physical input, framebuffer or disk grants are installed, and no real editor,
 workspace renderer or durable service payload runs in this profile.
 
-The first candidate passed four TCG/KVM boots at 96 and 320 MiB. Full checks are
-still running, and the next candidate strengthens final workspace arena
-retention by removing a refill that could mask cross-root corruption. The final
-comparison must preserve all original pattern bytes except the two acknowledged
-workspace/editor packet words. Final emitted bounds, artifact comparisons,
-VirtualBox admission and regression results remain pending in the
+The final candidate `a425ebd` passed four TCG/KVM boots at 96 and 320 MiB,
+including full workspace arena retention after service retirement. The final
+comparison preserves all original pattern bytes except the two exact
+workspace/editor packet words; no refill can hide corruption. Full regression
+checks are in progress. Final emitted bounds, artifact comparisons, VirtualBox
+admission and regression results are recorded in the
 [Mixed Native Workspace Log](../Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
 
 ## Native filesystem — architecture selected, implementation pending

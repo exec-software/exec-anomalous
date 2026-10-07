@@ -79,6 +79,78 @@ minimum observed host available memory was 22,422,441,984 bytes. No kernel/scope
 OOM event or pressure-guard abort occurred. The final source receives a separate
 complete check; this earlier run is retained as predecessor evidence.
 
+## Final native candidate
+
+Qualification resumed on 2026-10-07 after the final four-cell matrix had
+completed on 2026-10-05 (local time). The intervening `90ecc2d` Sync commit
+contains documentation only; all 431 frozen non-Markdown source hashes still
+match `a425ebd`. No completed native matrix was rerun merely because the chat
+resumed.
+
+The corrected image passed all four TCG/Nehalem and KVM/host boots at 96/320 MiB.
+Each transcript has exactly 22 structured records and ends with all 144 frames
+and 18 leases restored, task authority revoked and the original CPU restored.
+Both full arena readbacks passed, checking 73,728 bytes total without a second
+fill. TCG observed user timers 3/2/2 and CPU captures/clean checks 64; KVM observed
+65/3/2 and 127. Stable checks were 2/2/2 and 2/3/2 respectively; transient
+pre-seal timers are counted separately, never confused with canary checks.
+
+The final artifacts are retained under `artifacts-v2`, separately from the
+superseded first candidate:
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Kernel ELF | 2,753,288 | `c9213109e46334e10be34c95e8b28fbf6e829dfcef1619f5a5feb63c5e7da032` |
+| Flat kernel | 245,760 | `8effdcfeb70ec618ac72041856f78d7deb4b6f69b2163d6eb8a880d615b06863` |
+| Boot image | 16,777,216 | `2012c174cc6c03a01e3b642f99e13cc1c8a008d3c4f24c09c07c8f40087f0ef4` |
+
+The focused final kernel/tool lint, seven tooling tests and artifact inspection
+passed. The four-cell matrix scope peaked at 1,180,598,272 bytes, with no guard
+abort or recorded OOM event. Exact artifact hashes were checked against the
+matrix outputs before starting final regressions. The final `make check` also passed on 2026-10-07. It peaked at 2,159,415,296
+bytes with minimum host available memory 17,688,039,424 bytes and no scope limit,
+OOM or guard-abort event. Remaining boot regressions, the VirtualBox capability
+attempt and the memory/journal audit are recorded below.
+
+## Emitted control and stack review
+
+The independent `kernel-review-v2/critical-entry-review.json` receipt binds the
+exact final ELF, all 431 frozen source hashes and the consumed analysis scripts
+and intermediate records. Its SHA-256 is
+`daea4640a6e88d42cb79a9daa23290fbf5184716ff11821b0f840afd19632bbe`.
+
+The closed graph has 181 admitted functions, thirty resolved register-call
+sites and eight bounded local tables with 41 entries. All admitted local stack
+joins and returns balance; no unresolved call or dynamic stack writer remains.
+The eight admitted FP instructions access retained, aligned supervisor images.
+Frame ownership precedes capture and dereference; root, TSS, CPU and continuation
+restoration precede unpublication and resource release.
+
+| Path | Conservative bytes | Capacity |
+| --- | ---: | ---: |
+| Native gate | 5,927 | 16,384 |
+| Expected exception | 1,655 | 16,384 |
+| Timer IRQ | 1,207 | 16,384 |
+| Bootstrap plus one conservative IRQ | 31,759 | 65,536 |
+
+The dormant continuation is bounded at 9,968 bytes. The flat kernel leaves
+147,456 bytes below Threshold's existing staging limit; resident end `0x194000`
+is below the existing 2 MiB bound. No stack, staging window or mapping capacity
+was widened for this proof. Runtime supervisor storage is 29,408 bytes, separate
+from the 144 owned frames; no presentation stage is included.
+
+All three fixtures are stackless leaf instruction streams with complete byte and
+local-branch coverage. The 1,605-byte workspace has one initial fill and no path
+back to it after its first readback. Editor (1,734 bytes) and service (671 bytes)
+are byte-identical to their V1 ELF slices. The emitted retention loop covers all
+4,608 words on each pass, with only the two exact global-offset exceptions on
+pass two and no skipped bytes.
+
+These numeric bounds cover admitted initialization, gates, timer handling,
+expected quiescent service fault and cleanup. Arbitrary nested exceptions/NMI
+and fatal panic/string-slice diagnostics are outside those bounds. Actual
+workspace/editor/service payloads will require a new emitted review.
+
 ## Remaining product work
 
 Attach the real workspace and sole editor session using authenticated copied

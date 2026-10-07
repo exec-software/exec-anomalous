@@ -120,11 +120,11 @@ regressions. Record final image hashes and compare existing profiles with their
 starting artifacts. Serialize builds and VMs under the established memory limits
 and system/ancestor PSI guard; retain failed attempts and journal evidence.
 
-The first candidate completed the four 96/320 MiB TCG/KVM boots. Full regression
-qualification remains in progress, and the strengthened final arena-retention
-check requires a fresh candidate and matrix. The first candidate's final refill
-did not establish retention across service activity. Final emitted bounds,
-artifact bindings, regression results and VirtualBox admission are pending in
+The final candidate `a425ebd` completed all four 96/320 MiB TCG/KVM boots with
+full arena retention and exact final resource/CPU restoration. The predecessor's
+refill did not establish retention across service activity and remains separate
+evidence. Final emitted bounds, artifact bindings, regression results and
+VirtualBox admission are recorded in
 the [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
 
 ## Remaining integration
