@@ -280,6 +280,12 @@ fn run_dispatch(
         fail("owned_multi_region_publication");
     }
     let original_ts = paging::read_cr0() & task_switched;
+    // SAFETY: All slow preparation/activation is complete; IF is still clear
+    // and no user instruction has run. Keep ordinary PIT reinjection enabled,
+    // but do not charge unpublished setup's timer debt to admitted quanta.
+    if !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
+        fail("owned_multi_region_timer_rearm");
+    }
     // SAFETY: The runtime remains at this stable bootstrap-stack address until
     // the single-use continuation returns. IRQ callbacks exclusively borrow it
     // through the nonreentry latch; no allocator reference is exposed to them.
@@ -610,6 +616,16 @@ pub(super) fn timer(
                     .iter()
                     .any(|task| task.quanta != 32 || task.progress <= 1)
             {
+                let _ = writeln!(
+                    serial_port::com1(),
+                    "{{\"schema\":1,\"event\":\"kernel.owned_multi_region_test.progress_rejected\",\"level\":\"error\",\"next\":{},\"task_0_quanta\":{},\"task_1_quanta\":{},\"task_0_progress\":{},\"task_1_progress\":{},\"rip\":{}}}",
+                    next,
+                    admitted[0].quanta,
+                    admitted[1].quanta,
+                    admitted[0].progress,
+                    admitted[1].progress,
+                    value.instruction_pointer
+                );
                 fail("owned_multi_region_sustained_progress");
             }
             state

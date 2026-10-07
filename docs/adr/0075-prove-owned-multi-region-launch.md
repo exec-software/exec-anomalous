@@ -72,6 +72,15 @@ live dispatch use separate non-inlined lifetimes, preserving the existing 64 KiB
 bootstrap stack and 16 KiB preparation-headroom requirement. Admission identities
 remain absent until real tasks are committed, before activation or publication.
 
+After slow unpublished initialization, a proof-local one-shot interrupt operation
+rearms the existing PIT mode/divisor immediately before first entry. It requires
+initialized interrupts, IF clear and the existing timer-only PIC masks. It does
+not change the timebase, coarse tick, divisor, masks or normal EOI path; an
+already latched PIC edge may still deliver normally. This prevents accumulated
+preparation-time PIT reinjection from consuming every test quantum before either
+user loop runs. Repeated or invalid calls perform no port writes. The operation
+is not available to admitted tasks or a general timer-control ABI.
+
 ## Physical proof
 
 Two native GPR-only payload pairs use the nine-region geometry observed for

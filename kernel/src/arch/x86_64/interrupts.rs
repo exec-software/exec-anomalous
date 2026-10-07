@@ -513,6 +513,52 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
         && !interrupts_enabled()
 }
 
+/// Restart the existing cadence once, after slow unpublished preparation. A
+/// latched PIC edge still follows normal delivery/EOI; no timebase is reset.
+///
+/// # Safety
+/// Sole BSP, IF clear/NMI masked, immediately before the first user entry of
+/// the multi-region proof. Never call during admitted task execution.
+#[cfg(feature = "owned_multi_region_test")]
+#[allow(dead_code)]
+pub(super) unsafe fn rearm_multi_region_timer_before_entry() -> bool {
+    static rearmed: AtomicBool = AtomicBool::new(false);
+    rearm_multi_region_timer_with(
+        &mut hardware_pit_ports,
+        &rearmed,
+        initialization.load(Ordering::Acquire),
+        interrupts_enabled(),
+        master_mask.load(Ordering::Acquire),
+        slave_mask.load(Ordering::Acquire),
+        input_available.load(Ordering::Acquire),
+    )
+}
+
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+fn rearm_multi_region_timer_with(
+    ports: &mut impl pit_ports,
+    rearmed: &AtomicBool,
+    state: u8,
+    if_enabled: bool,
+    master: u8,
+    slave: u8,
+    input: bool,
+) -> bool {
+    if state != initialization_ready
+        || if_enabled
+        || master != scheduler_timer_master_mask()
+        || slave != pic_all_masked
+        || input
+        || rearmed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return false;
+    }
+    initialize_pit_with(ports);
+    true
+}
+
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",
@@ -2050,6 +2096,44 @@ mod tests {
                 (pit_channel_0_port, 0x2e),
             ]
         );
+    }
+
+    #[test]
+    fn multi_region_timer_rearm_requires_unpublished_exclusion_and_is_one_shot() {
+        let rearmed = AtomicBool::new(false);
+        let mut ports = simulated_pit_ports::default();
+        for (state, enabled, master, slave, input) in [
+            (0, false, 0xfe, 0xff, false),
+            (1, false, 0xfe, 0xff, false),
+            (2, true, 0xfe, 0xff, false),
+            (2, false, 0xff, 0xff, false),
+            (2, false, 0xfc, 0xff, false),
+            (2, false, 0xfe, 0xfe, false),
+            (2, false, 0xfe, 0xff, true),
+        ] {
+            assert!(!rearm_multi_region_timer_with(
+                &mut ports, &rearmed, state, enabled, master, slave, input,
+            ));
+            assert!(ports.writes.is_empty());
+            assert!(!rearmed.load(Ordering::Acquire));
+        }
+        assert!(rearm_multi_region_timer_with(
+            &mut ports, &rearmed, 2, false, 0xfe, 0xff, false,
+        ));
+        assert_eq!(
+            ports.writes.as_slice(),
+            &[
+                (pit_command_port, 0x34),
+                (pit_channel_0_port, 0x9c),
+                (pit_channel_0_port, 0x2e)
+            ]
+        );
+        ports.writes.clear();
+        assert!(!rearm_multi_region_timer_with(
+            &mut ports, &rearmed, 2, false, 0xfe, 0xff, false,
+        ));
+        assert!(ports.writes.is_empty());
+        assert!(rearmed.load(Ordering::Acquire));
     }
 
     #[test]
