@@ -223,7 +223,7 @@ def independent_pixels(rgb, state):
         for row, bits in enumerate((0, 0, 22, 25, 17, 17, 17)):
             for col in range(5):
                 expected = bytes((236, 241, 247) if bits & (1 << (4-col)) else (18, 24, 34))
-            require(sample(col, row+8) == expected, 'independent typed n glyph mismatch')
+                require(sample(col, row+8) == expected, 'independent typed n glyph mismatch')
 
 
 class desktop_history:

@@ -518,6 +518,7 @@ mod tests {
             feature,
             "application_profile_test",
             "mixed_workspace_test",
+            "native_editor_workspace_test",
             "owned_dispatcher_test",
             "dispatcher_test",
             "scheduler_test",
@@ -533,6 +534,7 @@ mod tests {
                 "ny_object_test"
                     | "application_profile_test"
                     | "mixed_workspace_test"
+                    | "native_editor_workspace_test"
                     | "owned_dispatcher_test"
                     | "dispatcher_test"
                     | "scheduler_test"
@@ -545,6 +547,8 @@ mod tests {
             assert!(!selected(&[feature, conflict]));
         }
         for other in [
+            native_editor_workspace::feature,
+            mixed_workspace::feature,
             application_profile_smoke::feature,
             owned_dispatcher_smoke::feature,
             dispatcher_smoke::feature,
@@ -553,6 +557,8 @@ mod tests {
             desktop_dev::feature,
         ] {
             let features = [feature, other];
+            assert!(!native_editor_workspace::selected(&features));
+            assert!(!mixed_workspace::selected(&features));
             assert!(!application_profile_smoke::selected(&features));
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));

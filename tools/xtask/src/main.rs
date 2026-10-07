@@ -19377,6 +19377,7 @@ mod tests {
             owned_dispatcher_smoke::feature,
             application_profile_smoke::feature,
             mixed_workspace::feature,
+            native_editor_workspace::feature,
             ny_object_smoke::feature,
             native_application_smoke::feature,
             native_runtime_smoke::feature,

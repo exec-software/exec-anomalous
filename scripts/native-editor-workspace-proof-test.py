@@ -188,7 +188,7 @@ class oracle_tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.verify(changed)
 
-    def test_independent_pixel_oracle_detects_geometry_and_glyph_mutation(self):
+    def test_independent_pixel_oracle_detects_geometry_and_every_glyph_row_and_column(self):
         pixels = bytearray(1024*768*3)
         def paint(sx, sy, color):
             x = 216+(sx*592+127)//128
@@ -201,9 +201,18 @@ class oracle_tests(unittest.TestCase):
                     paint(col, row+baseline, color if bits & (1 << (4-col)) else (18, 24, 34))
         state = proof.observation(text=b'n', head=1)
         proof.independent_pixels(pixels, state)
-        paint(2, 0, (0, 0, 0))
         with self.assertRaises(ValueError):
-            proof.independent_pixels(pixels, state)
+            proof.independent_pixels(pixels[:-1], state)
+        for baseline in (0, 8):
+            for row in range(7):
+                for col in range(5):
+                    with self.subTest(glyph_y=baseline, row=row, column=col):
+                        changed = bytearray(pixels)
+                        x = 216+(col*592+127)//128
+                        y = 216+((row+baseline)*360+47)//48
+                        changed[(y*1024+x)*3] ^= 1
+                        with self.assertRaises(ValueError):
+                            proof.independent_pixels(changed, state)
 
     def test_media_identity_and_extent_are_independent_of_old_pair_identity(self):
         data = proof.base.blank_disk()

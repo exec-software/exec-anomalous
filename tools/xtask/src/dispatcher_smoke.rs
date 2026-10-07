@@ -31,6 +31,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "mixed_workspace_test"
+                    | "native_editor_workspace_test"
                     | "fault_test"
                     | "ny_object_test"
                     | "native_application_test"
@@ -405,6 +406,10 @@ mod tests {
             "owned_workspace_cpu_test",
         ]));
         assert!(!selected(all_kernel_features));
+        assert!(native_editor_workspace::selected(&[
+            feature,
+            native_editor_workspace::feature,
+        ]));
         for conflict in all_kernel_features.iter().filter(|value| {
             !matches!(
                 **value,
