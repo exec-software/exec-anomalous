@@ -160,7 +160,7 @@ Normal/workspace images remain unchanged; no OOM event occurred. The
 [Ny Object Log](notebook/Development/2026-10-03%20Ny%20Object%20Log.md)
 records final evidence and limits.
 It uses the pinned compiler's unchanged object and a narrow runtime shim;
-the hosted Ny runtime, a general target/loader, and native Antimatter remain open.
+the hosted Ny runtime, a general target/loader, and Linux Antimatter execution remain open.
 
 The preceding implementation, proposed
 [ADR 0050](docs/adr/0050-prove-a-bounded-native-application-contract.md), separates

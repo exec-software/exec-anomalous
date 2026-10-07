@@ -2,7 +2,7 @@
 title: "Linux Image and Startup Log"
 date: 2026-10-07
 tags: [linux, elf, userspace, startup, antimatter, memory]
-status: qualification-in-progress
+status: qualified-host-only
 domain: execution
 ---
 
@@ -85,8 +85,37 @@ The local evidence root is
 `/home/nathan/Documents/Codex/2026-10-03/let/work/linux-process-admission`.
 `source-freeze.json` binds 452 tracked and nonignored untracked non-Markdown
 source paths. `qualification.json` specifies two host oracle jobs, four affected
-regression targets and all sixteen AGENTS.md-required targets. Final results
-and the final audit will be recorded here after completion.
+regression targets and all sixteen AGENTS.md-required targets. All 22 final
+qualification jobs passed on those unchanged sources. The implementation
+checkpoint is `7288443`, pushed to `origin/main`.
+
+The sixteen required targets are `check`, `smoke`, `fault-smoke`, `circle-smoke`,
+`control-smoke`, `rite-smoke`, `scheduler-smoke`, `supervision-smoke`,
+`shell-vessel-smoke`, `memory-smoke`, `interrupt-smoke`, `input-wait-smoke`,
+`shell-smoke`, `semantic-surface-transport-smoke`, `semantic-presentation-smoke`
+and `normal-exclusion`. The four affected regressions are
+`elf-application-smoke`, `linux-application-smoke`, `shared-veil-smoke` and
+`elf-relaunch-smoke`. The two host jobs are the Python oracle regression tests
+and the unchanged-artifact/stack oracle. `make check` includes the new optional
+ELF tests and host/freestanding linting; the full check completed in 474 seconds.
+There is no new guest execution matrix in this host-only slice.
+
+`audit.py --output final-audit-v1` passed after the suite. Its receipt is
+`final-audit-v1/receipt.json`, SHA-256
+`b7c420781771120b23332ea448ce492866b8a0e13e59aa1ecc9d12df84bd8986`.
+It binds all attempted scopes, exact commands, per-job logs, source hashes,
+guard code/policy, real artifacts and the generated stack. It verifies that all
+recorded guarded jobs were serialized, retains the initial lint failure, and
+confirms no unrecorded visible matching unit. All five baseline images remained
+byte-identical:
+
+| Image | SHA-256 |
+| --- | --- |
+| `build/anomalous.img` | `2f341f569154844f7f37e2fe6166e394d9105862b2297abeaef9baca1be3f6e1` |
+| `build/workspace-dev.img` | `8aa7f44f3f3a444e8b5c2124091e39408c4bc1c1c73087719d98c6f236d71408` |
+| `build/owned-workspace-test.img` | `7f819e6df5969c4894919215e9fd48f3b6d93743b03505b806ab6eeaa4fc4554` |
+| `build/owned-workspace-cpu-test.img` | `cc2b16108fac639bb54014fd241837d1a34d35ccf53f11f85e8fa395ac70e0a4` |
+| `build/native-editor-workspace-test.img` | `0d0284832ef85a58c260c341aaa3105c84d68abfa837a6b7923d25e9d5b49acf` |
 
 Every build/test/VM job is serialized under the retained `bounded_run.py` guard:
 one Cargo build job and one test thread, MemoryHigh 4 GiB, MemoryMax 6 GiB,
@@ -97,6 +126,17 @@ and host policy are unchanged. Initial and successful focused runs are retained
 alongside final qualification. Accessible journal and unit information is
 corroboration, not complete historical system telemetry.
 
+Across all attempts, peak guarded scope memory was 3,856,605,184 bytes
+(3.59 GiB); minimum observed host available memory was 12,412,133,376 bytes
+(11.56 GiB). Final qualification alone retained at least 20,948,877,312 bytes
+(19.51 GiB) available. All observed scope high/max/OOM/OOM-kill counters remained
+zero, the host kernel OOM-kill counter remained zero through the final audit,
+and no pressure abort or monitor error occurred. Accessible unit/journal checks
+found no adverse owned-job outcome. Missing collected units and unavailable
+counters are recorded as unavailable, not historical zeros; absent accessible
+systemd-oomd records do not prove complete system-wide coverage. Sampling is
+once per second with a retained final sample, not continuous observation.
+
 ## Next implementation work
 
 The current eight-region mapping capacity is exhausted by main and interpreter
@@ -104,6 +144,27 @@ before adding a stack; libc makes twelve LOADs and 617 pages across the three
 artifacts. Fixed native code/data geometry cannot admit these layouts. Preserve
 individual owned executable intervals rather than widening one interval over
 unmapped or writable holes.
+
+A read-only follow-up audit narrowed the next increment to an opt-in owned
+multi-region launch mechanism, preserving fixed-profile constructors. The sample
+main/interpreter/stack geometry needs nine user regions and 88 user pages. The
+current `resident_plan` also assumes the user tree already includes low
+supervisor ancestry; these biases do not. Build the union of required user and
+resident table branches instead of inserting a dummy user mapping. The audit's
+static calculation is ten owned table pages and four private transition-stack
+pages, or 102 frames in eleven leases, excluding borrowed bootstrap/alias
+resources. This is a design calculation, not a guest measurement.
+
+The native contract should accept owned ranges, immutable copy spans, exact
+initialized executable intervals, stack/RSP and resource budgets. Kernel
+`task_bounds`, entry plans, syscall/interrupt return checks and suspended-call
+validation must use the same interval set. Retain per-owner mapping counts for
+lifecycle accounting. Hostile cases include executable holes and page slack,
+cross-region aliases, missing supervisor branches, wrong identities/roots,
+unaligned prefix/BSS readback and retryable allocation/population/clear failures.
+Kernel mapping receipts validate addressed spans; userspace supplies ELF and
+startup interpretation. Existing native payloads can remain unchanged, with
+artifact equality verified after implementation rather than assumed.
 
 TLS requires per-task ownership across syscall entry/return, interrupts,
 switches and retirement. Existing FS/GS-selector operations assume zero TLS;

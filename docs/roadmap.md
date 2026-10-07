@@ -267,7 +267,7 @@ launch contract, and Reliquary execution framing remain open. The
 [execution-readiness audit](architecture/execution-readiness.md) records these
 boundaries and the source evidence. The next gates are:
 
-1. Preserve ADR 0050's qualified native baseline: real Antimatter state behavior,
+1. Preserve ADR 0050's qualified native baseline: bounded reference-editor state behavior,
    retained ownership, exact copied frames and exit/fault cleanup. This bounded
    proof uses Rust; Ny's broader frontend/runtime requirements
    remain independently gated.
@@ -279,8 +279,8 @@ boundaries and the source evidence. The next gates are:
    with the service retained and ADR 0059's qualified bounded comparison of the
    same cases through the userspace ELF loader. Preserve native personality and
    independent document, lifecycle and pixel checks on both routes. Preserve
-   ADR 0063's initial native disk save and cold-restart proof; next qualify its
-   native fault cuts and lost-reply/newer-edit cases. Then add ADR 0062's chunked
+   ADR 0063's native disk save and cold-restart proof and subsequent qualified
+   failure/recovery cases. Later add ADR 0062's chunked
    objects/names, transactions, snapshots, backups and mirrors
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
