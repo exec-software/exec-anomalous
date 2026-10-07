@@ -787,3 +787,8 @@ pub mod durable;
 pub mod durable_failure_startup;
 pub mod durable_startup;
 pub mod interactive_startup;
+
+#[cfg(feature = "remote_workspace")]
+pub mod held_save_release;
+#[cfg(feature = "remote_workspace")]
+pub mod remote_startup;

@@ -8,5 +8,8 @@ rust-version.workspace = true
 description = "Bounded native document records and task-bound userspace RAM store"
 publish = false
 
+[features]
+remote_workspace = []
+
 [lib]
 path = "src/lib.rs"
