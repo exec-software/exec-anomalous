@@ -300,8 +300,12 @@ latest accepted view is displayed. Save reservation remains distinct from durabl
 acknowledgement. Service loss preserves unknown state and live editor/workspace
 communication.
 
-The codec and adapter are under qualification with the real editor, durable
-store and complete compositor. The
+The codec and adapter passed host integration with the real editor, durable
+store and complete compositor on `82ff1d9`. All sixteen required checks and the
+512-frame existing desktop regression passed. Four rebuilt baseline boot images
+are byte-identical; all 436 frozen source/configuration files stayed unchanged.
+The three guarded scopes peaked at 3.207 GiB with no observed OOM, pressure abort
+or failed job. The
 [Remote Editor Adapter Log](../Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
 records the evidence and memory limits. This does not yet select real guest
 payloads: checked native receive bindings, workspace-only input/display,

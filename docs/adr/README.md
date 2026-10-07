@@ -87,4 +87,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 
 - [0070: Qualify mixed native workspace admission](0070-qualify-mixed-native-workspace-admission.md) — Proposed; bounded three-task TCG/KVM admission, retained frame arena, one CPU/dispatch owner and surviving workspace/editor routes qualified; VirtualBox CPU admission refused, real application payloads still pending.
 
-- [0071: Compose a copied remote editor adapter](0071-compose-a-copied-remote-editor-adapter.md) — Proposed; opt-in copied action/result and observation adapter under qualification; real three-task payload selection remains separate.
+- [0071: Compose a copied remote editor adapter](0071-compose-a-copied-remote-editor-adapter.md) — Proposed; opt-in copied action/result and observation adapter qualified on the host; real three-task payload selection remains separate.

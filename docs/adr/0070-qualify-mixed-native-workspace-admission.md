@@ -142,3 +142,8 @@ session and durable service then need full emitted-stack review, physical input,
 composed pixels, delayed-save and service-loss behavior, cold recovery and cleanup.
 This gate does not enable a launcher entry, define a stable executable format,
 or establish an Electron/Antimatter port.
+
+[ADR 0071](0071-compose-a-copied-remote-editor-adapter.md) now implements the
+opt-in copied application codec and workspace receipt adapter on the host,
+without a shadow editor. Binding its trusted receive seam to the actual native
+routes and selecting the three real payloads remain separate guest work.

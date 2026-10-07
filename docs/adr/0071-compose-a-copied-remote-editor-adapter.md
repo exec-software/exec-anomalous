@@ -1,6 +1,6 @@
 # ADR 0071: Compose a copied remote editor adapter
 
-- Status: Proposed; implementation under qualification, guest integration pending
+- Status: Proposed; copied host composition qualified, guest integration pending
 - Date: 2026-10-07
 - Related: ADR 0065, ADR 0066, ADR 0069, ADR 0070
 
@@ -139,3 +139,17 @@ Actual physical editing, a composed native window, delayed save/service loss,
 cold recovery and selected VM qualification remain open. This checkpoint does
 not establish native Antimatter rendering or a full Electron/React/CodeMirror
 runtime.
+
+## Qualification result
+
+Source checkpoint `82ff1d9` passed the focused host and freestanding tests/lints,
+all sixteen required repository checks and the existing 512-frame desktop
+regression. The four rebuilt normal/workspace boot images are byte-identical
+to their starting artifacts; all 436 frozen non-Markdown source/configuration
+files remained unchanged. Three serialized guarded scopes completed all 28 jobs
+without an observed OOM, pressure abort or failed job. The maximum scope peak
+was 3.207 GiB. The
+[qualification log](../../notebook/Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
+records exact hashes, test cases, memory samples and journal limitations. These
+are host adapter and existing-image regression results, not new native payload
+execution or an emitted stack bound for the copied adapter.
