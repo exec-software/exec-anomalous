@@ -345,3 +345,20 @@ compositor. No guest profile selects these opt-in features yet. Real native
 integration must replace pair-specific route assumptions, assign workspace-only
 input/display and service-only disk rights, and qualify final emitted ownership,
 stacks, physical input, composed pixels, late saves and cold recovery together.
+
+## Opt-in native desktop integration
+
+[ADR 0072](../adr/0072-integrate-a-native-editor-workspace.md) connects the copied
+remote adapter to the installed native channels. One coordinator retains all
+three roots, transition stacks and eager CPU owners. The workspace has the
+physical input and presentation grant, the editor has the sole session, and the
+document service has the sole temporary storage-device grant. Service loss leaves
+the workspace/editor routes live and preserves an uncertain save as unknown.
+
+The experimental ANEW startup descriptor supplies installed role/route
+correlation. Its fields do not grant authority; the kernel authenticates every
+operation against the selected owner. ANDH is a qualification-only delayed-reply
+marker on the editor/service route. Neither changes ANDC or the durable disk
+format. This profile is separate from the default desktop and the older native
+pair, and its native qualification is pending. It does not establish a stable
+`.re` container or complete Antimatter runtime support.

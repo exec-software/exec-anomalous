@@ -2,7 +2,10 @@
 #![no_main]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
-#![cfg_attr(feature = "interactive_proof", allow(dead_code, unused_imports))]
+#![cfg_attr(
+    any(feature = "interactive_proof", feature = "remote_workspace_proof"),
+    allow(dead_code, unused_imports)
+)]
 
 //! Native disk fixture: only the service owns the bounded sector interface.
 //! Mount-ready follows the durable epoch flush. Recovery launch data carries
@@ -34,7 +37,10 @@ use core::{
 };
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
-#[cfg(all(feature = "interactive_proof", not(feature = "failure_proof")))]
+#[cfg(all(
+    feature = "interactive_proof",
+    not(any(feature = "failure_proof", feature = "remote_workspace_proof"))
+))]
 mod interactive;
 #[cfg(feature = "failure_proof")]
 global_asm!(include_str!("failure_entry.S"), options(att_syntax));
@@ -627,7 +633,10 @@ fn exit() -> ! {
     panic!("terminal exit returned");
 }
 
-#[cfg(any(not(feature = "interactive_proof"), feature = "failure_proof"))]
+#[cfg(all(
+    not(feature = "remote_workspace_proof"),
+    any(not(feature = "interactive_proof"), feature = "failure_proof")
+))]
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_native_durable_client_run(pointer: *const u8, length: usize) -> ! {
     assert_eq!(pointer as u64, 0x801000);
@@ -717,3 +726,6 @@ fn panic(_: &PanicInfo<'_>) -> ! {
     // An unarmed panic is always a fatal qualification failure.
     unsafe { asm!("ud2", options(noreturn, nomem, nostack)) }
 }
+
+#[cfg(feature = "remote_workspace_proof")]
+mod remote_workspace;

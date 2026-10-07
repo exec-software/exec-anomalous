@@ -313,6 +313,22 @@ service-specific route adaptation, emitted stack/capacity review and a visible
 three-task editor window remain the next integration. Full Antimatter/Electron
 execution remains open.
 
+## Native editor workspace — three-owner integration
+
+[ADR 0072](../../docs/adr/0072-integrate-a-native-editor-workspace.md) selects
+real workspace, editor and document-service payloads under one native coordinator.
+The workspace composes the desktop and owns physical keyboard/mouse delivery;
+the editor alone owns the editing session; the service alone owns disk access.
+Four copied routes carry actions, exact completions, observations and document
+requests. The editor opens in a desktop window using two borrowed arena frames.
+
+The opt-in `native-editor-workspace-build` and `native-editor-workspace-smoke`
+commands inspect the three private task layouts and exercise the composed window,
+delayed replies, service loss and cold recovery. Native qualification is in
+progress; no successful guest result is claimed here yet. This bounded Rust
+reference is another ABI integration gate. Full Electron Antimatter, a general
+executable launcher and product Milestone 1 remain open.
+
 ## Native filesystem — architecture selected, implementation pending
 
 There is no general filesystem or namespace resolver. Threshold's boot reads

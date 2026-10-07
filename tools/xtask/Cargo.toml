@@ -14,8 +14,8 @@ anomalous-elf-adapter.workspace = true
 anomalous-abi.workspace = true
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }
 anomalous-window-surface.workspace = true
-anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace" }
-anomalous-desktop-compositor = { path = "../../crates/anomalous-desktop-compositor" }
+anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace", features = ["native_editor_remote"] }
+anomalous-desktop-compositor = { path = "../../crates/anomalous-desktop-compositor", features = ["native_editor_remote"] }
 anomalous-desktop-transport = { path = "../../crates/anomalous-desktop-transport", features = ["service_adapter"] }
 
 [dev-dependencies]

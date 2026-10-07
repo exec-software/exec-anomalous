@@ -837,6 +837,31 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     if origin == interrupt_origin::user && super::workspace_runtime::is_active() {
         super::workspace_runtime::capture_interrupt(frame_address, irq);
     }
+    #[cfg(all(
+        feature = "native_editor_workspace_test",
+        not(test),
+        not(any(
+            feature = "ny_object_test",
+            feature = "native_application_test",
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if origin == interrupt_origin::user && super::dispatcher_runtime::is_active() {
+        super::dispatcher_runtime::capture_interrupt(frame_address);
+    }
     let _interactive_input = false;
     #[cfg(all(
         feature = "native_interactive_editor_test",
@@ -863,6 +888,29 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     ))]
     let _interactive_input = super::dispatcher_runtime::interactive_input_active() && irq == 1;
     let _workspace_input = false;
+    #[cfg(all(
+        feature = "native_editor_workspace_test",
+        not(test),
+        not(any(
+            feature = "ny_object_test",
+            feature = "native_application_test",
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    let _workspace_input = super::dispatcher_runtime::is_active() && matches!(irq, 1 | 12);
     #[cfg(all(
         feature = "workspace_dev",
         not(feature = "dispatcher_test"),
@@ -1040,6 +1088,31 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
     ))]
     if origin == interrupt_origin::user && _interactive_input {
         return super::dispatcher_runtime::resume_interactive_input(frame_address);
+    }
+    #[cfg(all(
+        feature = "native_editor_workspace_test",
+        not(test),
+        not(any(
+            feature = "ny_object_test",
+            feature = "native_application_test",
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if origin == interrupt_origin::user && _workspace_input {
+        return super::dispatcher_runtime::resume_interrupt(frame_address);
     }
     frame_address
 }

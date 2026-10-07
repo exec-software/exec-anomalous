@@ -1099,3 +1099,367 @@ mod tests {
 
 #[cfg(test)]
 mod editor_input_tests;
+
+/// Intercept a native close button as an editor request. The admitted release
+/// first focuses its target; only the complete nonmodal transaction can authorize
+/// that request. A bounded-policy fallback publishes cursor state alone.
+#[cfg(feature = "native_remote")]
+pub fn prepare_remote_pointer_update(
+    model: &mut desktop,
+    endpoint: &client_endpoint,
+    revision: u64,
+    window: anomalous_desktop_workspace::window_id,
+    commands: &[desktop_command],
+    pointer: &mut pointer_state,
+) -> Result<(update_ticket, bool), desktop_error> {
+    if !(2..=4).contains(&commands.len())
+        || !matches!(commands[0], desktop_command::set_pointer { .. })
+        || !matches!(commands[1], desktop_command::set_pointer_buttons(_))
+    {
+        return Err(desktop_error::invalid_batch);
+    }
+    let mut prepared = [desktop_command::cancel_pointer; 4];
+    prepared[..commands.len()].copy_from_slice(commands);
+    let mut close = false;
+    for command in &mut prepared[..commands.len()] {
+        if *command == desktop_command::close(window) {
+            *command = desktop_command::focus(window);
+            close = true;
+        }
+    }
+    match model.prepare_batch(endpoint, revision, &prepared[..commands.len()]) {
+        Ok(ticket) => {
+            let candidate = model.candidate(&ticket)?;
+            let close = close
+                && !candidate.launcher_open()
+                && candidate
+                    .focused_window()
+                    .is_some_and(|focused| focused.id() == window && !focused.minimized());
+            Ok((ticket, close))
+        }
+        Err(error) if expected_policy_rejection(error) => {
+            pointer.cancel_capture();
+            model
+                .prepare_batch(endpoint, revision, &commands[..2])
+                .map(|ticket| (ticket, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Physical native-editor keys select the same semantic actions as the local
+/// scratch adapter. Routing/focus and the remote action fence remain the caller's
+/// responsibility. Modifiers cannot become text or desktop shortcuts.
+#[cfg(feature = "native_remote")]
+pub fn remote_editor_action_for(
+    code: u8,
+    extended: bool,
+    modifiers: keyboard_modifiers,
+) -> Option<anomalous_editor_contract::remote_protocol::remote_action> {
+    use anomalous_editor_contract::{
+        interactive_editor_action as edit, remote_protocol::remote_action,
+    };
+    if code == 0x10 && !extended && modifiers.control && !modifiers.alt && !modifiers.shift {
+        return Some(remote_action::request_close);
+    }
+    Some(match editor_action_for(code, extended, modifiers)? {
+        editor_action::save_unavailable => remote_action::save,
+        action => remote_action::edit(match action {
+            editor_action::insert(byte) => edit::insert(byte),
+            editor_action::backspace => edit::backspace,
+            editor_action::delete_forward => edit::delete_forward,
+            editor_action::move_caret { motion, extend } => edit::move_caret { motion, extend },
+            editor_action::select_all => edit::select_all,
+            editor_action::collapse_selection => edit::collapse_selection,
+            editor_action::undo => edit::undo,
+            editor_action::input_reset => edit::input_reset,
+            _ => edit::unsupported_key,
+        }),
+    })
+}
+
+#[cfg(all(test, feature = "native_remote"))]
+mod remote_input_tests {
+    use super::*;
+    use anomalous_desktop_compositor::{chrome_bounds, chrome_target, hit_test_chrome};
+    use anomalous_desktop_workspace::{
+        client_grants, client_origin, desktop_control,
+        native_bridge::{
+            editor_disclosure, native_editor_frame, native_editor_input,
+            native_remote::{remote_editor_bridge, remote_route_binding},
+        },
+        window_id,
+    };
+    use anomalous_editor_contract::{
+        interactive_editor_action as edit, interactive_editor_session, remote_editor_session,
+        remote_protocol::{remote_action, remote_request},
+    };
+
+    fn publish(model: &mut desktop, control: &desktop_control, ticket: update_ticket) {
+        model.begin(control, &ticket).unwrap();
+        model.attest_presented(control, &ticket).unwrap();
+        model.publish(control, ticket).ok().unwrap();
+    }
+
+    struct pointer_fixture {
+        model: desktop,
+        control: desktop_control,
+        human: client_endpoint,
+        bridge: remote_editor_bridge,
+        input: native_editor_input,
+        pointer: pointer_state,
+        sequence: u64,
+        other: window_id,
+    }
+    impl pointer_fixture {
+        fn new() -> Self {
+            let (mut model, control, initial) = desktop::new_demo(1024, 768).unwrap();
+            let human = model
+                .bind_client(&control, client_origin::human, client_grants::all)
+                .unwrap();
+            publish(&mut model, &control, initial);
+            let other = model
+                .observe(&human)
+                .unwrap()
+                .all_windows()
+                .find(|window| window.content() == demo_content::welcome)
+                .unwrap()
+                .id();
+            let route = remote_route_binding::try_new(1, [1, 1], [2, 1], [1, 1], [2, 1]).unwrap();
+            let session = remote_editor_session::new(
+                1,
+                interactive_editor_session::from_open(1, 1, 1, b"").unwrap(),
+            )
+            .unwrap();
+            let mut port = model.provision_remote_editor(&control, route).unwrap();
+            port.admit_initial_checked(route, 1, &session.observation().encode())
+                .unwrap();
+            let frame = native_editor_frame::from_audit(port.audit_bytes().unwrap()).unwrap();
+            let revision = model.observe(&human).unwrap().revision();
+            let ticket = model
+                .prepare(
+                    &human,
+                    revision,
+                    desktop_command::open_native_editor(frame.descriptor()),
+                )
+                .unwrap();
+            let window = model
+                .candidate(&ticket)
+                .unwrap()
+                .focused_window()
+                .unwrap()
+                .id();
+            publish(&mut model, &control, ticket);
+            let bridge = model
+                .bind_remote_editor(
+                    &control,
+                    &human,
+                    window,
+                    port,
+                    frame,
+                    editor_disclosure::public_fixture,
+                )
+                .ok()
+                .unwrap();
+            let input = bridge.bind_input(&model, &control, &human).unwrap();
+            Self {
+                model,
+                control,
+                human,
+                bridge,
+                input,
+                pointer: pointer_state::new(),
+                sequence: 0,
+                other,
+            }
+        }
+        fn apply(&mut self, command: desktop_command) {
+            let revision = self.model.observe(&self.human).unwrap().revision();
+            let ticket = self.model.prepare(&self.human, revision, command).unwrap();
+            publish(&mut self.model, &self.control, ticket);
+        }
+        fn commands(&mut self, commands: &[desktop_command]) -> Option<remote_request> {
+            let revision = self.model.observe(&self.human).unwrap().revision();
+            let (ticket, close) = prepare_remote_pointer_update(
+                &mut self.model,
+                &self.human,
+                revision,
+                self.bridge.window(),
+                commands,
+                &mut self.pointer,
+            )
+            .unwrap();
+            // Match the guest: publication must finish before action admission.
+            publish(&mut self.model, &self.control, ticket);
+            close.then(|| {
+                let revision = self.model.observe(&self.human).unwrap().revision();
+                self.bridge
+                    .submit_action(
+                        &mut self.model,
+                        &self.input,
+                        revision,
+                        remote_action::request_close,
+                    )
+                    .unwrap()
+            })
+        }
+        fn pointer_input(&mut self, dx: i16, dy: i16, buttons: u8) -> Option<remote_request> {
+            let input = rite_physical_input_v1::pointer(1, self.sequence, dx, dy, buttons).unwrap();
+            self.sequence += 1;
+            let batch = self
+                .pointer
+                .consume(&self.model.observe(&self.human).unwrap(), &input)
+                .unwrap()
+                .unwrap();
+            self.commands(batch.commands())
+        }
+    }
+
+    #[test]
+    fn native_pointer_close_focuses_before_request_for_focused_and_unfocused_windows() {
+        for focused in [true, false] {
+            let mut f = pointer_fixture::new();
+            if !focused {
+                f.apply(desktop_command::focus(f.other));
+            }
+            let view = f.model.observe(&f.human).unwrap();
+            let target = chrome_target::close(f.bridge.window());
+            let bounds = chrome_bounds(&view, target).unwrap();
+            let (x, y) = (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            assert_eq!(hit_test_chrome(&view, x, y), target);
+            let (dx, dy) = (
+                x as i16 - view.pointer().x() as i16,
+                y as i16 - view.pointer().y() as i16,
+            );
+            assert!(f.pointer_input(dx, dy, 0).is_none());
+            assert!(f.pointer_input(0, 0, 1).is_none());
+            let before = f.model.observe(&f.human).unwrap();
+            assert_eq!(
+                before.focused_window().unwrap().id() == f.bridge.window(),
+                focused
+            );
+            let request = f.pointer_input(0, 0, 0).unwrap();
+            assert_eq!(request.action(), remote_action::request_close);
+            assert_eq!(request.action_id(), 1);
+            let view = f.model.observe(&f.human).unwrap();
+            assert_eq!(view.focused_window().unwrap().id(), f.bridge.window());
+            assert!(view.window(f.bridge.window()).is_some());
+        }
+    }
+
+    #[test]
+    fn rejected_native_close_batch_publishes_only_cursor_and_never_submits_action() {
+        let mut f = pointer_fixture::new();
+        f.apply(desktop_command::focus(f.other));
+        let window = f.bridge.window();
+        assert!(
+            f.commands(&[
+                desktop_command::set_pointer { x: 700, y: 160 },
+                desktop_command::set_pointer_buttons(0),
+                desktop_command::resize_window {
+                    window,
+                    width: 0,
+                    height: 200
+                },
+                desktop_command::close(window),
+            ])
+            .is_none()
+        );
+        let view = f.model.observe(&f.human).unwrap();
+        assert_eq!(view.focused_window().unwrap().id(), f.other);
+        assert_eq!((view.pointer().x(), view.pointer().y()), (700, 160));
+        assert!(view.window(window).is_some());
+        // No action ID or fence was consumed by the rejected full transaction.
+        let request = f
+            .commands(&[
+                desktop_command::set_pointer { x: 700, y: 160 },
+                desktop_command::set_pointer_buttons(0),
+                desktop_command::close(window),
+            ])
+            .unwrap();
+        assert_eq!(request.action_id(), 1);
+    }
+
+    #[test]
+    fn modal_or_denied_native_close_never_admits_a_remote_request() {
+        let mut f = pointer_fixture::new();
+        let commands = [
+            desktop_command::set_pointer { x: 700, y: 160 },
+            desktop_command::set_pointer_buttons(0),
+            desktop_command::close(f.bridge.window()),
+        ];
+        let observer = f
+            .model
+            .bind_client(&f.control, client_origin::machine, client_grants::observe)
+            .unwrap();
+        let revision = f.model.observe(&f.human).unwrap().revision();
+        assert!(matches!(
+            prepare_remote_pointer_update(
+                &mut f.model,
+                &observer,
+                revision,
+                f.bridge.window(),
+                &commands,
+                &mut f.pointer,
+            ),
+            Err(desktop_error::grant_denied)
+        ));
+        f.apply(desktop_command::toggle_launcher);
+        assert!(f.commands(&commands).is_none());
+        assert!(f.model.observe(&f.human).unwrap().launcher_open());
+        f.apply(desktop_command::dismiss_launcher);
+        assert_eq!(f.commands(&commands).unwrap().action_id(), 1);
+    }
+
+    #[test]
+    fn native_input_distinguishes_save_close_text_and_modifiers() {
+        let plain = keyboard_modifiers {
+            shift: false,
+            control: false,
+            alt: false,
+            caps_lock: false,
+        };
+        let control = keyboard_modifiers {
+            control: true,
+            ..plain
+        };
+        assert_eq!(
+            remote_editor_action_for(0x10, false, plain),
+            Some(remote_action::edit(edit::insert(b'q')))
+        );
+        assert_eq!(
+            remote_editor_action_for(0x10, false, control),
+            Some(remote_action::request_close)
+        );
+        assert_eq!(
+            remote_editor_action_for(0x1f, false, control),
+            Some(remote_action::save)
+        );
+        assert_eq!(remote_editor_action_for(0x1d, false, plain), None);
+        assert_eq!(
+            remote_editor_action_for(
+                0x10,
+                false,
+                keyboard_modifiers {
+                    alt: true,
+                    ..control
+                }
+            ),
+            Some(remote_action::edit(edit::unsupported_key))
+        );
+        assert_eq!(
+            remote_editor_action_for(
+                0x4b,
+                true,
+                keyboard_modifiers {
+                    shift: true,
+                    ..plain
+                }
+            ),
+            Some(remote_action::edit(edit::move_caret {
+                motion: caret_motion::left,
+                extend: true
+            }))
+        );
+    }
+}

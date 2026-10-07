@@ -739,7 +739,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Validate a complete current-task output range without publishing bytes.
     /// The caller must retain the IF-clear ownership interval through I/O and
     /// copy_to_user; this check is not a transferable permission token.
-    #[cfg(feature = "native_durable_test")]
+    #[cfg(any(
+        feature = "native_durable_test",
+        feature = "native_editor_workspace_test"
+    ))]
     #[allow(dead_code)] // Combined-feature proofs may select a different runtime.
     pub(super) fn preflight_to_user(
         &mut self,
@@ -2487,4 +2490,100 @@ fn fail(reason: &'static str) -> ! {
     );
     super::qemu_exit_failure();
     super::halt_forever()
+}
+
+#[cfg(feature = "native_editor_workspace_test")]
+impl owned_execution_group<3> {
+    /// The sole retained mailbox's supervisor alias, not an arbitrary user
+    /// pointer. The caller must never retain or use it beyond this owner's
+    /// lifetime, and must separately validate its current task before access.
+    pub(super) fn mixed_workspace_mailbox_alias(&self) -> Result<physical_range, &'static str> {
+        if !self.prepared || self.finishing || self.released || !self.access.is_current() {
+            return Err("workspace_owned_mailbox_state");
+        }
+        let launch = self.launches[0].as_ref().ok_or("owned_launch_missing")?;
+        if !launch.is_mixed_workspace_profile() || !launch.mapping().is_ready() {
+            return Err("workspace_owned_mailbox_profile");
+        }
+        let data = launch
+            .mapping()
+            .data_range(1)
+            .ok_or("workspace_owned_mailbox_range")?;
+        if data.length != 8 * page_size {
+            return Err("workspace_owned_mailbox_range");
+        }
+        let extent = planned_physical_window::new(
+            physical_range::new(0, paging::identity_map_limit),
+            proof_window_base,
+        )
+        .and_then(|window| window.plan_virtual_extent(physical_range::new(data.base, page_size)))
+        .map_err(|_| "workspace_owned_mailbox_alias")?;
+        Ok(physical_range::new(extent.base(), extent.length()))
+    }
+
+    fn mixed_workspace_current(&self, index: usize) -> bool {
+        index == 0
+            && self.prepared
+            && self.selecting
+            && !self.finishing
+            && !self.released
+            && self.registered[0]
+            && self.activated[0]
+            && self.access.is_current()
+            && self.launches[0].as_ref().is_some_and(|launch| {
+                launch.is_mixed_workspace_profile()
+                    && launch.is_committed()
+                    && launch.mapping().is_ready()
+            })
+            && self.root(0).ok() == Some(paging::read_cr3())
+            && self.transition_stack_top(0).ok()
+                == Some(unsafe { descriptors::selected_privilege_stack_top() })
+            && self
+                .stack_extent(0)
+                .is_ok_and(|stack| stack_contains_rsp(stack, 4096))
+            && !super::interrupts::interrupts_enabled()
+    }
+
+    /// Temporarily expose boot-only MMIO without mapping it into the workspace
+    /// root. This preserves the retained owner and its exact privilege stack.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked; caller has validated the sole unscheduled
+    /// running workspace task, eagerly captured its CPU image, and selected the
+    /// clean kernel image. The callback cannot enable IRQ, dispatch, copy user memory,
+    /// alter paging/TSS/CPU controls, or escape except by fail-stop. Any Err is
+    /// fail-stop with ownership retained: never resume, retry, or clean up.
+    pub(super) unsafe fn with_mixed_workspace_bootstrap<T>(
+        &mut self,
+        callback: impl FnOnce() -> T,
+    ) -> Result<T, &'static str> {
+        let index = 0;
+        if !self.mixed_workspace_current(index) {
+            return Err("workspace_present_owner");
+        }
+        let root = self.root(index)?;
+        let top = self.transition_stack_top(index)?;
+        let stack = self.stack_extent(index)?;
+        // SAFETY: Both roots retain the resident return path and high alias;
+        // the callback never schedules and RSP0 remains unchanged.
+        unsafe { paging::write_cr3(self.access.bootstrap_root()) };
+        if paging::read_cr3() != self.access.bootstrap_root() || !self.access.is_current() {
+            return Err("workspace_present_bootstrap");
+        }
+        let result = callback();
+        if super::interrupts::interrupts_enabled()
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !self.access.is_current()
+            || unsafe { descriptors::selected_privilege_stack_top() } != top
+            || !stack_contains_rsp(stack, 4096)
+        {
+            return Err("workspace_present_callback");
+        }
+        // SAFETY: Exact admitted root, unchanged retained alias and task frame.
+        unsafe { paging::write_cr3(root) };
+        if !self.mixed_workspace_current(index) {
+            return Err("workspace_present_restore");
+        }
+        Ok(result)
+    }
 }

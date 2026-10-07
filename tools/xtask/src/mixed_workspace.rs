@@ -9,6 +9,7 @@ const role_names: [&str; 3] = ["workspace", "editor", "service"];
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&native_editor_workspace::feature)
         && application_profile_smoke::selected(
             &features
                 .iter()

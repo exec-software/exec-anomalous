@@ -12,6 +12,7 @@
 mod native_durable_fixture;
 #[cfg(any(
     test,
+    feature = "native_editor_workspace_test",
     all(
         feature = "native_interactive_editor_test",
         not(any(
@@ -24,6 +25,7 @@ mod native_durable_fixture;
 mod native_interactive_fixture;
 #[cfg(any(
     test,
+    feature = "native_editor_workspace_test",
     all(
         feature = "native_durable_test",
         not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
@@ -157,7 +159,14 @@ mod dispatcher_runtime;
         feature = "desktop_dev"
     ))
 ))]
-#[path = "x86_64/mixed_workspace_runtime.rs"]
+#[cfg_attr(
+    feature = "native_editor_workspace_test",
+    path = "x86_64/native_editor_workspace_runtime.rs"
+)]
+#[cfg_attr(
+    not(feature = "native_editor_workspace_test"),
+    path = "x86_64/mixed_workspace_runtime.rs"
+)]
 mod dispatcher_runtime;
 #[cfg(all(
     feature = "ny_object_test",
@@ -1068,7 +1077,36 @@ global_asm!(
         feature = "desktop_dev"
     ))
 ))]
+#[cfg(not(feature = "native_editor_workspace_test"))]
 global_asm!(
     include_str!("x86_64/mixed_workspace_entry.S"),
+    options(att_syntax)
+);
+
+#[cfg(all(
+    feature = "mixed_workspace_test",
+    not(feature = "ny_object_test"),
+    not(feature = "native_application_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[cfg(feature = "native_editor_workspace_test")]
+global_asm!(
+    include_str!("x86_64/native_editor_workspace_entry.S"),
     options(att_syntax)
 );

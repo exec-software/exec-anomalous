@@ -2105,3 +2105,10 @@ mod tests {
         assert_released(&owner, &allocator, initial, &tasks, &circles);
     }
 }
+
+#[cfg(feature = "native_editor_workspace_test")]
+impl prepared_launch {
+    pub(super) const fn is_mixed_workspace_profile(&self) -> bool {
+        self.mixed_workspace_profile
+    }
+}

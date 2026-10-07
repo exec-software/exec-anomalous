@@ -2,6 +2,7 @@
 #![no_main]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
+#![cfg_attr(feature = "native_remote", allow(dead_code, unused_imports))]
 
 use anomalous_abi::{
     id_128, rite_call, rite_display_patch_v1, rite_exit_payload, rite_operation, rite_payload_kind,
@@ -26,6 +27,8 @@ use core::arch::{asm, global_asm};
 use core::{mem, panic::PanicInfo};
 
 mod mailbox_copy;
+#[cfg(feature = "native_remote")]
+mod native_remote;
 
 const mailbox_address: usize = include!(concat!(env!("OUT_DIR"), "/mailbox.rs"));
 const payload_offset: usize = 40;
@@ -47,6 +50,7 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
+#[cfg(not(feature = "native_remote"))]
 extern "C" fn anomalous_workspace_service_run() -> ! {
     let _ = run();
     // Any unexpected bridge/model failure withdraws the service. It must never

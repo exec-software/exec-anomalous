@@ -10,6 +10,7 @@ publish = false
 failure_proof = []
 repeated_proof = []
 interactive_proof = ["dep:anomalous-workspace-service", "dep:anomalous-desktop-workspace"]
+remote_workspace_proof = ["anomalous-editor-contract/remote_editor", "anomalous-document-protocol/remote_workspace"]
 
 [[bin]]
 name = "anomalous-native-durable-client"

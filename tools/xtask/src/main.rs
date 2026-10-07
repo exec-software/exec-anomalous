@@ -34,6 +34,7 @@ mod native_durable_artifact;
 mod native_durable_failure_artifact;
 mod native_durable_failure_smoke;
 mod native_durable_smoke;
+mod native_editor_workspace;
 mod native_interactive_smoke;
 mod native_relaunch_artifact;
 mod native_relaunch_smoke;
@@ -802,6 +803,7 @@ const all_kernel_features: &[&str] = &[
     owned_dispatcher_smoke::feature,
     application_profile_smoke::feature,
     mixed_workspace::feature,
+    native_editor_workspace::feature,
     ny_object_smoke::feature,
     native_application_smoke::feature,
     native_runtime_smoke::feature,
@@ -2255,6 +2257,9 @@ fn run() -> Result<(), String> {
         reject_extra_arguments(env::args_os().skip(2))?;
         return native_interactive_smoke::render_observation();
     }
+    if env::args_os().nth(1).as_deref() == Some(OsStr::new("native-editor-workspace-render")) {
+        return native_editor_workspace::render_observation(env::args_os().skip(2).collect());
+    }
     let workspace_guard = acquire_workspace_lock()?;
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
@@ -2616,6 +2621,14 @@ fn run() -> Result<(), String> {
         Some("mixed-workspace-build" | "build-mixed-workspace") => {
             reject_extra_arguments(arguments)?;
             mixed_workspace::build().map(|_| ())
+        }
+        Some("native-editor-workspace-build") => {
+            reject_extra_arguments(arguments)?;
+            native_editor_workspace::build().map(|_| ())
+        }
+        Some("native-editor-workspace-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_editor_workspace::smoke()
         }
         Some("mixed-workspace-smoke" | "smoke-mixed-workspace") => {
             reject_extra_arguments(arguments)?;
@@ -3150,6 +3163,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let native_editor_workspace_payload = if native_editor_workspace::selected(kernel_features) {
+        Some(native_editor_workspace::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let workspace_payload = if workspace_dev::selected(kernel_features) {
         Some(workspace_dev::package_image(&root, &build)?)
     } else {
@@ -3250,9 +3268,14 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        veil_payload
+        native_editor_workspace_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                veil_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 linux_payload
                     .as_ref()
@@ -3318,7 +3341,8 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        shared_veil_smoke::selected(kernel_features)
+        native_editor_workspace::selected(kernel_features)
+            || shared_veil_smoke::selected(kernel_features)
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
@@ -3331,6 +3355,9 @@ fn build_image_with_context(
     )?;
     if let Some(artifact) = veil_payload.as_ref() {
         veil_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_editor_workspace_payload.as_ref() {
+        native_editor_workspace::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = linux_payload.as_ref() {
         linux_application_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3494,6 +3521,8 @@ fn build_image_with_context(
         "native-application-test.img"
     } else if ny_object_smoke::selected(kernel_features) {
         "ny-object-test.img"
+    } else if native_editor_workspace::selected(kernel_features) {
+        "native-editor-workspace-test.img"
     } else if mixed_workspace::selected(kernel_features) {
         "mixed-workspace-test.img"
     } else if application_profile_smoke::selected(kernel_features) {
@@ -6342,6 +6371,7 @@ fn inspect_normal_feature_exclusion(
     owned_dispatcher_smoke::verify_absent(&symbol_listing, &bytes)?;
     application_profile_smoke::verify_absent(&symbol_listing, &bytes)?;
     mixed_workspace::verify_absent(&symbol_listing, &bytes)?;
+    native_editor_workspace::verify_absent(&symbol_listing, &bytes)?;
     ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -15774,6 +15804,8 @@ Usage:\n\
   cargo xtask verify-ny-object-transcript <log> validate Ny proof evidence\n\
   cargo xtask mixed-workspace-build build and inspect the three-role admission fixture\n\
   cargo xtask mixed-workspace-smoke verify TCG/KVM at 96M and 320M\n\
+  cargo xtask native-editor-workspace-build inspect the three native workspace/editor/service payloads\n\
+  cargo xtask native-editor-workspace-smoke prove physical editing, composed frames and cold saves\n\
   cargo xtask verify-mixed-workspace-log <path> verify retained mixed proof evidence\n\
   cargo xtask application-profile-image build the bounded x87/SSE2 application proof image\n\
   cargo xtask application-profile-smoke prove CPU isolation, checked copy and task faults\n\

@@ -24,6 +24,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "owned_workspace_test"
+                    | "native_editor_workspace_test"
                     | "owned_workspace_cpu_test"
                     | "dispatcher_test"
                     | "owned_dispatcher_test"

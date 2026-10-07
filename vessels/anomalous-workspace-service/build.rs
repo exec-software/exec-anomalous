@@ -5,11 +5,17 @@ fn main() {
     println!("cargo:rerun-if-changed=src/entry.S");
     println!("cargo:rerun-if-changed=src/cpu_probe.S");
     println!("cargo:rerun-if-changed=owned-workspace-cpu.ld");
+    println!("cargo:rerun-if-changed=native-remote.ld");
+    println!("cargo:rerun-if-changed=src/native_remote_entry.S");
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let owned = env::var_os("CARGO_FEATURE_OWNED_ADMISSION").is_some();
     let cpu = env::var_os("CARGO_FEATURE_OWNED_CPU_PROBE").is_some();
+    let remote = env::var_os("CARGO_FEATURE_NATIVE_REMOTE").is_some();
     assert!(!cpu || owned);
-    let script = manifest.join(if cpu {
+    assert!(!remote || (owned && !cpu));
+    let script = manifest.join(if remote {
+        "native-remote.ld"
+    } else if cpu {
         "owned-workspace-cpu.ld"
     } else if owned {
         "owned-workspace.ld"
@@ -24,7 +30,12 @@ fn main() {
     // Generate only the selected address. The legacy assembly and Rust source
     // locations stay unchanged; opt-in admission does not perturb its payload.
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut entry = fs::read_to_string(manifest.join("src/entry.S")).unwrap();
+    let mut entry = fs::read_to_string(manifest.join(if remote {
+        "src/native_remote_entry.S"
+    } else {
+        "src/entry.S"
+    }))
+    .unwrap();
     if cpu {
         // Generate only the opt-in probe path; feature-off assembly is byte for
         // byte the original source expansion. All FP lives in the named range.

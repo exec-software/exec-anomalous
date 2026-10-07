@@ -251,11 +251,13 @@ workspace-virtualbox: workspace-image
 check:
 	cargo fmt --all -- --check
 	python3 scripts/native-interactive-proof-test.py
+	python3 scripts/native-editor-workspace-proof-test.py
 	cargo test --package anomalous-abi
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-editor-contract --features remote_editor
 	cargo test --package anomalous-native-runtime
 	cargo test --package anomalous-document-protocol
+	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
@@ -276,6 +278,7 @@ check:
 	cargo test --package anomalous-desktop-compositor --features native_editor_remote
 	cargo check --package anomalous-desktop-workspace --package anomalous-desktop-compositor --features anomalous-desktop-workspace/native_editor_bridge
 	cargo test --package anomalous-workspace-service --lib
+	cargo test --package anomalous-workspace-service --lib --features native_remote
 	mkdir -p target
 	rustc --edition 2024 --test -D warnings vessels/anomalous-workspace-service/src/mailbox_copy.rs -o target/workspace-mailbox-copy-tests
 	target/workspace-mailbox-copy-tests
@@ -306,6 +309,7 @@ check:
 	cargo test --package kernel --lib --features ny_object_test
 	cargo test --package kernel --lib --features application_profile_test
 	cargo test --package kernel --lib --features mixed_workspace_test
+	cargo test --package kernel --lib --features native_editor_workspace_test
 	cargo test --package kernel --lib --features owned_dispatcher_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
@@ -335,6 +339,7 @@ check:
 	cargo xtask owned-dispatcher-image
 	cargo xtask application-profile-image
 	cargo xtask mixed-workspace-build
+	cargo xtask native-editor-workspace-build
 	cargo xtask native-application-image
 	cargo xtask build-native-runtime
 	cargo xtask native-durable-failure-build
@@ -354,6 +359,7 @@ check:
 	cargo clippy --package anomalous-editor-contract --target x86_64-unknown-none --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
+	cargo clippy --package anomalous-document-protocol --all-targets --features remote_workspace -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --target x86_64-unknown-none -- -D warnings
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
@@ -365,6 +371,7 @@ check:
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features failure_proof -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features repeated_proof -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features interactive_proof -- -D warnings
+	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --features remote_workspace_proof -- -D warnings
 	cargo clippy -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --package kernel --features native_interactive_editor_test --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --all-features -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none -- -D warnings
@@ -386,10 +393,12 @@ check:
 	cargo clippy --package anomalous-desktop-compositor --all-targets --features native_editor_remote -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none --features native_editor_remote -- -D warnings
 	cargo clippy --package anomalous-workspace-service --lib -- -D warnings
+	cargo clippy --package anomalous-workspace-service --lib --features native_remote -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-compositor --target x86_64-unknown-none -- -D warnings
 	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features -- -D warnings
 	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features --features owned_cpu_probe -- -D warnings
+	cargo clippy -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem --release --package anomalous-workspace-service --target targets/x86_64-anomalous-workspace.json --locked --no-default-features --features native_remote -- -D warnings
 	cargo clippy --package anomalous-desktop-renderer --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-desktop-scene --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-service --all-targets -- -D warnings
@@ -489,6 +498,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features ny_object_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features mixed_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_editor_workspace_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features mixed_workspace_test,ny_object_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test -- -D warnings
@@ -528,3 +538,9 @@ mixed-workspace-build:
 	cargo xtask mixed-workspace-build
 mixed-workspace-smoke:
 	cargo xtask mixed-workspace-smoke
+
+.PHONY: native-editor-workspace-build native-editor-workspace-smoke
+native-editor-workspace-build:
+	cargo xtask native-editor-workspace-build
+native-editor-workspace-smoke:
+	cargo xtask native-editor-workspace-smoke

@@ -57,6 +57,7 @@ workspace_dev = ["scheduler_test"]
 owned_workspace_test = ["workspace_dev"]
 owned_workspace_cpu_test = ["owned_workspace_test"]
 mixed_workspace_test = ["application_profile_test", "owned_workspace_test"]
+native_editor_workspace_test = ["mixed_workspace_test", "dep:anomalous-document-protocol", "anomalous-document-protocol/remote_workspace"]
 
 [dependencies]
 anomalous-document-protocol = { workspace = true, optional = true }
