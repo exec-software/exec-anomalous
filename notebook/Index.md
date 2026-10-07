@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Project Notebook"
-date: 2026-10-04
+date: 2026-10-07
 tags: [index, anomalous, operating-system, rust, display, desktop]
 status: active
 domain: operating-system
@@ -18,6 +18,7 @@ the notebook may contain incomplete ideas and must label them accordingly.
 | Note | Purpose |
 | --- | --- |
 | [Current State](Overview/Current%20State.md) | Verified capabilities, known gaps, and the current development target |
+| [Owned Loader Sources Log](Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md) | Copied and sealed native source ownership across producer retirement; TCG/KVM/VirtualBox qualification and guarded regressions |
 | [ELF Relaunch Log](Development/2026-10-04%20ELF%20Relaunch%20Log.md) | Bounded userspace ELF retained-service replacement comparison against the native baseline; all 52 qualification checks and two restorations passed |
 | [Native Relaunch Log](Development/2026-10-04%20Native%20Relaunch%20Log.md) | Native editor replacement with a retained RAM document service and fresh authority; all 50 qualification checks and two restorations passed |
 | [ELF Document Log](Development/2026-10-04%20ELF%20Document%20Log.md) | Same bounded document contract through native/ELF spans with verified zero-tail compaction; qualification complete |

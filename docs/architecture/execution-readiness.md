@@ -13,8 +13,11 @@ Electron bytes without executing them.
 [ADR 0075](../adr/0075-prove-owned-multi-region-launch.md) supplies a separate
 native nine-region proof with exact initialized executable intervals, high user
 stacks, missing supervisor ancestry and retained source/permission ownership.
-Its synthetic GPR-only tasks do not run the inspected Linux images. A copied
-userspace loader-source boundary, task-owned TLS/CPU state, larger dynamic
+Its synthetic GPR-only tasks do not run the inspected Linux images.
+[ADR 0076](../adr/0076-prove-owned-loader-sources.md) implements copied and sealed
+native sources that survive producer retirement, qualified under TCG/KVM and
+VirtualBox as recorded in the [Owned Loader Sources Log](../../notebook/Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md).
+Actual image/startup integration, task-owned TLS/CPU state, larger dynamic
 mapping/protection operations and Linux filesystem/descriptor services remain
 concrete guest blockers. ELF interpretation stays outside the kernel.
 

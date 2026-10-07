@@ -39,8 +39,16 @@ complete retained teardown. Two synthetic tasks use the inspected main/loader
 geometry; they do not execute Linux binaries. The
 [Owned Multi-region Launch Log](../Development/2026-10-07%20Owned%20Multi-region%20Launch%20Log.md)
 records physical qualification and the stack/timer issues found during testing.
-The next unchanged-`true` gates are copied loader-source admission, owned TLS/CPU
-state, dynamic mapping/protection and the loader's Linux file/startup services.
+Copied loader-source admission is qualified under
+[ADR 0076](../../docs/adr/0076-prove-owned-loader-sources.md). Sealed source owners outlive complete producer retirement and supply
+fresh consumers without retaining uploader pointers. The
+[Owned Loader Sources Log](../Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md)
+records the TCG/KVM/VirtualBox proofs, all sixteen required checks and affected
+regressions, including corrected lint/stack/format failures and a guarded
+memory-pressure abort before the successful retry. Operation budgets introduce no global
+path limits. Actual Linux image/startup integration, owned TLS/CPU state,
+dynamic mapping/protection and the loader's Linux file/startup services remain
+unchanged-`true` gates.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

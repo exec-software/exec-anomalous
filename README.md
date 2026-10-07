@@ -304,8 +304,12 @@ owned mapping and startup work; it does not execute those binaries in Anomalous.
 [ADR 0075](docs/adr/0075-prove-owned-multi-region-launch.md) adds a default-off
 native nine-region launch proof with separate initialized executable intervals,
 high user stacks, retained initialization and complete cleanup. Its synthetic
-payloads exercise the main/interpreter layout; unchanged Linux execution still
-needs loader-source admission, TLS and Linux mapping/file services.
+payloads exercise the main/interpreter layout.
+[ADR 0076](docs/adr/0076-prove-owned-loader-sources.md) now implements copied,
+sealed native loader sources that survive producer retirement, qualified under
+QEMU TCG/KVM and VirtualBox. The [Owned Loader Sources Log](notebook/Development/2026-10-07%20Owned%20Loader%20Sources%20Log.md)
+records the source lifetime, cleanup and regression evidence. Actual Linux image integration,
+TLS and Linux mapping/file services still gate unchanged execution.
 The native reference editor and the following bounded proofs remain regression
 baselines. ADR 0049 qualified one bounded Ny object/startup composition against
 the internal application profile.

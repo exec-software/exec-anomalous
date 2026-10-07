@@ -1,6 +1,6 @@
 # ADR 0076: Prove owned loader sources
 
-- Status: Proposed; implementation under qualification
+- Status: Accepted for the bounded native source proof
 - Date: 2026-10-07
 - Related: ADR 0019, ADR 0046, ADR 0048, ADR 0073, ADR 0074, ADR 0075
 
@@ -16,7 +16,7 @@ Keep ELF parsing, path lookup, relocation and Linux policy outside the kernel.
 Copying source bytes is a native ownership mechanism. Possession of source bytes
 must not grant an address space, destination permissions or executable entry.
 
-## Proposed decision
+## Decision
 
 Add a default-off `owned_source_test` proof over the existing multi-region
 runtime. A move-only `owned_source` retains one allocator-owned contiguous
