@@ -133,6 +133,20 @@ pub(super) fn validate_copy_binding(
     validate_profile_copy_binding::<3>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+/// Explicit controller-selected nine-region profile; an observed circle count
+/// or user request cannot select this validator.
+#[cfg(any(test, feature = "owned_source_test"))]
+pub(super) fn validate_multi_region_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<9>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
 /// The retained native-arena owner selects this exact four-mapping profile.
 /// A user descriptor or an observed circle count must never select it.
 #[cfg(any(
@@ -570,6 +584,179 @@ mod tests {
             validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
             Ok(())
         );
+    }
+
+    #[test]
+    fn nine_mapping_copy_requires_explicit_profile_and_exact_current_context() {
+        let (mut tasks, mut circles, mut scheduler, [current, peer], bounds) =
+            live_group_with_circles(circle_table::new_multi_region());
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                current, bounds, &tasks, &circles, &scheduler, current
+            ),
+            Err(user_copy_error::circle_binding)
+        );
+        assert_eq!(
+            validate_copy_binding(current, bounds, &tasks, &circles, &scheduler, current),
+            Ok(())
+        );
+        for identity in [current, peer] {
+            circles
+                .attach_children(identity.circle(), circle_child_kind::mapping, 6)
+                .unwrap();
+        }
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                current, bounds, &tasks, &circles, &scheduler, current
+            ),
+            Ok(())
+        );
+        for validate in [validate_copy_binding, validate_arena_copy_binding] {
+            assert_eq!(
+                validate(current, bounds, &tasks, &circles, &scheduler, current),
+                Err(user_copy_error::circle_binding)
+            );
+        }
+        let stale = task_identity::new(
+            task_id::try_from_parts(current.task().slot(), current.task().generation_value() + 1)
+                .unwrap(),
+            current.circle(),
+        );
+        for (retained, supplied) in [
+            (current, peer),
+            (peer, current),
+            (peer, peer),
+            (current, stale),
+            (stale, stale),
+            (current, task_identity::new(current.task(), peer.circle())),
+        ] {
+            assert_eq!(
+                validate_multi_region_copy_binding(
+                    retained, bounds, &tasks, &circles, &scheduler, supplied
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        let changed = task_bounds::new(
+            code,
+            code + 64,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                current, changed, &tasks, &circles, &scheduler, current
+            ),
+            Err(user_copy_error::task_binding)
+        );
+        // These pure checks establish scheduler/context binding. The separate
+        // live copy owner additionally authenticates CR3, TSS and actual PTEs.
+        let foreign_scheduler = scheduler_table::new(2).unwrap();
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                current,
+                bounds,
+                &tasks,
+                &circles,
+                &foreign_scheduler,
+                current
+            ),
+            Err(user_copy_error::task_not_current)
+        );
+        for child in [circle_child_kind::mapping, circle_child_kind::task_context] {
+            circles.detach_child(current.circle(), child).unwrap();
+            assert_eq!(
+                validate_multi_region_copy_binding(
+                    current, bounds, &tasks, &circles, &scheduler, current
+                ),
+                Err(user_copy_error::circle_binding)
+            );
+            circles.attach_child(current.circle(), child).unwrap();
+        }
+        assert_eq!(
+            circles.attach_child(current.circle(), circle_child_kind::mapping),
+            Err(crate::circle::circle_error::child_limit_exceeded)
+        );
+        scheduler.fault_current(&mut tasks, current).unwrap();
+        scheduler
+            .withdraw_terminal_context(&mut circles, &mut tasks, current)
+            .unwrap();
+        assert!(!tasks.snapshot(current).unwrap().context_attached());
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                current, bounds, &tasks, &circles, &scheduler, current
+            ),
+            Err(user_copy_error::task_binding)
+        );
+        assert_eq!(
+            validate_multi_region_copy_binding(peer, bounds, &tasks, &circles, &scheduler, peer),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn nine_mapping_copy_rejects_retired_slot_generations_after_replacement() {
+        let (mut tasks, mut circles, mut scheduler, [old], bounds) =
+            live_group_with_circles(circle_table::new_multi_region());
+        circles
+            .attach_children(old.circle(), circle_child_kind::mapping, 6)
+            .unwrap();
+        scheduler.complete_current(&mut tasks, old).unwrap();
+        scheduler
+            .withdraw_terminal_context(&mut circles, &mut tasks, old)
+            .unwrap();
+        circles
+            .detach_children(old.circle(), circle_child_kind::mapping, 9)
+            .unwrap();
+        circles
+            .detach_child(old.circle(), circle_child_kind::address_space)
+            .unwrap();
+        tasks.destroy(&mut circles, old).unwrap();
+        circles.destroy(old.circle()).unwrap();
+        let circle = circles.create().unwrap();
+        circles
+            .attach_child(circle, circle_child_kind::address_space)
+            .unwrap();
+        circles
+            .attach_children(circle, circle_child_kind::mapping, 9)
+            .unwrap();
+        let fresh = tasks
+            .create(
+                &mut circles,
+                task_binding::new(
+                    circle,
+                    fixture_principal_id::new(91).unwrap(),
+                    synthetic_origin_metadata::machine_role_fixture,
+                    bounds,
+                ),
+            )
+            .unwrap();
+        scheduler.admit(&mut circles, &mut tasks, fresh).unwrap();
+        scheduler.start_next(&mut tasks).unwrap();
+        assert_eq!(fresh.task().slot(), old.task().slot());
+        assert_eq!(fresh.circle().slot(), old.circle().slot());
+        assert_ne!(fresh.task().generation(), old.task().generation());
+        assert_ne!(fresh.circle().generation(), old.circle().generation());
+        assert_eq!(
+            validate_multi_region_copy_binding(fresh, bounds, &tasks, &circles, &scheduler, fresh),
+            Ok(())
+        );
+        for (retained, supplied) in [
+            (old, old),
+            (old, fresh),
+            (fresh, old),
+            (fresh, task_identity::new(fresh.task(), old.circle())),
+        ] {
+            assert_eq!(
+                validate_multi_region_copy_binding(
+                    retained, bounds, &tasks, &circles, &scheduler, supplied
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
     }
 
     #[test]

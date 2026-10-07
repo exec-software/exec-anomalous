@@ -51,6 +51,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "application_profile_test"
                     | "owned_dispatcher_test"
                     | "owned_multi_region_test"
+                    | "owned_source_test"
                     | "circle_test"
                     | "control_test"
                     | "rite_test"

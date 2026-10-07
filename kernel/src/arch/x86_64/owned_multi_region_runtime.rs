@@ -11,6 +11,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, compiler_fence};
 
 use super::owned_execution::{owned_execution, tls_bases_are_zero};
+#[cfg(feature = "owned_source_test")]
+use super::owned_source_runtime::{self as source_proof, source_phase, source_set};
 use super::scheduler_test::{
     scheduler_frame, user_return_fields_are_valid_within_stack, x86_64_scheduler_enter,
     x86_64_scheduler_resume_kernel,
@@ -100,6 +102,14 @@ struct runtime {
     bootstrap_stack: u64,
     kernel_stack: u64,
     original_ts: u64,
+    // The outer run_owned frame retains this owner across both lifetimes.
+    // While published, only the IRQ/gate nonreentry latch may dereference this
+    // pointer: sole BSP, IF clear, NMI masked. No allocator or second mutable
+    // source borrow survives publication, and the pointer is retired on return.
+    #[cfg(feature = "owned_source_test")]
+    sources: *mut source_set,
+    #[cfg(feature = "owned_source_test")]
+    source_phase: source_phase,
 }
 
 pub(super) fn install_gate() -> bool {
@@ -131,7 +141,10 @@ pub(super) fn run() -> ! {
         Ok(initial) => initial,
         Err(error) => fail(error.reason()),
     };
+    #[cfg(not(feature = "owned_source_test"))]
     emit_evidence(initial);
+    #[cfg(feature = "owned_source_test")]
+    source_proof::emit_evidence(initial);
     super::qemu_exit_success();
     super::halt_forever()
 }
@@ -149,7 +162,12 @@ fn run_owned(
         fail("owned_multi_region_setup_state");
     }
     let initial = allocator.accounting();
-    if initial.free < 204
+    if initial.free
+        < if cfg!(feature = "owned_source_test") {
+            208
+        } else {
+            204
+        }
         || initial.data_owned != 0
         || initial.table_owned != 0
         || initial.active_leases != 0
@@ -170,7 +188,15 @@ fn run_owned(
     .map(|(start, end)| {
         let length = end
             .checked_sub(start)
-            .filter(|length| *length > 0 && *length <= 4096)
+            .filter(|length| {
+                *length > 0
+                    && *length
+                        <= if cfg!(feature = "owned_source_test") {
+                            1024
+                        } else {
+                            4096
+                        }
+            })
             .unwrap_or_else(|| fail("owned_multi_region_payload_extent"));
         (start, length)
     });
@@ -178,7 +204,46 @@ fn run_owned(
     if allocator.accounting() != initial || paging::read_cr3() != kernel_cr3 {
         fail("owned_multi_region_rollback_restore");
     }
-    run_dispatch(allocator, kernel_cr3, bootstrap_stack, payloads, initial)
+    #[cfg(not(feature = "owned_source_test"))]
+    {
+        run_dispatch(allocator, kernel_cr3, bootstrap_stack, payloads, initial)
+    }
+    #[cfg(feature = "owned_source_test")]
+    {
+        let mut sources = source_set::new();
+        run_dispatch(
+            allocator,
+            kernel_cr3,
+            bootstrap_stack,
+            payloads,
+            initial,
+            ptr::from_mut(&mut sources),
+            source_phase::producer,
+        );
+        let retained = source_proof::retained_accounting(initial)
+            .unwrap_or_else(|| fail("owned_source_retained_overflow"));
+        if allocator.accounting() != retained
+            || !sources.complete(source_phase::producer)
+            // SAFETY: Producer tasks are retired, bootstrap restored, IF clear.
+            || !unsafe { interrupts::restore_source_consumer_timer_after_retirement() }
+        {
+            fail("owned_source_producer_retirement");
+        }
+        run_dispatch(
+            allocator,
+            kernel_cr3,
+            bootstrap_stack,
+            payloads,
+            retained,
+            ptr::from_mut(&mut sources),
+            source_phase::consumer,
+        );
+        // SAFETY: Both complete dispatch frames and their aliases are gone;
+        // only the outer sealed source owners remain, on restored bootstrap.
+        unsafe { source_proof::cleanup(&mut sources, allocator, initial, fail) }
+            .unwrap_or_else(|reason| fail(reason));
+        initial
+    }
 }
 
 // Keep rollback's temporary owners out of the live dispatch frame. Both paths
@@ -190,6 +255,8 @@ fn run_dispatch(
     bootstrap_stack: u64,
     payloads: [(u64, u64); 2],
     initial: frame_accounting,
+    #[cfg(feature = "owned_source_test")] sources: *mut source_set,
+    #[cfg(feature = "owned_source_test")] source_phase: source_phase,
 ) -> frame_accounting {
     // Prepare directly in the retained owner. Keeping separate local owners
     // and then moving them into this runtime doubles their bootstrap storage.
@@ -210,10 +277,15 @@ fn run_dispatch(
         bootstrap_stack,
         kernel_stack: 0,
         original_ts: u64::MAX,
+        #[cfg(feature = "owned_source_test")]
+        sources,
+        #[cfg(feature = "owned_source_test")]
+        source_phase,
     };
     // SAFETY: The sole BSP has IF clear and NMI masked. The support owner
     // retains every acquired lease/registration on failure; all error paths
     // below halt in this owning scope instead of returning and losing it.
+    #[cfg(not(feature = "owned_source_test"))]
     unsafe {
         prepare_owner(
             &mut state.execution,
@@ -223,6 +295,33 @@ fn run_dispatch(
         )
     }
     .unwrap_or_else(|reason| fail(reason));
+    #[cfg(feature = "owned_source_test")]
+    {
+        if sources.is_null() {
+            fail("owned_source_pointer");
+        }
+        // SAFETY: Before publication, this call exclusively borrows the outer
+        // owner. Preparation returns before any asynchronous callback can run.
+        let result = unsafe {
+            match source_phase {
+                source_phase::producer => prepare_owner(
+                    &mut state.execution,
+                    allocator,
+                    &mut state.circles,
+                    payloads,
+                ),
+                source_phase::consumer => source_proof::prepare_consumer(
+                    &mut state.execution,
+                    allocator,
+                    &mut state.circles,
+                    &*sources,
+                    main_lengths(),
+                    payloads.map(|(_, length)| length),
+                ),
+            }
+        };
+        result.unwrap_or_else(|reason| fail(reason));
+    }
     if state.tasks.active_count() != 0 {
         fail("owned_multi_region_preparation_published_task");
     }
@@ -246,6 +345,21 @@ fn run_dispatch(
         quanta: 0,
         progress: 0,
     }));
+    #[cfg(feature = "owned_source_test")]
+    {
+        if source_phase == source_phase::producer {
+            // SAFETY: Exact committed producer IDs, exclusive live alias; the
+            // outer source owner is retained if any allocation fails.
+            unsafe { (&mut *sources).allocate(&mut state.execution, allocator, identities) }
+                .unwrap_or_else(|reason| fail(reason));
+        }
+        for index in 0..2 {
+            state
+                .execution
+                .multi_write(index, source_proof::mailbox_phase, source_phase.word())
+                .unwrap_or_else(|reason| fail(reason));
+        }
+    }
     for identity in identities {
         state
             .scheduler
@@ -283,7 +397,16 @@ fn run_dispatch(
     // SAFETY: All slow preparation/activation is complete; IF is still clear
     // and no user instruction has run. Keep ordinary PIT reinjection enabled,
     // but do not charge unpublished setup's timer debt to admitted quanta.
-    if !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
+    #[cfg(not(feature = "owned_source_test"))]
+    let rearmed = unsafe { interrupts::rearm_multi_region_timer_before_entry() };
+    #[cfg(feature = "owned_source_test")]
+    let rearmed = unsafe {
+        match source_phase {
+            source_phase::producer => interrupts::rearm_multi_region_timer_before_entry(),
+            source_phase::consumer => interrupts::rearm_source_consumer_timer_before_entry(),
+        }
+    };
+    if !rearmed {
         fail("owned_multi_region_timer_rearm");
     }
     // SAFETY: The runtime remains at this stable bootstrap-stack address until
@@ -335,12 +458,21 @@ fn run_dispatch(
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|reason| fail(reason));
+    #[cfg(feature = "owned_source_test")]
+    let expected_final = if source_phase == source_phase::producer {
+        source_proof::retained_accounting(initial)
+            .unwrap_or_else(|| fail("owned_source_retained_overflow"))
+    } else {
+        initial
+    };
+    #[cfg(not(feature = "owned_source_test"))]
+    let expected_final = initial;
     let circles = state.circles.accounting();
     let snapshot = state
         .scheduler
         .snapshot(&state.tasks)
         .unwrap_or_else(|_| fail("owned_multi_region_final_scheduler"));
-    if allocator.accounting() != initial
+    if allocator.accounting() != expected_final
         || circles != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -355,6 +487,15 @@ fn run_dispatch(
             .any(|identity| state.tasks.validate(*identity).is_ok())
     {
         fail("owned_multi_region_final_accounting");
+    }
+    #[cfg(feature = "owned_source_test")]
+    {
+        // SAFETY: Publication and the nonreentry latch are withdrawn, so this
+        // synchronous borrow cannot race either dispatch lifetime.
+        if !unsafe { (&*sources).complete(source_phase) } {
+            fail("owned_source_phase_incomplete");
+        }
+        state.sources = ptr::null_mut();
     }
     // SAFETY: The execution owner has cleared/released all private storage and
     // retired its address-bearing fields. Retire the consumed continuation too.
@@ -381,11 +522,26 @@ fn validate_ready(
         .scheduler
         .snapshot(&state.tasks)
         .map_err(|_| "owned_multi_region_ready_scheduler")?;
-    if initial.free.checked_sub(204) != Some(ready.free)
-        || ready.data_owned != 184
-        || ready.table_owned != 20
-        || ready.active_leases != 22
-        || ready.bound_leases != 22
+    #[cfg(feature = "owned_source_test")]
+    let baseline = if state.source_phase == source_phase::producer {
+        source_proof::retained_accounting(initial).ok_or("owned_source_retained_overflow")?
+    } else {
+        initial
+    };
+    #[cfg(feature = "owned_source_test")]
+    let accounting_matches = baseline.free.checked_sub(204) == Some(ready.free)
+        && baseline.data_owned.checked_add(184) == Some(ready.data_owned)
+        && baseline.table_owned.checked_add(20) == Some(ready.table_owned)
+        && baseline.active_leases.checked_add(22) == Some(ready.active_leases)
+        && baseline.bound_leases.checked_add(22) == Some(ready.bound_leases)
+        && baseline.unavailable == ready.unavailable;
+    #[cfg(not(feature = "owned_source_test"))]
+    let accounting_matches = initial.free.checked_sub(204) == Some(ready.free)
+        && ready.data_owned == 184
+        && ready.table_owned == 20
+        && ready.active_leases == 22
+        && ready.bound_leases == 22;
+    if !accounting_matches
         || circles.circles != 2
         || circles.tasks != 2
         || circles.task_contexts != 2
@@ -743,6 +899,45 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
         fail("owned_multi_region_gate_vector");
     }
     state.sample(value).unwrap_or_else(|reason| fail(reason));
+    #[cfg(feature = "owned_source_test")]
+    if matches!(value.accumulator, 10 | 11) {
+        let task = state
+            .admitted
+            .as_ref()
+            .and_then(|admitted| admitted.get(state.selected))
+            .unwrap_or_else(|| fail("owned_multi_region_admitted_missing"));
+        if task.ready
+            || !task.crossed
+            || task.progress != 1
+            || value.flags != 2
+            || state.sources.is_null()
+            || state
+                .execution
+                .multi_read(state.selected, source_proof::mailbox_phase)
+                != Some(state.source_phase.word())
+        {
+            fail("owned_source_request_frame");
+        }
+        // SAFETY: The outer owner lives across both dispatches. Publication's
+        // nonreentry latch, IF clear and masked NMI grant this sole short borrow.
+        let status = unsafe {
+            (&mut *state.sources).request(
+                state.source_phase,
+                state.selected,
+                &mut state.execution,
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                task.identity,
+                value,
+            )
+        }
+        .unwrap_or_else(|reason| fail(reason));
+        unsafe { ptr::addr_of_mut!((*frame).accumulator).write(status) };
+        compiler_fence(Ordering::SeqCst);
+        dispatch_active.store(false, Ordering::Release);
+        return frame;
+    }
     let admitted = state
         .admitted
         .as_mut()
@@ -788,6 +983,22 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
         {
             fail("owned_multi_region_ready_gate");
         }
+        #[cfg(feature = "owned_source_test")]
+        {
+            if state.sources.is_null() {
+                fail("owned_source_pointer");
+            }
+            // SAFETY: Same active, nonreentrant exclusive source borrow as the
+            // upload gate; readiness follows the exact successful call sequence.
+            unsafe {
+                (&mut *state.sources).ready(
+                    state.source_phase,
+                    state.selected,
+                    &mut state.execution,
+                )
+            }
+            .unwrap_or_else(|reason| fail(reason));
+        }
         task.ready = true;
         unsafe { ptr::addr_of_mut!((*frame).flags).write(0x202) };
         compiler_fence(Ordering::SeqCst);
@@ -814,7 +1025,18 @@ unsafe extern "C" fn x86_64_owned_multi_region_gate_dispatch(
         .complete_current(&mut state.tasks, admitted[1].identity)
         .unwrap_or_else(|_| fail("owned_multi_region_exit_transition"));
     state.exited = true;
+    #[cfg(not(feature = "owned_source_test"))]
     interrupts::disable_external_interrupts();
+    #[cfg(feature = "owned_source_test")]
+    match state.source_phase {
+        source_phase::producer => {
+            // SAFETY: Both tasks terminal; IF clear, sole BSP, NMI masked.
+            if !unsafe { interrupts::quiesce_source_producer_timer_before_retirement() } {
+                fail("owned_source_producer_timer_quiesce");
+            }
+        }
+        source_phase::consumer => interrupts::disable_external_interrupts(),
+    }
     if !interrupts::scheduler_interrupts_are_masked() {
         fail("owned_multi_region_mask_restore");
     }
@@ -843,6 +1065,7 @@ fn relocated_user_address(task: &admitted_task, symbol: u64) -> Option<u64> {
     (offset < task.payload_length).then_some(user_code_base.checked_add(offset)?)
 }
 
+#[cfg(not(feature = "owned_source_test"))]
 fn emit_evidence(initial: frame_accounting) {
     let mut serial = serial_port::com1();
     for record in [
@@ -868,12 +1091,37 @@ fn emit_evidence(initial: frame_accounting) {
 fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let mut serial = serial_port::com1();
+    #[cfg(not(feature = "owned_source_test"))]
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.owned_multi_region_test.failed","level":"fatal","reason":"{reason}"}}"#
     );
+    #[cfg(feature = "owned_source_test")]
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.owned_source_test.failed","level":"fatal","reason":"{reason}"}}"#
+    );
     super::qemu_exit_failure();
     super::halt_forever()
+}
+
+#[cfg(feature = "owned_source_test")]
+fn main_lengths() -> [u64; 2] {
+    [
+        (
+            symbol_address!(x86_64_owned_multi_region_main_faulting_start),
+            symbol_address!(x86_64_owned_multi_region_main_faulting_end),
+        ),
+        (
+            symbol_address!(x86_64_owned_multi_region_main_peer_start),
+            symbol_address!(x86_64_owned_multi_region_main_peer_end),
+        ),
+    ]
+    .map(|(start, end)| {
+        end.checked_sub(start)
+            .filter(|length| *length > 55 && *length <= 1024)
+            .unwrap_or_else(|| fail("owned_source_main_extent"))
+    })
 }
 
 // The region geometry matches the previously inspected true/interpreter pair;
@@ -901,7 +1149,15 @@ unsafe fn prepare_owner(
         let (start, end) = mains[index];
         let length = end
             .checked_sub(start)
-            .filter(|length| *length > 55 && *length <= 4096)
+            .filter(|length| {
+                *length > 55
+                    && *length
+                        <= if cfg!(feature = "owned_source_test") {
+                            1024
+                        } else {
+                            4096
+                        }
+            })
             .unwrap_or_else(|| fail("multi_main_source"));
         // SAFETY: Bounds are exact immutable linked rodata labels. Preparation
         // independently verifies linked-rodata containment before reading them.
@@ -914,7 +1170,11 @@ unsafe fn prepare_owner(
         }
     });
     static initialization: [u8; 20] = *b"unaligned-copy-test!";
-    let sources: [[source_span<'_>; 3]; 2] = core::array::from_fn(|index| {
+    #[cfg(not(feature = "owned_source_test"))]
+    const span_count: usize = 3;
+    #[cfg(feature = "owned_source_test")]
+    const span_count: usize = 4;
+    let sources: [[source_span<'_>; span_count]; 2] = core::array::from_fn(|index| {
         [
             source_span {
                 destination: main_code_base,
@@ -927,6 +1187,11 @@ unsafe fn prepare_owner(
             source_span {
                 destination: 0x40007028,
                 bytes: &initialization,
+            },
+            #[cfg(feature = "owned_source_test")]
+            source_span {
+                destination: source_proof::pattern_address,
+                bytes: &source_proof::pattern,
             },
         ]
     });

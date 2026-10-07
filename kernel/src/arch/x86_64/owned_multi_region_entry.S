@@ -83,6 +83,24 @@ x86_64_owned_multi_region_gate_entry:
 # blobs include non-executable leading file bytes; page slack is zeroed.
 .set multi_main_entry, 0x40002037
 .set multi_interpreter_base, 0x60001000
+.if {owned_source_enabled}
+# All requests execute with IF clear, on the same nested user stack. The
+# returned status is checked by the producer before issuing the next request.
+.macro source_request name, step, operation, grant, address, length, offset, result
+    movl $\operation, %eax
+    movl $\grant, %edi
+    movl $\address, %esi
+    movl $\length, %edx
+    movl $\offset, %r8d
+    pushq $2
+    popfq
+    int $owned_multi_region_gate_vector
+.global x86_64_owned_source_\name\()_request_\step\()_return
+x86_64_owned_source_\name\()_request_\step\()_return:
+    cmpq $\result, %rax
+    jne .Lmulti_\name\()_failed
+.endm
+.endif
 .macro multi_payload name, role
 .section .rodata.owned_multi_region_test.\name,"a",@progbits
 .p2align 4
@@ -97,6 +115,44 @@ x86_64_owned_multi_region_\name\()_start:
     callq *%rax
     ud2
 .Lmulti_\name\()_ready:
+.if {owned_source_enabled}
+    cmpq $1, 32(%r15)
+    je .Lsource_\name\()_consumer
+    cmpq $0, 32(%r15)
+    jne .Lmulti_\name\()_failed
+    source_request \name, 0, 11, (0x5100+\role), 0, 0, 0, 1
+    source_request \name, 1, 10, (0x5101+\role), 0x40002000, 1024, 0, 1
+    source_request \name, 2, 10, (0x5100+\role), 0x40002000, 1024, 0, 0
+    source_request \name, 3, 10, (0x5100+\role), 0x40002000, 1024, 0, 1
+    source_request \name, 4, 10, (0x5100+\role), 0x60001000, 1024, 1024, 0
+    source_request \name, 5, 10, (0x5100+\role), 0x6003efff, 2, 2048, 1
+    source_request \name, 6, 10, (0x5100+\role), 0x6003b003, 4096, 2048, 0
+    source_request \name, 7, 10, (0x5100+\role), 0x6003c003, 904, 6144, 0
+    source_request \name, 8, 11, (0x5100+\role), 0, 0, 0, 0
+    source_request \name, 9, 10, (0x5100+\role), 0x40002000, 1024, 0, 1
+    xorl %eax, %eax
+    movl $0x6003b003, %edi
+    movl $5000, %ecx
+    rep stosb
+    movl $0x6003b003, %edi
+    movl $5000, %ecx
+    repe scasb
+    jne .Lmulti_\name\()_failed
+    jmp .Lsource_\name\()_verified
+.Lsource_\name\()_consumer:
+    movl $0x6003b003, %edi
+    movl $5000, %ecx
+    movl $3, %eax
+.Lsource_\name\()_pattern:
+    cmpb %al, (%rdi)
+    jne .Lmulti_\name\()_failed
+    addb $17, %al
+    incq %rdi
+    decl %ecx
+    jnz .Lsource_\name\()_pattern
+.Lsource_\name\()_verified:
+    movq $1, 40(%r15)
+.endif
     movl $1, %eax
     pushq $0x2
     popfq

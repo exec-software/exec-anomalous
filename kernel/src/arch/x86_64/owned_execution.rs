@@ -22,7 +22,7 @@ use super::scheduler_test::{frame_address_matches_stack, scheduler_frame};
 use super::user_copy::validate_arena_copy_binding;
 #[cfg(feature = "veil_application_test")]
 use super::user_copy::validate_suspended_copy_binding;
-#[cfg(feature = "application_profile_test")]
+#[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
 use super::user_copy::{copy_direction, user_copy_error, validate_copy_binding};
 use super::user_entry_plan::user_entry_plan;
 use crate::circle::circle_table;
@@ -652,7 +652,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
 
-    #[cfg(feature = "application_profile_test")]
+    #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
     fn copy_task_index(
         &self,
         tasks: &task_table,
@@ -689,6 +689,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         } else {
             validate_binding
         };
+        #[cfg(feature = "owned_source_test")]
+        let validate_binding = if launch.has_multi_region_profile() {
+            super::user_copy::validate_multi_region_copy_binding
+        } else {
+            validate_binding
+        };
         validate_binding(
             identity,
             launch.admission().bounds(),
@@ -711,7 +717,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Copy an exact current task's bounded user range into trusted kernel RAM.
     /// Every returned error precedes the first destination byte. The retained
     /// sole-BSP activation interval excludes concurrent users and owner changes.
-    #[cfg(feature = "application_profile_test")]
+    #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
     pub(super) fn copy_from_user(
         &mut self,
         tasks: &task_table,
@@ -2813,5 +2819,276 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         } else {
             Err("multi_write")
         }
+    }
+}
+
+// One explicitly acquired, supervisor-only copy scratch. Bulk source bytes live
+// in accounted leases; this transient scratch is never retained in a source.
+// The atomic guard rejects nested/overlapping imports even within this BSP proof.
+#[cfg(all(
+    feature = "owned_source_test",
+    not(feature = "application_profile_test")
+))]
+static source_scratch_in_use: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+#[cfg(all(
+    feature = "owned_source_test",
+    not(feature = "application_profile_test")
+))]
+static mut source_scratch: [u8; super::owned_source::source_chunk_limit] =
+    [0; super::owned_source::source_chunk_limit];
+
+#[cfg(all(
+    feature = "owned_source_test",
+    not(feature = "application_profile_test")
+))]
+impl<const task_count: usize> owned_execution_group<task_count> {
+    /// # Safety
+    /// Retain source independently of this execution owner on every result.
+    /// Sole BSP/IF clear/NMI masked; bootstrap selected before user entry.
+    pub(super) unsafe fn source_allocate(
+        &mut self,
+        source: &mut super::owned_source::owned_source,
+        allocator: &mut frame_allocator<'_>,
+    ) -> Result<(), &'static str> {
+        if !self.prepared
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+            || paging::read_cr3() != self.access.bootstrap_root()
+            || !self.access.is_current()
+        {
+            return Err("source_allocate_state");
+        }
+        // SAFETY: Independent lease retained by source, live writable alias.
+        unsafe { source.allocate(allocator, &mut self.access) }.map_err(|_| "source_allocate")
+    }
+
+    /// Current-task authentication is independent of the snapshot grant. Every
+    /// request rejection precedes destination mutation. A backend failure may
+    /// dirty unaccepted source storage, as documented by owned_source::append.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn source_append(
+        &mut self,
+        source: &mut super::owned_source::owned_source,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        grant: u64,
+        offset: u64,
+        user_address: u64,
+        length: usize,
+    ) -> Result<(), &'static str> {
+        use core::sync::atomic::Ordering;
+        self.copy_task_index(tasks, circles, scheduler, identity)
+            .map_err(|_| "source_uploader_binding")?;
+        source
+            .validate_append(identity, grant, offset, length)
+            .map_err(|_| "source_append_request")?;
+        if source_scratch_in_use
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("source_scratch_busy");
+        }
+        // SAFETY: Exclusive scratch grant above, IF clear and NMI masked. This
+        // kernel BSS is resident in every selected root; source/user leases are
+        // separate allocator-owned RAM. No slice leaves this synchronous call.
+        let scratch = unsafe { &mut *ptr::addr_of_mut!(source_scratch) };
+        let result = if scratch
+            .iter()
+            .any(|byte| unsafe { ptr::read_volatile(byte) } != 0)
+        {
+            Err("source_scratch_not_clear")
+        } else {
+            self.copy_from_user(
+                tasks,
+                circles,
+                scheduler,
+                identity,
+                user_address,
+                &mut scratch[..length],
+            )
+            .map_err(|_| "source_user_copy")
+            .and_then(|()| {
+                // SAFETY: Exact authenticated current task, copied bounded
+                // nonaliasing bytes; source retains its exclusive lease.
+                unsafe {
+                    source.append(
+                        identity,
+                        grant,
+                        offset,
+                        &scratch[..length],
+                        &mut self.access,
+                    )
+                }
+                .map_err(|_| "source_append_storage")
+            })
+        };
+        for byte in scratch.iter_mut() {
+            // SAFETY: Complete exclusive initialized scratch, retained above.
+            unsafe { ptr::write_volatile(byte, 0) };
+        }
+        let cleared = scratch
+            .iter()
+            .all(|byte| unsafe { ptr::read_volatile(byte) } == 0);
+        source_scratch_in_use.store(false, Ordering::Release);
+        if !cleared {
+            return Err("source_scratch_clear");
+        }
+        result
+    }
+
+    pub(super) fn source_seal(
+        &self,
+        source: &mut super::owned_source::owned_source,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        identity: task_identity,
+        grant: u64,
+    ) -> Result<(), &'static str> {
+        self.copy_task_index(tasks, circles, scheduler, identity)
+            .map_err(|_| "source_seal_binding")?;
+        source.seal(identity, grant).map_err(|_| "source_seal")
+    }
+
+    /// Privileged fixture observation, never an uploader-selected read endpoint.
+    pub(super) fn source_observe(
+        &mut self,
+        source: &super::owned_source::owned_source,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<(), &'static str> {
+        if super::interrupts::interrupts_enabled() || !self.access.is_current() {
+            return Err("source_observe_state");
+        }
+        // SAFETY: Reader borrows sealed storage; alias and nonaliasing kernel
+        // destination remain retained throughout this bounded synchronous read.
+        unsafe {
+            source.reader().map_err(|_| "source_observe_reader")?.read(
+                offset,
+                destination,
+                &mut self.access,
+            )
+        }
+        .map_err(|_| "source_observe_read")
+    }
+}
+
+#[cfg(all(
+    feature = "owned_source_test",
+    not(feature = "application_profile_test")
+))]
+impl<const task_count: usize> owned_execution_group<task_count> {
+    /// Populate native mappings from a sealed source, never uploader pointers.
+    /// Source possession alone supplies neither destination nor execution grants.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, bootstrap root and supervisor stack live.
+    /// Retain self on every error until finish, and sources through population.
+    // Share metadata temporaries with the caller's separately scoped consumer
+    // preparation frame; a second frame exceeds the bootstrap headroom guard.
+    #[inline(always)]
+    pub(super) unsafe fn prepare_owned_sources(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        images: [super::owned_source_plan::owned_source_image<'_>; task_count],
+    ) -> Result<(), &'static str> {
+        if task_count != 2
+            || self.access.alias_entry().is_some()
+            || self.prepared
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+        {
+            return Err("source_prepare_state");
+        }
+        // SAFETY: Fresh alias, independent of the already retired producer.
+        unsafe { self.access.install() }.map_err(|_| "source_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("source_bootstrap_stack")?;
+        // SAFETY: Exclusive descriptor selection before any published task.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("source_bootstrap_state");
+        }
+        for (index, image) in images.into_iter().enumerate() {
+            let (plan, admission, reader, sources, stack_region) = image.into_parts();
+            let mapping = make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?;
+            self.launches[index] = Some(prepared_launch::new_multi_region(
+                mapping,
+                admission,
+                stack_region,
+            ));
+            let launch = self.launches[index]
+                .as_mut()
+                .ok_or("source_launch_missing")?;
+            // SAFETY: Store destination owner before allocations. Reader keeps
+            // source sealed and retained; only a fresh scoped alias reads it.
+            unsafe {
+                launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    for (region_index, region) in mapping.plan().regions().enumerate() {
+                        let Some(range) = mapping.data_range(region_index) else {
+                            return false;
+                        };
+                        for offset in (0..range.length).step_by(8) {
+                            let mut bytes = [0; 8];
+                            let destination = region.extent().start() + offset;
+                            for span in sources {
+                                let start = destination.max(span.destination);
+                                let end = (destination + 8).min(span.destination + span.length);
+                                if start < end
+                                    && reader
+                                        .read(
+                                            span.source_offset + (start - span.destination),
+                                            &mut bytes[(start - destination) as usize
+                                                ..(end - destination) as usize],
+                                            access,
+                                        )
+                                        .is_err()
+                                {
+                                    return false;
+                                }
+                            }
+                            let word = u64::from_le_bytes(bytes);
+                            if !access.write_word(range.base + offset, word)
+                                || access.read_word(range.base + offset) != Some(word)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                })
+            }
+            .map_err(|_| "source_launch_prepare")?;
+            // SAFETY: Independent retained transition stack, cleared/read back.
+            let lease = unsafe {
+                allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                    self.access.clear_and_verify(range)
+                })
+            }
+            .map_err(|_| "source_stack_allocate")?;
+            self.stacks[index] = Some(transition_stack {
+                lease,
+                bound: false,
+            });
+            let stack = self.stacks[index].as_mut().ok_or("source_stack_missing")?;
+            allocator
+                .bind(&stack.lease)
+                .map_err(|_| "source_stack_bind")?;
+            stack.bound = true;
+            let mut initial = scheduler_frame::initial(admission.bounds().entry());
+            initial.stack_pointer = admission.bounds().initial_stack_pointer();
+            // SAFETY: Full retained unpublished frame at exact owned stack tail.
+            unsafe { ptr::write(self.frame(index)?, initial) };
+        }
+        self.prepared = true;
+        Ok(())
     }
 }

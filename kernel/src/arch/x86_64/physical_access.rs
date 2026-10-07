@@ -11,7 +11,11 @@ use core::ptr;
 use super::owned_mapping::mapping_memory;
 use super::paging::{self, entries_per_table, huge_page, no_execute, page_size, present, writable};
 use super::physical_window::planned_physical_window;
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(
+    test,
+    feature = "application_profile_test",
+    feature = "owned_source_test"
+))]
 use super::user_copy::{copy_byte_limit, copy_direction, copy_span_capacity};
 use crate::memory::physical::physical_range;
 
@@ -41,7 +45,11 @@ pub(super) struct bootstrap_physical_access_group<const task_count: usize> {
     borrowers: [u64; task_count],
 }
 
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(
+    test,
+    feature = "application_profile_test",
+    feature = "owned_source_test"
+))]
 #[derive(Clone, Copy)]
 struct byte_span {
     address: *mut u8,
@@ -51,7 +59,11 @@ struct byte_span {
 /// A single-use, bounded byte-copy admission borrowing the live alias owner.
 /// Construction is unsafe because alias geometry alone grants no RAM access.
 /// The copying methods perform no fallible checks after their first byte.
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(
+    test,
+    feature = "application_profile_test",
+    feature = "owned_source_test"
+))]
 pub(super) struct physical_byte_spans<'a, const task_count: usize> {
     spans: [byte_span; copy_span_capacity],
     count: usize,
@@ -60,7 +72,11 @@ pub(super) struct physical_byte_spans<'a, const task_count: usize> {
     _access: &'a mut bootstrap_physical_access_group<task_count>,
 }
 
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(
+    test,
+    feature = "application_profile_test",
+    feature = "owned_source_test"
+))]
 impl<const task_count: usize> physical_byte_spans<'_, task_count> {
     pub(super) fn read_into(self, destination: &mut [u8]) {
         assert_eq!(self.direction, copy_direction::from_user);
@@ -288,7 +304,11 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// Sole BSP, IF clear/NMI masked; owners, bindings and roots cannot change
     /// before the operation is consumed. A privileged hardware fault is fatal,
     /// not a recoverable copy error or a promise of rollback after mutation.
-    #[cfg(any(test, feature = "application_profile_test"))]
+    #[cfg(any(
+        test,
+        feature = "application_profile_test",
+        feature = "owned_source_test"
+    ))]
     pub(super) unsafe fn prepare_byte_spans(
         &mut self,
         ranges: &[physical_range],
@@ -806,5 +826,46 @@ mod tests {
                 Some(access_error::invalid_state)
             );
         }
+    }
+}
+
+// SAFETY: The alias owner preflights the complete bounded RAM extent before
+// reading/writing. Source owners independently retain its physical lease. No
+// alias pointer survives the synchronous operation or root/owner withdrawal.
+#[cfg(feature = "owned_source_test")]
+unsafe impl<const task_count: usize> super::owned_source::source_memory
+    for bootstrap_physical_access_group<task_count>
+{
+    unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
+        // SAFETY: Forward the caller's exclusive initialization/cleanup grant.
+        unsafe { mapping_memory::clear_and_verify(self, range) }
+    }
+
+    unsafe fn write(&mut self, range: physical_range, source: &[u8]) -> bool {
+        if range.length != source.len() as u64 {
+            return false;
+        }
+        // SAFETY: Caller owns this complete writable extent and source is
+        // nonaliasing trusted kernel memory under sole-BSP exclusion.
+        let Ok(access) = (unsafe { self.prepare_byte_spans(&[range], copy_direction::to_user) })
+        else {
+            return false;
+        };
+        access.write_from(source);
+        true
+    }
+
+    unsafe fn read(&mut self, range: physical_range, destination: &mut [u8]) -> bool {
+        if range.length != destination.len() as u64 {
+            return false;
+        }
+        // SAFETY: Caller retains the complete readable lease and nonaliasing
+        // destination, with alias/root changes excluded until return.
+        let Ok(access) = (unsafe { self.prepare_byte_spans(&[range], copy_direction::from_user) })
+        else {
+            return false;
+        };
+        access.read_into(destination);
+        true
     }
 }

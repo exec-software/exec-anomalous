@@ -168,6 +168,11 @@ impl prepared_launch {
         launch
     }
 
+    #[cfg(feature = "owned_source_test")]
+    pub(super) fn has_multi_region_profile(&self) -> bool {
+        self.multi_region.is_some()
+    }
+
     pub(super) fn stack_region(&self) -> usize {
         #[cfg(any(test, feature = "owned_multi_region_test"))]
         if let Some(profile) = &self.multi_region {

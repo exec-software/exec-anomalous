@@ -513,6 +513,134 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
         && !interrupts_enabled()
 }
 
+#[cfg(feature = "owned_multi_region_test")]
+static multi_region_timer_rearmed: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "owned_source_test")]
+static source_timer_phase: AtomicU8 = AtomicU8::new(0);
+
+#[cfg(any(test, feature = "owned_source_test"))]
+const source_timer_producer: u8 = 0;
+#[cfg(any(test, feature = "owned_source_test"))]
+const source_timer_quiesced: u8 = 1;
+#[cfg(any(test, feature = "owned_source_test"))]
+const source_timer_restored: u8 = 2;
+
+#[cfg(any(test, feature = "owned_source_test"))]
+#[derive(Clone, Copy)]
+struct source_timer_observation {
+    state: u8,
+    if_enabled: bool,
+    master: u8,
+    slave: u8,
+    input: bool,
+    first_rearmed: bool,
+}
+
+#[cfg(any(test, feature = "owned_source_test"))]
+#[derive(Clone, Copy)]
+enum source_timer_transition {
+    quiesce_producer,
+    restore_consumer,
+}
+
+#[cfg(feature = "owned_source_test")]
+fn observe_source_timer() -> source_timer_observation {
+    source_timer_observation {
+        state: initialization.load(Ordering::Acquire),
+        if_enabled: interrupts_enabled(),
+        master: master_mask.load(Ordering::Acquire),
+        slave: slave_mask.load(Ordering::Acquire),
+        input: input_available.load(Ordering::Acquire),
+        first_rearmed: multi_region_timer_rearmed.load(Ordering::Acquire),
+    }
+}
+
+/// Mask the completed source producer's timer without marking the initialized
+/// backend failed. This single transition cannot revive a disabled backend.
+///
+/// # Safety
+/// Sole BSP, IF clear/NMI masked; both producer tasks are terminal and the caller
+/// is retaining their mappings until the bootstrap continuation can reclaim them.
+#[cfg(feature = "owned_source_test")]
+#[allow(dead_code)] // Higher-priority combined profiles may suppress this proof.
+pub(super) unsafe fn quiesce_source_producer_timer_before_retirement() -> bool {
+    apply_source_timer_transition(source_timer_transition::quiesce_producer)
+}
+
+/// Restore IRQ0 alone once, after complete producer retirement. IF stays clear;
+/// the separate consumer rearm remains required immediately before first entry.
+///
+/// # Safety
+/// Sole BSP, NMI masked, original bootstrap root/stack restored and all producer
+/// contexts, mappings and aliases retired. No admitted task may execute here.
+#[cfg(feature = "owned_source_test")]
+#[allow(dead_code)] // Higher-priority combined profiles may suppress this proof.
+pub(super) unsafe fn restore_source_consumer_timer_after_retirement() -> bool {
+    apply_source_timer_transition(source_timer_transition::restore_consumer)
+}
+
+#[cfg(feature = "owned_source_test")]
+fn apply_source_timer_transition(transition: source_timer_transition) -> bool {
+    if !source_timer_transition_with(
+        &mut hardware_pic_ports,
+        &source_timer_phase,
+        observe_source_timer(),
+        transition,
+    ) {
+        return false;
+    }
+    let master = match transition {
+        source_timer_transition::quiesce_producer => pic_all_masked,
+        source_timer_transition::restore_consumer => scheduler_timer_master_mask(),
+    };
+    master_mask.store(master, Ordering::Release);
+    slave_mask.store(pic_all_masked, Ordering::Release);
+    initialization.load(Ordering::Acquire) == initialization_ready
+        && !interrupts_enabled()
+        && !input_available.load(Ordering::Acquire)
+}
+
+#[cfg(any(test, feature = "owned_source_test"))]
+fn source_timer_transition_with(
+    ports: &mut impl pic_ports,
+    phase: &AtomicU8,
+    observed: source_timer_observation,
+    transition: source_timer_transition,
+) -> bool {
+    let (previous, next, required_master, next_master) = match transition {
+        source_timer_transition::quiesce_producer => (
+            source_timer_producer,
+            source_timer_quiesced,
+            scheduler_timer_master_mask(),
+            pic_all_masked,
+        ),
+        source_timer_transition::restore_consumer => (
+            source_timer_quiesced,
+            source_timer_restored,
+            pic_all_masked,
+            scheduler_timer_master_mask(),
+        ),
+    };
+    if observed.state != initialization_ready
+        || observed.if_enabled
+        || observed.master != required_master
+        || observed.slave != pic_all_masked
+        || observed.input
+        || !observed.first_rearmed
+        || phase
+            .compare_exchange(previous, next, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return false;
+    }
+    // IF remains clear. This changes masks only: no STI, PIC reset/EOI, PIT
+    // programming, timebase reset or failed-initialization resurrection.
+    ports.write(pic_master_data_port, next_master);
+    ports.write(pic_slave_data_port, pic_all_masked);
+    true
+}
+
 /// Restart the existing cadence once, after slow unpublished preparation. A
 /// latched PIC edge still follows normal delivery/EOI; no timebase is reset.
 ///
@@ -522,15 +650,53 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
 #[cfg(feature = "owned_multi_region_test")]
 #[allow(dead_code)]
 pub(super) unsafe fn rearm_multi_region_timer_before_entry() -> bool {
-    static rearmed: AtomicBool = AtomicBool::new(false);
     rearm_multi_region_timer_with(
         &mut hardware_pit_ports,
-        &rearmed,
+        &multi_region_timer_rearmed,
         initialization.load(Ordering::Acquire),
         interrupts_enabled(),
         master_mask.load(Ordering::Acquire),
         slave_mask.load(Ordering::Acquire),
         input_available.load(Ordering::Acquire),
+    )
+}
+
+/// Second, distinct one-shot entry after source producers have fully retired.
+/// Producer quiescence and consumer mask restoration must already be consumed.
+///
+/// # Safety
+/// Same sole-BSP exclusion as first entry, after producer teardown and fresh
+/// consumer preparation. No admitted userspace execution is live during this.
+#[cfg(feature = "owned_source_test")]
+#[allow(dead_code)]
+pub(super) unsafe fn rearm_source_consumer_timer_before_entry() -> bool {
+    static rearmed: AtomicBool = AtomicBool::new(false);
+    rearm_source_consumer_timer_with(
+        &mut hardware_pit_ports,
+        &rearmed,
+        &source_timer_phase,
+        observe_source_timer(),
+    )
+}
+
+#[cfg(any(test, feature = "owned_source_test"))]
+fn rearm_source_consumer_timer_with(
+    ports: &mut impl pit_ports,
+    rearmed: &AtomicBool,
+    phase: &AtomicU8,
+    observed: source_timer_observation,
+) -> bool {
+    if phase.load(Ordering::Acquire) != source_timer_restored || !observed.first_rearmed {
+        return false;
+    }
+    rearm_multi_region_timer_with(
+        ports,
+        rearmed,
+        observed.state,
+        observed.if_enabled,
+        observed.master,
+        observed.slave,
+        observed.input,
     )
 }
 
@@ -2134,6 +2300,184 @@ mod tests {
         ));
         assert!(ports.writes.is_empty());
         assert!(rearmed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn source_timer_mask_transitions_require_exclusion_and_preserve_terminal_failure() {
+        for transition in [
+            source_timer_transition::quiesce_producer,
+            source_timer_transition::restore_consumer,
+        ] {
+            let (phase_value, required_master) = match transition {
+                source_timer_transition::quiesce_producer => (source_timer_producer, 0xfe),
+                source_timer_transition::restore_consumer => (source_timer_quiesced, 0xff),
+            };
+            let valid = source_timer_observation {
+                state: initialization_ready,
+                if_enabled: false,
+                master: required_master,
+                slave: 0xff,
+                input: false,
+                first_rearmed: true,
+            };
+            for observed in [
+                source_timer_observation {
+                    state: initialization_uninitialized,
+                    ..valid
+                },
+                source_timer_observation {
+                    state: initialization_in_progress,
+                    ..valid
+                },
+                source_timer_observation {
+                    state: initialization_failed,
+                    ..valid
+                },
+                source_timer_observation {
+                    if_enabled: true,
+                    ..valid
+                },
+                source_timer_observation {
+                    master: 0xfc,
+                    ..valid
+                },
+                source_timer_observation {
+                    master: required_master ^ 1,
+                    ..valid
+                },
+                source_timer_observation {
+                    slave: 0xfe,
+                    ..valid
+                },
+                source_timer_observation {
+                    input: true,
+                    ..valid
+                },
+                source_timer_observation {
+                    first_rearmed: false,
+                    ..valid
+                },
+            ] {
+                let phase = AtomicU8::new(phase_value);
+                let mut ports = simulated_pic_ports::default();
+                assert!(!source_timer_transition_with(
+                    &mut ports, &phase, observed, transition
+                ));
+                assert!(ports.writes.is_empty());
+                assert_eq!(phase.load(Ordering::Acquire), phase_value);
+            }
+        }
+    }
+
+    #[test]
+    fn source_timer_restore_and_rearm_follow_one_complete_retirement_transition() {
+        let phase = AtomicU8::new(source_timer_producer);
+        let rearmed = AtomicBool::new(false);
+        let mut pic = simulated_pic_ports::default();
+        let mut pit = simulated_pit_ports::default();
+        let running = source_timer_observation {
+            state: initialization_ready,
+            if_enabled: false,
+            master: 0xfe,
+            slave: 0xff,
+            input: false,
+            first_rearmed: true,
+        };
+        let masked = source_timer_observation {
+            master: 0xff,
+            ..running
+        };
+        // A masked observation alone does not prove producer quiescence.
+        assert!(!source_timer_transition_with(
+            &mut pic,
+            &phase,
+            masked,
+            source_timer_transition::restore_consumer,
+        ));
+        assert!(!rearm_source_consumer_timer_with(
+            &mut pit, &rearmed, &phase, running
+        ));
+        assert!(pic.writes.is_empty());
+        assert!(pit.writes.is_empty());
+        assert!(source_timer_transition_with(
+            &mut pic,
+            &phase,
+            running,
+            source_timer_transition::quiesce_producer,
+        ));
+        assert_eq!(
+            pic.writes,
+            [(pic_master_data_port, 0xff), (pic_slave_data_port, 0xff)]
+        );
+        assert_eq!(phase.load(Ordering::Acquire), source_timer_quiesced);
+        pic.writes.clear();
+        // Even an otherwise valid timer-only observation cannot skip restore.
+        assert!(!rearm_source_consumer_timer_with(
+            &mut pit, &rearmed, &phase, running
+        ));
+        assert!(!source_timer_transition_with(
+            &mut pic,
+            &phase,
+            running,
+            source_timer_transition::quiesce_producer,
+        ));
+        assert!(pic.writes.is_empty());
+        assert!(source_timer_transition_with(
+            &mut pic,
+            &phase,
+            masked,
+            source_timer_transition::restore_consumer,
+        ));
+        assert_eq!(
+            pic.writes,
+            [(pic_master_data_port, 0xfe), (pic_slave_data_port, 0xff)]
+        );
+        assert_eq!(phase.load(Ordering::Acquire), source_timer_restored);
+        pic.writes.clear();
+        assert!(!source_timer_transition_with(
+            &mut pic,
+            &phase,
+            masked,
+            source_timer_transition::restore_consumer,
+        ));
+        for observed in [
+            source_timer_observation {
+                state: initialization_failed,
+                ..running
+            },
+            source_timer_observation {
+                first_rearmed: false,
+                ..running
+            },
+            source_timer_observation {
+                if_enabled: true,
+                ..running
+            },
+            masked,
+        ] {
+            assert!(!rearm_source_consumer_timer_with(
+                &mut pit, &rearmed, &phase, observed
+            ));
+            assert!(!rearmed.load(Ordering::Acquire));
+            assert!(pit.writes.is_empty());
+        }
+        assert!(rearm_source_consumer_timer_with(
+            &mut pit, &rearmed, &phase, running
+        ));
+        assert_eq!(
+            pit.writes,
+            [
+                (pit_command_port, 0x34),
+                (pit_channel_0_port, 0x9c),
+                (pit_channel_0_port, 0x2e),
+            ]
+        );
+        pit.writes.clear();
+        assert!(!rearm_source_consumer_timer_with(
+            &mut pit, &rearmed, &phase, running
+        ));
+        assert!(pit.writes.is_empty());
+        assert!(pic.writes.is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@ use super::paging::{
     user_accessible, writable,
 };
 use super::resident_plan::{resident_error, resident_plan};
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(test, feature = "application_profile_test", feature = "owned_source_test"))]
 use super::user_copy::{copy_direction, copy_plan, copy_span_capacity, user_copy_error};
 use crate::memory::physical::{
     frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
@@ -100,14 +100,14 @@ pub(super) struct staged_mapping {
 /// Checked geometry borrowed from a live owner, still not a dereference grant.
 /// The physical-access owner must independently admit every alias span before
 /// committing bytes, and neither owner may be changed during that operation.
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(test, feature = "application_profile_test", feature = "owned_source_test"))]
 pub(super) struct checked_copy_spans<'a> {
     ranges: [physical_range; copy_span_capacity],
     count: usize,
     _owner: &'a staged_mapping,
 }
 
-#[cfg(any(test, feature = "application_profile_test"))]
+#[cfg(any(test, feature = "application_profile_test", feature = "owned_source_test"))]
 impl checked_copy_spans<'_> {
     pub(super) fn ranges(&self) -> &[physical_range] {
         &self.ranges[..self.count]
@@ -171,7 +171,7 @@ impl staged_mapping {
     /// The activation owner retains this root, all bound leases, and an
     /// independent physical alias. The sole BSP has IF clear/NMI masked; no
     /// allocator, table, task or alias mutation can occur until the copy ends.
-    #[cfg(any(test, feature = "application_profile_test"))]
+    #[cfg(any(test, feature = "application_profile_test", feature = "owned_source_test"))]
     pub(super) unsafe fn preflight_user_copy<'a>(
         &'a self,
         memory: &mut impl mapping_memory,
@@ -214,7 +214,7 @@ impl staged_mapping {
         unsafe { self.preflight_owned_user_copy(memory, direction, address, length) }
     }
 
-    #[cfg(any(test, feature = "application_profile_test"))]
+    #[cfg(any(test, feature = "application_profile_test", feature = "owned_source_test"))]
     unsafe fn preflight_owned_user_copy<'a>(
         &'a self,
         memory: &mut impl mapping_memory,

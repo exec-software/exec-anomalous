@@ -369,6 +369,7 @@ mod tests {
             "application_profile_test",
             "owned_dispatcher_test",
             "owned_multi_region_test",
+            "owned_source_test",
             "dispatcher_test",
             "workspace_dev",
             "owned_workspace_test",
@@ -384,6 +385,7 @@ mod tests {
             assert!(!application_profile_smoke::selected(&features));
             assert!(!owned_dispatcher_smoke::selected(&features));
             assert!(!owned_multi_region_smoke::selected(&features));
+            assert!(!owned_source_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));
