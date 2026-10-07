@@ -37,9 +37,13 @@ use crate::scheduler::scheduler_table;
 use crate::scheduler::{scheduler_context, scheduler_error};
 use crate::task::{synthetic_origin_metadata, task_table};
 
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 pub(super) const user_code_base: u64 = 0x400000;
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 pub(super) const user_data_base: u64 = 0x800000;
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 pub(super) const user_stack_top: u64 = user_address_limit - 2 * page_size;
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 const user_stack_base: u64 = user_stack_top - 2 * page_size;
 const transition_pages: usize = 4;
 
@@ -133,6 +137,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Sole BSP, IF clear, NMI masked, exact reserved Threshold bootstrap tree.
     /// Payloads are immutable initialized linked rodata. Retain self on all errors.
     #[cfg_attr(feature = "native_application_test", allow(dead_code))]
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) unsafe fn prepare(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -149,6 +154,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     ///
     /// # Safety
     /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) unsafe fn prepare_with_code_pages(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -173,6 +179,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     ///
     /// # Safety
     /// Same exclusive bootstrap and immutable-source contract as `prepare`.
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) unsafe fn prepare_segments(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -202,6 +209,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Same exclusive bootstrap and immutable-source contract as `prepare`.
     // Keep transient mapping plans out of the suspended dispatcher frame.
     #[cfg_attr(feature = "elf_application_test", inline(never))]
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) unsafe fn prepare_segments_with_initial_stack(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -269,6 +277,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 
     #[cfg_attr(feature = "elf_application_test", inline(never))]
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     unsafe fn prepare_profile(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -512,6 +521,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
         range.base.checked_add(offset)
     }
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) fn read_data(&self, index: usize, offset: u64) -> Option<u64> {
         let address = self.word_address(index, 1, offset)?;
         // SAFETY: Complete aligned word inside this retained private data lease.
@@ -583,6 +593,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
 
+    #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     pub(super) fn write_data(
         &mut self,
         index: usize,
@@ -1493,7 +1504,13 @@ fn make_workspace_stage(
         },
     )
     .map_err(|_| "workspace_owned_mapping_plan")?;
-    make_resident_stage(access, stack, plan)
+    make_resident_stage(
+        access,
+        stack,
+        plan,
+        #[cfg(feature = "owned_multi_region_test")]
+        false,
+    )
 }
 
 #[cfg(feature = "owned_workspace_test")]
@@ -1943,6 +1960,7 @@ fn stack_contains_rsp(stack: physical_range, headroom: u64) -> bool {
         && stack.end().is_some_and(|end| rsp < end)
 }
 
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 fn make_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
@@ -1982,7 +2000,13 @@ fn make_stage<const task_count: usize>(
         },
     )
     .map_err(|_| "owned_mapping_plan")?;
-    make_resident_stage(access, stack, plan)
+    make_resident_stage(
+        access,
+        stack,
+        plan,
+        #[cfg(feature = "owned_multi_region_test")]
+        false,
+    )
 }
 
 #[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
@@ -2031,13 +2055,20 @@ fn make_native_arena_stage<const task_count: usize>(
         },
     )
     .map_err(|_| "owned_arena_plan")?;
-    make_resident_stage(access, stack, plan)
+    make_resident_stage(
+        access,
+        stack,
+        plan,
+        #[cfg(feature = "owned_multi_region_test")]
+        false,
+    )
 }
 
 fn make_resident_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
     plan: mapping_plan,
+    #[cfg(feature = "owned_multi_region_test")] complete_ancestry: bool,
 ) -> Result<staged_mapping, &'static str> {
     let text = (
         linker_address!(kernel_text_start),
@@ -2100,6 +2131,18 @@ fn make_resident_stage<const task_count: usize>(
             },
         };
     }
+    #[cfg(feature = "owned_multi_region_test")]
+    if complete_ancestry {
+        let residency = resident_plan::new_with_ancestry(
+            &plan,
+            &resident,
+            access.alias_entry().ok_or("owned_alias_missing")?,
+            32,
+        )
+        .map_err(|_| "owned_multi_resident_plan")?;
+        return staged_mapping::new_resident(plan, residency)
+            .map_err(|_| "owned_multi_resident_stage");
+    }
     let residency = resident_plan::new(
         &plan,
         &resident,
@@ -2110,6 +2153,7 @@ fn make_resident_stage<const task_count: usize>(
     staged_mapping::new_resident(plan, residency).map_err(|_| "owned_resident_stage")
 }
 
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 fn populate<const task_count: usize>(
     mapping: &staged_mapping,
     access: &mut bootstrap_physical_access_group<task_count>,
@@ -2369,7 +2413,13 @@ fn make_mixed_workspace_stage(
         },
     )
     .map_err(|_| "mixed_owned_mapping_plan")?;
-    make_resident_stage(access, stack, plan)
+    make_resident_stage(
+        access,
+        stack,
+        plan,
+        #[cfg(feature = "owned_multi_region_test")]
+        false,
+    )
 }
 
 #[cfg(feature = "mixed_workspace_test")]
@@ -2410,6 +2460,7 @@ fn populate_mixed_workspace_data(
 /// Exercise real retained resources with one scheduler slot and failed clears.
 /// Unexpected errors halt in the owning scope; only fully reclaimed state returns.
 #[cfg(not(feature = "application_profile_test"))]
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 pub(super) fn prove_rollback(
     allocator: &mut frame_allocator<'_>,
     payloads: [(u64, u64); 2],
@@ -2481,6 +2532,7 @@ pub(super) fn prove_rollback(
 }
 
 #[cfg(not(feature = "application_profile_test"))]
+#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 fn fail(reason: &'static str) -> ! {
     super::interrupts::disable_external_interrupts();
     let mut serial = serial_port::com1();
@@ -2585,5 +2637,181 @@ impl owned_execution_group<3> {
             return Err("workspace_present_restore");
         }
         Ok(result)
+    }
+}
+
+#[cfg(all(
+    feature = "owned_multi_region_test",
+    not(feature = "application_profile_test")
+))]
+impl<const task_count: usize> owned_execution_group<task_count> {
+    /// Native region/source descriptions only. ELF and startup policy remain
+    /// outside this mechanism; no task is published before explicit commit.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, reserved Threshold root, immutable linked
+    /// rodata sources and retained self on every error until explicit finish.
+    #[allow(dead_code)]
+    pub(super) unsafe fn prepare_multi_region(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        images: [super::multi_region_plan::multi_region_image<'_>; task_count],
+    ) -> Result<(), &'static str> {
+        if task_count != 2
+            || self.access.alias_entry().is_some()
+            || self.prepared
+            || self.finishing
+            || self.released
+        {
+            return Err("multi_prepare_state");
+        }
+        // SAFETY: Exclusive bootstrap ownership; retain alias through cleanup.
+        unsafe { self.access.install() }.map_err(|_| "multi_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("multi_bootstrap_stack")?;
+        // SAFETY: Descriptor selection is exclusively owned by this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("multi_bootstrap_state");
+        }
+        for (index, image) in images.into_iter().enumerate() {
+            let (plan, admission, sources, stack_region) = image.into_parts();
+            for source in sources {
+                let start = source.bytes.as_ptr() as u64;
+                if start < linker_address!(kernel_rodata_start)
+                    || start
+                        .checked_add(source.bytes.len() as u64)
+                        .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+                {
+                    return Err("multi_source_extent");
+                }
+            }
+            let mapping = make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?;
+            self.launches[index] = Some(prepared_launch::new_multi_region(
+                mapping,
+                admission,
+                stack_region,
+            ));
+            let launch = self.launches[index]
+                .as_mut()
+                .ok_or("multi_launch_missing")?;
+            // SAFETY: Store the owner before allocation; populate and read back
+            // only its complete data leases via the independent physical alias.
+            unsafe {
+                launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    for (region_index, region) in mapping.plan().regions().enumerate() {
+                        let Some(range) = mapping.data_range(region_index) else {
+                            return false;
+                        };
+                        for offset in (0..range.length).step_by(8) {
+                            let mut bytes = [0; 8];
+                            for (byte_index, byte) in bytes.iter_mut().enumerate() {
+                                *byte = super::multi_region_plan::initialized_byte(
+                                    sources,
+                                    region.extent().start() + offset + byte_index as u64,
+                                );
+                            }
+                            let word = u64::from_le_bytes(bytes);
+                            if !access.write_word(range.base + offset, word)
+                                || access.read_word(range.base + offset) != Some(word)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                })
+            }
+            .map_err(|_| "multi_launch_prepare")?;
+            // SAFETY: Owned transition storage is independently cleared/read back.
+            let lease = unsafe {
+                allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                    self.access.clear_and_verify(range)
+                })
+            }
+            .map_err(|_| "multi_stack_allocate")?;
+            self.stacks[index] = Some(transition_stack {
+                lease,
+                bound: false,
+            });
+            let stack = self.stacks[index].as_mut().ok_or("multi_stack_missing")?;
+            allocator
+                .bind(&stack.lease)
+                .map_err(|_| "multi_stack_bind")?;
+            stack.bound = true;
+            let mut initial = scheduler_frame::initial(admission.bounds().entry());
+            initial.stack_pointer = admission.bounds().initial_stack_pointer();
+            // SAFETY: Complete aligned retained stack tail, unpublished task.
+            unsafe {
+                ptr::write(self.frame(index)?, initial);
+            }
+        }
+        self.prepared = true;
+        Ok(())
+    }
+
+    /// # Safety
+    /// Same exclusive bootstrap/cancel contract as finish; no live consumers.
+    pub(super) unsafe fn multi_finish_with_stack_failure(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        tasks: &mut task_table,
+        circles: &mut circle_table,
+        index: usize,
+    ) -> Result<(), &'static str> {
+        if index >= task_count {
+            return Err("multi_failure_index");
+        }
+        // SAFETY: Forward retained teardown with a single clear failure.
+        unsafe { self.finish_with_failure(allocator, tasks, circles, Some(index)) }
+    }
+
+    /// Privileged proof observation, never a task-supplied pointer grant.
+    pub(super) fn multi_read(&self, index: usize, offset: u64) -> Option<u64> {
+        let address = self.word_address(index, 3, offset.checked_add(256)?)?;
+        // SAFETY: Exact word in this owner's known private mailbox region.
+        unsafe { self.access.read_word(address) }
+    }
+
+    pub(super) fn multi_write(
+        &mut self,
+        index: usize,
+        offset: u64,
+        value: u64,
+    ) -> Result<(), &'static str> {
+        let launch = self
+            .launches
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or("multi_owner")?;
+        let permissions = launch
+            .mapping()
+            .plan()
+            .regions()
+            .nth(3)
+            .ok_or("multi_region")?
+            .permissions();
+        if !self.prepared
+            || self.finishing
+            || self.released
+            || !launch.is_committed()
+            || !permissions.user
+            || !permissions.writable
+            || permissions.executable
+        {
+            return Err("multi_mailbox_permissions");
+        }
+        let address = self
+            .word_address(index, 3, offset.checked_add(256).ok_or("multi_offset")?)
+            .ok_or("multi_mailbox")?;
+        // SAFETY: IF clear/NMI masked, no simultaneous user access, owned RW word.
+        if unsafe { self.access.write_word(address, value) } {
+            Ok(())
+        } else {
+            Err("multi_write")
+        }
     }
 }

@@ -873,6 +873,10 @@ mod tests {
                 owned_dispatcher_smoke::feature,
                 owned_dispatcher_smoke::selected,
             ),
+            (
+                owned_multi_region_smoke::feature,
+                owned_multi_region_smoke::selected,
+            ),
             (dispatcher_smoke::feature, dispatcher_smoke::selected),
             (workspace_dev::feature, workspace_dev::selected),
             (owned_workspace::feature, owned_workspace::selected),

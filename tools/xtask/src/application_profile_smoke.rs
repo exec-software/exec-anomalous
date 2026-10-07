@@ -545,6 +545,8 @@ mod tests {
         assert!(selected(&[feature]));
         assert!(selected(&[
             feature,
+            "owned_dispatcher_test",
+            "owned_multi_region_test",
             "dispatcher_test",
             "scheduler_test",
             "smoke_test",
@@ -558,6 +560,7 @@ mod tests {
                 **value,
                 "application_profile_test"
                     | "owned_dispatcher_test"
+                    | "owned_multi_region_test"
                     | "dispatcher_test"
                     | "scheduler_test"
                     | "smoke_test"
@@ -569,12 +572,16 @@ mod tests {
             assert!(!selected(&[feature, conflict]));
         }
         for other in [
+            owned_dispatcher_smoke::feature,
+            owned_multi_region_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
             owned_workspace::feature,
             desktop_dev::feature,
         ] {
             let features = [feature, other];
+            assert!(!owned_dispatcher_smoke::selected(&features));
+            assert!(!owned_multi_region_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));

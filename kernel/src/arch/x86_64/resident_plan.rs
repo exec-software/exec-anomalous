@@ -67,6 +67,10 @@ pub(super) struct resident_plan {
     alias_entry: u64,
     table_count: usize,
     table_budget: usize,
+    // None preserves the original shared-low-branch profile. The opt-in
+    // profile appends only missing supervisor ancestors, in parent-first order.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    additional_tables: Option<[Option<table_level>; 3]>,
 }
 
 impl resident_plan {
@@ -75,6 +79,37 @@ impl resident_plan {
         requests: &[resident_request],
         borrowed_alias_entry: u64,
         table_budget: usize,
+    ) -> Result<Self, resident_error> {
+        Self::new_profile(
+            user,
+            requests,
+            borrowed_alias_entry,
+            table_budget,
+            #[cfg(any(test, feature = "owned_multi_region_test"))]
+            false,
+        )
+    }
+
+    /// Explicitly admit a user tree which need not share the low resident
+    /// ancestry. Existing user table indexes stay unchanged; missing prefix-zero
+    /// PDPT, PD and PT nodes are appended in that order. This is still geometry,
+    /// not ownership of the resident pages or the borrowed physical alias.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(super) fn new_with_ancestry(
+        user: &mapping_plan,
+        requests: &[resident_request],
+        borrowed_alias_entry: u64,
+        table_budget: usize,
+    ) -> Result<Self, resident_error> {
+        Self::new_profile(user, requests, borrowed_alias_entry, table_budget, true)
+    }
+
+    fn new_profile(
+        user: &mapping_plan,
+        requests: &[resident_request],
+        borrowed_alias_entry: u64,
+        table_budget: usize,
+        #[cfg(any(test, feature = "owned_multi_region_test"))] complete_ancestry: bool,
     ) -> Result<Self, resident_error> {
         if requests.is_empty() {
             return Err(resident_error::empty);
@@ -94,16 +129,26 @@ impl resident_plan {
         {
             return Err(resident_error::invalid_alias);
         }
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        let additional_tables = complete_ancestry.then(|| missing_ancestry(user));
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        let extra_count = additional_tables
+            .as_ref()
+            .map_or(1, |tables| tables.iter().flatten().count());
+        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
+        let extra_count = 1;
         let table_count = user
             .tables()
             .len()
-            .checked_add(1)
+            .checked_add(extra_count)
             .ok_or(resident_error::table_budget_exhausted)?;
         let mut plan = Self {
             regions: [None; resident_capacity],
             alias_entry,
             table_count,
             table_budget,
+            #[cfg(any(test, feature = "owned_multi_region_test"))]
+            additional_tables,
         };
         plan.validate_user_plan(user)?;
         for (index, request) in requests.iter().enumerate() {
@@ -145,19 +190,38 @@ impl resident_plan {
         {
             return Err(resident_error::user_collision);
         }
-        for level in [table_level::directory_pointer, table_level::directory] {
-            if !user
-                .tables()
-                .iter()
-                .any(|node| node.level() == level && node.prefix() == 0)
-            {
-                return Err(resident_error::missing_low_branch);
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        let complete_ancestry = self.additional_tables.is_some();
+        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
+        let complete_ancestry = false;
+        if !complete_ancestry {
+            for level in [table_level::directory_pointer, table_level::directory] {
+                if !user
+                    .tables()
+                    .iter()
+                    .any(|node| node.level() == level && node.prefix() == 0)
+                {
+                    return Err(resident_error::missing_low_branch);
+                }
             }
         }
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        let extra_count = if let Some(tables) = &self.additional_tables {
+            // A same-sized but differently rooted user tree cannot silently
+            // reuse a resident plan with different supplemental ancestors.
+            if *tables != missing_ancestry(user) {
+                return Err(resident_error::changed_table_count);
+            }
+            tables.iter().flatten().count()
+        } else {
+            1
+        };
+        #[cfg(not(any(test, feature = "owned_multi_region_test")))]
+        let extra_count = 1;
         let count = user
             .tables()
             .len()
-            .checked_add(1)
+            .checked_add(extra_count)
             .ok_or(resident_error::table_budget_exhausted)?;
         if count > self.table_budget || count > table_frame_capacity {
             return Err(resident_error::table_budget_exhausted);
@@ -183,6 +247,42 @@ impl resident_plan {
     pub(super) const fn table_count(&self) -> usize {
         self.table_count
     }
+
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(super) const fn completes_ancestry(&self) -> bool {
+        self.additional_tables.is_some()
+    }
+
+    /// Index is relative to the end of the unchanged user table list. Every
+    /// appended node describes prefix zero and is exclusively supervisor-owned.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(super) fn additional_table(&self, index: usize) -> Option<(table_level, u64)> {
+        self.additional_tables
+            .as_ref()?
+            .get(index)?
+            .map(|level| (level, 0))
+    }
+}
+
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+fn missing_ancestry(user: &mapping_plan) -> [Option<table_level>; 3] {
+    let mut result = [None; 3];
+    let mut count = 0;
+    for level in [
+        table_level::directory_pointer,
+        table_level::directory,
+        table_level::leaf,
+    ] {
+        if !user
+            .tables()
+            .iter()
+            .any(|node| node.level() == level && node.prefix() == 0)
+        {
+            result[count] = Some(level);
+            count += 1;
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -399,6 +499,127 @@ mod tests {
         assert_eq!(
             resident_plan::new(&exceeded, &eight, alias, 32),
             Err(resident_error::table_budget_exhausted)
+        );
+    }
+
+    #[test]
+    fn separate_image_and_stack_branches_append_only_missing_ancestry() {
+        // Rounded geometry of the reviewed true/interpreter images plus 64KiB
+        // stack. These are native mapping inputs, not ELF fields or authority.
+        let requests = [
+            (0x40000000, 2, false, false),
+            (0x40002000, 4, false, true),
+            (0x40006000, 1, false, false),
+            (0x40007000, 2, true, false),
+            (0x60000000, 1, false, false),
+            (0x60001000, 47, false, true),
+            (0x60030000, 11, false, false),
+            (0x6003b000, 4, true, false),
+            (0x7fff00000000, 16, true, false),
+        ]
+        .map(
+            |(virtual_address, page_count, is_writable, executable)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions: page_permissions {
+                    user: true,
+                    writable: is_writable,
+                    executable,
+                },
+            },
+        );
+        let user = mapping_plan::new(
+            &requests,
+            &[],
+            mapping_budget {
+                data_pages: 88,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        assert_eq!(user.tables().len(), 8);
+        assert_eq!(user.regions().count(), 9);
+        let regions = [request(0x100000, 2, read_execute)];
+        assert_eq!(
+            resident_plan::new(&user, &regions, alias, 10),
+            Err(resident_error::missing_low_branch),
+        );
+        let resident = resident_plan::new_with_ancestry(&user, &regions, alias, 10).unwrap();
+        assert_eq!(resident.table_count(), 10);
+        assert_eq!(
+            resident.additional_table(0),
+            Some((table_level::directory, 0))
+        );
+        assert_eq!(resident.additional_table(1), Some((table_level::leaf, 0)));
+        assert_eq!(resident.additional_table(2), None);
+        assert_eq!(resident.additional_table(usize::MAX), None);
+        assert_eq!(resident.validate_user_plan(&user), Ok(()));
+        assert_eq!(
+            resident_plan::new_with_ancestry(&user, &regions, alias, 9),
+            Err(resident_error::table_budget_exhausted),
+        );
+    }
+
+    #[test]
+    fn optional_ancestry_has_exact_budget_and_cannot_be_rebound_to_different_branches() {
+        let regions = [request(0x100000, 1, read_execute)];
+        for (address, extra) in [(0x400000, 1), (1 << 30, 2), (1 << 39, 3)] {
+            let user = user(address, 1);
+            let count = user.tables().len() + extra;
+            let resident = resident_plan::new_with_ancestry(&user, &regions, alias, count).unwrap();
+            assert_eq!(resident.table_count(), count);
+            assert_eq!(
+                resident.additional_table(extra - 1),
+                Some((table_level::leaf, 0))
+            );
+            assert_eq!(resident.additional_table(extra), None);
+            assert_eq!(
+                resident_plan::new_with_ancestry(&user, &regions, alias, count - 1),
+                Err(resident_error::table_budget_exhausted),
+            );
+        }
+        let resident =
+            resident_plan::new_with_ancestry(&user(1 << 30, 1), &regions, alias, 6).unwrap();
+        // Both user plans have four nodes, but need different extra ancestors.
+        assert_eq!(
+            resident.validate_user_plan(&user(1 << 39, 1)),
+            Err(resident_error::changed_table_count),
+        );
+        assert_eq!(
+            resident_plan::new_with_ancestry(&user(0x1000, 1), &regions, alias, 7),
+            Err(resident_error::user_collision),
+        );
+        assert_eq!(
+            resident_plan::new_with_ancestry(
+                &user(1 << 30, 1),
+                &regions,
+                alias | user_accessible,
+                6
+            ),
+            Err(resident_error::invalid_alias),
+        );
+        assert_eq!(
+            resident_plan::new_with_ancestry(
+                &user(1 << 30, 1),
+                &[request(
+                    0x100000,
+                    1,
+                    page_permissions {
+                        user: true,
+                        ..read_execute
+                    }
+                )],
+                alias,
+                6
+            ),
+            Err(resident_error::invalid_permissions),
+        );
+        // The user plan already consumes all 32 table slots.
+        let maximum_user = user(1 << 30, 29 * 512);
+        assert_eq!(maximum_user.tables().len(), table_frame_capacity);
+        assert_eq!(
+            resident_plan::new_with_ancestry(&maximum_user, &regions, alias, table_frame_capacity),
+            Err(resident_error::table_budget_exhausted),
         );
     }
 }

@@ -28,6 +28,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "owned_workspace_cpu_test"
                     | "dispatcher_test"
                     | "owned_dispatcher_test"
+                    | "owned_multi_region_test"
                     | "mixed_workspace_test"
                     | "fault_test"
                     | "ny_object_test"

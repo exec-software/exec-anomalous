@@ -50,6 +50,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "shared_veil_test"
                     | "application_profile_test"
                     | "owned_dispatcher_test"
+                    | "owned_multi_region_test"
                     | "circle_test"
                     | "control_test"
                     | "rite_test"

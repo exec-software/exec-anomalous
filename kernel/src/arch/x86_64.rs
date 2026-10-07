@@ -110,7 +110,32 @@ mod dispatcher_runtime;
         feature = "desktop_dev"
     ))
 ))]
+#[cfg(not(feature = "owned_multi_region_test"))]
 #[path = "x86_64/owned_dispatcher_runtime.rs"]
+mod dispatcher_runtime;
+#[cfg(all(
+    feature = "owned_dispatcher_test",
+    not(feature = "application_profile_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[cfg(feature = "owned_multi_region_test")]
+#[path = "x86_64/owned_multi_region_runtime.rs"]
 mod dispatcher_runtime;
 #[cfg(all(
     feature = "application_profile_test",
@@ -306,6 +331,8 @@ global_asm!(
     not(test)
 ))]
 mod memory_test;
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+mod multi_region_plan;
 mod owned_mapping;
 #[cfg(all(
     feature = "memory_test",
@@ -974,8 +1001,35 @@ global_asm!(
         feature = "desktop_dev"
     ))
 ))]
+#[cfg(not(feature = "owned_multi_region_test"))]
 global_asm!(
     include_str!("x86_64/owned_dispatcher_entry.S"),
+    options(att_syntax)
+);
+#[cfg(all(
+    feature = "owned_dispatcher_test",
+    not(feature = "application_profile_test"),
+    not(test),
+    not(any(
+        feature = "fault_test",
+        feature = "circle_test",
+        feature = "control_test",
+        feature = "rite_test",
+        feature = "memory_test",
+        feature = "interrupt_test",
+        feature = "supervision_test",
+        feature = "shell_vessel_test",
+        feature = "input_wait_test",
+        feature = "display_vessel_test",
+        feature = "supervised_renderer_test",
+        feature = "semantic_surface_transport_test",
+        feature = "semantic_surface_presentation_test",
+        feature = "desktop_dev"
+    ))
+))]
+#[cfg(feature = "owned_multi_region_test")]
+global_asm!(
+    include_str!("x86_64/owned_multi_region_entry.S"),
     options(att_syntax)
 );
 #[cfg(all(

@@ -19,6 +19,91 @@ pub(crate) use crate::identity::task_identity;
 
 pub(crate) const task_capacity: usize = 16;
 
+/// An operation budget for the opt-in owned multi-region proof, not an ABI or
+/// path limit. Every interval retains its exact initialized-byte boundaries.
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+pub(crate) const executable_interval_capacity: usize = 16;
+
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+const executable_address_limit: u64 = 1 << 47;
+
+/// Raw declared initialized executable bytes. Validation establishes geometry,
+/// not copied contents, page permissions, mapping ownership or entry authority.
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct executable_interval {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+}
+
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum executable_interval_error {
+    empty,
+    capacity_exhausted,
+    invalid_extent,
+    overlap,
+}
+
+/// Owned canonical disjoint intervals; unused slots cannot admit addresses.
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct executable_interval_set {
+    intervals: [executable_interval; executable_interval_capacity],
+    count: usize,
+}
+
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+impl executable_interval_set {
+    pub(crate) fn new(
+        intervals: &[executable_interval],
+    ) -> Result<Self, executable_interval_error> {
+        if intervals.is_empty() {
+            return Err(executable_interval_error::empty);
+        }
+        if intervals.len() > executable_interval_capacity {
+            return Err(executable_interval_error::capacity_exhausted);
+        }
+        let mut result = Self {
+            intervals: [executable_interval { start: 0, end: 0 }; executable_interval_capacity],
+            count: intervals.len(),
+        };
+        for (slot, interval) in result.intervals.iter_mut().zip(intervals) {
+            if interval.start == 0
+                || interval.start >= interval.end
+                || interval.end > executable_address_limit
+            {
+                return Err(executable_interval_error::invalid_extent);
+            }
+            *slot = *interval;
+        }
+        result.intervals[..result.count].sort_unstable_by_key(|interval| interval.start);
+        if result.intervals[..result.count]
+            .windows(2)
+            .any(|pair| pair[0].end > pair[1].start)
+        {
+            return Err(executable_interval_error::overlap);
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn intervals(&self) -> &[executable_interval] {
+        &self.intervals[..self.count]
+    }
+
+    pub(crate) const fn contains(self, address: u64) -> bool {
+        let mut index = 0;
+        while index < self.count {
+            let interval = self.intervals[index];
+            if address >= interval.start && address < interval.end {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+}
+
 /// Synthetic role metadata used to compare equivalent proof clients.
 ///
 /// The value is assigned by the kernel test fixture. It does not authenticate a
@@ -77,6 +162,8 @@ pub(crate) struct task_bounds {
     stack_start: u64,
     stack_end: u64,
     initial_stack_pointer: u64,
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    executable_intervals: Option<executable_interval_set>,
 }
 
 impl task_bounds {
@@ -105,7 +192,60 @@ impl task_bounds {
             stack_start,
             stack_end,
             initial_stack_pointer,
+            #[cfg(any(test, feature = "owned_multi_region_test"))]
+            executable_intervals: None,
         })
+    }
+
+    /// Opt-in exact initialized executable membership. The legacy code getters
+    /// describe only the entry-containing interval, never a hull across gaps.
+    /// Mapping permissions and copied-byte provenance need separate admission.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(crate) const fn with_executable_intervals(
+        intervals: executable_interval_set,
+        entry: u64,
+        stack_start: u64,
+        stack_end: u64,
+        initial_stack_pointer: u64,
+    ) -> Option<Self> {
+        if stack_start == 0
+            || stack_start >= stack_end
+            || stack_end > executable_address_limit
+            || initial_stack_pointer <= stack_start
+            || initial_stack_pointer > stack_end
+            || initial_stack_pointer >= executable_address_limit
+        {
+            return None;
+        }
+        let mut selected = None;
+        let mut index = 0;
+        while index < intervals.count {
+            let interval = intervals.intervals[index];
+            if interval.start < stack_end && stack_start < interval.end {
+                return None;
+            }
+            if entry >= interval.start && entry < interval.end {
+                selected = Some(interval);
+            }
+            index += 1;
+        }
+        match selected {
+            Some(code) => Some(Self {
+                code_start: code.start,
+                code_end: code.end,
+                entry,
+                stack_start,
+                stack_end,
+                initial_stack_pointer,
+                executable_intervals: Some(intervals),
+            }),
+            None => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(crate) const fn executable_intervals(self) -> Option<executable_interval_set> {
+        self.executable_intervals
     }
 
     pub(crate) const fn code_start(self) -> u64 {
@@ -133,10 +273,18 @@ impl task_bounds {
     }
 
     pub(crate) const fn contains_code(self, address: u64) -> bool {
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        if let Some(intervals) = self.executable_intervals {
+            return intervals.contains(address);
+        }
         address >= self.code_start && address < self.code_end
     }
 
     pub(crate) const fn contains_stack_pointer(self, address: u64) -> bool {
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        if self.executable_intervals.is_some() && address >= executable_address_limit {
+            return false;
+        }
         address > self.stack_start && address <= self.stack_end
     }
 }
@@ -1107,6 +1255,209 @@ mod tests {
         assert!(!bounds.contains_stack_pointer(bounds.stack_start()));
         assert_eq!(bounds.code_start(), 0x1000);
         assert_eq!(bounds.stack_end(), 0x4000);
+        assert_eq!(bounds.executable_intervals(), None);
+    }
+
+    #[test]
+    fn executable_intervals_are_canonical_exact_and_bounded() {
+        let first = executable_interval {
+            start: 0x1003,
+            end: 0x1105,
+        };
+        let adjacent = executable_interval {
+            start: 0x1105,
+            end: 0x1120,
+        };
+        let last = executable_interval {
+            start: 0x9000,
+            end: 0x9087,
+        };
+        let set = executable_interval_set::new(&[last, adjacent, first]).expect("disjoint set");
+        assert_eq!(set.intervals(), &[first, adjacent, last]);
+        for address in [
+            first.start,
+            first.end - 1,
+            adjacent.start,
+            adjacent.end - 1,
+            last.start,
+            last.end - 1,
+        ] {
+            assert!(set.contains(address));
+        }
+        for address in [
+            0,
+            first.start - 1,
+            adjacent.end,
+            0x2000,
+            last.start - 1,
+            last.end,
+            executable_address_limit,
+            u64::MAX,
+        ] {
+            assert!(!set.contains(address));
+        }
+        assert_eq!(
+            executable_interval_set::new(&[]),
+            Err(executable_interval_error::empty)
+        );
+        let many: [_; executable_interval_capacity + 1] =
+            core::array::from_fn(|index| executable_interval {
+                start: 0x1000 + index as u64 * 4,
+                end: 0x1002 + index as u64 * 4,
+            });
+        assert_eq!(
+            executable_interval_set::new(&many),
+            Err(executable_interval_error::capacity_exhausted)
+        );
+        assert_eq!(
+            executable_interval_set::new(&many[..executable_interval_capacity])
+                .unwrap()
+                .intervals()
+                .len(),
+            executable_interval_capacity
+        );
+    }
+
+    #[test]
+    fn executable_intervals_reject_invalid_extents_and_every_overlap_shape() {
+        for (start, end) in [
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (executable_address_limit - 1, executable_address_limit + 1),
+            (executable_address_limit, executable_address_limit + 1),
+            (u64::MAX - 1, u64::MAX),
+        ] {
+            assert_eq!(
+                executable_interval_set::new(&[executable_interval { start, end }]),
+                Err(executable_interval_error::invalid_extent)
+            );
+        }
+        let valid = executable_interval {
+            start: 0x1000,
+            end: 0x2000,
+        };
+        for other in [
+            valid,
+            executable_interval {
+                start: 0x1001,
+                end: 0x1fff,
+            },
+            executable_interval {
+                start: 0x1001,
+                end: 0x2001,
+            },
+            executable_interval {
+                start: 0xfff,
+                end: 0x2001,
+            },
+        ] {
+            for intervals in [[valid, other], [other, valid]] {
+                assert_eq!(
+                    executable_interval_set::new(&intervals),
+                    Err(executable_interval_error::overlap)
+                );
+            }
+        }
+        let ceiling = executable_interval_set::new(&[executable_interval {
+            start: executable_address_limit - 1,
+            end: executable_address_limit,
+        }])
+        .unwrap();
+        assert!(ceiling.contains(executable_address_limit - 1));
+        assert!(!ceiling.contains(executable_address_limit));
+    }
+
+    #[test]
+    fn exact_task_bounds_retain_all_intervals_without_widening_the_code_getters() {
+        let set = executable_interval_set::new(&[
+            executable_interval {
+                start: 0x1010,
+                end: 0x1070,
+            },
+            executable_interval {
+                start: 0x8010,
+                end: 0x8090,
+            },
+        ])
+        .unwrap();
+        for interval in set.intervals() {
+            let bounds =
+                task_bounds::with_executable_intervals(set, interval.start, 0x4000, 0x5000, 0x5000)
+                    .unwrap();
+            assert_eq!(bounds.code_start(), interval.start);
+            assert_eq!(bounds.code_end(), interval.end);
+            assert_eq!(bounds.executable_intervals(), Some(set));
+            for expected in set.intervals() {
+                assert!(bounds.contains_code(expected.start));
+                assert!(bounds.contains_code(expected.end - 1));
+                assert!(!bounds.contains_code(expected.end));
+            }
+            for gap in [0x1000, 0x2000, 0x4000, 0x5000, 0x8000, 0x9000] {
+                assert!(!bounds.contains_code(gap));
+            }
+        }
+        for entry in [
+            0,
+            0x100f,
+            0x1070,
+            0x4000,
+            0x8090,
+            executable_address_limit,
+            u64::MAX,
+        ] {
+            assert!(
+                task_bounds::with_executable_intervals(set, entry, 0x4000, 0x5000, 0x5000)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn exact_task_stack_cannot_overlap_any_interval_or_use_noncanonical_pointers() {
+        let set = executable_interval_set::new(&[
+            executable_interval {
+                start: 0x1000,
+                end: 0x1100,
+            },
+            executable_interval {
+                start: 0x8000,
+                end: 0x8100,
+            },
+        ])
+        .unwrap();
+        for (start, end, rsp) in [
+            (0, 0x4000, 0x4000),
+            (0x3000, 0x3000, 0x3000),
+            (0x4000, 0x3000, 0x3000),
+            (0x3000, 0x4000, 0x3000),
+            (0x3000, 0x4000, 0x4001),
+            (0x1000, 0x1100, 0x1100),
+            (0x7fff, 0x8001, 0x8001),
+            (0x8000, 0x9000, 0x9000),
+            (
+                executable_address_limit - 0x1000,
+                executable_address_limit,
+                executable_address_limit,
+            ),
+            (
+                executable_address_limit - 0x1000,
+                executable_address_limit + 1,
+                executable_address_limit - 16,
+            ),
+        ] {
+            assert!(task_bounds::with_executable_intervals(set, 0x1000, start, end, rsp).is_none());
+        }
+        let bounds = task_bounds::with_executable_intervals(
+            set,
+            0x1000,
+            executable_address_limit - 0x1000,
+            executable_address_limit,
+            executable_address_limit - 16,
+        )
+        .unwrap();
+        assert!(bounds.contains_stack_pointer(executable_address_limit - 8));
+        assert!(!bounds.contains_stack_pointer(executable_address_limit));
     }
 
     #[test]

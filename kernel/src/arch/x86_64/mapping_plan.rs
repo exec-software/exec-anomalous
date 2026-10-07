@@ -10,7 +10,10 @@
 
 use super::paging::{page_permissions, page_size};
 
+#[cfg(not(any(test, feature = "owned_multi_region_test")))]
 pub(super) const region_capacity: usize = 8;
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+pub(super) const region_capacity: usize = 16;
 pub(super) const reservation_capacity: usize = 8;
 pub(super) const table_frame_capacity: usize = 32;
 pub(super) const user_address_limit: u64 = 1 << 47;
@@ -572,11 +575,13 @@ mod tests {
 
     #[test]
     fn descriptor_capacities_and_empty_input_are_explicit() {
-        let requests = core::array::from_fn::<_, 9, _>(|i| {
+        let requests = core::array::from_fn::<_, { region_capacity + 1 }, _>(|i| {
             request(0x400000 + i as u64 * page_size, 1, read_only)
         });
         let reservations = core::array::from_fn::<_, 9, _>(|i| reserve(i as u64 * page_size, 1));
-        assert!(mapping_plan::new(&requests[..8], &reservations[..8], generous).is_ok());
+        assert!(
+            mapping_plan::new(&requests[..region_capacity], &reservations[..8], generous).is_ok()
+        );
         assert_eq!(
             mapping_plan::new(&requests, &[], generous),
             Err(plan_error::region_capacity_exhausted)

@@ -140,6 +140,13 @@ owned-dispatcher-image:
 owned-dispatcher-smoke:
 	cargo xtask owned-dispatcher-smoke
 
+.PHONY: owned-multi-region-image owned-multi-region-smoke
+owned-multi-region-image:
+	cargo xtask owned-multi-region-image
+
+owned-multi-region-smoke:
+	cargo xtask owned-multi-region-smoke
+
 scheduler-smoke:
 	cargo xtask scheduler-smoke
 
@@ -313,6 +320,7 @@ check:
 	cargo test --package kernel --lib --features mixed_workspace_test
 	cargo test --package kernel --lib --features native_editor_workspace_test
 	cargo test --package kernel --lib --features owned_dispatcher_test
+	cargo test --package kernel --lib --features owned_multi_region_test
 	cargo test --package kernel --lib --features supervision_test
 	cargo test --package kernel --lib --features shell_vessel_test
 	cargo test --package kernel --lib --features memory_test
@@ -506,6 +514,9 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features mixed_workspace_test,ny_object_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features application_profile_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_multi_region_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_multi_region_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features owned_multi_region_test,application_profile_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features owned_dispatcher_test,workspace_dev -- -D warnings
 	bash -n scripts/run-virtualbox.sh
 	python3 -B -m unittest discover -s scripts -p test_virtualbox_proof.py

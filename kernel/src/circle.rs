@@ -161,7 +161,8 @@ pub(crate) struct circle_table {
     #[cfg(any(
         test,
         feature = "native_runtime_test",
-        feature = "mixed_workspace_test"
+        feature = "mixed_workspace_test",
+        feature = "owned_multi_region_test"
     ))]
     mapping_capacity: u16,
 }
@@ -173,7 +174,8 @@ impl circle_table {
             #[cfg(any(
                 test,
                 feature = "native_runtime_test",
-                feature = "mixed_workspace_test"
+                feature = "mixed_workspace_test",
+                feature = "owned_multi_region_test"
             ))]
             mapping_capacity: circle_mapping_capacity,
         }
@@ -191,6 +193,16 @@ impl circle_table {
         Self {
             records: [circle_record::empty(); circle_capacity],
             mapping_capacity: 4,
+        }
+    }
+
+    /// Explicit controller policy for a nine-region owned launch. Ordinary
+    /// tables retain their three-mapping limit even when this code is compiled.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(crate) const fn new_multi_region() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: 9,
         }
     }
 
@@ -277,13 +289,15 @@ impl circle_table {
         #[cfg(not(any(
             test,
             feature = "native_runtime_test",
-            feature = "mixed_workspace_test"
+            feature = "mixed_workspace_test",
+            feature = "owned_multi_region_test"
         )))]
         let mapping_limit = circle_mapping_capacity;
         #[cfg(any(
             test,
             feature = "native_runtime_test",
-            feature = "mixed_workspace_test"
+            feature = "mixed_workspace_test",
+            feature = "owned_multi_region_test"
         ))]
         let mapping_limit = self.mapping_capacity;
         let record = self.record_mut(identity)?;
@@ -621,6 +635,60 @@ mod tests {
             arenas.attach_child(next, circle_child_kind::mapping),
             Err(circle_error::child_limit_exceeded)
         );
+    }
+
+    #[test]
+    fn multi_region_mapping_policy_preserves_old_limits_and_exact_lifecycle() {
+        for (mut table, limit) in [
+            (circle_table::new(), 3),
+            (circle_table::new_native_arenas(), 4),
+        ] {
+            let identity = table.create().unwrap();
+            let before = table.snapshot(identity).unwrap();
+            assert_eq!(
+                table.attach_children(identity, circle_child_kind::mapping, 9),
+                Err(circle_error::child_limit_exceeded)
+            );
+            assert_eq!(table.snapshot(identity), Ok(before));
+            table
+                .attach_children(identity, circle_child_kind::mapping, limit)
+                .unwrap();
+            assert_eq!(
+                table.attach_child(identity, circle_child_kind::mapping),
+                Err(circle_error::child_limit_exceeded)
+            );
+        }
+        let mut table = circle_table::new_multi_region();
+        let identity = table.create().unwrap();
+        table
+            .attach_children(identity, circle_child_kind::mapping, 9)
+            .unwrap();
+        let before = table.snapshot(identity).unwrap();
+        assert_eq!(before.children().mappings(), 9);
+        assert_eq!(table.accounting().mappings, 9);
+        assert_eq!(
+            table.attach_child(identity, circle_child_kind::mapping),
+            Err(circle_error::child_limit_exceeded)
+        );
+        assert_eq!(
+            table.detach_children(identity, circle_child_kind::mapping, 10),
+            Err(circle_error::child_count_underflow)
+        );
+        assert_eq!(table.snapshot(identity), Ok(before));
+        table
+            .detach_children(identity, circle_child_kind::mapping, 9)
+            .unwrap();
+        table.destroy(identity).unwrap();
+        assert_eq!(table.accounting(), circle_table::new().accounting());
+        let replacement = table.create().unwrap();
+        assert_ne!(replacement, identity);
+        assert_eq!(
+            table.attach_children(identity, circle_child_kind::mapping, 9),
+            Err(circle_error::stale_identity)
+        );
+        table
+            .attach_children(replacement, circle_child_kind::mapping, 9)
+            .unwrap();
     }
 
     #[test]

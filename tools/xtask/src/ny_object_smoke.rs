@@ -520,6 +520,7 @@ mod tests {
             "mixed_workspace_test",
             "native_editor_workspace_test",
             "owned_dispatcher_test",
+            "owned_multi_region_test",
             "dispatcher_test",
             "scheduler_test",
             "smoke_test",
@@ -536,6 +537,7 @@ mod tests {
                     | "mixed_workspace_test"
                     | "native_editor_workspace_test"
                     | "owned_dispatcher_test"
+                    | "owned_multi_region_test"
                     | "dispatcher_test"
                     | "scheduler_test"
                     | "smoke_test"
@@ -551,6 +553,7 @@ mod tests {
             mixed_workspace::feature,
             application_profile_smoke::feature,
             owned_dispatcher_smoke::feature,
+            owned_multi_region_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
             owned_workspace::feature,
@@ -561,6 +564,7 @@ mod tests {
             assert!(!mixed_workspace::selected(&features));
             assert!(!application_profile_smoke::selected(&features));
             assert!(!owned_dispatcher_smoke::selected(&features));
+            assert!(!owned_multi_region_smoke::selected(&features));
             assert!(!dispatcher_smoke::selected(&features));
             assert!(!workspace_dev::selected(&features));
             assert!(!owned_workspace::selected(&features));

@@ -39,6 +39,12 @@ enum launch_phase {
     poisoned,
 }
 
+#[cfg(any(test, feature = "owned_multi_region_test"))]
+struct multi_region_profile {
+    mapping_count: u16,
+    stack_region: usize,
+}
+
 /// No fallible Drop: retain this value and its allocator/access/lifecycle tables
 /// after any failure until explicit cancellation succeeds or the proof halts.
 #[must_use = "retain launch ownership until cancellation or terminal cleanup succeeds"]
@@ -61,6 +67,8 @@ pub(super) struct prepared_launch {
     address_space_attached: bool,
     mappings_attached: bool,
     phase: launch_phase,
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    multi_region: Option<multi_region_profile>,
 }
 
 impl prepared_launch {
@@ -97,6 +105,8 @@ impl prepared_launch {
             address_space_attached: false,
             mappings_attached: false,
             phase: launch_phase::empty,
+            #[cfg(any(test, feature = "owned_multi_region_test"))]
+            multi_region: None,
         }
     }
 
@@ -140,11 +150,37 @@ impl prepared_launch {
         launch
     }
 
+    /// Controller-selected nine-region ownership, independent of executable
+    /// formats. The supplied admission and exact stack index are revalidated
+    /// against this retained mapping before any physical allocation.
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    pub(super) fn new_multi_region(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        stack_region: usize,
+    ) -> Self {
+        let mapping_count = mapping.plan().regions().count() as u16;
+        let mut launch = Self::new_with_code_pages(mapping, admission, 1);
+        launch.multi_region = Some(multi_region_profile {
+            mapping_count,
+            stack_region,
+        });
+        launch
+    }
+
     pub(super) fn stack_region(&self) -> usize {
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        if let Some(profile) = &self.multi_region {
+            return profile.stack_region;
+        }
         usize::from(self.mapping_count()) - 1
     }
 
     fn mapping_count(&self) -> u16 {
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        if let Some(profile) = &self.multi_region {
+            return profile.mapping_count;
+        }
         #[cfg(any(test, feature = "mixed_workspace_test"))]
         if self.mixed_workspace_profile {
             return 4;
@@ -410,6 +446,10 @@ impl prepared_launch {
     }
 
     fn validate_profile(&self) -> Result<(), launch_error> {
+        #[cfg(any(test, feature = "owned_multi_region_test"))]
+        if let Some(profile) = &self.multi_region {
+            return self.validate_multi_region(profile);
+        }
         let plan = self.mapping.plan();
         #[cfg(not(any(test, feature = "owned_workspace_test")))]
         let workspace = false;
@@ -559,6 +599,71 @@ impl prepared_launch {
             length,
             bounds.entry(),
             self.stack_region(),
+            bounds.initial_stack_pointer(),
+        )
+        .map_err(launch_error::entry)?;
+        if admission != self.admission {
+            return Err(launch_error::invalid_profile);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "owned_multi_region_test"))]
+    fn validate_multi_region(&self, profile: &multi_region_profile) -> Result<(), launch_error> {
+        let plan = self.mapping.plan();
+        let residency = self
+            .mapping
+            .residency()
+            .ok_or(launch_error::invalid_profile)?;
+        if profile.mapping_count != 9
+            || plan.regions().count() != usize::from(profile.mapping_count)
+            || plan.data_pages() > 128
+            || residency.table_count() > 32
+            || plan.regions().any(|region| {
+                let permissions = region.permissions();
+                !permissions.user || (permissions.writable && permissions.executable)
+            })
+        {
+            return Err(launch_error::invalid_profile);
+        }
+        #[cfg(any(test, feature = "owned_workspace_test"))]
+        if self.workspace_profile {
+            return Err(launch_error::invalid_profile);
+        }
+        #[cfg(any(test, feature = "mixed_workspace_test"))]
+        if self.mixed_workspace_profile {
+            return Err(launch_error::invalid_profile);
+        }
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
+        if self.arena_base.is_some() {
+            return Err(launch_error::invalid_profile);
+        }
+        let bounds = self.admission.bounds();
+        let intervals = bounds
+            .executable_intervals()
+            .ok_or(launch_error::invalid_profile)?;
+        let initialized_regions = plan
+            .regions()
+            .filter(|region| {
+                region.permissions().executable
+                    && intervals.intervals().iter().any(|interval| {
+                        interval.start >= region.extent().start()
+                            && interval.end <= region.extent().end()
+                    })
+            })
+            .count();
+        if intervals.intervals().len() < 2 || initialized_regions < 2 {
+            return Err(launch_error::invalid_profile);
+        }
+        let admission = user_entry_plan::with_executable_intervals(
+            plan,
+            intervals,
+            bounds.entry(),
+            profile.stack_region,
             bounds.initial_stack_pointer(),
         )
         .map_err(launch_error::entry)?;
@@ -771,6 +876,316 @@ mod tests {
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 2, stack_top).unwrap();
         prepared_launch::new(mapping, admission)
+    }
+
+    fn multi_region_mapping(variant: usize) -> staged_mapping {
+        let ro = page_permissions {
+            writable: false,
+            ..rw
+        };
+        // The stack deliberately sorts between the two groups of image pages.
+        let mut requests: Vec<_> = [
+            (0x400000, 1, ro),
+            (0x402000, 1, rx),
+            (0x404000, 1, ro),
+            (0x406000, 1, rw),
+            (0x500000, 2, rw),
+            (0x600000, 1, ro),
+            (0x602000, 1, if variant == 8 { ro } else { rx }),
+            (0x604000, 1, ro),
+            (0x606000, if variant == 3 { 121 } else { 1 }, rw),
+        ]
+        .into_iter()
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        )
+        .collect();
+        if variant == 1 {
+            requests.pop();
+        } else if variant == 2 {
+            requests.push(mapping_request {
+                virtual_address: 0x608000,
+                page_count: 1,
+                permissions: ro,
+            });
+        }
+        let guards =
+            [(0, 512), (0x4ff000, 1), (0x502000, 1)].map(|(virtual_address, page_count)| {
+                reserved_request {
+                    virtual_address,
+                    page_count,
+                }
+            });
+        let plan = mapping_plan::new(
+            &requests,
+            &guards,
+            mapping_budget {
+                data_pages: 256,
+                table_frames: 32,
+            },
+        )
+        .unwrap();
+        if variant == 4 {
+            return staged_mapping::new(plan);
+        }
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            32,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    fn multi_region_owner(variant: usize) -> prepared_launch {
+        use crate::task::{executable_interval, executable_interval_set};
+        let mapping = multi_region_mapping(variant);
+        let original = multi_region_mapping(0);
+        let intervals = executable_interval_set::new(&[
+            executable_interval {
+                start: 0x402000,
+                end: 0x402008,
+            },
+            if variant == 6 {
+                executable_interval {
+                    start: 0x402010,
+                    end: 0x402018,
+                }
+            } else {
+                executable_interval {
+                    start: 0x602000,
+                    end: 0x602008,
+                }
+            },
+        ])
+        .unwrap();
+        let admission = if variant == 5 {
+            user_entry_plan::new(original.plan(), 1, 8, 0x402000, 4, 0x502000).unwrap()
+        } else {
+            user_entry_plan::with_executable_intervals(
+                original.plan(),
+                intervals,
+                0x402000,
+                4,
+                0x502000,
+            )
+            .unwrap()
+        };
+        let mut owner =
+            prepared_launch::new_multi_region(mapping, admission, if variant == 7 { 8 } else { 4 });
+        match variant {
+            9 => owner.workspace_profile = true,
+            10 => owner.mixed_workspace_profile = true,
+            11 => owner.arena_base = Some(0x804000),
+            _ => {}
+        }
+        owner
+    }
+
+    fn populate_multi_region(mapping: &staged_mapping, memory: &mut fake_memory) -> bool {
+        for index in 0..mapping.plan().regions().count() {
+            let range = memory.range(mapping.data_range(index).unwrap()).unwrap();
+            let marker = 0xa110_0000_u64 + index as u64;
+            memory.words[range.start] = marker;
+            if memory.words[range.start] != marker
+                || memory.words[range.start + 1..range.end]
+                    .iter()
+                    .any(|word| *word != 0)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn multi_region_revalidates_profile_before_allocation() {
+        for variant in 1..=11 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_multi_region();
+            let mut tasks = task_table::new();
+            let mut owner = multi_region_owner(variant);
+            // SAFETY: Invalid inert profiles must reject before physical access.
+            assert!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid multi-region population")
+                    })
+                }
+                .is_err(),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(tasks.active_count(), 0);
+            assert_eq!(circles.accounting(), circle_table::new().accounting());
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn multi_region_lifecycle_owns_nine_children_and_explicit_nonlast_stack() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_multi_region();
+        let mut tasks = task_table::new();
+        let mut owner = multi_region_owner(0);
+        assert_eq!(owner.stack_region(), 4);
+        let tables = owner.mapping().residency().unwrap().table_count();
+        // SAFETY: Local modeled RAM, every declared initialized interval copied/read back.
+        unsafe {
+            owner.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                populate_multi_region,
+            )
+        }
+        .unwrap();
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(owner.mapping().retained_leases(), 10);
+        assert_eq!(circles.accounting().mappings, 9);
+        assert_eq!(
+            (
+                allocator.accounting().data_owned,
+                allocator.accounting().table_owned
+            ),
+            (10, tables)
+        );
+        let ranges: Vec<_> = (0..9)
+            .map(|index| owner.mapping().data_range(index).unwrap())
+            .collect();
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        assert_eq!(
+            tasks.snapshot(task).unwrap().bounds(),
+            owner.admission().bounds()
+        );
+        assert_eq!(
+            circles
+                .snapshot(task.circle())
+                .unwrap()
+                .children()
+                .mappings(),
+            9
+        );
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+        for range in ranges {
+            assert!(
+                memory.words[memory.range(range).unwrap()]
+                    .iter()
+                    .all(|word| *word == 0)
+            );
+        }
+    }
+
+    #[test]
+    fn multi_region_old_circle_rejects_without_losing_allocated_ownership() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new();
+        let mut tasks = task_table::new();
+        let mut owner = multi_region_owner(0);
+        assert_eq!(
+            unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    populate_multi_region,
+                )
+            },
+            Err(launch_error::circle(circle_error::child_limit_exceeded))
+        );
+        assert_eq!(owner.mapping().retained_leases(), 10);
+        assert_eq!(circles.accounting().address_spaces, 1);
+        assert_eq!(circles.accounting().mappings, 0);
+        assert_eq!(tasks.active_count(), 0);
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+    }
+
+    #[test]
+    fn multi_region_late_population_and_each_cleanup_clear_keep_retryable_ownership() {
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_multi_region();
+        let mut tasks = task_table::new();
+        let mut owner = multi_region_owner(0);
+        assert_eq!(
+            unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    |mapping, memory| {
+                        assert!(populate_multi_region(mapping, memory));
+                        let last = memory.range(mapping.data_range(8).unwrap()).unwrap();
+                        memory.words[last].fill(u64::MAX);
+                        false
+                    },
+                )
+            },
+            Err(launch_error::population_failed)
+        );
+        assert_eq!(owner.mapping().retained_leases(), 10);
+        assert_eq!(tasks.active_count(), 0);
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, initial, &tasks, &circles);
+        // Inactive cleanup clears tables, nine data leases, then the table lease.
+        for failure in 1..=11 {
+            let mut owner = multi_region_owner(0);
+            unsafe {
+                owner.prepare(
+                    &mut allocator,
+                    &mut memory,
+                    &mut circles,
+                    populate_multi_region,
+                )
+            }
+            .unwrap();
+            let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+            memory.fail_clear = Some(memory.clears + failure);
+            assert!(
+                unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }
+                    .is_err()
+            );
+            assert!(owner.mapping().retained_leases() > 0);
+            assert_eq!(owner.task(), Some(task));
+            assert_eq!(
+                circles
+                    .snapshot(task.circle())
+                    .unwrap()
+                    .children()
+                    .mappings(),
+                9
+            );
+            memory.reset_faults();
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
     }
 
     fn workspace_mapping(variant: usize) -> staged_mapping {

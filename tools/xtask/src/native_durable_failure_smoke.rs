@@ -1358,6 +1358,7 @@ mod tests {
             "native_application_test",
             "application_profile_test",
             "owned_dispatcher_test",
+            "owned_multi_region_test",
             "dispatcher_test",
             "scheduler_test",
             "smoke_test",

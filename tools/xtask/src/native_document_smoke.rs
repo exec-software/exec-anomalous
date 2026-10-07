@@ -587,6 +587,7 @@ mod tests {
             ny_object_smoke::feature,
             application_profile_smoke::feature,
             owned_dispatcher_smoke::feature,
+            owned_multi_region_smoke::feature,
             dispatcher_smoke::feature,
             workspace_dev::feature,
             owned_workspace::feature,
@@ -598,6 +599,7 @@ mod tests {
             assert!(!ny_object_smoke::selected(&values));
             assert!(!application_profile_smoke::selected(&values));
             assert!(!owned_dispatcher_smoke::selected(&values));
+            assert!(!owned_multi_region_smoke::selected(&values));
             assert!(!dispatcher_smoke::selected(&values));
             assert!(!workspace_dev::selected(&values));
             assert!(!owned_workspace::selected(&values));
