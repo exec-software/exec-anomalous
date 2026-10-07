@@ -1,6 +1,6 @@
 # ADR 0070: Qualify mixed native workspace admission
 
-- Status: Proposed; native mechanism implemented, qualification in progress
+- Status: Proposed; implemented and qualified as a bounded three-task TCG/KVM admission proof
 - Date: 2026-10-05
 - Related: ADR 0048, ADR 0055, ADR 0067, ADR 0068, ADR 0069
 
@@ -123,9 +123,14 @@ and system/ancestor PSI guard; retain failed attempts and journal evidence.
 The final candidate `a425ebd` completed all four 96/320 MiB TCG/KVM boots with
 full arena retention and exact final resource/CPU restoration. The predecessor's
 refill did not establish retention across service activity and remains separate
-evidence. Final emitted bounds, artifact bindings, regression results and
-VirtualBox admission are recorded in
-the [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
+evidence. Final emitted bounds, artifact bindings, all sixteen required checks
+and affected regressions are recorded in the [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
+
+VirtualBox 7.2.6 reached the kernel but refused this CPU profile before userspace
+entry with `application_cpu_amd_error_pointers`: its AMD guest CPU does not expose
+the required XSaveErPtr guarantee. The isolated VM was powered off. This is a
+retained capability refusal, not successful VirtualBox qualification; the CPU
+admission policy remains unchanged.
 
 ## Remaining integration
 

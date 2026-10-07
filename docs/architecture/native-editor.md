@@ -227,12 +227,13 @@ admission: its existing 64 KiB user stack does not fit the application's 8 KiB
 profile. [ADR 0067](../adr/0067-qualify-retained-native-workspace-admission.md)
 implements that separate retained single-workspace profile with the bridge
 disabled; its [qualification log](../../notebook/Development/2026-10-05%20Owned%20Workspace%20Admission%20Log.md)
-records the evidence. The two 18,432-byte content frames still need qualified
-storage outside its remaining stack margin. [ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md)
-adds the separate eager workspace CPU profile so workspace, editor and service
-can share an explicit CPU ownership contract. A single three-owner coordinator,
-task-bound routes and cross-task focus fencing still follow. Workspace admission
-and CPU ownership alone do not connect the native editor window.
+records the evidence. ADR 0070 below qualifies a separate nine-page arena for
+the two 18,432-byte content frames outside its remaining stack margin.
+[ADR 0068](../adr/0068-qualify-eager-workspace-cpu-ownership.md) adds the separate eager workspace CPU profile so workspace, editor and service
+can share an explicit CPU ownership contract. ADR 0070 qualifies one three-owner
+runtime and task-bound routes with small probes; the real cross-task action and
+focus adapter still follows. Workspace admission and CPU ownership alone do not
+connect the native editor window.
 
 The coordinator must keep workspace display/input, editor session ownership and
 service disk access separate. A submitted editor action holds a desktop

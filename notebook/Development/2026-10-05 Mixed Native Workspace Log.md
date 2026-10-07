@@ -33,9 +33,8 @@ group if pressure, kernel OOM counters, memory availability or monitoring fail.
 This turn copies the prior guard into its own evidence directory. The only
 instrumentation changes add whether a job was active at each sample and UTC
 start/end times in each result. The pure guard self-check passed. No host OOM
-policy, unrelated service or user VM is changed. Final scope and journal results
-will be recorded after qualification; kernel OOM counters alone cannot exclude
-systemd-oomd intervention.
+policy, unrelated service or user VM is changed. Final scope and journal results are recorded below; kernel OOM counters alone
+cannot exclude systemd-oomd intervention.
 
 ## Qualification
 
@@ -76,8 +75,8 @@ revision results, artifact hashes and regression outcomes follow below.
 The full first-revision `make check` passed. Its scope peaked at 4,296,974,336
 bytes and recorded 5,587 MemoryHigh events while staying below MemoryMax. The
 minimum observed host available memory was 22,422,441,984 bytes. No kernel/scope
-OOM event or pressure-guard abort occurred. The final source receives a separate
-complete check; this earlier run is retained as predecessor evidence.
+OOM event or pressure-guard abort occurred. The final source passed its separate complete check; this earlier run is
+retained as predecessor evidence.
 
 ## Final native candidate
 
@@ -109,8 +108,8 @@ passed. The four-cell matrix scope peaked at 1,180,598,272 bytes, with no guard
 abort or recorded OOM event. Exact artifact hashes were checked against the
 matrix outputs before starting final regressions. The final `make check` also passed on 2026-10-07. It peaked at 2,159,415,296
 bytes with minimum host available memory 17,688,039,424 bytes and no scope limit,
-OOM or guard-abort event. Remaining boot regressions, the VirtualBox capability
-attempt and the memory/journal audit are recorded below.
+OOM or guard-abort event. The remaining boot regressions, VirtualBox capability attempt and
+memory/journal audit are recorded below.
 
 ## Emitted control and stack review
 
@@ -135,8 +134,8 @@ restoration precede unpublication and resource release.
 
 The dormant continuation is bounded at 9,968 bytes. The flat kernel leaves
 147,456 bytes below Threshold's existing staging limit; resident end `0x194000`
-is below the existing 2 MiB bound. No stack, staging window or mapping capacity
-was widened for this proof. Runtime supervisor storage is 29,408 bytes, separate
+is below the existing 2 MiB bound. No existing stack or staging window was enlarged; the additional workspace
+arena uses the explicit mixed profile within existing fixed capacities. Runtime supervisor storage is 29,408 bytes, separate
 from the 144 owned frames; no presentation stage is included.
 
 All three fixtures are stackless leaf instruction streams with complete byte and
@@ -150,6 +149,100 @@ These numeric bounds cover admitted initialization, gates, timer handling,
 expected quiescent service fault and cleanup. Arbitrary nested exceptions/NMI
 and fatal panic/string-slice diagnostics are outside those bounds. Actual
 workspace/editor/service payloads will require a new emitted review.
+
+## Repository regressions
+
+All sixteen required targets passed against the frozen final source on
+2026-10-07. Each result retains its command, timestamps, transcript and monitored
+scope; builds and guests were serialized.
+
+| Target | Result |
+| --- | --- |
+| `make check` | Passed |
+| `make smoke` | Passed |
+| `make fault-smoke` | Passed |
+| `make circle-smoke` | Passed |
+| `make control-smoke` | Passed |
+| `make rite-smoke` | Passed |
+| `make scheduler-smoke` | Passed |
+| `make supervision-smoke` | Passed |
+| `make shell-vessel-smoke` | Passed |
+| `make memory-smoke` | Passed |
+| `make interrupt-smoke` | Passed |
+| `make input-wait-smoke` | Passed |
+| `make shell-smoke` | Passed |
+| `make semantic-surface-transport-smoke` | Passed |
+| `make semantic-presentation-smoke` | Passed |
+| `make normal-exclusion` | Passed |
+
+The affected profiles also passed:
+
+- `make application-profile-smoke`: CPU isolation, guarded copies, selected fault
+  classes and exact cleanup at 96/320 MiB.
+- `make native-interactive-smoke`: physical editing/saves and cold disk recovery.
+- `make owned-workspace-smoke` and `make owned-workspace-cpu-smoke`: each verified
+  21 keyboard, 465 pointer/Appearance and 26 graphics frames, followed by 95 editor
+  frames, with context/fault/watchdog/exit and shell-fallback cleanup.
+- `make workspace-smoke`: 512 legacy desktop frames and lifecycle recovery.
+
+## VirtualBox and final audit
+
+The exact final image was attempted with VirtualBox 7.2.6, one CPU and 256 MiB,
+using a private configuration, IPC namespace and disk. It reached the kernel,
+then emitted `kernel.mixed_workspace_test.failed` with reason
+`application_cpu_amd_error_pointers` before any user task was admitted. The AMD
+guest CPU lacks the required XSaveErPtr guarantee. No CPU spoofing, admission
+weakening or alternate backend concealed this refusal. `vbox-mixed/receipt.json`
+retains the failed result and confirmed powered-off cleanup. Host VM cleanup is
+not proof of guest task release or successful VirtualBox qualification.
+
+The final audit covers eighteen uniquely named guarded attempts. Initial compile
+and lint failures, the corrected retention compile failure and VirtualBox refusal
+remain failed attempts; all final required and affected test commands passed.
+Every attempted scope has complete results, final memory samples and a stopped
+monitor. Recorded job intervals do not overlap. All 431 frozen source hashes and
+paths, final artifact hashes, exact commands and available journals were checked.
+
+Across both work periods the maximum scope peak was 4,296,974,336 bytes
+(4.002 GiB) and minimum observed host available memory was 17,688,039,424 bytes
+(16.473 GiB). Only the predecessor `check` scope recorded MemoryHigh events:
+5,587 soft-limit events, with no hard-limit event. No kernel/scope OOM event,
+pressure-guard abort or matching kill in accessible unit/oomd journals was
+observed. These are sampled and accessible records, not complete system telemetry;
+garbage-collected unit counters are explicitly unavailable. Existing host OOM
+policies and unrelated workloads were unchanged. No QEMU or VirtualBox process
+from the task remained after qualification.
+
+`final-audit/receipt.json` binds the results, source, artifacts, emitted review,
+memory records and journal evidence. The four baseline images were rebuilt under
+the same guard; their exact byte comparison follows below.
+
+## Baseline image comparison
+
+The normal image is byte-identical to baseline. The three workspace images have
+new hashes, with every changed byte independently explained against retained
+baseline images and matching ELF LOADs:
+
+| Image | Changed image bytes | Changed kernel bytes | Final SHA-256 |
+| --- | ---: | ---: | --- |
+| Workspace | 9 | 1 | `8aa7f44f3f3a444e8b5c2124091e39408c4bc1c1c73087719d98c6f236d71408` |
+| Owned workspace | 10 | 3 | `7f819e6df5969c4894919215e9fd48f3b6d93743b03505b806ab6eeaa4fc4554` |
+| Owned workspace CPU | 11 | 3 | `cc2b16108fac639bb54014fd241837d1a34d35ccf53f11f85e8fa395ac70e0a4` |
+
+Kernel changes are read-only Rust diagnostic Location line fields:
+`circle.rs` 207→219 (column 9) in all three, and `prepared_launch.rs` 449→534
+(column 17) in the two owned profiles. Source expressions and columns are
+unchanged. Other changed image bytes are the correctly recomputed kernel and
+manifest FNV32 fields. Threshold stages, executable kernel text, initialized
+writable data, embedded workspace payload/data and every other image byte are
+identical. This does not claim whole-ELF debug metadata equality.
+
+`workspace-delta/workspace-delta-review.json` binds the retained old/new images,
+matching baseline ELFs, source expressions and independent checksum calculation.
+Its SHA-256 is `9bba1c5b2ca37fadde99a1bd8e4a2ae9627296fbdc3f4979e895567202817ee5`.
+The final compared images and legacy workspace ELF are retained separately from
+mutable `build/` outputs. All three affected guest regressions passed independently
+of this byte comparison.
 
 ## Remaining product work
 

@@ -189,7 +189,7 @@ peak and 14.771 GiB minimum available host memory across all attempts.
 
 Two editor content buffers need storage outside the nearly full workspace
 stack. ADR 0070 below implements a separate nine-page arena and three retained
-task owners, with qualification in progress. Executing the real coordinator
+task owners, qualified by bounded TCG/KVM probes. Executing the real coordinator
 still needs focus/input, observation and document routing without competing
 framebuffer owners.
 The portable bridge remains disabled in native images, so workspace admission
@@ -221,7 +221,7 @@ retains exact successful and failed evidence, journal limits and source bindings
 
 The split coordinator below implements the portable role routing, borrowed
 frame ownership and focus/publication barrier. Native mixed-owner admission is
-implemented separately under ADR 0070 and is undergoing qualification. The
+qualified separately under ADR 0070 using bounded TCG/KVM probes. The
 native bridge remains disabled; Electron Antimatter and product Milestone 1 are
 still incomplete.
 
@@ -238,8 +238,9 @@ after storage-service loss and accepted-save progress after workspace loss.
 The same bridge can now retain two caller-supplied immutable frame buffers and
 return old storage after complete publication. Its compact action/update owners
 carry references and metadata, while the composed host tests use two heap-backed
-18,432-byte slots. This removes pixel arrays from those value returns; it does
-not yet qualify their guest mapping or the expanded native call stack.
+18,432-byte slots. This removes pixel arrays from those value returns. ADR 0070
+below qualifies their guest arena geometry and retention using small probes; the expanded real
+application call stack remains to be qualified.
 
 The new composed tests exercise the real durable store and complete compositor,
 late saved-B acknowledgement while C remains dirty, immutable pending frames,
@@ -256,7 +257,7 @@ workspace/editor/service payloads, copied action adapter and visible editor
 window remain the next integration; this portable gate enables no new guest
 launcher entry or Electron frontend.
 
-## Mixed native workspace admission — qualification in progress
+## Mixed native workspace admission — bounded native proof
 
 [ADR 0070](../../docs/adr/0070-qualify-mixed-native-workspace-admission.md)
 implements three isolated CPL3 probes with workspace/editor/service roles, one
@@ -276,9 +277,15 @@ workspace renderer or durable service payload runs in this profile.
 The final candidate `a425ebd` passed four TCG/KVM boots at 96 and 320 MiB,
 including full workspace arena retention after service retirement. The final
 comparison preserves all original pattern bytes except the two exact
-workspace/editor packet words; no refill can hide corruption. Full regression
-checks are in progress. Final emitted bounds, artifact comparisons, VirtualBox
-admission and regression results are recorded in the
+workspace/editor packet words; no refill can hide corruption. All sixteen
+required checks and affected application, interactive-save/recovery and workspace
+regressions passed. The gate stack bound is 5,927/16,384 bytes and bootstrap plus
+one conservative IRQ is 31,759/65,536. VirtualBox 7.2.6 reached the kernel but
+refused its AMD CPU profile before userspace entry because XSaveErPtr is absent;
+the isolated VM powered off. The normal image is unchanged; workspace images
+differ only in diagnostic line metadata and corresponding manifest hashes. No
+OOM kill or guard abort was observed; the earlier full check recorded soft-limit
+reclaim events. Exact comparisons and memory/journal evidence are recorded in the
 [Mixed Native Workspace Log](../Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md).
 
 ## Native filesystem — architecture selected, implementation pending

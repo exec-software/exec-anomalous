@@ -119,7 +119,7 @@ scope/journal outcomes, including failed attempts.
 [ADR 0070](0070-qualify-mixed-native-workspace-admission.md) now implements one
 runtime for three mixed layouts, a workspace frame arena, selected-task
 gate/IRQ/fault and eager CPU ownership, task-bound routes and role-specific
-retirement. Its small native probes are undergoing qualification. They do not
+retirement. Its small native probes are qualified under TCG/KVM. They do not
 execute this portable coordinator, the workspace renderer, an editor session or
 a document service; the portable qualification above remains a host result.
 
