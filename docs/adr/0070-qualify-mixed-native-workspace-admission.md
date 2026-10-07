@@ -147,3 +147,11 @@ or establish an Electron/Antimatter port.
 opt-in copied application codec and workspace receipt adapter on the host,
 without a shadow editor. Binding its trusted receive seam to the actual native
 routes and selecting the three real payloads remain separate guest work.
+
+The subsequent [ADR 0072](0072-integrate-a-native-editor-workspace.md) implements
+that native integration with the real workspace, sole editor session and durable
+service. Its sixteen-boot TCG/KVM matrix and final emitted CPU/stack review now
+cover physical input, composed pixels, delayed-save/service-loss behavior, cold
+recovery and cleanup. Its required checks, regressions and final audit also
+passed. This follow-on does not expand the claims
+of the admission probes above or establish a complete Electron Antimatter port.

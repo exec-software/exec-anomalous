@@ -1,6 +1,6 @@
 # ADR 0071: Compose a copied remote editor adapter
 
-- Status: Proposed; copied host composition qualified, guest integration pending
+- Status: Proposed; copied host composition qualified, native follow-on in ADR 0072
 - Date: 2026-10-07
 - Related: ADR 0065, ADR 0066, ADR 0069, ADR 0070
 
@@ -153,3 +153,12 @@ was 3.207 GiB. The
 records exact hashes, test cases, memory samples and journal limitations. These
 are host adapter and existing-image regression results, not new native payload
 execution or an emitted stack bound for the copied adapter.
+
+The subsequent [ADR 0072](0072-integrate-a-native-editor-workspace.md) binds this
+checked receive adapter to installed native routes and runs the real three
+payloads under one CPU/dispatch owner. Its sixteen-boot TCG/KVM matrix and final
+emitted review cover the native integration left open here, including composed
+physical editing, delayed save, service loss, cold recovery and cleanup. Its
+required checks, regressions and final audit also passed. The host qualification
+above remains a separate historical result; full
+Electron/React/CodeMirror Antimatter execution remains open.

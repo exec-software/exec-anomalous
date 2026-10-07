@@ -1,6 +1,6 @@
 # ADR 0072: Integrate a native editor workspace
 
-- Status: Proposed; implementation in progress, native qualification pending
+- Status: Proposed; bounded native integration qualification complete
 - Date: 2026-10-07
 - Related: ADR 0045, ADR 0048, ADR 0063, ADR 0065, ADR 0067, ADR 0068, ADR 0070, ADR 0071
 
@@ -216,29 +216,69 @@ instead of dropping retained owners or silently continuing another profile.
 
 ## Qualification
 
-Qualification is pending. Require focused canonical and malformed ANEW/ANDH
-tests, warnings-denied host/freestanding checks, exact payload packaging and
-normal-image exclusion. Inspect the final linked RX/data, call targets,
-application stacks and kernel entry/IRQ/bootstrap bounds; record artifact hashes
-and any capacity margin instead of carrying forward an earlier build's result.
+The final native matrix `matrix-v2`, retained as
+`native-editor-workspace-proof-6wzvzkjj`, passed sixteen initial/cold boots:
+TCG and KVM, each at 96 and 320 MiB, with held-reply mode one and committed-save
+service-loss mode two. Physical PS/2 keyboard and pointer traces exercise the
+composed window, B then C edits, delayed B acknowledgement with dirty C, later
+clean save, unknown save after service loss, continued editing, close and exact
+resource restoration. Cold recovery uses the same disposable media and supplies
+no expected document text through startup.
 
-Run physical-keyboard traces in the composed native window, including changed
-edits, pending B then C, delayed B acknowledgement with dirty C, a subsequent
-clean save, service commit followed by lost reply, continued editing with an
-unknown save, explicit close and exact resource restoration. Cold-boot the same
-disposable media with a fresh service and no expected text in startup. Use
-literal host packet/media expectations alongside composed pixel checks; reject
-missing, duplicate, reordered, truncated or early-terminal evidence.
+The matrix checked 140 complete desktop frames comprising 107,520 rows and 96
+stable screenshot comparisons. It recorded 208 input events with zero loss,
+176 expected role denials and 48 orderly task exits, with zero task faults or
+bad-copy events. Literal packet/media expectations and composed pixel checks
+remain distinct evidence; transport acknowledgement alone establishes none of
+these application outcomes.
 
-Exercise available TCG/KVM at 96 and 320 MiB and attempt isolated VirtualBox
-without weakening CPU capability admission. A capability refusal remains a
-refusal, not a successful application boot. Run all sixteen repository-required
-checks and affected existing-profile regressions, compare baseline artifacts,
-and keep failed attempts in the qualification record.
+Final emitted review binds these artifacts:
 
-Serialize builds and VMs with one build job under the established 4 GiB
-`memory.high`, 6 GiB `memory.max` and 512 MiB scope swap limits. Monitor host and
-ancestor memory pressure and preserve the abort/journal evidence. Native success,
-measured memory bounds and final acceptance will be recorded only after those
-checks complete. Broader Antimatter runtime support and the subsequent native/ELF
-behavioral comparison remain separate milestones.
+| Artifact | SHA-256 |
+| --- | --- |
+| Kernel ELF | `590f39ec45a310392d062af1aa629a9e97742ab46f34247aaabe0e05038a3497` |
+| Workspace ELF | `2f5aa6d3bfa61dc13259a1056a20513842a58ebca31c273c480aa1b7c134a137` |
+| Shared editor/service ELF | `91525f16f278c70f3a9edf183079b9250a027f392dba30529af9cade2aba6eb2` |
+| Boot image | `0d0284832ef85a58c260c341aaa3105c84d68abfa837a6b7923d25e9d5b49acf` |
+
+The workspace contains 102,868 bytes RX and 208 bytes initialized data; the
+shared application contains 23,760 bytes RX and 4,288 bytes initialized data.
+The flat kernel is 294,912 bytes within the unchanged 393,216-byte Threshold
+capacity. Conservative emitted stack/control review establishes:
+
+| Path | Bound in bytes | Available bytes |
+| --- | ---: | ---: |
+| Workspace user stack | 26,704 | 65,536 |
+| Editor/service user stack | 4,816 | 8,192 |
+| Privilege gate plus one idle IRQ | 6,230 | 16,384 |
+| Bootstrap plus one IRQ | 32,375 | 65,536 |
+
+These are emitted bounds, not runtime high-water measurements. The independent
+CPU review checks integer-only entry/return paths, eight explicit FX image
+instructions, disjoint retained CPU images, root/TSS ordering and terminal
+restoration. The admitted reviews exclude fatal diagnostic paths, arbitrary
+nested exceptions/NMI and faults during CPU save/restore. After the host-only
+verification corrections at `8bc98bb`, all four artifacts reproduced
+byte-for-byte; kernel, vessel and shared-library source were unchanged.
+
+Both isolated VirtualBox 7.2.6 attempts, including the final image, stopped at
+`interactive_fixture_signature`: this profile expects the QEMU fw_cfg fixture.
+It did not reach native task startup. That attempt is a fixture failure, not
+an observed CPU-admission refusal or successful application qualification; no
+CPU policy was weakened.
+
+All sixteen required checks (`required-v2`), affected mixed-admission,
+interactive-save/recovery, owned-CPU and 512-frame desktop regressions passed.
+All four rebuilt baseline images are byte-identical. The final audit binds
+447 unchanged source/configuration files, exact emitted and guest receipts,
+and all 22 guarded scopes including failed attempts. No OOM counter increase,
+pressure abort or attributable journal kill was observed. The overall peak was
+4.0015 GiB with 3,041 soft-limit reclaim events in an earlier failed check;
+the successful required suite peaked at 2.94 GiB. Accessible journals are partial
+and missing unit counters remain unavailable, not zero. Focused codec tests,
+warnings-denied checks, packaging and normal exclusion results are retained in the
+[qualification log](../../notebook/Development/2026-10-07%20Native%20Editor%20Workspace%20Log.md).
+Continue serializing builds and VMs with one build job under 4 GiB `memory.high`,
+6 GiB `memory.max` and 512 MiB scope swap limits, with host/ancestor pressure
+monitoring. Broader Antimatter runtime support and the native/ELF behavioral
+comparison remain separate milestones.

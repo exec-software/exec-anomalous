@@ -137,7 +137,7 @@ execution admission and cross-task integration come before the same live
 contract through the userspace ELF loader. Neither copied desktop views nor an
 ELF container may become a second save owner or bypass document disclosure policy.
 
-## Portable editor workspace bridge — native integration pending
+## Portable editor workspace bridge — host foundation
 
 The default-off `native_editor_bridge` feature connects a separate session owner
 to a Native Editor window under
@@ -307,11 +307,11 @@ are byte-identical; all 436 frozen source/configuration files stayed unchanged.
 The three guarded scopes peaked at 3.207 GiB with no observed OOM, pressure abort
 or failed job. The
 [Remote Editor Adapter Log](../Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
-records the evidence and memory limits. This does not yet select real guest
-payloads: checked native receive bindings, workspace-only input/display,
-service-specific route adaptation, emitted stack/capacity review and a visible
-three-task editor window remain the next integration. Full Antimatter/Electron
-execution remains open.
+records that checkpoint's evidence and memory limits. It selected no real guest
+payloads. ADR 0072 below adds checked native receive bindings, workspace-only
+input/display, service-specific route adaptation, emitted stack/capacity review
+and a visible three-task editor window. Full Antimatter/Electron execution
+remains open.
 
 ## Native editor workspace — three-owner integration
 
@@ -324,10 +324,20 @@ requests. The editor opens in a desktop window using two borrowed arena frames.
 
 The opt-in `native-editor-workspace-build` and `native-editor-workspace-smoke`
 commands inspect the three private task layouts and exercise the composed window,
-delayed replies, service loss and cold recovery. Native qualification is in
-progress; no successful guest result is claimed here yet. This bounded Rust
-reference is another ABI integration gate. Full Electron Antimatter, a general
-executable launcher and product Milestone 1 remain open.
+delayed replies, service loss and cold recovery. The final native matrix passed
+16 initial/cold boots across TCG/KVM at 96 and 320 MiB, verifying 140 complete
+desktop frames and 96 stable captures. A late acknowledgement for B leaves newer
+C dirty; the next save becomes clean. A service cut after committing B leaves
+the save unknown while editing C continues; a fresh boot recovers B from disk.
+All three owners exit and all 720 owned frames are restored. All sixteen required
+checks and affected regressions passed; the four baseline images are unchanged.
+No OOM kill or pressure abort was observed. An earlier check reached the 4 GiB
+soft limit and reclaimed memory; the successful required run peaked at 2.94 GiB.
+VirtualBox still stops at this profile's QEMU-specific fixture admission. The
+[Native Editor Workspace Log](../Development/2026-10-07%20Native%20Editor%20Workspace%20Log.md)
+records qualification, emitted bounds and remaining platform limits. This
+bounded Rust reference is another ABI integration gate. Full Electron
+Antimatter, a general executable launcher and product Milestone 1 remain open.
 
 ## Native filesystem — architecture selected, implementation pending
 

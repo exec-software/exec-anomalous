@@ -312,9 +312,9 @@ with drained queues; pending-save failure remains a later integration case.
 This checkpoint uses small native assembly probes to qualify the combined
 mechanism. Its workspace `f3` entry is a proof operation, and its role capability
 probe performs no disk access. It does not execute the actual workspace, editor
-session, durable store, physical-input adapter or compositor. Those payloads,
-their native transport binding and expanded emitted call graphs remain the next
-integration step. ADR 0071 below composes the remote application adapter on the host. The
+session, durable store, physical-input adapter or compositor. ADR 0071 below
+composes the remote application adapter on the host, and ADR 0072 connects the
+real payloads through installed native routes. The
 [mixed admission log](../../notebook/Development/2026-10-05%20Mixed%20Native%20Workspace%20Log.md)
 records implementation and qualification evidence.
 
@@ -341,10 +341,10 @@ before releasing the fence and cannot imply a durable save.
 
 The [Remote Editor Adapter Log](../../notebook/Development/2026-10-07%20Remote%20Editor%20Adapter%20Log.md)
 tracks the copied host composition with the actual editor, durable store and row
-compositor. No guest profile selects these opt-in features yet. Real native
-integration must replace pair-specific route assumptions, assign workspace-only
-input/display and service-only disk rights, and qualify final emitted ownership,
-stacks, physical input, composed pixels, late saves and cold recovery together.
+compositor. That checkpoint selected no guest profile. ADR 0072 below replaces
+pair-specific route assumptions, assigns workspace-only input/display and
+service-only disk rights, and qualifies emitted ownership, stacks, physical
+input, composed pixels, late saves and cold recovery together.
 
 ## Opt-in native desktop integration
 
@@ -360,5 +360,9 @@ correlation. Its fields do not grant authority; the kernel authenticates every
 operation against the selected owner. ANDH is a qualification-only delayed-reply
 marker on the editor/service route. Neither changes ANDC or the durable disk
 format. This profile is separate from the default desktop and the older native
-pair, and its native qualification is pending. It does not establish a stable
-`.re` container or complete Antimatter runtime support.
+pair. Its 16-boot TCG/KVM matrix at 96 and 320 MiB checks 140 complete desktop
+frames, delayed saves, continued editing after a lost committed reply, cold
+recovery and exact retirement of all three owners. The
+[Native Editor Workspace Log](../../notebook/Development/2026-10-07%20Native%20Editor%20Workspace%20Log.md)
+records artifact, regression and resource evidence. It does not establish a
+stable `.re` container or complete Antimatter runtime support.
