@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Pure completion shape checks for the bounded three-boundary controller.
+//! Pure completion shape checks for the bounded four-boundary controller.
 //! The runtime separately authenticates the task, saved frames and sealed call
 //! authority. Result bits carry no Linux interpretation or mapping authority.
 use super::scheduler_test::scheduler_frame;
@@ -36,7 +36,8 @@ impl completion {
         let expected_action = match (raw_calls, caller_returns) {
             (1, 0) => 0,
             (2, 1) => 0,
-            (3, 2) => 2,
+            (3, 2) => 0,
+            (4, 3) => 2,
             _ => return Err(reply_error::phase),
         };
         if value.data != expected_action {
@@ -184,9 +185,9 @@ mod tests {
     }
 
     #[test]
-    fn accepts_three_phases_without_interpreting_result_bits() {
+    fn accepts_four_phases_without_interpreting_result_bits() {
         for result in [0, 1, 0x8000_0000_0000_0000, u64::MAX] {
-            for (raw_calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
+            for (raw_calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
                 assert_eq!(
                     completion::decode(
                         u64::MAX,
@@ -206,30 +207,37 @@ mod tests {
 
     #[test]
     fn stale_and_zero_sequences_do_not_change_the_supplied_frame() {
-        for (current, supplied) in [
-            (0, 0),
-            (0, 1),
-            (2, 0),
-            (2, 1),
-            (3, 2),
-            (1, 2),
-            (1, u64::MAX),
-        ] {
-            let value = reply(supplied, 2, 7);
-            let before = frame_words(value);
-            assert_eq!(
-                completion::decode(current, 2, 1, value),
-                Err(reply_error::sequence)
-            );
-            assert_eq!(frame_words(value), before);
+        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
+            for (current, supplied) in [
+                (0, 0),
+                (0, 1),
+                (1, 0),
+                (1, 2),
+                (2, 1),
+                (2, 3),
+                (3, 2),
+                (3, 4),
+                (4, 3),
+                (4, 5),
+                (u64::MAX, 0),
+                (u64::MAX, u64::MAX - 1),
+            ] {
+                let value = reply(supplied, action, 7);
+                let before = frame_words(value);
+                assert_eq!(
+                    completion::decode(current, calls, returns, value),
+                    Err(reply_error::sequence)
+                );
+                assert_eq!(frame_words(value), before);
+            }
         }
     }
 
     #[test]
     fn invalid_phase_and_action_are_rejected_without_wrapping() {
-        for calls in [0, 1, 2, 3, 4, u64::MAX] {
-            for returns in [0, 1, 2, 3, u64::MAX] {
-                if matches!((calls, returns), (1, 0) | (2, 1) | (3, 2)) {
+        for calls in [0, 1, 2, 3, 4, 5, u64::MAX] {
+            for returns in [0, 1, 2, 3, 4, u64::MAX] {
+                if matches!((calls, returns), (1, 0) | (2, 1) | (3, 2) | (4, 3)) {
                     continue;
                 }
                 assert_eq!(
@@ -238,7 +246,7 @@ mod tests {
                 );
             }
         }
-        for (calls, returns, accepted) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
+        for (calls, returns, accepted) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
             for action in [0, 1, 2, 3, u64::MAX] {
                 if action != accepted {
                     assert_eq!(
@@ -252,7 +260,7 @@ mod tests {
 
     #[test]
     fn every_staged_or_reserved_word_rejects_without_changing_frame() {
-        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
+        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
             for field in 0..3 {
                 for bad in [1, u64::MAX] {
                     let mut value = reply(2, action, 0xfedc_ba98_7654_3210);
@@ -307,7 +315,16 @@ mod tests {
 
     #[test]
     fn caller_read_rejects_stale_zero_and_wrong_sequence_without_touching_frame() {
-        for (current, supplied) in [(0, 0), (0, 1), (2, 0), (2, 1), (3, 2), (2, 3)] {
+        for (current, supplied) in [
+            (0, 0),
+            (0, 1),
+            (2, 0),
+            (2, 1),
+            (3, 2),
+            (2, 3),
+            (4, 3),
+            (3, 4),
+        ] {
             let value = read_request(supplied, 0x1000, 0x2000, 1);
             let before = frame_words(value);
             assert_eq!(

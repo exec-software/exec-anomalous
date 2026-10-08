@@ -1,4 +1,4 @@
-//! Resume one unchanged interpreter through two supervised userspace replies.
+//! Resume one unchanged interpreter through three supervised userspace replies.
 //! ELF interpretation and Linux operation policy remain outside this module.
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
@@ -83,6 +83,32 @@ struct copy_observation {
     length: usize,
     bytes: [u8; copy_journal_capacity],
 }
+impl copy_observation {
+    fn clear(&mut self) {
+        for byte in &mut self.bytes {
+            // SAFETY: Exclusive retained diagnostic journal, not caller memory.
+            unsafe { ptr::write_volatile(byte, 0) };
+        }
+        self.attempts = 0;
+        self.successes = 0;
+        self.rejections = 0;
+        self.sequence = 0;
+        self.address = 0;
+        self.length = 0;
+    }
+    fn is_clear(&self) -> bool {
+        self.attempts == 0
+            && self.successes == 0
+            && self.rejections == 0
+            && self.sequence == 0
+            && self.address == 0
+            && self.length == 0
+            && self.bytes.iter().all(|byte| {
+                // SAFETY: Initialized retained bytes; witness the volatile wipe.
+                unsafe { ptr::read_volatile(byte) == 0 }
+            })
+    }
+}
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -106,8 +132,9 @@ struct runtime {
     entries: u64,
     returns: u64,
     last_tick: u64,
-    boundaries: [boundary; 3],
-    reply_frames: [[[u64; 22]; 2]; 2],
+    boundaries: [boundary; 4],
+    reply_frames: [[[u64; 22]; 2]; 3],
+    reply_copies: [copy_observation; 3],
     copy: copy_observation,
     copy_scratch: [u8; caller_read_capacity],
     kernel_cr3: u64,
@@ -116,9 +143,9 @@ struct runtime {
     original_ts: u64,
 }
 struct run_observation {
-    boundaries: [boundary; 3],
-    reply_frames: [[[u64; 22]; 2]; 2],
-    copy: copy_observation,
+    boundaries: [boundary; 4],
+    reply_frames: [[[u64; 22]; 2]; 3],
+    reply_copies: [copy_observation; 3],
     vendor: &'static str,
     calls: u64,
 }
@@ -253,8 +280,7 @@ impl runtime {
         })
     }
     fn read_caller(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
-        if self.raw_calls != 2
-            || self.caller_returns != 1
+        if !matches!((self.raw_calls, self.caller_returns), (2, 1) | (3, 2))
             || !self.authenticated_request(self.sequence)
             || !self.scratch_is_clear()
         {
@@ -298,7 +324,8 @@ impl runtime {
         if !self.authenticated_request(read.sequence)
             || read.length > copy_journal_capacity - self.copy.length
             || (self.copy.length != 0
-                && self.copy.address.checked_add(self.copy.length as u64) != Some(read.source))
+                && (self.copy.sequence != read.sequence
+                    || self.copy.address.checked_add(self.copy.length as u64) != Some(read.source)))
         {
             return (4, 0, 0);
         }
@@ -347,7 +374,7 @@ impl runtime {
         value: scheduler_frame,
     ) -> *mut scheduler_frame {
         // Number/result interpretation belongs to the userspace veil. This
-        // native proof admits two effect-free replies and then one retirement.
+        // native proof admits three effect-free replies and then one retirement.
         let completion =
             completion::decode(self.sequence, self.raw_calls, self.caller_returns, value)
                 .unwrap_or_else(|_| fail("loader_completion"));
@@ -403,6 +430,14 @@ impl runtime {
             }
             if self.reply_frames[reply_index][1] != frame_words(expected) {
                 fail("loader_reply_frame_effect");
+            }
+            // Archive this invocation's observation, then clear active copy
+            // state before exposing another caller continuation. A later sealed
+            // request must establish its own sequence, address and journal.
+            self.reply_copies[reply_index] = self.copy;
+            self.copy.clear();
+            if !self.copy.is_clear() || !self.scratch_is_clear() {
+                fail("loader_copy_reset");
             }
             self.caller_returns += 1;
             // Keep the sealed waiting-veil token for the next handoff. Select
@@ -491,8 +526,9 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         ptr::addr_of_mut!((*pointer).entries).write(0);
         ptr::addr_of_mut!((*pointer).returns).write(0);
         ptr::addr_of_mut!((*pointer).last_tick).write(0);
-        ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 3]);
-        ptr::addr_of_mut!((*pointer).reply_frames).write([[[0; 22]; 2]; 2]);
+        ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 4]);
+        ptr::addr_of_mut!((*pointer).reply_frames).write([[[0; 22]; 2]; 3]);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_copies), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy_scratch), 0, 1);
         ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
@@ -643,15 +679,22 @@ fn run_owned(
         || state.waiting.is_some()
         || state.sequence != 0
         || state.request.iter().any(|b| *b != 0)
-        || state.raw_calls != 3
-        || state.caller_returns != 2
-        || state.next_sequence != 4
-        || state.calls != 34
-        || state.copy.attempts != 25
-        || state.copy.successes != 19
-        || state.copy.rejections != 6
-        || state.copy.sequence != 2
-        || state.copy.length != 19
+        || state.raw_calls != 4
+        || state.caller_returns != 3
+        || state.next_sequence != 5
+        || state.calls != 59
+        || !state.reply_copies[0].is_clear()
+        || state.reply_copies[1].attempts != 25
+        || state.reply_copies[1].successes != 19
+        || state.reply_copies[1].rejections != 6
+        || state.reply_copies[1].sequence != 2
+        || state.reply_copies[1].length != 19
+        || state.reply_copies[2].attempts != 23
+        || state.reply_copies[2].successes != 17
+        || state.reply_copies[2].rejections != 6
+        || state.reply_copies[2].sequence != 3
+        || state.reply_copies[2].length != 17
+        || !state.copy.is_clear()
         || !state.scratch_is_clear()
         || state.entries != state.returns
     {
@@ -695,13 +738,16 @@ fn run_owned(
     let result = run_observation {
         boundaries: state.boundaries,
         reply_frames: state.reply_frames,
-        copy: state.copy,
+        reply_copies: state.reply_copies,
         vendor: state.cpu.cpu_vendor(),
         calls: state.calls,
     };
-    for byte in &mut state.copy.bytes {
-        // SAFETY: Retired run's private diagnostic copy; result owns its copy.
-        unsafe { ptr::write_volatile(byte, 0) };
+    for copy in &mut state.reply_copies {
+        // Retired run's private diagnostic copies; result owns its snapshots.
+        copy.clear();
+        if !copy.is_clear() {
+            fail("loader_copy_retirement");
+        }
     }
     storage_busy.store(false, Ordering::Release);
     result
@@ -768,8 +814,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
-        || state.raw_calls >= 3
+        || state.raw_calls >= 4
         || state.raw_calls != state.caller_returns
+        || !state.copy.is_clear()
+        || !state.scratch_is_clear()
     {
         fail("loader_raw_state");
     }
@@ -1014,7 +1062,7 @@ pub(super) fn run() -> ! {
     let run_observation {
         boundaries,
         reply_frames,
-        copy,
+        reply_copies,
         vendor,
         calls,
     } = memory::with_frame_allocator(|allocator| {
@@ -1059,9 +1107,10 @@ pub(super) fn run() -> ! {
             boundary.r11,
             boundary.fs_base,
             boundary.result_bits,
-            index < 2
+            index < 3
         );
-        if index < 2 {
+        if index < 3 {
+            let copy = &reply_copies[index];
             let _ = write!(
                 serial,
                 r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.reply","level":"info","sequence":{},"result_bits":{},"frame_before_hex":""#,
@@ -1081,22 +1130,21 @@ pub(super) fn run() -> ! {
             let _ = write!(
                 serial,
                 r#"","copy_sequence":{},"copy_address":{},"copy_bytes":{},"copy_hex":""#,
-                if index == 1 { copy.sequence } else { 0 },
-                if index == 1 { copy.address } else { 0 },
-                if index == 1 { copy.length } else { 0 }
+                copy.sequence, copy.address, copy.length
             );
-            if index == 1 {
-                for byte in &copy.bytes[..copy.length] {
-                    let _ = write!(serial, "{byte:02x}");
-                }
+            for byte in &copy.bytes[..copy.length] {
+                let _ = write!(serial, "{byte:02x}");
             }
             let _ = writeln!(serial, r#"","committed":true}}"#);
         }
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":3,"caller_returns":2,"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"copy_scratch_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
-        calls, copy.attempts, copy.successes, copy.rejections
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":4,"caller_returns":3,"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+        calls,
+        reply_copies.iter().map(|copy| copy.attempts).sum::<u64>(),
+        reply_copies.iter().map(|copy| copy.successes).sum::<u64>(),
+        reply_copies.iter().map(|copy| copy.rejections).sum::<u64>()
     );
     super::qemu_exit_success();
     super::halt_forever()

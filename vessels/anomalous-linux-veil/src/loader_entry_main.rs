@@ -4,7 +4,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
 //! Bounded userspace break and declared-absent-path policies.
-//! The veil answers real brk/access queries, then retires the third invocation.
+//! The veil answers real brk/access/openat queries, then retires the fourth invocation.
 //! This supplies no heap growth, general filesystem or Linux exit service.
 
 use anomalous_veil_protocol::{
@@ -198,7 +198,17 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     }
     let third = request();
     assert!(third.sequence() > second.sequence());
-    retire(third.sequence())
+    assert_eq!(third.number(), 257);
+    copy_probes(third.sequence(), third.arguments()[1]);
+    match loader_policy::evaluate_openat(policy, third, |address| {
+        caller_byte(third.sequence(), address)
+    }) {
+        access_outcome::returned(result) => return_result(third.sequence(), result as u64),
+        access_outcome::unsupported => retire(third.sequence()),
+    }
+    let fourth = request();
+    assert!(fourth.sequence() > third.sequence());
+    retire(fourth.sequence())
 }
 
 #[panic_handler]

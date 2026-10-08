@@ -1,4 +1,4 @@
-//! Private userspace policy for one explicitly declared absent namespace path.
+//! Private userspace policy for two explicitly declared absent namespace paths.
 //! The record is personality state, not mapping or filesystem authority. Native
 //! copied reads authenticate the suspended caller separately from this policy.
 
@@ -7,6 +7,7 @@ use crate::invocation;
 pub const record_size: usize = 128;
 pub const pathname_read_budget: usize = 256;
 pub const absent_path: &[u8; 18] = b"/etc/ld.so.preload";
+pub const absent_cache_path: &[u8; 16] = b"/etc/ld.so.cache";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum record_error {
@@ -33,17 +34,26 @@ impl startup_policy {
         if expected_role > 2 || word(0) != expected_role {
             return Err(record_error::role);
         }
-        if &bytes[8..16] != b"ANLPOL02" || word(16) != 2 || word(24) != record_size as u64 {
+        if &bytes[8..16] != b"ANLPOL03" || word(16) != 3 || word(24) != record_size as u64 {
             return Err(record_error::header);
         }
         let initial_break = word(32);
         if initial_break == 0 || initial_break & 4095 != 0 || initial_break >= 1 << 47 {
             return Err(record_error::initial_break);
         }
-        if word(40) != 1 || word(48) != absent_path.len() as u64 || &bytes[56..74] != absent_path {
+        if word(40) != 1
+            || word(48) != absent_path.len() as u64
+            || &bytes[56..74] != absent_path
+            || word(80) != absent_cache_path.len() as u64
+            || &bytes[88..104] != absent_cache_path
+        {
             return Err(record_error::namespace);
         }
-        if bytes[74..].iter().any(|byte| *byte != 0) {
+        if bytes[74..80]
+            .iter()
+            .chain(&bytes[104..])
+            .any(|byte| *byte != 0)
+        {
             return Err(record_error::reserved);
         }
         Ok(Self { initial_break })
@@ -73,7 +83,7 @@ pub enum access_outcome {
 pub fn evaluate_access(
     _policy: startup_policy,
     request: invocation,
-    mut read: impl FnMut(u64) -> Result<u8, read_error>,
+    read: impl FnMut(u64) -> Result<u8, read_error>,
 ) -> access_outcome {
     if request.number() != 21 {
         return access_outcome::unsupported;
@@ -83,9 +93,37 @@ pub fn evaluate_access(
     if arguments[1] as u32 & !7 != 0 {
         return access_outcome::returned(-22);
     }
+    evaluate_absent_path(arguments[0], absent_path, read)
+}
+
+/// This bounded personality handles only the observed read-only cache open.
+/// Linux openat takes int dirfd/flags, so only their low32 bits participate.
+/// Without O_CREAT/__O_TMPFILE, mode is ignored (Linux v6.17 fs/open.c,
+/// build_open_how); unsupported flags are not interpreted as absent files.
+/// https://raw.githubusercontent.com/torvalds/linux/v6.17/fs/open.c
+pub fn evaluate_openat(
+    _policy: startup_policy,
+    request: invocation,
+    read: impl FnMut(u64) -> Result<u8, read_error>,
+) -> access_outcome {
+    let arguments = request.arguments();
+    if request.number() != 257
+        || arguments[0] as u32 as i32 != -100
+        || arguments[2] as u32 != 0x80000
+    {
+        return access_outcome::unsupported;
+    }
+    evaluate_absent_path(arguments[1], absent_cache_path, read)
+}
+
+fn evaluate_absent_path(
+    pointer: u64,
+    declared_path: &[u8],
+    mut read: impl FnMut(u64) -> Result<u8, read_error>,
+) -> access_outcome {
     let mut matches = true;
     for index in 0..pathname_read_budget {
-        let Some(address) = arguments[0].checked_add(index as u64) else {
+        let Some(address) = pointer.checked_add(index as u64) else {
             return access_outcome::returned(-14);
         };
         let byte = match read(address) {
@@ -94,13 +132,13 @@ pub fn evaluate_access(
             Err(read_error::unsupported) => return access_outcome::unsupported,
         };
         if byte == 0 {
-            return if matches && index == absent_path.len() {
+            return if matches && index == declared_path.len() {
                 access_outcome::returned(-2)
             } else {
                 access_outcome::unsupported
             };
         }
-        matches &= absent_path.get(index) == Some(&byte);
+        matches &= declared_path.get(index) == Some(&byte);
     }
     access_outcome::unsupported
 }
@@ -113,16 +151,18 @@ mod tests {
         let mut bytes = [0; record_size];
         for (at, word) in [
             (0, role),
-            (16, 2),
+            (16, 3),
             (24, 128),
             (32, initial_break),
             (40, 1),
             (48, 18),
+            (80, 16),
         ] {
             bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
-        bytes[8..16].copy_from_slice(b"ANLPOL02");
+        bytes[8..16].copy_from_slice(b"ANLPOL03");
         bytes[56..74].copy_from_slice(absent_path);
+        bytes[88..104].copy_from_slice(absent_cache_path);
         bytes
     }
 
@@ -306,5 +346,180 @@ mod tests {
         });
         assert_eq!(result, access_outcome::unsupported);
         assert_eq!(count, 8);
+    }
+
+    fn open_request(address: u64, dirfd: u64, flags: u64, mode: u64) -> invocation {
+        invocation::new(3, 257, [dirfd, address, flags, mode, 19, 23]).unwrap()
+    }
+
+    #[test]
+    fn cache_open_uses_linux_int_arguments_and_ignores_noncreating_mode() {
+        for dirfd in [0xffffff9c, (-100i64) as u64, 0x12345678ffffff9c] {
+            for flags in [0x80000, 0xffffffff00080000] {
+                for mode in [0, 0o777, u64::MAX] {
+                    let mut count = 0;
+                    let result = evaluate_openat(
+                        policy(),
+                        open_request(0x1000, dirfd, flags, mode),
+                        |address| {
+                            assert_eq!(address, 0x1000 + count as u64);
+                            let byte = absent_cache_path.get(count).copied().unwrap_or(0);
+                            count += 1;
+                            Ok(byte)
+                        },
+                    );
+                    assert_eq!(result, access_outcome::returned(-2));
+                    assert_eq!(count, 17);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cache_open_rejects_other_calls_dirfds_and_flags_without_reading() {
+        for dirfd in [0, 1, 99, u64::MAX, 0xffffff9b] {
+            assert_eq!(
+                evaluate_openat(policy(), open_request(0x1000, dirfd, 0x80000, 0), |_| {
+                    panic!("unexpected read")
+                }),
+                access_outcome::unsupported
+            );
+        }
+        for flags in [
+            0,
+            1,
+            2,
+            0x80001,
+            0x80002,
+            0x80040,
+            0x80080,
+            0x490000,
+            u32::MAX as u64,
+        ] {
+            assert_eq!(
+                evaluate_openat(policy(), open_request(0x1000, 0xffffff9c, flags, 0), |_| {
+                    panic!("unexpected read")
+                }),
+                access_outcome::unsupported
+            );
+        }
+        assert_eq!(
+            evaluate_openat(policy(), request(0x1000, 4), |_| panic!("unexpected read")),
+            access_outcome::unsupported
+        );
+    }
+
+    #[test]
+    fn cache_nul_at_page_end_requires_no_following_byte() {
+        let nul = 0x1fff;
+        let start = nul - absent_cache_path.len() as u64;
+        let mut count = 0;
+        let result = evaluate_openat(
+            policy(),
+            open_request(start, 0xffffff9c, 0x80000, 0),
+            |address| {
+                assert_eq!(address, start + count as u64);
+                assert!(address <= nul);
+                let byte = absent_cache_path.get(count).copied().unwrap_or(0);
+                count += 1;
+                Ok(byte)
+            },
+        );
+        assert_eq!(result, access_outcome::returned(-2));
+        assert_eq!(count, 17);
+    }
+
+    #[test]
+    fn cache_faults_overflow_and_resource_budget_do_not_invent_absence() {
+        for fail_at in 0..17 {
+            for error in [read_error::inaccessible, read_error::unsupported] {
+                let mut count = 0;
+                let result = evaluate_openat(
+                    policy(),
+                    open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                    |address| {
+                        assert_eq!(address, 0x1000 + count as u64);
+                        count += 1;
+                        if count - 1 == fail_at {
+                            Err(error)
+                        } else {
+                            Ok(absent_cache_path[count - 1])
+                        }
+                    },
+                );
+                assert_eq!(
+                    result,
+                    match error {
+                        read_error::inaccessible => access_outcome::returned(-14),
+                        read_error::unsupported => access_outcome::unsupported,
+                    }
+                );
+                assert_eq!(count, fail_at + 1);
+            }
+        }
+        let mut count = 0;
+        assert_eq!(
+            evaluate_openat(
+                policy(),
+                open_request(u64::MAX, 0xffffff9c, 0x80000, 0),
+                |address| {
+                    assert_eq!(address, u64::MAX);
+                    count += 1;
+                    Ok(b'/')
+                }
+            ),
+            access_outcome::returned(-14)
+        );
+        assert_eq!(count, 1);
+        count = 0;
+        assert_eq!(
+            evaluate_openat(
+                policy(),
+                open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                |_| {
+                    count += 1;
+                    Ok(b'a')
+                }
+            ),
+            access_outcome::unsupported
+        );
+        assert_eq!(count, pathname_read_budget);
+    }
+
+    #[test]
+    fn cache_unknown_empty_extended_and_cross_paths_remain_unsupported() {
+        for bytes in [
+            b"\0".as_slice(),
+            b"/etc/ld.so.cachE\0",
+            b"/etc/ld.so.cache/extra\0",
+            b"/elsewhere\0",
+            b"/etc/ld.so.preload\0",
+        ] {
+            let mut count = 0;
+            assert_eq!(
+                evaluate_openat(
+                    policy(),
+                    open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                    |_| {
+                        let byte = bytes[count];
+                        count += 1;
+                        Ok(byte)
+                    }
+                ),
+                access_outcome::unsupported
+            );
+            assert_eq!(count, bytes.len());
+        }
+        let bytes = b"/etc/ld.so.cache\0";
+        let mut count = 0;
+        assert_eq!(
+            evaluate_access(policy(), request(0x1000, 4), |_| {
+                let byte = bytes[count];
+                count += 1;
+                Ok(byte)
+            }),
+            access_outcome::unsupported
+        );
+        assert_eq!(count, bytes.len());
     }
 }
