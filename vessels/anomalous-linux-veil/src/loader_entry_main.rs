@@ -3,21 +3,18 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! A bounded userspace brk-query policy followed by boundary retirement.
-//! The host declares the initial break as personality data. The veil answers
-//! one real brk(0), then retires the caller at its next copied Linux request.
-//! This supplies neither heap growth nor a successful Linux exit service.
+//! Bounded userspace break and declared-absent-path policies.
+//! The veil answers real brk/access queries, then retires the third invocation.
+//! This supplies no heap growth, general filesystem or Linux exit service.
 
 use anomalous_veil_protocol::{
-    complete_operation, completion_action, invocation, native_status, request_operation,
-    request_size,
+    caller_read_operation, complete_operation, completion_action, invocation,
+    loader_policy::{self, access_outcome, read_error, record_size, startup_policy},
+    native_status, request_operation, request_size,
 };
 use core::{arch::global_asm, panic::PanicInfo, ptr};
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
-
-const policy_magic: u64 = u64::from_le_bytes(*b"ANLPOL01");
-const policy_size: usize = 128;
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".data.elf_canary")]
@@ -51,17 +48,14 @@ fn call(operation: u64, arguments: [u64; 6]) -> call_record {
     record
 }
 
-fn initial_break(role: u64) -> u64 {
-    let mut words = [0; policy_size / 8];
-    for (index, word) in words.iter_mut().enumerate() {
-        // SAFETY: The aligned 128-byte prefix is entirely inside this task's
+fn startup(role: u64) -> startup_policy {
+    let mut bytes = [0; record_size];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        // SAFETY: The complete 128-byte prefix is inside this task's
         // admitted initialized RW mapping. Volatile reads witness copied data.
-        *word = unsafe { ptr::read_volatile((0x800000 + index * 8) as *const u64) };
+        *byte = unsafe { ptr::read_volatile((0x800000 + index) as *const u8) };
     }
-    assert_eq!(words[..4], [role, policy_magic, 1, policy_size as u64]);
-    assert!(words[4] != 0 && words[4] & 4095 == 0 && words[4] < 1 << 47);
-    assert!(words[5..].iter().all(|word| *word == 0));
-    words[4]
+    startup_policy::decode(&bytes, role).expect("invalid userspace policy record")
 }
 
 fn request() -> invocation {
@@ -79,29 +73,12 @@ fn request() -> invocation {
     request
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved == 0);
-    let initial_break = initial_break(role);
-    // SAFETY: This address names the separately inspected initialized canary
-    // immediately after the task's complete reserved policy prefix.
-    assert_eq!(
-        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
-        0x454c_465f_4441_5441
-    );
-    if role == 1 {
-        call(5, [0; 6]);
-        panic!("native peer exit returned");
-    }
-    let first = request();
-    // Linux brk consumes only arg0. Real loader calls leave nonzero values in
-    // unused argument registers, which are not part of this policy decision.
-    assert_eq!((first.number(), first.arguments()[0]), (12, 0));
+fn return_result(sequence: u64, result: u64) {
     let completed = call(
         complete_operation,
         [
-            first.sequence(),
-            initial_break,
+            sequence,
+            result,
             completion_action::return_to_caller as u64,
             0,
             0,
@@ -114,12 +91,13 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
         (completed.status, completed.value, completed.auxiliary),
         (native_status::ok as u64, 0, 0)
     );
-    let second = request();
-    assert!(second.sequence() > first.sequence());
+}
+
+fn retire(sequence: u64) -> ! {
     call(
         complete_operation,
         [
-            second.sequence(),
+            sequence,
             (-38i64) as u64,
             completion_action::retire_caller as u64,
             0,
@@ -130,6 +108,97 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     // The controller retires this veil and the blocked caller without another
     // userspace return. This is deliberately not Linux exit_group/exit success.
     panic!("unsupported loader retirement returned");
+}
+
+fn copy_probes(sequence: u64, source: u64) {
+    let mut witness = [0xa5; 24];
+    let destination = witness.as_mut_ptr() as u64 + 8;
+    let cases = [
+        ([0, source, destination, 1, 0, 0], native_status::invalid),
+        (
+            [sequence - 1, source, destination, 1, 0, 0],
+            native_status::invalid,
+        ),
+        (
+            [sequence, source, destination, 0, 0, 0],
+            native_status::invalid,
+        ),
+        (
+            [sequence, source, destination, 1, 1, 0],
+            native_status::invalid,
+        ),
+        (
+            [sequence, u64::MAX, destination, 1, 0, 0],
+            native_status::bad_copy,
+        ),
+        (
+            [sequence, source, 0x400000, 1, 0, 0],
+            native_status::bad_copy,
+        ),
+    ];
+    for (arguments, status) in cases {
+        let record = call(caller_read_operation, arguments);
+        assert_eq!(
+            (record.status, record.value, record.auxiliary),
+            (status as u64, 0, 0)
+        );
+        for byte in &witness {
+            // SAFETY: Volatile access observes the retained private destination
+            // after the gate; optimizer assumptions cannot erase this witness.
+            assert_eq!(unsafe { ptr::read_volatile(byte) }, 0xa5);
+        }
+    }
+}
+
+fn caller_byte(sequence: u64, address: u64) -> Result<u8, read_error> {
+    let mut byte = [0; 1];
+    let record = call(
+        caller_read_operation,
+        [sequence, address, byte.as_mut_ptr() as u64, 1, 0, 0],
+    );
+    if record.status == native_status::ok as u64 {
+        assert_eq!((record.value, record.auxiliary), (1, 0));
+        Ok(byte[0])
+    } else {
+        assert_eq!((record.value, record.auxiliary), (0, 0));
+        if record.status == native_status::bad_copy as u64 {
+            Err(read_error::inaccessible)
+        } else {
+            Err(read_error::unsupported)
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
+    assert!(matches!(role, 1 | 2) && reserved == 0);
+    let policy = startup(role);
+    // SAFETY: This is the inspected initialized canary after the policy prefix.
+    assert_eq!(
+        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
+        0x454c_465f_4441_5441
+    );
+    if role == 1 {
+        call(5, [0; 6]);
+        panic!("native peer exit returned");
+    }
+    let first = request();
+    // Only arg0 belongs to brk; unused argument registers are not constrained.
+    assert_eq!((first.number(), first.arguments()[0]), (12, 0));
+    return_result(first.sequence(), policy.initial_break());
+    let second = request();
+    assert!(second.sequence() > first.sequence());
+    assert_eq!((second.number(), second.arguments()[1]), (21, 4));
+    copy_probes(second.sequence(), second.arguments()[0]);
+    match loader_policy::evaluate_access(policy, second, |address| {
+        caller_byte(second.sequence(), address)
+    }) {
+        access_outcome::returned(result) => return_result(second.sequence(), result as u64),
+        access_outcome::unsupported => retire(second.sequence()),
+    }
+    let third = request();
+    assert!(third.sequence() > second.sequence());
+    retire(third.sequence())
 }
 
 #[panic_handler]

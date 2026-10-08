@@ -10,3 +10,4 @@ publish = false
 default = []
 linux-policy = []
 linux-tls-policy = ["linux-policy"]
+linux-loader-policy = []

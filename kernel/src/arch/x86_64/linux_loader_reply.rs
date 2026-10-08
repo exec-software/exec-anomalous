@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Pure completion shape checks for the bounded two-boundary controller.
+//! Pure completion shape checks for the bounded three-boundary controller.
 //! The runtime separately authenticates the task, saved frames and sealed call
 //! authority. Result bits carry no Linux interpretation or mapping authority.
 use super::scheduler_test::scheduler_frame;
@@ -13,6 +13,7 @@ pub(super) enum reply_error {
     action,
     stage,
     reserved,
+    length,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,7 +35,8 @@ impl completion {
         }
         let expected_action = match (raw_calls, caller_returns) {
             (1, 0) => 0,
-            (2, 1) => 2,
+            (2, 1) => 0,
+            (3, 2) => 2,
             _ => return Err(reply_error::phase),
         };
         if value.data != expected_action {
@@ -50,6 +52,44 @@ impl completion {
             action: value.data,
             sequence: current_sequence,
             result_bits: value.source_index,
+        })
+    }
+}
+
+/// Native caller-read operation budget, not a pathname or image-size limit.
+pub(super) const caller_read_capacity: usize = 4096;
+
+/// Inert op18 arguments. Exact current veil and sealed pending-call authority
+/// must be authenticated separately before either checked copy. These addresses
+/// are untrusted integers, including when this shape validation succeeds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct caller_read {
+    pub(super) sequence: u64,
+    pub(super) source: u64,
+    pub(super) destination: u64,
+    pub(super) length: usize,
+}
+
+impl caller_read {
+    pub(super) fn decode(
+        current_sequence: u64,
+        value: scheduler_frame,
+    ) -> Result<Self, reply_error> {
+        if current_sequence == 0 || value.destination_index != current_sequence {
+            return Err(reply_error::sequence);
+        }
+        // Unlike completion, op18 uses R10 as its byte count, not a stage token.
+        if value.register_8 != 0 || value.register_9 != 0 {
+            return Err(reply_error::reserved);
+        }
+        if !(1..=caller_read_capacity as u64).contains(&value.register_10) {
+            return Err(reply_error::length);
+        }
+        Ok(Self {
+            sequence: current_sequence,
+            source: value.source_index,
+            destination: value.data,
+            length: value.register_10 as usize,
         })
     }
 }
@@ -144,9 +184,9 @@ mod tests {
     }
 
     #[test]
-    fn accepts_both_phases_without_interpreting_result_bits() {
+    fn accepts_three_phases_without_interpreting_result_bits() {
         for result in [0, 1, 0x8000_0000_0000_0000, u64::MAX] {
-            for (raw_calls, returns, action) in [(1, 0, 0), (2, 1, 2)] {
+            for (raw_calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
                 assert_eq!(
                     completion::decode(
                         u64::MAX,
@@ -166,7 +206,15 @@ mod tests {
 
     #[test]
     fn stale_and_zero_sequences_do_not_change_the_supplied_frame() {
-        for (current, supplied) in [(0, 0), (0, 1), (2, 0), (2, 1), (1, 2), (1, u64::MAX)] {
+        for (current, supplied) in [
+            (0, 0),
+            (0, 1),
+            (2, 0),
+            (2, 1),
+            (3, 2),
+            (1, 2),
+            (1, u64::MAX),
+        ] {
             let value = reply(supplied, 2, 7);
             let before = frame_words(value);
             assert_eq!(
@@ -179,9 +227,9 @@ mod tests {
 
     #[test]
     fn invalid_phase_and_action_are_rejected_without_wrapping() {
-        for calls in [0, 1, 2, 3, u64::MAX] {
-            for returns in [0, 1, 2, u64::MAX] {
-                if matches!((calls, returns), (1, 0) | (2, 1)) {
+        for calls in [0, 1, 2, 3, 4, u64::MAX] {
+            for returns in [0, 1, 2, 3, u64::MAX] {
+                if matches!((calls, returns), (1, 0) | (2, 1) | (3, 2)) {
                     continue;
                 }
                 assert_eq!(
@@ -190,7 +238,7 @@ mod tests {
                 );
             }
         }
-        for (calls, returns, accepted) in [(1, 0, 0), (2, 1, 2)] {
+        for (calls, returns, accepted) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
             for action in [0, 1, 2, 3, u64::MAX] {
                 if action != accepted {
                     assert_eq!(
@@ -204,7 +252,7 @@ mod tests {
 
     #[test]
     fn every_staged_or_reserved_word_rejects_without_changing_frame() {
-        for (calls, returns, action) in [(1, 0, 0), (2, 1, 2)] {
+        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 2)] {
             for field in 0..3 {
                 for bad in [1, u64::MAX] {
                     let mut value = reply(2, action, 0xfedc_ba98_7654_3210);
@@ -226,6 +274,69 @@ mod tests {
                     assert_eq!(completion::decode(2, calls, returns, value), Err(error));
                     assert_eq!(frame_words(value), before);
                 }
+            }
+        }
+    }
+
+    fn read_request(sequence: u64, source: u64, destination: u64, length: u64) -> scheduler_frame {
+        let mut value = reply(sequence, destination, source);
+        value.accumulator = 18;
+        value.register_10 = length;
+        value
+    }
+
+    #[test]
+    fn caller_read_accepts_exact_budget_without_conferring_pointer_authority() {
+        for length in [1, 255, 256, 257, 4095, 4096] {
+            for (source, destination) in [(0, 0), (1, 2), (u64::MAX, u64::MAX)] {
+                let value = read_request(u64::MAX, source, destination, length);
+                let before = frame_words(value);
+                assert_eq!(
+                    caller_read::decode(u64::MAX, value),
+                    Ok(caller_read {
+                        sequence: u64::MAX,
+                        source,
+                        destination,
+                        length: length as usize,
+                    })
+                );
+                assert_eq!(frame_words(value), before);
+            }
+        }
+    }
+
+    #[test]
+    fn caller_read_rejects_stale_zero_and_wrong_sequence_without_touching_frame() {
+        for (current, supplied) in [(0, 0), (0, 1), (2, 0), (2, 1), (3, 2), (2, 3)] {
+            let value = read_request(supplied, 0x1000, 0x2000, 1);
+            let before = frame_words(value);
+            assert_eq!(
+                caller_read::decode(current, value),
+                Err(reply_error::sequence)
+            );
+            assert_eq!(frame_words(value), before);
+        }
+    }
+
+    #[test]
+    fn caller_read_rejects_zero_oversized_and_each_reserved_argument() {
+        for length in [0, 4097, 1 << 32, u64::MAX] {
+            let value = read_request(2, 0x1000, 0x2000, length);
+            let before = frame_words(value);
+            assert_eq!(caller_read::decode(2, value), Err(reply_error::length));
+            assert_eq!(frame_words(value), before);
+        }
+        for register in [8, 9] {
+            for bad in [1, u64::MAX] {
+                let mut value = read_request(2, 0x1000, 0x2000, 4096);
+                if register == 8 {
+                    value.register_8 = bad;
+                } else {
+                    value.register_9 = bad;
+                }
+                let before = frame_words(value);
+                assert_eq!(caller_read::decode(2, value), Err(reply_error::reserved));
+                assert_eq!(frame_words(value), before);
             }
         }
     }

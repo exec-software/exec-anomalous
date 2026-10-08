@@ -9,7 +9,7 @@ publish = false
 [features]
 default = []
 tls = ["anomalous-veil-protocol/linux-tls-policy"]
-loader-entry = []
+loader-entry = ["anomalous-veil-protocol/linux-loader-policy"]
 
 [[bin]]
 name = "anomalous-linux-veil"

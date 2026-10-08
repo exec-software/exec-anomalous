@@ -10,6 +10,9 @@
 #[cfg(feature = "linux-policy")]
 pub mod linux_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_policy;
+
 pub const request_size: usize = 80;
 pub const packet_capacity: usize = 4096;
 pub const request_operation: u64 = 16;

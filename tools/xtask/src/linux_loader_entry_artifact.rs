@@ -13,8 +13,9 @@ pub(super) const stack_end: u64 = stack_start + 65536;
 const program_hash: &str = "913a39cd38f353497086bcf317b12f91f93c23b51869cea763b8340b4f84cfd3";
 const interpreter_hash: &str = "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14";
 const prefix: &str = "x86_64_linux_loader_entry";
-const policy_magic: u64 = u64::from_le_bytes(*b"ANLPOL01");
+const policy_magic: u64 = u64::from_le_bytes(*b"ANLPOL02");
 const policy_size: usize = 128;
+const policy_absent_path: &[u8; 18] = b"/etc/ld.so.preload";
 const budget: linux_image::limits = linux_image::limits {
     image_bytes: source_limit as u64,
     program_headers: 32,
@@ -42,13 +43,19 @@ fn policy_record(initial_break: u64) -> Result<[u8; policy_size], String> {
         return Err("loader policy break is not a nonzero lower-canonical page boundary".into());
     }
     let mut bytes = [0; policy_size];
-    for (slot, value) in
-        bytes[..40]
-            .chunks_exact_mut(8)
-            .zip([0, policy_magic, 1, policy_size as u64, initial_break])
-    {
+    for (slot, value) in bytes[..56].chunks_exact_mut(8).zip([
+        0,
+        policy_magic,
+        2,
+        policy_size as u64,
+        initial_break,
+        1,
+        18,
+    ]) {
         slot.copy_from_slice(&value.to_le_bytes());
     }
+    // Declared launch namespace policy, never inferred from the host filesystem.
+    bytes[56..74].copy_from_slice(policy_absent_path);
     Ok(bytes)
 }
 
@@ -496,7 +503,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         .collect::<Vec<_>>()
         .join(",");
     let report = format!(
-        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL01\",\"policy_version\":1,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break query only; no heap mapping authority\",\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL02\",\"policy_version\":2,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break and declared absent path only; no heap or general filesystem authority\",\"policy_namespace_kind\":1,\"policy_absent_path\":\"/etc/ld.so.preload\",\"policy_path_bytes\":18,\"policy_read_budget\":256,\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
         sha256(&process.source)?,
         sha256(&artifact.blobs[0])?,
         sha256(&random)?,
@@ -590,7 +597,7 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     if symbols.contains("linux_loader_entry")
         || bytes.windows(8).any(|value| value == b"ANLEPLN1")
-        || bytes.windows(8).any(|value| value == b"ANLPOL01")
+        || bytes.windows(8).any(|value| value == b"ANLPOL02")
         || bytes
             .windows(b"kernel.linux_loader_entry_test".len())
             .any(|value| value == b"kernel.linux_loader_entry_test")
@@ -706,11 +713,14 @@ mod tests {
         let policy = policy_record(initial_break).unwrap();
         assert_eq!(policy.len(), 128);
         assert_eq!(&policy[..8], &[0; 8]);
-        assert_eq!(&policy[8..16], b"ANLPOL01");
-        assert_eq!(&policy[16..24], &1u64.to_le_bytes());
+        assert_eq!(&policy[8..16], b"ANLPOL02");
+        assert_eq!(&policy[16..24], &2u64.to_le_bytes());
         assert_eq!(&policy[24..32], &128u64.to_le_bytes());
         assert_eq!(&policy[32..40], &initial_break.to_le_bytes());
-        assert_eq!(&policy[40..], &[0; 88]);
+        assert_eq!(&policy[40..48], &1u64.to_le_bytes());
+        assert_eq!(&policy[48..56], &18u64.to_le_bytes());
+        assert_eq!(&policy[56..74], b"/etc/ld.so.preload");
+        assert_eq!(&policy[74..], &[0; 54]);
         validate_policy(&policy, initial_break).unwrap();
     }
 
@@ -777,7 +787,7 @@ mod tests {
         verify_absent("ordinary", b"ordinary").unwrap();
         assert!(verify_absent("x86_64_linux_loader_entry_payload_start", b"").is_err());
         assert!(verify_absent("", b"ANLEPLN1").is_err());
-        assert!(verify_absent("", b"ANLPOL01").is_err());
+        assert!(verify_absent("", b"ANLPOL02").is_err());
         assert!(verify_absent("", b"kernel.linux_loader_entry_test.ready").is_err());
     }
 }

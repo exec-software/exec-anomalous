@@ -1,8 +1,10 @@
-//! Resume one unchanged interpreter through a supervised userspace reply.
+//! Resume one unchanged interpreter through two supervised userspace replies.
 //! ELF interpretation and Linux operation policy remain outside this module.
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
-use super::linux_loader_reply::{completion, frame_words, returned_frame};
+use super::linux_loader_reply::{
+    caller_read, caller_read_capacity, completion, frame_words, returned_frame,
+};
 use super::linux_loader_source::source_controller;
 use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
@@ -69,6 +71,18 @@ struct boundary {
     fs_base: u64,
     result_bits: u64,
 }
+// A transcript work budget for this removable proof, not a pathname limit.
+const copy_journal_capacity: usize = 256;
+#[derive(Clone, Copy)]
+struct copy_observation {
+    attempts: u64,
+    successes: u64,
+    rejections: u64,
+    sequence: u64,
+    address: u64,
+    length: usize,
+    bytes: [u8; copy_journal_capacity],
+}
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -92,12 +106,21 @@ struct runtime {
     entries: u64,
     returns: u64,
     last_tick: u64,
-    boundaries: [boundary; 2],
-    reply_frames: [[u64; 22]; 2],
+    boundaries: [boundary; 3],
+    reply_frames: [[[u64; 22]; 2]; 2],
+    copy: copy_observation,
+    copy_scratch: [u8; caller_read_capacity],
     kernel_cr3: u64,
     bootstrap_stack: u64,
     kernel_stack: u64,
     original_ts: u64,
+}
+struct run_observation {
+    boundaries: [boundary; 3],
+    reply_frames: [[[u64; 22]; 2]; 2],
+    copy: copy_observation,
+    vendor: &'static str,
+    calls: u64,
 }
 
 fn additional_controls_clear() -> bool {
@@ -223,6 +246,95 @@ impl runtime {
                     .is_ok()
             })
     }
+    fn scratch_is_clear(&self) -> bool {
+        self.copy_scratch.iter().all(|byte| {
+            // SAFETY: Initialized exclusively retained scratch; witness wipe.
+            unsafe { ptr::read_volatile(byte) == 0 }
+        })
+    }
+    fn read_caller(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        if self.raw_calls != 2
+            || self.caller_returns != 1
+            || !self.authenticated_request(self.sequence)
+            || !self.scratch_is_clear()
+        {
+            fail("loader_copy_phase");
+        }
+        let frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, frame) {
+            fail("loader_copy_frame");
+        }
+        // SAFETY: Exact retained blocked frame authenticated above. Copy APIs
+        // cannot retire or replace either task or mapping in this IF-clear span.
+        let before = frame_words(unsafe { ptr::read(frame) });
+        let request = self.request;
+        let sequence = self.sequence;
+        self.copy.attempts += 1;
+        let reply = self.copy_caller_bytes(value);
+        for byte in &mut self.copy_scratch {
+            // SAFETY: Exclusive initialized BSS scratch, including error paths.
+            unsafe { ptr::write_volatile(byte, 0) };
+        }
+        if !self.scratch_is_clear()
+            || !self.authenticated_request(sequence)
+            || self.sequence != sequence
+            || self.request != request
+            || self.waiting.is_some()
+            || frame_words(unsafe { ptr::read(frame) }) != before
+        {
+            fail("loader_copy_effect");
+        }
+        if reply.0 == 0 {
+            self.copy.successes += 1;
+        } else {
+            self.copy.rejections += 1;
+        }
+        reply
+    }
+    fn copy_caller_bytes(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        let Ok(read) = caller_read::decode(self.sequence, value) else {
+            return (4, 0, 0);
+        };
+        if !self.authenticated_request(read.sequence)
+            || read.length > copy_journal_capacity - self.copy.length
+            || (self.copy.length != 0
+                && self.copy.address.checked_add(self.copy.length as u64) != Some(read.source))
+        {
+            return (4, 0, 0);
+        }
+        let authority = self.pending.as_ref().unwrap();
+        let result = self
+            .execution
+            .copy_from_suspended_caller(
+                &self.tasks,
+                &self.circles,
+                &self.scheduler,
+                authority,
+                read.source,
+                &mut self.copy_scratch[..read.length],
+            )
+            .and_then(|_| {
+                self.execution.copy_to_user(
+                    &self.tasks,
+                    &self.circles,
+                    &self.scheduler,
+                    self.identities[2],
+                    read.destination,
+                    &self.copy_scratch[..read.length],
+                )
+            });
+        if result.is_err() {
+            return (3, 0, 0);
+        }
+        if self.copy.length == 0 {
+            self.copy.sequence = read.sequence;
+            self.copy.address = read.source;
+        }
+        let end = self.copy.length + read.length;
+        self.copy.bytes[self.copy.length..end].copy_from_slice(&self.copy_scratch[..read.length]);
+        self.copy.length = end;
+        (0, read.length as u64, 0)
+    }
     fn retire_tls(&mut self, index: usize) {
         self.tls
             .retire(self.identities[index])
@@ -235,7 +347,7 @@ impl runtime {
         value: scheduler_frame,
     ) -> *mut scheduler_frame {
         // Number/result interpretation belongs to the userspace veil. This
-        // native proof admits one effect-free reply and then one retirement.
+        // native proof admits two effect-free replies and then one retirement.
         let completion =
             completion::decode(self.sequence, self.raw_calls, self.caller_returns, value)
                 .unwrap_or_else(|_| fail("loader_completion"));
@@ -278,7 +390,8 @@ impl runtime {
         self.sequence = 0;
         self.request.fill(0);
         if completion.action == 0 {
-            self.reply_frames[0] = frame_words(before);
+            let reply_index = self.caller_returns as usize;
+            self.reply_frames[reply_index][0] = frame_words(before);
             // SAFETY: Only RAX changes in the sealed caller frame. Prepare the
             // suspended veil's successful gate result for its next exact wake.
             unsafe {
@@ -286,13 +399,13 @@ impl runtime {
                 (*veil_frame).accumulator = 0;
                 (*veil_frame).data = 0;
                 (*veil_frame).counter = 0;
-                self.reply_frames[1] = frame_words(ptr::read(caller_frame));
+                self.reply_frames[reply_index][1] = frame_words(ptr::read(caller_frame));
             }
-            if self.reply_frames[1] != frame_words(expected) {
+            if self.reply_frames[reply_index][1] != frame_words(expected) {
                 fail("loader_reply_frame_effect");
             }
             self.caller_returns += 1;
-            // Keep the sealed waiting-veil token for the second handoff. Select
+            // Keep the sealed waiting-veil token for the next handoff. Select
             // restores the caller root/TSS/SYSCALL controls; leave_dispatch then
             // stages task FS and restores its eager CPU image before IRET.
             return self.select(0);
@@ -378,8 +491,10 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         ptr::addr_of_mut!((*pointer).entries).write(0);
         ptr::addr_of_mut!((*pointer).returns).write(0);
         ptr::addr_of_mut!((*pointer).last_tick).write(0);
-        ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 2]);
-        ptr::addr_of_mut!((*pointer).reply_frames).write([[0; 22]; 2]);
+        ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 3]);
+        ptr::addr_of_mut!((*pointer).reply_frames).write([[[0; 22]; 2]; 2]);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy), 0, 1);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy_scratch), 0, 1);
         ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
         ptr::addr_of_mut!((*pointer).bootstrap_stack)
             .write(descriptors::selected_privilege_stack_top());
@@ -450,7 +565,7 @@ fn run_owned(
     allocator: &mut frame_allocator<'_>,
     plan: &native_plan,
     initial: frame_accounting,
-) -> ([boundary; 2], [[u64; 22]; 2], &'static str, u64) {
+) -> run_observation {
     let state = initialize(allocator, plan);
     for id in state.identities {
         state
@@ -528,10 +643,16 @@ fn run_owned(
         || state.waiting.is_some()
         || state.sequence != 0
         || state.request.iter().any(|b| *b != 0)
-        || state.raw_calls != 2
-        || state.caller_returns != 1
-        || state.next_sequence != 3
-        || state.calls != 7
+        || state.raw_calls != 3
+        || state.caller_returns != 2
+        || state.next_sequence != 4
+        || state.calls != 34
+        || state.copy.attempts != 25
+        || state.copy.successes != 19
+        || state.copy.rejections != 6
+        || state.copy.sequence != 2
+        || state.copy.length != 19
+        || !state.scratch_is_clear()
         || state.entries != state.returns
     {
         fail("loader_continuation");
@@ -571,12 +692,17 @@ fn run_owned(
     {
         fail("loader_final_ownership");
     }
-    let result = (
-        state.boundaries,
-        state.reply_frames,
-        state.cpu.cpu_vendor(),
-        state.calls,
-    );
+    let result = run_observation {
+        boundaries: state.boundaries,
+        reply_frames: state.reply_frames,
+        copy: state.copy,
+        vendor: state.cpu.cpu_vendor(),
+        calls: state.calls,
+    };
+    for byte in &mut state.copy.bytes {
+        // SAFETY: Retired run's private diagnostic copy; result owns its copy.
+        unsafe { ptr::write_volatile(byte, 0) };
+    }
     storage_busy.store(false, Ordering::Release);
     result
 }
@@ -642,7 +768,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
-        || state.raw_calls >= 2
+        || state.raw_calls >= 3
         || state.raw_calls != state.caller_returns
     {
         fail("loader_raw_state");
@@ -792,6 +918,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             frame
         }
         20 if state.selected == 2 && state.started[2] => state.complete_boundary(frame, value),
+        18 if state.selected == 2 && state.started[2] => {
+            reply = state.read_caller(value);
+            frame
+        }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
             if [
                 value.destination_index,
@@ -881,7 +1011,13 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let (boundaries, reply_frames, vendor, calls) = memory::with_frame_allocator(|allocator| {
+    let run_observation {
+        boundaries,
+        reply_frames,
+        copy,
+        vendor,
+        calls,
+    } = memory::with_frame_allocator(|allocator| {
         let initial = allocator.accounting();
         run_owned(allocator, plan, initial)
     })
@@ -923,22 +1059,34 @@ pub(super) fn run() -> ! {
             boundary.r11,
             boundary.fs_base,
             boundary.result_bits,
-            index == 0
+            index < 2
         );
-        if index == 0 {
+        if index < 2 {
             let _ = write!(
                 serial,
                 r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.reply","level":"info","sequence":{},"result_bits":{},"frame_before_hex":""#,
                 boundary.sequence, boundary.result_bits
             );
-            for word in reply_frames[0] {
+            for word in reply_frames[index][0] {
                 for byte in word.to_le_bytes() {
                     let _ = write!(serial, "{byte:02x}");
                 }
             }
             let _ = write!(serial, r#"","frame_after_hex":""#);
-            for word in reply_frames[1] {
+            for word in reply_frames[index][1] {
                 for byte in word.to_le_bytes() {
+                    let _ = write!(serial, "{byte:02x}");
+                }
+            }
+            let _ = write!(
+                serial,
+                r#"","copy_sequence":{},"copy_address":{},"copy_bytes":{},"copy_hex":""#,
+                if index == 1 { copy.sequence } else { 0 },
+                if index == 1 { copy.address } else { 0 },
+                if index == 1 { copy.length } else { 0 }
+            );
+            if index == 1 {
+                for byte in &copy.bytes[..copy.length] {
                     let _ = write!(serial, "{byte:02x}");
                 }
             }
@@ -947,8 +1095,8 @@ pub(super) fn run() -> ! {
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":2,"caller_returns":1,"native_calls":{},"retired_tasks":3,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
-        calls
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":3,"caller_returns":2,"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"copy_scratch_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+        calls, copy.attempts, copy.successes, copy.rejections
     );
     super::qemu_exit_success();
     super::halt_forever()

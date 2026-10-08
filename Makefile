@@ -305,6 +305,7 @@ check:
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
 	cargo test --package anomalous-veil-protocol --features linux-tls-policy
+	cargo test --package anomalous-veil-protocol --features linux-loader-policy
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
