@@ -65,7 +65,7 @@ no OOM was observed. The
 retains the exact artifacts, failures, memory records and qualification limits.
 
 [ADR 0080](../adr/0080-resume-an-unchanged-linux-interpreter-after-a-userspace-reply.md)
-now advances the same opt-in profile to one committed userspace reply and a
+records the preceding increment of the same opt-in profile: one userspace reply and a
 second genuine syscall. TCG and KVM at 96/320 MiB passed with identical image
 bytes. The veil answered `brk(0)` with the plan-derived current break,
 `0x40009000`; the complete saved-frame comparison shows only RAX changed.
@@ -84,13 +84,33 @@ baseline images remained byte-identical and no OOM was observed. The
 [Linux Loader Reply Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Reply%20Log.md)
 retains the final qualification evidence and the reviewed audit-label correction.
 
-This implements a break query, with no heap growth or new mappings. The path
-observation establishes neither a guest filesystem nor an `access` result.
-Next qualify bounded pathname copying and userspace file-access policy at this
-boundary. Regular-file descriptors, dynamic mapping and protection, dependency
-loading and libc startup remain needed for an actual `true` exit, followed by
-the larger Antimatter/Electron environment. Neither main `true` execution nor
-Antimatter startup is established. The dated audit below records earlier scopes.
+[ADR 0081](../adr/0081-answer-an-unchanged-loader-file-probe-in-userspace.md)
+now qualifies the preload-file reply. Existing native operation 18 copies the
+actual suspended caller pathname under sealed authority; the userspace veil
+returns `-ENOENT` for that exact, explicitly declared absent name. Six rejected
+native copy probes and nineteen successful byte reads precede the second
+RAX-only reply. The unchanged interpreter resumes to a third real syscall,
+`openat(AT_FDCWD, "/etc/ld.so.cache", O_RDONLY | O_CLOEXEC, 0)`, where it is
+retired without another Linux return. The third pathname is reconstructed from
+retained source, not copied by the guest in this proof.
+
+TCG/KVM at 96/320 MiB, three negative provisioning boots, all 29 regression
+targets and the final evidence audit passed. The fifteen-record proof covers
+three raw calls, two returns, 34 native calls, 25 copy attempts (nineteen
+successes, six rejections), cleared scratch and complete retirement of all
+three owners. All five baseline images remained byte-identical, all 482 frozen
+source files remained unchanged and no OOM was observed. VirtualBox's CPU
+capability refusal and poweroff remain separate. The
+[Linux Loader Access Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Access%20Log.md)
+records final qualification and evidence limits.
+
+The next service is the measured cache-file request. A bounded explicit absence
+reply requires copying its actual pathname under the third pending authority;
+a successful open needs a held file and task-bound descriptor services.
+Regular-file operations, dynamic mapping/protection, dependency loading and
+TLS/libc startup remain needed for a real `true` exit and the larger
+Antimatter/Electron environment. No general filesystem, main `true` execution
+or Antimatter startup is established. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
