@@ -119,7 +119,7 @@ source files remained unchanged and no OOM was observed. The
 [Linux Loader Reply Log](../Development/2026-10-08%20Linux%20Loader%20Reply%20Log.md)
 records final results, retained evidence and the reviewed audit-label correction.
 
-The current increment under
+The preceding increment under
 [ADR 0081](../../docs/adr/0081-answer-an-unchanged-loader-file-probe-in-userspace.md)
 qualifies the preload-file reply. The userspace veil copies the actual caller
 pathname through existing native operation 18 and returns `-ENOENT` from an
@@ -140,13 +140,35 @@ refused the existing CPU capability gate and powered off. The
 [Linux Loader Access Log](../Development/2026-10-08%20Linux%20Loader%20Access%20Log.md)
 records final evidence, memory observations and exact scope.
 
-The next boundary needs an authenticated copy of the cache pathname and explicit
-userspace namespace policy. A successful open needs a held file source and
-task-bound descriptor services. No heap growth, general guest filesystem, main
-`true` execution or Linux exit is claimed. Dynamic mapping/protection, dependency
-loading and TLS/libc startup remain open before a real `true` exit. The existing
-Linux Antimatter/Electron build is not running inside Anomalous yet; no native
-frontend rewrite is required.
+The current increment under
+[ADR 0082](../../docs/adr/0082-answer-the-loader-cache-probe-with-fresh-caller-authority.md)
+copies the third pathname under fresh sealed caller authority and answers the
+explicitly declared cache absence with `-ENOENT`. Separate reply journals and
+verified clearing prevent cross-request evidence reuse. All four TCG/KVM
+96/320 MiB runs pass three real returns, four raw calls, 59 native calls and
+48 copy attempts (36 successes and twelve rejections), then complete three-task
+retirement and resource restoration. All 29 regression targets passed after
+repairing the presentation capture waiter's incomplete-record race; the first
+failed attempt remains retained without a conclusive cause attribution.
+Negative provisioning and the final evidence audit passed. All five baseline
+images remained identical, all 482 final frozen source files were unchanged
+and no OOM was observed. VirtualBox refused the existing CPU capability gate
+and powered off without a semantic pass.
+
+The fourth actual request is another `openat`, with pathname pointer
+`0x7fff0000eec0` in writable stack memory. Its pathname is unknown: this proof
+does not copy it, and initial source bytes cannot reconstruct runtime writes.
+The
+[Linux Loader Cache Log](../Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
+records the exact boundaries, qualification and next-service handoff.
+
+The next boundary needs an authenticated copy of the live stack pathname before
+selecting userspace namespace behavior. A successful open needs a held file
+source and task-bound descriptor services. No heap growth, general guest
+filesystem, main `true` execution or Linux exit is claimed. Dynamic mapping and
+protection, dependency loading and TLS/libc startup remain open before a real
+`true` exit. The existing Linux Antimatter/Electron build is not running inside
+Anomalous yet; no native frontend rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

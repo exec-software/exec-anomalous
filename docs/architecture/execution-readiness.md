@@ -85,7 +85,7 @@ baseline images remained byte-identical and no OOM was observed. The
 retains the final qualification evidence and the reviewed audit-label correction.
 
 [ADR 0081](../adr/0081-answer-an-unchanged-loader-file-probe-in-userspace.md)
-now qualifies the preload-file reply. Existing native operation 18 copies the
+qualifies the preceding preload-file reply. Existing native operation 18 copies the
 actual suspended caller pathname under sealed authority; the userspace veil
 returns `-ENOENT` for that exact, explicitly declared absent name. Six rejected
 native copy probes and nineteen successful byte reads precede the second
@@ -104,13 +104,34 @@ capability refusal and poweroff remain separate. The
 [Linux Loader Access Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Access%20Log.md)
 records final qualification and evidence limits.
 
-The next service is the measured cache-file request. A bounded explicit absence
-reply requires copying its actual pathname under the third pending authority;
-a successful open needs a held file and task-bound descriptor services.
-Regular-file operations, dynamic mapping/protection, dependency loading and
-TLS/libc startup remain needed for a real `true` exit and the larger
-Antimatter/Electron environment. No general filesystem, main `true` execution
-or Antimatter startup is established. The dated audit below records earlier scopes.
+[ADR 0082](../adr/0082-answer-the-loader-cache-probe-with-fresh-caller-authority.md)
+advances to three actual Linux returns. The private v3 userspace policy explicitly
+declares the cache absent too. Fresh sealed caller authority supplies seventeen
+copied cache bytes, after six additional rejected copy probes. Separate reply
+journals and verified clearing prevent the prior pathname from being reused as
+evidence. The kernel still does not interpret either Linux name or result.
+
+All four TCG/KVM 96/320 MiB runs reach a fourth `openat` at `0x60029743`,
+with pathname pointer `0x7fff0000eec0` inside the writable stack. That pathname
+was not copied and cannot be reconstructed from the original source. The fourth
+request is retired without a Linux return. Seventeen ordered records prove
+three RAX-only replies, four raw calls, 59 native calls, 48 copy attempts
+(36 successes and twelve rejections), cleared scratch/journals and complete
+three-task resource restoration. All 29 regression targets passed, including
+the repaired presentation capture waiter. Negative source provisioning and the
+final evidence audit passed; all five baseline images remained identical and
+no OOM was observed. VirtualBox's CPU capability refusal and poweroff remain
+separate. The
+[Linux Loader Cache Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
+records qualification and the retained first presentation failure.
+
+The next service first needs an authenticated copy of that live stack pathname.
+A successful open then needs an explicit namespace binding to a held file and
+task-bound descriptor services. Regular-file operations, dynamic mapping and
+protection, dependency loading and TLS/libc startup remain needed for a real
+`true` exit and the larger Antimatter/Electron environment. No general filesystem,
+main `true` execution or Antimatter startup is established. The dated audit below
+records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
