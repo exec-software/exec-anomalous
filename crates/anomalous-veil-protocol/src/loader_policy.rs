@@ -106,14 +106,53 @@ pub fn evaluate_openat(
     request: invocation,
     read: impl FnMut(u64) -> Result<u8, read_error>,
 ) -> access_outcome {
-    let arguments = request.arguments();
-    if request.number() != 257
-        || arguments[0] as u32 as i32 != -100
-        || arguments[2] as u32 != 0x80000
-    {
+    if !openat_shape(request) {
         return access_outcome::unsupported;
     }
-    evaluate_absent_path(arguments[1], absent_cache_path, read)
+    evaluate_absent_path(request.arguments()[1], absent_cache_path, read)
+}
+
+fn openat_shape(request: invocation) -> bool {
+    let arguments = request.arguments();
+    request.number() == 257
+        && arguments[0] as u32 as i32 == -100
+        && arguments[2] as u32 == 0x80000
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum path_capture_error {
+    request_shape,
+    address_overflow,
+    inaccessible,
+    resource,
+    budget,
+}
+
+/// Observe an openat pathname without choosing namespace behavior or a Linux
+/// result. The returned count includes the first NUL; empty and non-UTF8 names
+/// are valid observations. A failed or incomplete read never becomes a capture.
+/// The callback independently authenticates the suspended caller's memory.
+pub fn capture_openat_path(
+    request: invocation,
+    mut read: impl FnMut(u64) -> Result<u8, read_error>,
+) -> Result<usize, path_capture_error> {
+    if !openat_shape(request) {
+        return Err(path_capture_error::request_shape);
+    }
+    let pointer = request.arguments()[1];
+    for index in 0..pathname_read_budget {
+        let address = pointer
+            .checked_add(index as u64)
+            .ok_or(path_capture_error::address_overflow)?;
+        let byte = read(address).map_err(|error| match error {
+            read_error::inaccessible => path_capture_error::inaccessible,
+            read_error::unsupported => path_capture_error::resource,
+        })?;
+        if byte == 0 {
+            return Ok(index + 1);
+        }
+    }
+    Err(path_capture_error::budget)
 }
 
 fn evaluate_absent_path(
@@ -522,4 +561,132 @@ mod tests {
         );
         assert_eq!(count, bytes.len());
     }
+    #[test]
+    fn capture_observes_empty_binary_and_unknown_names_without_policy_results() {
+        for bytes in [
+            b"\0".as_slice(),
+            b"\xff\x80/\xfe\0",
+            b"/not/a/declared/name\0",
+            b"/etc/ld.so.preload\0",
+            b"/etc/ld.so.cache\0",
+        ] {
+            let mut count = 0;
+            let result = capture_openat_path(
+                open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                |address| {
+                    assert_eq!(address, 0x1000 + count as u64);
+                    let byte = bytes[count];
+                    count += 1;
+                    Ok(byte)
+                },
+            );
+            assert_eq!(result, Ok(bytes.len()));
+            assert_eq!(count, bytes.len());
+        }
+    }
+
+    #[test]
+    fn capture_validates_linux_int_shape_before_reading_and_ignores_mode() {
+        for dirfd in [0xffffff9c, (-100i64) as u64, 0x12345678ffffff9c] {
+            for flags in [0x80000, 0xffffffff00080000] {
+                let mut count = 0;
+                assert_eq!(
+                    capture_openat_path(
+                        open_request(0x1000, dirfd, flags, u64::MAX),
+                        |_| {
+                            count += 1;
+                            Ok(0)
+                        },
+                    ),
+                    Ok(1)
+                );
+                assert_eq!(count, 1);
+            }
+        }
+        for invalid in [
+            request(0x1000, 4),
+            open_request(0x1000, 0, 0x80000, 0),
+            open_request(0x1000, u64::MAX, 0x80000, 0),
+            open_request(0x1000, 0xffffff9c, 0, 0),
+            open_request(0x1000, 0xffffff9c, 0x80001, 0),
+            open_request(0x1000, 0xffffff9c, 0x80040, 0),
+            open_request(0x1000, 0xffffff9c, 0x490000, 0),
+        ] {
+            assert_eq!(
+                capture_openat_path(invalid, |_| panic!("unexpected read")),
+                Err(path_capture_error::request_shape)
+            );
+        }
+    }
+
+    #[test]
+    fn capture_stops_at_nul_at_page_end_address_max_or_exact_budget() {
+        for (start, length) in [(0x1ffdu64, 3usize), (u64::MAX, 1), (0x1000, 256)] {
+            let mut count = 0;
+            let result = capture_openat_path(
+                open_request(start, 0xffffff9c, 0x80000, 0),
+                |address| {
+                    assert_eq!(address, start.checked_add(count as u64).unwrap());
+                    assert!(count < length);
+                    count += 1;
+                    Ok(if count == length { 0 } else { 0xff })
+                },
+            );
+            assert_eq!(result, Ok(length));
+            assert_eq!(count, length);
+        }
+    }
+
+    #[test]
+    fn capture_fault_resource_overflow_and_missing_nul_are_distinct_failures() {
+        for fail_at in [0, 1, 17, 255] {
+            for (error, expected) in [
+                (read_error::inaccessible, path_capture_error::inaccessible),
+                (read_error::unsupported, path_capture_error::resource),
+            ] {
+                let mut count = 0;
+                let result = capture_openat_path(
+                    open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                    |address| {
+                        assert_eq!(address, 0x1000 + count as u64);
+                        count += 1;
+                        if count - 1 == fail_at {
+                            Err(error)
+                        } else {
+                            Ok(b'a')
+                        }
+                    },
+                );
+                assert_eq!(result, Err(expected));
+                assert_eq!(count, fail_at + 1);
+            }
+        }
+        let mut count = 0;
+        assert_eq!(
+            capture_openat_path(
+                open_request(u64::MAX, 0xffffff9c, 0x80000, 0),
+                |address| {
+                    assert_eq!(address, u64::MAX);
+                    count += 1;
+                    Ok(b'a')
+                },
+            ),
+            Err(path_capture_error::address_overflow)
+        );
+        assert_eq!(count, 1);
+        count = 0;
+        assert_eq!(
+            capture_openat_path(
+                open_request(0x1000, 0xffffff9c, 0x80000, 0),
+                |_| {
+                    count += 1;
+                    assert!(count <= pathname_read_budget);
+                    Ok(b'a')
+                },
+            ),
+            Err(path_capture_error::budget)
+        );
+        assert_eq!(count, pathname_read_budget);
+    }
+
 }

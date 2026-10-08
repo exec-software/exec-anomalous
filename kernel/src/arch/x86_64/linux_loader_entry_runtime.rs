@@ -3,7 +3,7 @@
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
 use super::linux_loader_reply::{
-    caller_read, caller_read_capacity, completion, frame_words, returned_frame,
+    caller_read, caller_read_capacity, caller_read_phase, completion, frame_words, returned_frame,
 };
 use super::linux_loader_source::source_controller;
 use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
@@ -134,7 +134,8 @@ struct runtime {
     last_tick: u64,
     boundaries: [boundary; 4],
     reply_frames: [[[u64; 22]; 2]; 3],
-    reply_copies: [copy_observation; 3],
+    path_copies: [copy_observation; 3],
+    terminal_frames: [[u64; 22]; 2],
     copy: copy_observation,
     copy_scratch: [u8; caller_read_capacity],
     kernel_cr3: u64,
@@ -145,7 +146,8 @@ struct runtime {
 struct run_observation {
     boundaries: [boundary; 4],
     reply_frames: [[[u64; 22]; 2]; 3],
-    reply_copies: [copy_observation; 3],
+    path_copies: [copy_observation; 3],
+    terminal_frames: [[u64; 22]; 2],
     vendor: &'static str,
     calls: u64,
 }
@@ -280,7 +282,7 @@ impl runtime {
         })
     }
     fn read_caller(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
-        if !matches!((self.raw_calls, self.caller_returns), (2, 1) | (3, 2))
+        if !caller_read_phase(self.raw_calls, self.caller_returns)
             || !self.authenticated_request(self.sequence)
             || !self.scratch_is_clear()
         {
@@ -293,6 +295,16 @@ impl runtime {
         // SAFETY: Exact retained blocked frame authenticated above. Copy APIs
         // cannot retire or replace either task or mapping in this IF-clear span.
         let before = frame_words(unsafe { ptr::read(frame) });
+        if self.raw_calls == 4 {
+            if self.copy.attempts == 0 {
+                if !self.copy.is_clear() || self.terminal_frames != [[0; 22]; 2] {
+                    fail("loader_terminal_copy_start");
+                }
+                self.terminal_frames[0] = before;
+            } else if self.terminal_frames[0] != before {
+                fail("loader_terminal_copy_frame");
+            }
+        }
         let request = self.request;
         let sequence = self.sequence;
         self.copy.attempts += 1;
@@ -392,6 +404,25 @@ impl runtime {
         // SAFETY: Sealed pending caller and exact current veil frame have been
         // authenticated before preparation. Neither mapping can be withdrawn.
         let before = unsafe { ptr::read(caller_frame) };
+        if completion.action == 2 {
+            // Native copy evidence only: userspace owns byte interpretation and
+            // decides when its pathname read has reached a terminator. Validate
+            // the complete suspended frame and fresh journal before consuming
+            // the pending authority or starting logical task retirement.
+            if self.terminal_frames[0] != frame_words(before)
+                || self.terminal_frames[1] != [0; 22]
+                || !self.path_copies[2].is_clear()
+                || !(1..=copy_journal_capacity).contains(&self.copy.length)
+                || self.copy.sequence != completion.sequence
+                || self.copy.successes != self.copy.length as u64
+                || self.copy.attempts != self.copy.successes + 6
+                || self.copy.rejections != 6
+                || !self.scratch_is_clear()
+            {
+                fail("loader_terminal_copy_evidence");
+            }
+            self.terminal_frames[1] = frame_words(before);
+        }
         let expected = returned_frame(before, completion.result_bits);
         let prepared = self
             .scheduler
@@ -434,7 +465,16 @@ impl runtime {
             // Archive this invocation's observation, then clear active copy
             // state before exposing another caller continuation. A later sealed
             // request must establish its own sequence, address and journal.
-            self.reply_copies[reply_index] = self.copy;
+            if reply_index == 0 {
+                if !self.copy.is_clear() {
+                    fail("loader_initial_copy");
+                }
+            } else {
+                if !self.path_copies[reply_index - 1].is_clear() {
+                    fail("loader_copy_archive");
+                }
+                self.path_copies[reply_index - 1] = self.copy;
+            }
             self.copy.clear();
             if !self.copy.is_clear() || !self.scratch_is_clear() {
                 fail("loader_copy_reset");
@@ -444,6 +484,11 @@ impl runtime {
             // restores the caller root/TSS/SYSCALL controls; leave_dispatch then
             // stages task FS and restores its eager CPU image before IRET.
             return self.select(0);
+        }
+        self.path_copies[2] = self.copy;
+        self.copy.clear();
+        if !self.copy.is_clear() || !self.scratch_is_clear() {
+            fail("loader_terminal_copy_reset");
         }
         // Terminal disposition performs no hardware selection or IRET of the
         // caller. It is logically current only for scheduler retirement.
@@ -528,7 +573,8 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         ptr::addr_of_mut!((*pointer).last_tick).write(0);
         ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 4]);
         ptr::addr_of_mut!((*pointer).reply_frames).write([[[0; 22]; 2]; 3]);
-        ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_copies), 0, 1);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).path_copies), 0, 1);
+        ptr::addr_of_mut!((*pointer).terminal_frames).write([[0; 22]; 2]);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).copy_scratch), 0, 1);
         ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
@@ -682,18 +728,23 @@ fn run_owned(
         || state.raw_calls != 4
         || state.caller_returns != 3
         || state.next_sequence != 5
-        || state.calls != 59
-        || !state.reply_copies[0].is_clear()
-        || state.reply_copies[1].attempts != 25
-        || state.reply_copies[1].successes != 19
-        || state.reply_copies[1].rejections != 6
-        || state.reply_copies[1].sequence != 2
-        || state.reply_copies[1].length != 19
-        || state.reply_copies[2].attempts != 23
-        || state.reply_copies[2].successes != 17
-        || state.reply_copies[2].rejections != 6
-        || state.reply_copies[2].sequence != 3
-        || state.reply_copies[2].length != 17
+        || state.calls != 65 + state.path_copies[2].length as u64
+        || state.path_copies[0].attempts != 25
+        || state.path_copies[0].successes != 19
+        || state.path_copies[0].rejections != 6
+        || state.path_copies[0].sequence != 2
+        || state.path_copies[0].length != 19
+        || state.path_copies[1].attempts != 23
+        || state.path_copies[1].successes != 17
+        || state.path_copies[1].rejections != 6
+        || state.path_copies[1].sequence != 3
+        || state.path_copies[1].length != 17
+        || !(1..=copy_journal_capacity).contains(&state.path_copies[2].length)
+        || state.path_copies[2].sequence != 4
+        || state.path_copies[2].successes != state.path_copies[2].length as u64
+        || state.path_copies[2].attempts != state.path_copies[2].successes + 6
+        || state.path_copies[2].rejections != 6
+        || state.terminal_frames[0] != state.terminal_frames[1]
         || !state.copy.is_clear()
         || !state.scratch_is_clear()
         || state.entries != state.returns
@@ -738,11 +789,12 @@ fn run_owned(
     let result = run_observation {
         boundaries: state.boundaries,
         reply_frames: state.reply_frames,
-        reply_copies: state.reply_copies,
+        path_copies: state.path_copies,
+        terminal_frames: state.terminal_frames,
         vendor: state.cpu.cpu_vendor(),
         calls: state.calls,
     };
-    for copy in &mut state.reply_copies {
+    for copy in &mut state.path_copies {
         // Retired run's private diagnostic copies; result owns its snapshots.
         copy.clear();
         if !copy.is_clear() {
@@ -1062,7 +1114,8 @@ pub(super) fn run() -> ! {
     let run_observation {
         boundaries,
         reply_frames,
-        reply_copies,
+        path_copies,
+        terminal_frames,
         vendor,
         calls,
     } = memory::with_frame_allocator(|allocator| {
@@ -1110,7 +1163,6 @@ pub(super) fn run() -> ! {
             index < 3
         );
         if index < 3 {
-            let copy = &reply_copies[index];
             let _ = write!(
                 serial,
                 r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.reply","level":"info","sequence":{},"result_bits":{},"frame_before_hex":""#,
@@ -1127,24 +1179,61 @@ pub(super) fn run() -> ! {
                     let _ = write!(serial, "{byte:02x}");
                 }
             }
-            let _ = write!(
-                serial,
-                r#"","copy_sequence":{},"copy_address":{},"copy_bytes":{},"copy_hex":""#,
-                copy.sequence, copy.address, copy.length
-            );
-            for byte in &copy.bytes[..copy.length] {
-                let _ = write!(serial, "{byte:02x}");
+            if index == 0 {
+                let _ = write!(
+                    serial,
+                    r#"","copy_sequence":0,"copy_address":0,"copy_bytes":0,"copy_hex":""#
+                );
+            } else {
+                let copy = &path_copies[index - 1];
+                let _ = write!(
+                    serial,
+                    r#"","copy_sequence":{},"copy_address":{},"copy_bytes":{},"copy_hex":""#,
+                    copy.sequence, copy.address, copy.length
+                );
+                for byte in &copy.bytes[..copy.length] {
+                    let _ = write!(serial, "{byte:02x}");
+                }
             }
             let _ = writeln!(serial, r#"","committed":true}}"#);
         }
     }
+    let copy = &path_copies[2];
+    let _ = write!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.terminal_copy","level":"info","sequence":4,"frame_before_hex":""#
+    );
+    for word in terminal_frames[0] {
+        for byte in word.to_le_bytes() {
+            let _ = write!(serial, "{byte:02x}");
+        }
+    }
+    let _ = write!(serial, r#"","frame_after_hex":""#);
+    for word in terminal_frames[1] {
+        for byte in word.to_le_bytes() {
+            let _ = write!(serial, "{byte:02x}");
+        }
+    }
+    let _ = write!(
+        serial,
+        r#"","copy_sequence":{},"copy_address":{},"copy_bytes":{},"copy_hex":""#,
+        copy.sequence, copy.address, copy.length
+    );
+    for byte in &copy.bytes[..copy.length] {
+        let _ = write!(serial, "{byte:02x}");
+    }
+    let _ = writeln!(
+        serial,
+        r#"","copy_attempts":{},"copy_successes":{},"copy_rejections":{},"pending_preserved":true}}"#,
+        copy.attempts, copy.successes, copy.rejections
+    );
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":4,"caller_returns":3,"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
         calls,
-        reply_copies.iter().map(|copy| copy.attempts).sum::<u64>(),
-        reply_copies.iter().map(|copy| copy.successes).sum::<u64>(),
-        reply_copies.iter().map(|copy| copy.rejections).sum::<u64>()
+        path_copies.iter().map(|copy| copy.attempts).sum::<u64>(),
+        path_copies.iter().map(|copy| copy.successes).sum::<u64>(),
+        path_copies.iter().map(|copy| copy.rejections).sum::<u64>()
     );
     super::qemu_exit_success();
     super::halt_forever()

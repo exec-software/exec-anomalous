@@ -60,6 +60,12 @@ impl completion {
 /// Native caller-read operation budget, not a pathname or image-size limit.
 pub(super) const caller_read_capacity: usize = 4096;
 
+/// Copy observations are admitted only while one of the three path-probe
+/// invocations is suspended. This phase check supplies no caller authority.
+pub(super) fn caller_read_phase(raw_calls: u64, caller_returns: u64) -> bool {
+    matches!((raw_calls, caller_returns), (2, 1) | (3, 2) | (4, 3))
+}
+
 /// Inert op18 arguments. Exact current veil and sealed pending-call authority
 /// must be authenticated separately before either checked copy. These addresses
 /// are untrusted integers, including when this shape validation succeeds.
@@ -169,6 +175,25 @@ mod tests {
         value.register_9 = 0;
         value.register_10 = 0;
         value
+    }
+
+    #[test]
+    fn caller_reads_require_an_unreturned_path_probe() {
+        let admitted = [(2, 1), (3, 2), (4, 3)];
+        for calls in [0, 1, 2, 3, 4, 5, u64::MAX] {
+            for returns in [0, 1, 2, 3, 4, 5, u64::MAX] {
+                assert_eq!(
+                    caller_read_phase(calls, returns),
+                    admitted.contains(&(calls, returns)),
+                    "calls={calls}, returns={returns}"
+                );
+            }
+        }
+        // In particular, the first brk request and an already returned fourth
+        // invocation cannot acquire the caller-copy path.
+        assert!(!caller_read_phase(1, 0));
+        assert!(!caller_read_phase(4, 4));
+        assert!(!caller_read_phase(0, u64::MAX));
     }
 
     #[test]

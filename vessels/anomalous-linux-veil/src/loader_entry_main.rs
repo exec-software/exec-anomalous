@@ -4,7 +4,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
 //! Bounded userspace break and declared-absent-path policies.
-//! The veil answers real brk/access/openat queries, then retires the fourth invocation.
+//! The veil answers brk/access/openat, captures the fourth live pathname, then retires.
 //! This supplies no heap growth, general filesystem or Linux exit service.
 
 use anomalous_veil_protocol::{
@@ -208,6 +208,13 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     }
     let fourth = request();
     assert!(fourth.sequence() > third.sequence());
+    copy_probes(fourth.sequence(), fourth.arguments()[1]);
+    loader_policy::capture_openat_path(fourth, |address| {
+        caller_byte(fourth.sequence(), address)
+    })
+    .expect("incomplete live loader pathname capture");
+    // A complete observation grants no namespace answer or Linux return. Any
+    // malformed request, read fault or exhausted work reaches the failure UD2.
     retire(fourth.sequence())
 }
 

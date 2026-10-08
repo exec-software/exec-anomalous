@@ -1,9 +1,9 @@
-//! Exact serial-only proof of three unchanged interpreter replies and its next SYSCALL.
+//! Three unchanged interpreter replies and an authenticated live terminal pathname copy.
 use super::*;
 use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
 
 pub(super) const feature: &str = "linux_loader_entry_test";
-const events: [&str; 17] = [
+const events: [&str; 18] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -20,6 +20,7 @@ const events: [&str; 17] = [
     "kernel.linux_loader_entry_test.boundary",
     "kernel.linux_loader_entry_test.reply",
     "kernel.linux_loader_entry_test.boundary",
+    "kernel.linux_loader_entry_test.terminal_copy",
     "kernel.linux_loader_entry_test.passed",
 ];
 const timeout: Duration = Duration::from_secs(60);
@@ -118,7 +119,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter resumed after userspace brk, preload and cache absence replies and reached a fourth genuine SYSCALL; all owners retired at 96/320 MiB, with no Linux exit or true completion claimed"
+        "Unchanged interpreter resumed after three userspace replies; its fourth openat pathname was copied from live owned stack memory before retirement at 96/320 MiB, with no fourth return or true completion claimed"
     );
     Ok(())
 }
@@ -205,10 +206,11 @@ fn verify_records(
     verify_boundary(&records[13], plan, source, 3)?;
     verify_reply(&records[14], &records[13], plan, source, 3)?;
     verify_boundary(&records[15], plan, source, 4)?;
-    let passed = &records[16];
+    let terminal_bytes = verify_terminal_copy(&records[16], &records[15], plan)?;
+    let passed = &records[17];
     require_control_header(
         passed,
-        events[16],
+        events[17],
         &[
             "raw_calls",
             "caller_returns",
@@ -229,13 +231,13 @@ fn verify_records(
     for (name, value) in [
         ("raw_calls", 4),
         ("caller_returns", 3),
-        ("native_calls", 59),
+        ("native_calls", 65 + terminal_bytes),
         ("retired_tasks", 3),
-        ("copy_attempts", 48),
-        ("copy_successes", 36),
-        ("copy_rejections", 12),
+        ("copy_attempts", 54 + terminal_bytes),
+        ("copy_successes", 36 + terminal_bytes),
+        ("copy_rejections", 18),
     ] {
-        require_number(passed, events[16], name, value)?;
+        require_number(passed, events[17], name, value)?;
     }
     for name in [
         "copy_scratch_cleared",
@@ -246,7 +248,7 @@ fn verify_records(
         "resources_restored",
         "request_cleared",
     ] {
-        require_bool(passed, events[16], name, true)?;
+        require_bool(passed, events[17], name, true)?;
     }
     Ok(run_evidence {
         total_frames: required_number(&records[4], events[4], "total_frames")?,
@@ -310,14 +312,14 @@ fn verify_boundary(
     } else if sequence == 2 {
         require_number(record, event, "number", 21)?;
         require_number(record, event, "arg1", 4)?;
-    } else if sequence == 3 {
+    } else if matches!(sequence, 3 | 4) {
         require_number(record, event, "number", 257)?;
         // openat's dirfd and flags are Linux ints. High register bits and the
         // mode argument (without creation flags) do not participate in policy.
         if required_number(record, event, "arg0")? as u32 != (-100i32) as u32
             || required_number(record, event, "arg2")? as u32 != 0x80000
         {
-            return Err("cache openat is not AT_FDCWD with O_RDONLY|O_CLOEXEC".into());
+            return Err("pathname openat is not AT_FDCWD with O_RDONLY|O_CLOEXEC".into());
         }
     }
     require_number(record, event, "fs_base", 0)?;
@@ -431,8 +433,19 @@ fn verify_reply(
     require_bool(record, event, "committed", true)?;
     let before = reply_frame(record, "frame_before_hex")?;
     let after = reply_frame(record, "frame_after_hex")?;
-    // RAX, RCX, RDX, RSI, RDI, R8..R11, RIP and RSP must name this
-    // observed invocation, not a self-consistent unrelated saved frame.
+    verify_frame_boundary(&before, boundary)?;
+    if after[0] != result || before[1..] != after[1..] {
+        return Err("loader reply must preserve the admitted caller frame except RAX".into());
+    }
+    Ok(())
+}
+
+fn verify_frame_boundary(
+    frame: &[u64; 22],
+    boundary: &structured_record,
+) -> Result<(), String> {
+    // Correlate every exposed hardware/request word, including all full-width
+    // raw arguments even when userspace policy ignores their high bits.
     for (index, field) in [
         (0, "number"),
         (2, "rcx"),
@@ -446,23 +459,103 @@ fn verify_reply(
         (17, "instruction_pointer"),
         (20, "stack_pointer"),
     ] {
-        if before[index] != required_number(boundary, events[9], field)? {
-            return Err(format!(
-                "loader reply frame differs from its boundary {field}"
-            ));
+        if frame[index] != required_number(boundary, events[9], field)? {
+            return Err(format!("loader frame differs from its boundary {field}"));
         }
     }
-    if before[15] != 0x100
-        || before[16] != 0
-        || before[18] != 0x33
-        || before[21] != 0x2b
-        || before[19] != before[10]
-        || after[0] != result
-        || before[1..] != after[1..]
+    if frame[15] != 0x100
+        || frame[16] != 0
+        || frame[18] != 0x33
+        || frame[21] != 0x2b
+        || frame[19] != frame[10]
     {
-        return Err("loader reply must preserve the admitted caller frame except RAX".into());
+        return Err("loader frame vector/selectors/flags differ".into());
     }
     Ok(())
+}
+
+fn verify_terminal_copy(
+    record: &structured_record,
+    boundary: &structured_record,
+    plan: &[u64; plan_word_count],
+) -> Result<u64, String> {
+    let event = events[16];
+    require_control_header(
+        record,
+        event,
+        &[
+            "sequence",
+            "frame_before_hex",
+            "frame_after_hex",
+            "copy_sequence",
+            "copy_address",
+            "copy_bytes",
+            "copy_hex",
+            "copy_attempts",
+            "copy_successes",
+            "copy_rejections",
+            "pending_preserved",
+        ],
+    )?;
+    require_number(boundary, events[9], "sequence", 4)?;
+    require_number(record, event, "sequence", 4)?;
+    require_number(record, event, "copy_sequence", 4)?;
+    require_bool(record, event, "pending_preserved", true)?;
+    let before = reply_frame(record, "frame_before_hex")?;
+    let after = reply_frame(record, "frame_after_hex")?;
+    verify_frame_boundary(&before, boundary)?;
+    if before != after {
+        return Err("terminal copy changed the suspended caller frame".into());
+    }
+    let length = required_number(record, event, "copy_bytes")?;
+    if !(1..=256).contains(&length) {
+        return Err("terminal pathname escaped the per-invocation copy budget".into());
+    }
+    require_number(record, event, "copy_attempts", 6 + length)?;
+    require_number(record, event, "copy_successes", length)?;
+    require_number(record, event, "copy_rejections", 6)?;
+    let address = required_number(boundary, events[9], "arg1")?;
+    require_number(record, event, "copy_address", address)?;
+    let end = address
+        .checked_add(length)
+        .ok_or("terminal pathname guest extent overflow")?;
+    // This source is mutable task memory. Verify its admitted ownership geometry
+    // independently, without comparing bytes to the original source snapshot.
+    if plan[10..12] != [stack_start, stack_end]
+        || plan[40..43] != [stack_start, (stack_end - stack_start) / 4096, 3]
+        || address < stack_start
+        || end > stack_end
+    {
+        return Err("terminal pathname is outside the exact owned RW/NX stack".into());
+    }
+    let mut covering_region = None;
+    for (index, region) in plan[16..43].chunks_exact(3).enumerate() {
+        let region_end = region[1]
+            .checked_mul(4096)
+            .and_then(|bytes| region[0].checked_add(bytes))
+            .ok_or("terminal pathname mapping extent overflow")?;
+        if region[1] != 0 && address < region_end && region[0] < end {
+            if index != 8 || covering_region.replace(index).is_some() {
+                return Err("terminal pathname has overlapping or foreign mappings".into());
+            }
+        }
+    }
+    if covering_region != Some(8) {
+        return Err("terminal pathname lacks its admitted stack mapping".into());
+    }
+    let hex = required_string(record, event, "copy_hex")?;
+    if hex.len() != length as usize * 2
+        || !hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("terminal pathname is not canonical length-bound lowercase hex".into());
+    }
+    for (index, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
+        let nul = pair == b"00";
+        if nul != (index + 1 == length as usize) {
+            return Err("terminal pathname did not stop at its first NUL".into());
+        }
+    }
+    Ok(length)
 }
 
 // The copied journal is evidence from successful suspended reads, not an
@@ -554,6 +647,8 @@ fn verify_copy(
 mod tests {
     use super::*;
 
+    const test_terminal_path: &[u8] = b"\xfflive.bin\0";
+
     fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
         let mut plan = [0; plan_word_count];
         let mut source = vec![
@@ -570,6 +665,8 @@ mod tests {
         plan[13] = 0x40000040;
         plan[14] = 0x60000000;
         plan[15] = 0x40009000;
+        plan[10..12].copy_from_slice(&[stack_start, stack_end]);
+        plan[40..43].copy_from_slice(&[stack_start, (stack_end - stack_start) / 4096, 3]);
         plan[16..19].copy_from_slice(&[0x60001000, 1, 5]);
         plan[19..22].copy_from_slice(&[0x60003000, 1, 1]);
         plan[43..46].copy_from_slice(&[0x60001000, 0, 16]);
@@ -627,10 +724,10 @@ mod tests {
             ),
             (
                 4,
-                9,
-                2048,
-                17,
-                29,
+                257,
+                0xffffff9c,
+                stack_end - 64,
+                0x80000,
                 0x6000100f,
                 stack_end - 1200,
                 582,
@@ -641,9 +738,6 @@ mod tests {
                 r#"{{"schema":1,"event":"{}","level":"info","sequence":{sequence},"number":{number},"arg0":{arg0},"arg1":{arg1},"arg2":{arg2},"arg3":31,"arg4":43,"arg5":59,"instruction_pointer":{rip},"syscall_instruction":{},"stack_pointer":{stack},"rcx":{rip},"r11":{flags},"fs_base":0,"result_bits":{result},"returned_to_caller":{},"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
                 events[9], rip - 2, sequence < 4
             ));
-            if sequence == 4 {
-                continue;
-            }
             let mut before =
                 core::array::from_fn::<_, 22, _>(|index| 0xfeed0000 + sequence * 32 + index as u64);
             for (index, value) in [
@@ -666,6 +760,15 @@ mod tests {
             ] {
                 before[index] = value;
             }
+            if sequence == 4 {
+                let length = test_terminal_path.len();
+                let hex = test_terminal_path.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+                records.push(format!(
+                    r#"{{"schema":1,"event":"{}","level":"info","sequence":4,"frame_before_hex":"{}","frame_after_hex":"{}","copy_sequence":4,"copy_address":{arg1},"copy_bytes":{length},"copy_hex":"{hex}","copy_attempts":{},"copy_successes":{length},"copy_rejections":6,"pending_preserved":true}}"#,
+                    events[16], frame_hex(&before), frame_hex(&before), 6 + length
+                ));
+                continue;
+            }
             let mut after = before;
             after[0] = result;
             let (copy_sequence, copy_address, copy_bytes, copy_hex) = match sequence {
@@ -680,8 +783,8 @@ mod tests {
             ));
         }
         records.push(format!(
-            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":4,"caller_returns":3,"native_calls":59,"retired_tasks":3,"copy_attempts":48,"copy_successes":36,"copy_rejections":12,"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
-            events[16]
+            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":4,"caller_returns":3,"native_calls":75,"retired_tasks":3,"copy_attempts":64,"copy_successes":46,"copy_rejections":18,"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+            events[17]
         ));
         (records.join("\n"), plan, source)
     }
@@ -763,7 +866,7 @@ mod tests {
     fn rejects_frame_confusion_and_false_completion_claims() {
         let (valid, plan, source) = fixture();
         for (from, to) in [
-            ("\"native_calls\":59", "\"native_calls\":11"),
+            ("\"native_calls\":75", "\"native_calls\":11"),
             ("\"raw_calls\":4", "\"raw_calls\":3"),
             ("\"caller_returns\":3", "\"caller_returns\":2"),
             ("\"committed\":true", "\"committed\":false"),
@@ -898,13 +1001,13 @@ mod tests {
             (14, "result_bits", 0),
             (15, "sequence", 3),
             (15, "result_bits", (-2i64) as u64),
-            (16, "raw_calls", 3),
-            (16, "caller_returns", 2),
-            (16, "native_calls", 34),
-            (16, "retired_tasks", 2),
-            (16, "copy_attempts", 25),
-            (16, "copy_successes", 19),
-            (16, "copy_rejections", 6),
+            (17, "raw_calls", 3),
+            (17, "caller_returns", 2),
+            (17, "native_calls", 34),
+            (17, "retired_tasks", 2),
+            (17, "copy_attempts", 25),
+            (17, "copy_successes", 19),
+            (17, "copy_rejections", 6),
         ] {
             let mut changed = json_parser::new(&lines[index]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::number(value.to_string()));
@@ -924,27 +1027,21 @@ mod tests {
             "resources_restored",
             "request_cleared",
         ] {
-            let mut changed = json_parser::new(&lines[16]).parse_record().unwrap();
+            let mut changed = json_parser::new(&lines[17]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::boolean(false));
             let mut edited = lines.clone();
-            edited[16] = render(&changed);
+            edited[17] = render(&changed);
             assert!(
                 verify_records(&edited.join("\n"), &plan, &source).is_err(),
                 "{field}"
             );
         }
-        // No operation or pathname is predicted for the fourth trap. Its args
-        // may point to mutable loader-generated storage rather than held RO bytes.
-        for number in [0, 12, 21, 60, 158, 257, u64::MAX] {
+        for number in [0, 12, 21, 60, 158, u64::MAX] {
             let mut changed = json_parser::new(&lines[15]).parse_record().unwrap();
             changed.insert("number".into(), json_scalar::number(number.to_string()));
-            changed.insert(
-                "arg1".into(),
-                json_scalar::number((stack_end - 100).to_string()),
-            );
             let mut edited = lines.clone();
             edited[15] = render(&changed);
-            verify_records(&edited.join("\n"), &plan, &source).unwrap();
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
         }
     }
 
@@ -952,26 +1049,28 @@ mod tests {
     fn openat_uses_linux_int_arguments_and_ignores_unused_mode_but_binds_full_frames() {
         let (valid, plan, source) = fixture();
         let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
-        for (field, word, value) in [
-            ("arg0", 6, 0x12345678ffffff9c),
-            ("arg0", 6, (-100i64) as u64),
-            ("arg2", 3, 0xaabbccdd00080000),
-            ("arg3", 9, u64::MAX),
-        ] {
-            let mut boundary = json_parser::new(&lines[13]).parse_record().unwrap();
-            let mut reply = json_parser::new(&lines[14]).parse_record().unwrap();
-            boundary.insert(field.into(), json_scalar::number(value.to_string()));
-            let mut edited = lines.clone();
-            edited[13] = render(&boundary);
-            // Even ignored policy bits must still correlate with the raw frame.
-            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
-            for name in ["frame_before_hex", "frame_after_hex"] {
-                let mut frame = reply_frame(&reply, name).unwrap();
-                frame[word] = value;
-                reply.insert(name.into(), json_scalar::string(frame_hex(&frame)));
+        for (boundary_index, observation_index) in [(13, 14), (15, 16)] {
+            for (field, word, value) in [
+                ("arg0", 6, 0x12345678ffffff9c),
+                ("arg0", 6, (-100i64) as u64),
+                ("arg2", 3, 0xaabbccdd00080000),
+                ("arg3", 9, u64::MAX),
+            ] {
+                let mut boundary = json_parser::new(&lines[boundary_index]).parse_record().unwrap();
+                let mut reply = json_parser::new(&lines[observation_index]).parse_record().unwrap();
+                boundary.insert(field.into(), json_scalar::number(value.to_string()));
+                let mut edited = lines.clone();
+                edited[boundary_index] = render(&boundary);
+                // Even ignored policy bits must still correlate with the raw frame.
+                assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+                for name in ["frame_before_hex", "frame_after_hex"] {
+                    let mut frame = reply_frame(&reply, name).unwrap();
+                    frame[word] = value;
+                    reply.insert(name.into(), json_scalar::string(frame_hex(&frame)));
+                }
+                edited[observation_index] = render(&reply);
+                verify_records(&edited.join("\n"), &plan, &source).unwrap();
             }
-            edited[14] = render(&reply);
-            verify_records(&edited.join("\n"), &plan, &source).unwrap();
         }
     }
 
@@ -1213,6 +1312,214 @@ mod tests {
                     "sequence {sequence} field {field}"
                 );
             }
+        }
+    }
+
+    fn set_terminal_path(lines: &mut [String], bytes: &[u8], address: u64) {
+        let mut boundary = json_parser::new(&lines[15]).parse_record().unwrap();
+        boundary.insert("arg1".into(), json_scalar::number(address.to_string()));
+        lines[15] = render(&boundary);
+        let mut terminal = json_parser::new(&lines[16]).parse_record().unwrap();
+        for name in ["frame_before_hex", "frame_after_hex"] {
+            let mut frame = reply_frame(&terminal, name).unwrap();
+            frame[5] = address;
+            terminal.insert(name.into(), json_scalar::string(frame_hex(&frame)));
+        }
+        let length = bytes.len() as u64;
+        for (field, value) in [
+            ("copy_address", address),
+            ("copy_bytes", length),
+            ("copy_attempts", 6 + length),
+            ("copy_successes", length),
+        ] {
+            terminal.insert(field.into(), json_scalar::number(value.to_string()));
+        }
+        terminal.insert(
+            "copy_hex".into(),
+            json_scalar::string(bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
+        );
+        lines[16] = render(&terminal);
+        let mut passed = json_parser::new(&lines[17]).parse_record().unwrap();
+        for (field, value) in [
+            ("native_calls", 65 + length),
+            ("copy_attempts", 54 + length),
+            ("copy_successes", 36 + length),
+        ] {
+            passed.insert(field.into(), json_scalar::number(value.to_string()));
+        }
+        lines[17] = render(&passed);
+    }
+
+    #[test]
+    fn terminal_path_is_live_binary_data_with_first_nul_and_derived_counts() {
+        let (valid, plan, source) = fixture();
+        let mut maximum = vec![0xff; 255];
+        maximum.push(0);
+        for bytes in [
+            vec![0],
+            vec![0xff, 0xfe, b'/', 1, 0x80, 0],
+            b"/different/runtime/name\0".to_vec(),
+            maximum,
+        ] {
+            for address in [stack_start, stack_end - bytes.len() as u64] {
+                let mut lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+                set_terminal_path(&mut lines, &bytes, address);
+                // No initialized source span covers any of these stack bytes.
+                verify_records(&lines.join("\n"), &plan, &source).unwrap();
+            }
+        }
+        for length in [0, 257] {
+            let mut bytes = vec![b'x'; length];
+            if let Some(last) = bytes.last_mut() {
+                *last = 0;
+            }
+            let mut lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+            set_terminal_path(&mut lines, &bytes, stack_start);
+            assert!(verify_records(&lines.join("\n"), &plan, &source).is_err());
+        }
+        for index in 0..test_terminal_path.len() {
+            let mut bytes = test_terminal_path.to_vec();
+            bytes[index] = if index + 1 == bytes.len() { 0xff } else { 0 };
+            let mut lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+            set_terminal_path(&mut lines, &bytes, stack_start);
+            assert!(verify_records(&lines.join("\n"), &plan, &source).is_err());
+        }
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        let terminal = json_parser::new(&lines[16]).parse_record().unwrap();
+        let original = required_string(&terminal, events[16], "copy_hex").unwrap();
+        for hex in [
+            original.to_uppercase(),
+            format!("{original}00"),
+            original[..original.len() - 2].to_string(),
+            original.replacen('f', "g", 1),
+        ] {
+            let mut changed = terminal.clone();
+            changed.insert("copy_hex".into(), json_scalar::string(hex));
+            let mut edited = lines.clone();
+            edited[16] = render(&changed);
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn terminal_path_rejects_foreign_mapping_geometry_crossings_and_overflow() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        for (word, value) in [
+            (10, stack_start - 4096),
+            (11, stack_end + 4096),
+            (40, stack_start + 4096),
+            (41, 0),
+            (41, 15),
+            (41, 17),
+            (42, 0),
+            (42, 1),
+            (42, 2),
+            (42, 5),
+            (42, 7),
+            (42, u64::MAX),
+        ] {
+            let mut changed = plan;
+            changed[word] = value;
+            assert!(verify_records(&valid, &changed, &source).is_err());
+        }
+        for region in [
+            [stack_start, 16, 3],
+            [stack_end - 4096, 1, 1],
+            [u64::MAX, 1, 3],
+            [0, u64::MAX, 3],
+        ] {
+            let mut changed = plan;
+            changed[22..25].copy_from_slice(&region);
+            assert!(verify_records(&valid, &changed, &source).is_err());
+        }
+        for address in [0, 0x60003000, stack_start - 1, stack_end - 1, stack_end, u64::MAX] {
+            let mut edited = lines.clone();
+            set_terminal_path(&mut edited, &[b'x', 0], address);
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn terminal_copy_rejects_reused_journals_false_returns_and_counter_claims() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        let terminal = json_parser::new(&lines[16]).parse_record().unwrap();
+        for (field, value) in [
+            ("sequence", 3),
+            ("copy_sequence", 3),
+            ("copy_address", stack_end - 63),
+            ("copy_bytes", 9),
+            ("copy_attempts", 15),
+            ("copy_successes", 9),
+            ("copy_rejections", 5),
+        ] {
+            let mut changed = terminal.clone();
+            changed.insert(field.into(), json_scalar::number(value.to_string()));
+            let mut edited = lines.clone();
+            edited[16] = render(&changed);
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        }
+        for prior in [12, 14] {
+            let old = json_parser::new(&lines[prior]).parse_record().unwrap();
+            for reset_sequence in [false, true] {
+                let mut changed = terminal.clone();
+                for field in ["copy_sequence", "copy_address", "copy_bytes", "copy_hex"] {
+                    changed.insert(field.into(), old[field].clone());
+                }
+                if reset_sequence {
+                    changed.insert("copy_sequence".into(), json_scalar::number("4".into()));
+                }
+                let mut edited = lines.clone();
+                edited[16] = render(&changed);
+                assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+            }
+        }
+        let mut changed = terminal.clone();
+        changed.insert("pending_preserved".into(), json_scalar::boolean(false));
+        let mut edited = lines.clone();
+        edited[16] = render(&changed);
+        assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        changed = terminal;
+        changed.insert("committed".into(), json_scalar::boolean(true));
+        edited[16] = render(&changed);
+        assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        for (field, value) in [("native_calls", 59), ("copy_attempts", 48), ("copy_successes", 36), ("copy_rejections", 12), ("caller_returns", 4)] {
+            let mut changed = json_parser::new(&lines[17]).parse_record().unwrap();
+            changed.insert(field.into(), json_scalar::number(value.to_string()));
+            let mut edited = lines.clone();
+            edited[17] = render(&changed);
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn terminal_copy_preserves_every_frame_byte_and_exact_request_correlation() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        let original = json_parser::new(&lines[16]).parse_record().unwrap();
+        for field in ["frame_before_hex", "frame_after_hex"] {
+            let text = required_string(&original, events[16], field).unwrap();
+            for byte in 0..176 {
+                let mut hex = text.as_bytes().to_vec();
+                hex[byte * 2] = if hex[byte * 2] == b'0' { b'1' } else { b'0' };
+                let mut changed = original.clone();
+                changed.insert(field.into(), json_scalar::string(String::from_utf8(hex).unwrap()));
+                let mut edited = lines.clone();
+                edited[16] = render(&changed);
+                assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
+            }
+        }
+        for word in [0, 2, 3, 5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20, 21] {
+            let mut changed = original.clone();
+            for field in ["frame_before_hex", "frame_after_hex"] {
+                let mut frame = reply_frame(&changed, field).unwrap();
+                frame[word] ^= 1;
+                changed.insert(field.into(), json_scalar::string(frame_hex(&frame)));
+            }
+            let mut edited = lines.clone();
+            edited[16] = render(&changed);
+            assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
         }
     }
 
