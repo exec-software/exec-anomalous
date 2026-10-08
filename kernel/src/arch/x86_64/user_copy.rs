@@ -259,6 +259,48 @@ pub(super) fn validate_suspended_copy_binding(
     validate_circle_binding(circles, authorization.caller())
 }
 
+/// Explicit mixed loader admission: the blocked caller owns nine mappings and
+/// the currently executing native veil owns three. Only a retained launch kind
+/// selects this path; observed circle counts never choose a weaker validator.
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+pub(super) fn validate_loader_suspended_copy_binding(
+    retained_caller: (task_identity, task_bounds),
+    retained_veil: (task_identity, task_bounds),
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    authorization: &scheduler_call_authorization,
+) -> Result<(), user_copy_error> {
+    scheduler
+        .validate_call_authorization(tasks, authorization)
+        .map_err(|_| user_copy_error::task_binding)?;
+    if retained_caller.0 != authorization.caller()
+        || retained_veil.0 != authorization.veil()
+        || retained_caller.0 == retained_veil.0
+    {
+        return Err(user_copy_error::task_binding);
+    }
+    validate_copy_binding(
+        retained_veil.0,
+        retained_veil.1,
+        tasks,
+        circles,
+        scheduler,
+        authorization.veil(),
+    )?;
+    let caller = tasks
+        .snapshot(authorization.caller())
+        .map_err(|_| user_copy_error::task_binding)?;
+    if caller.state() != task_state::blocked
+        || !caller.context_attached()
+        || caller.bounds() != retained_caller.1
+        || scheduler.context(tasks, authorization.caller()).ok() != Some(scheduler_context::saved)
+    {
+        return Err(user_copy_error::task_binding);
+    }
+    validate_profile_circle_binding::<9>(circles, authorization.caller())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1157,5 +1199,206 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn loader_suspended_copy_requires_exact_nine_three_profile_and_retains_legacy() {
+        for caller_mappings in [3, 4, 8, 9] {
+            for veil_mappings in [3, 4, 9] {
+                let (mut tasks, mut circles, mut scheduler, [caller, _, veil], bounds) =
+                    live_group_with_circles(circle_table::new_multi_region());
+                for (identity, count) in [(caller, caller_mappings), (veil, veil_mappings)] {
+                    for _ in 3..count {
+                        circles
+                            .attach_child(identity.circle(), circle_child_kind::mapping)
+                            .unwrap();
+                    }
+                }
+                let (mut pending, mut waiting) = (None, None);
+                scheduler
+                    .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+                    .unwrap()
+                    .commit();
+                let authorization = pending.as_ref().unwrap();
+                let validate = |loader| {
+                    let function = if loader {
+                        validate_loader_suspended_copy_binding
+                    } else {
+                        validate_suspended_copy_binding
+                    };
+                    function(
+                        (caller, bounds),
+                        (veil, bounds),
+                        &tasks,
+                        &circles,
+                        &scheduler,
+                        authorization,
+                    )
+                };
+                assert_eq!(
+                    validate(true),
+                    if caller_mappings == 9 && veil_mappings == 3 {
+                        Ok(())
+                    } else {
+                        Err(user_copy_error::circle_binding)
+                    }
+                );
+                assert_eq!(
+                    validate(false),
+                    if caller_mappings == 3 && veil_mappings == 3 {
+                        Ok(())
+                    } else {
+                        Err(user_copy_error::circle_binding)
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn loader_suspended_copy_rejects_foreign_roles_bounds_and_extra_children() {
+        let (mut tasks, mut circles, mut scheduler, [caller, peer, veil], bounds) =
+            live_group_with_circles(circle_table::new_multi_region());
+        circles
+            .attach_children(caller.circle(), circle_child_kind::mapping, 6)
+            .unwrap();
+        let (mut pending, mut waiting) = (None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let authority = pending.as_ref().unwrap();
+        let stale = task_identity::new(
+            task_id::try_from_parts(caller.task().slot(), caller.task().generation().get() + 1)
+                .unwrap(),
+            caller.circle(),
+        );
+        let changed = task_bounds::new(
+            code,
+            code + 64,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        for (retained_caller, retained_veil) in [
+            ((peer, bounds), (veil, bounds)),
+            ((caller, bounds), (peer, bounds)),
+            ((veil, bounds), (caller, bounds)),
+            ((stale, bounds), (veil, bounds)),
+            ((caller, changed), (veil, bounds)),
+            ((caller, bounds), (veil, changed)),
+        ] {
+            assert_eq!(
+                validate_loader_suspended_copy_binding(
+                    retained_caller,
+                    retained_veil,
+                    &tasks,
+                    &circles,
+                    &scheduler,
+                    authority,
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        for identity in [caller, veil] {
+            circles
+                .attach_child(identity.circle(), circle_child_kind::endpoint)
+                .unwrap();
+            assert_eq!(
+                validate_loader_suspended_copy_binding(
+                    (caller, bounds),
+                    (veil, bounds),
+                    &tasks,
+                    &circles,
+                    &scheduler,
+                    authority,
+                ),
+                Err(user_copy_error::circle_binding)
+            );
+            circles
+                .detach_child(identity.circle(), circle_child_kind::endpoint)
+                .unwrap();
+        }
+        let reply = scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap();
+        assert_eq!(
+            validate_loader_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                reply.tasks(),
+                &circles,
+                reply.scheduler(),
+                reply.authorization(),
+            ),
+            Ok(())
+        );
+        reply.commit();
+        assert!(pending.is_none() && waiting.is_some());
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_copy_binding(caller, bounds, &tasks, &circles, &scheduler, caller),
+            Err(user_copy_error::circle_binding)
+        );
+    }
+
+    #[test]
+    fn loader_suspended_copy_rejects_equal_identity_foreign_scheduler_authority() {
+        let (mut tasks, mut circles, mut scheduler, [caller, _, veil], bounds) =
+            live_group_with_circles(circle_table::new_multi_region());
+        let (mut other_tasks, mut other_circles, mut other_scheduler, other, _) =
+            live_group_with_circles::<3>(circle_table::new_multi_region());
+        assert_eq!((caller, veil), (other[0], other[2]));
+        circles
+            .attach_children(caller.circle(), circle_child_kind::mapping, 6)
+            .unwrap();
+        other_circles
+            .attach_children(other[0].circle(), circle_child_kind::mapping, 6)
+            .unwrap();
+        let (mut pending, mut waiting, mut other_pending, mut other_waiting) =
+            (None, None, None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        other_scheduler
+            .prepare_call_handoff(
+                &mut other_tasks,
+                other[0],
+                other[2],
+                &mut other_waiting,
+                &mut other_pending,
+            )
+            .unwrap()
+            .commit();
+        assert_eq!(
+            validate_loader_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &other_tasks,
+                &other_circles,
+                &other_scheduler,
+                pending.as_ref().unwrap(),
+            ),
+            Err(user_copy_error::task_binding)
+        );
+        assert_eq!(
+            validate_loader_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &tasks,
+                &circles,
+                &scheduler,
+                pending.as_ref().unwrap(),
+            ),
+            Ok(())
+        );
     }
 }

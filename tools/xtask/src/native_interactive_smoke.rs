@@ -106,6 +106,7 @@ mod tests {
             "veil_application_test",
             "shared_veil_test",
             "linux_tls_test",
+            "linux_loader_entry_test",
         ] {
             assert!(!selected(&[feature, higher]), "{higher}");
         }

@@ -85,7 +85,7 @@ impl<'a> owned_source_image<'a> {
 
 // Kept pure so hostile geometry tests need not fabricate sealed ownership.
 // Only `new` combines these facts with an actual borrowed source reader.
-fn validate_input(
+pub(super) fn validate_input(
     input: &launch_input<'_>,
     source_length: u64,
 ) -> Result<(mapping_plan, user_entry_plan), image_error> {

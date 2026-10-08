@@ -25,6 +25,8 @@ mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
 mod linux_application_artifact;
 mod linux_application_smoke;
+mod linux_loader_entry_artifact;
+mod linux_loader_entry_smoke;
 mod linux_process;
 mod linux_tls_artifact;
 mod linux_tls_smoke;
@@ -829,6 +831,7 @@ const all_kernel_features: &[&str] = &[
     veil_application_smoke::feature,
     shared_veil_smoke::feature,
     linux_tls_smoke::feature,
+    linux_loader_entry_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2507,6 +2510,31 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_runtime_smoke::verify_transcript(&transcript)
         }
+        Some("linux-loader-entry-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            linux_loader_entry_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-linux-loader-entry" | "linux-loader-entry-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build().map(|_| ())
+        }
+        Some("smoke-linux-loader-entry" | "linux-loader-entry-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke()
+        }
+        Some("verify-linux-loader-entry-log" | "verify-linux-loader-entry-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-loader-entry-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::transcript_byte_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(&transcript)
+        }
         Some("linux-tls-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3267,6 +3295,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let linux_loader_entry_payload = if linux_loader_entry_smoke::selected(kernel_features) {
+        Some(linux_loader_entry_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let veil_payload = if linux_tls_smoke::selected(kernel_features) {
         Some(linux_tls_artifact::package_image(&root, &build)?)
     } else if veil_application_smoke::selected(kernel_features)
@@ -3364,9 +3397,14 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        native_editor_workspace_payload
+        linux_loader_entry_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                native_editor_workspace_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 veil_payload
                     .as_ref()
@@ -3440,6 +3478,7 @@ fn build_image_with_context(
         native_editor_workspace::selected(kernel_features)
             || shared_veil_smoke::selected(kernel_features)
             || linux_tls_smoke::selected(kernel_features)
+            || linux_loader_entry_smoke::selected(kernel_features)
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
@@ -3450,6 +3489,9 @@ fn build_image_with_context(
             || native_relaunch_smoke::selected(kernel_features)
             || elf_relaunch_smoke::selected(kernel_features),
     )?;
+    if let Some(artifact) = linux_loader_entry_payload.as_ref() {
+        linux_loader_entry_artifact::inspect_image(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = veil_payload.as_ref() {
         if linux_tls_smoke::selected(kernel_features) {
             linux_tls_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3592,7 +3634,9 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if linux_tls_smoke::selected(kernel_features) {
+    let image = build.join(if linux_loader_entry_smoke::selected(kernel_features) {
+        "linux-loader-entry-test.img"
+    } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
     } else if shared_veil_smoke::selected(kernel_features) {
         "shared-veil-test.img"
@@ -6497,6 +6541,7 @@ fn inspect_normal_feature_exclusion(
     linux_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
+    linux_loader_entry_artifact::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -15890,6 +15935,10 @@ Usage:\n\
   cargo xtask build-native-runtime build the guarded native arena proof image\n\
   cargo xtask smoke-native-runtime prove startup, arena copies, faults and reclamation\n\
   cargo xtask verify-native-runtime-log <log> validate native startup and arena evidence\n\
+  cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
+  cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
+  cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
+  cargo xtask verify-linux-loader-entry-transcript LOG verify retained boundary evidence and source bytes\n\
   cargo xtask shared-veil-inspect inspect the unchanged shared veil and client artifacts\n\
   cargo xtask build-shared-veil build the two-caller supervised veil image\n\
   cargo xtask smoke-shared-veil prove shared veil ownership and fault isolation\n\
@@ -18965,6 +19014,7 @@ mod tests {
             "veil_application_test",
             "shared_veil_test",
             "linux_tls_test",
+            "linux_loader_entry_test",
         ] {
             assert!(
                 !elf_relaunch_smoke::selected(&[feature, higher]),
@@ -18985,6 +19035,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             assert!(selected(&[feature, higher]), "{higher}");
             let mut mixed = combined.clone();
@@ -19054,6 +19108,7 @@ mod tests {
             "veil_application_test",
             "shared_veil_test",
             "linux_tls_test",
+            "linux_loader_entry_test",
         ] {
             assert!(
                 !native_relaunch_smoke::selected(&[feature, higher]),
@@ -19071,6 +19126,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             assert!(selected(&[feature, higher]));
         }
@@ -19143,6 +19202,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             let mut features = combined.clone();
             features.push(feature);
@@ -19209,6 +19272,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             let features = [runtime, higher];
             assert!(!native_runtime_smoke::selected(&features));
@@ -19222,8 +19289,10 @@ mod tests {
             veil_application_smoke::feature,
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
+            linux_loader_entry_smoke::feature,
         ];
-        assert!(linux_tls_smoke::selected(&applications));
+        assert!(linux_loader_entry_smoke::selected(&applications));
+        assert!(!linux_tls_smoke::selected(&applications));
         assert!(!shared_veil_smoke::selected(&applications));
         assert!(!native_runtime_smoke::selected(&applications));
         assert!(!native_application_smoke::selected(&applications));
@@ -19282,6 +19351,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             assert!(!native_durable_smoke::selected(&[durable, higher]));
             assert!(selected(&[durable, higher]), "higher {higher}");
@@ -19369,6 +19442,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             let features = [failure, native_durable_smoke::feature, higher];
             assert!(!native_durable_failure_smoke::selected(&features));
@@ -19481,6 +19558,10 @@ mod tests {
             ),
             (shared_veil_smoke::feature, shared_veil_smoke::selected),
             (linux_tls_smoke::feature, linux_tls_smoke::selected),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
         ] {
             let features = [repeated, native_durable_smoke::feature, higher];
             assert!(!native_repeated_smoke::selected(&features));
@@ -19568,6 +19649,7 @@ mod tests {
             veil_application_smoke::feature,
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
+            linux_loader_entry_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

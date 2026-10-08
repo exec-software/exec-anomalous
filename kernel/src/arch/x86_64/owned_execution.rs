@@ -85,6 +85,7 @@ struct native_maintenance {
     editor: Option<task_identity>,
 }
 
+#[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
 pub(super) type owned_execution = owned_execution_group<2>;
 
 /// Bounded task-group ownership; every root, lease and transition stack
@@ -610,6 +611,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             Err("owned_data_write")
         }
     }
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn read_stack(&self, index: usize, offset: u64) -> Option<u64> {
         let region = self.launches.get(index)?.as_ref()?.stack_region();
         let address = self.word_address(index, region, offset)?;
@@ -620,6 +622,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Initialize a retained stack before its task is committed. Runtime user
     /// writes instead use the current-task-bound checked copy operation.
     #[cfg(feature = "linux_application_test")]
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn write_stack(
         &mut self,
         index: usize,
@@ -870,7 +873,14 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         {
             return Err(user_copy_error::owner_unavailable);
         }
-        validate_suspended_copy_binding(
+        let validate_binding = validate_suspended_copy_binding;
+        #[cfg(feature = "linux_loader_entry_test")]
+        let validate_binding = if launch.has_multi_region_profile() {
+            super::user_copy::validate_loader_suspended_copy_binding
+        } else {
+            validate_binding
+        };
+        validate_binding(
             (authorization.caller(), launch.admission().bounds()),
             (authorization.veil(), veil_launch.admission().bounds()),
             tasks,
@@ -925,6 +935,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// This grants no durable copy authority: completion repeats every check
     /// while the scheduler's prepared reply still retains the blocked caller.
     #[cfg(feature = "veil_application_test")]
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn preflight_to_suspended_caller(
         &mut self,
         tasks: &task_table,
@@ -964,6 +975,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Read only the blocked caller selected by a sealed live call authority.
     /// Every returned error precedes any trusted destination modification.
     #[cfg(feature = "veil_application_test")]
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn copy_from_suspended_caller(
         &mut self,
         tasks: &task_table,
@@ -1004,6 +1016,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Write a fully preflighted range of the sealed blocked caller's writable
     /// RAM before an infallible scheduler reply commit. No user VA is touched.
     #[cfg(feature = "veil_application_test")]
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn copy_to_suspended_caller(
         &mut self,
         tasks: &task_table,
@@ -3089,6 +3102,197 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             unsafe { ptr::write(self.frame(index)?, initial) };
         }
         self.prepared = true;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "linux_loader_entry_test")]
+impl owned_execution_group<3> {
+    /// Prepare one nine-region sealed-source caller and two ordinary native
+    /// roles. The controller selects this mixed profile; source bytes do not.
+    /// No task is published until the separate commit calls succeed.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked, reserved bootstrap root and stack live.
+    /// Native spans are immutable linked rodata. Retain this owner after every
+    /// error until finish, and keep the sealed source alive through population.
+    pub(super) unsafe fn prepare_loader_entry(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        caller: super::owned_source_plan::owned_source_image<'_>,
+        native_images: [((u64, u64), (u64, u64)); 2],
+    ) -> Result<(), &'static str> {
+        if self.access.alias_entry().is_some()
+            || self.prepared
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+        {
+            return Err("loader_prepare_state");
+        }
+        // Reject native source extents before acquiring any destination owner.
+        for ((code, length), (data, data_length)) in native_images {
+            if code < linker_address!(kernel_rodata_start)
+                || length == 0
+                || length > 8 * page_size
+                || code
+                    .checked_add(length)
+                    .is_none_or(|end| end > linker_address!(kernel_rodata_end))
+                || data_length > 2 * page_size
+                || (data_length == 0 && data != 0)
+                || (data_length != 0
+                    && (data < linker_address!(kernel_rodata_start)
+                        || data
+                            .checked_add(data_length)
+                            .is_none_or(|end| end > linker_address!(kernel_rodata_end))))
+            {
+                return Err("loader_native_extent");
+            }
+        }
+        // SAFETY: Exclusive bootstrap ownership; alias remains through cleanup.
+        unsafe { self.access.install() }.map_err(|_| "loader_alias_install")?;
+        self.bootstrap_stack = self
+            .access
+            .bootstrap_stack()
+            .ok_or("loader_bootstrap_stack")?;
+        // SAFETY: Descriptor state belongs exclusively to this BSP.
+        self.original_rsp0 = unsafe { descriptors::selected_privilege_stack_top() };
+        if !stack_contains_rsp(self.bootstrap_stack, 16 * 1024) || self.original_rsp0 == 0 {
+            return Err("loader_bootstrap_state");
+        }
+        // Separate non-inlined role construction avoids reserving every plan's
+        // large temporaries concurrently on the 64-KiB bootstrap stack.
+        // SAFETY: Exclusive installed alias, sealed caller source still borrowed.
+        unsafe { self.prepare_loader_caller(allocator, circles, caller) }?;
+        for (offset, image) in native_images.into_iter().enumerate() {
+            // SAFETY: Index is exactly one or two; linked spans were checked.
+            unsafe { self.prepare_loader_native(allocator, circles, offset + 1, image) }?;
+        }
+        self.prepared = true;
+        Ok(())
+    }
+
+    #[inline(never)]
+    unsafe fn prepare_loader_caller(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        image: super::owned_source_plan::owned_source_image<'_>,
+    ) -> Result<(), &'static str> {
+        let (plan, admission, reader, sources, stack_region) = image.into_parts();
+        if plan
+            .regions()
+            .nth(stack_region)
+            .is_none_or(|region| region.extent().end() - region.extent().start() != 16 * page_size)
+        {
+            return Err("loader_caller_stack");
+        }
+        let mapping = make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?;
+        self.launches[0] = Some(prepared_launch::new_multi_region(
+            mapping,
+            admission,
+            stack_region,
+        ));
+        let launch = self.launches[0].as_mut().ok_or("loader_caller_missing")?;
+        // SAFETY: Store the owner before allocation. The sealed reader borrows
+        // live source ownership; each scoped read uses our independent alias.
+        unsafe {
+            launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                for (region_index, region) in mapping.plan().regions().enumerate() {
+                    let Some(range) = mapping.data_range(region_index) else {
+                        return false;
+                    };
+                    for offset in (0..range.length).step_by(8) {
+                        let mut bytes = [0; 8];
+                        let destination = region.extent().start() + offset;
+                        for span in sources {
+                            let start = destination.max(span.destination);
+                            let end = (destination + 8).min(span.destination + span.length);
+                            if start < end
+                                && reader
+                                    .read(
+                                        span.source_offset + (start - span.destination),
+                                        &mut bytes[(start - destination) as usize
+                                            ..(end - destination) as usize],
+                                        access,
+                                    )
+                                    .is_err()
+                            {
+                                return false;
+                            }
+                        }
+                        let word = u64::from_le_bytes(bytes);
+                        if !access.write_word(range.base + offset, word)
+                            || access.read_word(range.base + offset) != Some(word)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+        }
+        .map_err(|_| "loader_caller_prepare")?;
+        // SAFETY: The caller role is unpublished and retains its complete plan.
+        unsafe { self.prepare_loader_transition(allocator, 0, admission) }
+    }
+
+    #[inline(never)]
+    unsafe fn prepare_loader_native(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        index: usize,
+        ((source, length), (data, data_length)): ((u64, u64), (u64, u64)),
+    ) -> Result<(), &'static str> {
+        let mapping = make_stage(&self.access, self.bootstrap_stack, 8)?;
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, length, user_code_base, 2, user_stack_top)
+                .map_err(|_| "loader_native_entry")?;
+        self.launches[index] = Some(prepared_launch::new_with_code_pages(mapping, admission, 8));
+        let launch = self.launches[index]
+            .as_mut()
+            .ok_or("loader_native_missing")?;
+        // SAFETY: Linked sources were checked before alias installation. Store
+        // each destination owner before any fallible allocation/population.
+        unsafe {
+            launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                populate(mapping, access, 0, source, length)
+                    && populate(mapping, access, 1, data, data_length)
+            })
+        }
+        .map_err(|_| "loader_native_prepare")?;
+        // SAFETY: Exact unpublished native role, same retained alias lifetime.
+        unsafe { self.prepare_loader_transition(allocator, index, admission) }
+    }
+
+    unsafe fn prepare_loader_transition(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        index: usize,
+        admission: user_entry_plan,
+    ) -> Result<(), &'static str> {
+        // SAFETY: Independent exclusive supervisor storage is zeroed/read back.
+        let lease = unsafe {
+            allocator.allocate_with(transition_pages, 1, frame_purpose::data, |range| {
+                self.access.clear_and_verify(range)
+            })
+        }
+        .map_err(|_| "loader_stack_allocate")?;
+        self.stacks[index] = Some(transition_stack {
+            lease,
+            bound: false,
+        });
+        let stack = self.stacks[index].as_mut().ok_or("loader_stack_missing")?;
+        allocator
+            .bind(&stack.lease)
+            .map_err(|_| "loader_stack_bind")?;
+        stack.bound = true;
+        let mut initial = scheduler_frame::initial(admission.bounds().entry());
+        initial.stack_pointer = admission.bounds().initial_stack_pointer();
+        // SAFETY: Full retained aligned frame, unpublished until explicit commit.
+        unsafe { ptr::write(self.frame(index)?, initial) };
         Ok(())
     }
 }

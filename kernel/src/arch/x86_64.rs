@@ -50,6 +50,7 @@ mod address_space;
 ))]
 mod application_cpu;
 #[cfg(any(test, feature = "application_profile_test"))]
+#[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
 mod application_fault;
 #[cfg(all(
     feature = "circle_test",
@@ -236,7 +237,14 @@ mod dispatcher_runtime;
         feature = "desktop_dev"
     ))
 ))]
-#[path = "x86_64/native_application_runtime.rs"]
+#[cfg_attr(
+    feature = "linux_loader_entry_test",
+    path = "x86_64/linux_loader_entry_runtime.rs"
+)]
+#[cfg_attr(
+    not(feature = "linux_loader_entry_test"),
+    path = "x86_64/native_application_runtime.rs"
+)]
 mod dispatcher_runtime;
 #[cfg(all(
     feature = "display_vessel_test",
@@ -257,9 +265,16 @@ mod input_wait_test;
 mod interrupts;
 #[cfg(test)]
 mod linux_application_calls;
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+mod linux_loader_plan;
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+mod linux_loader_source;
 #[cfg(feature = "linux_application_test")]
 mod linux_syscall;
-#[cfg(any(test, feature = "linux_tls_test"))]
+#[cfg(any(
+    test,
+    all(feature = "linux_tls_test", not(feature = "linux_loader_entry_test"))
+))]
 mod linux_tls_fixture;
 mod mapping_plan;
 #[cfg(all(

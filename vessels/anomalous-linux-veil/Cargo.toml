@@ -9,6 +9,7 @@ publish = false
 [features]
 default = []
 tls = ["anomalous-veil-protocol/linux-tls-policy"]
+loader-entry = []
 
 [[bin]]
 name = "anomalous-linux-veil"
@@ -20,6 +21,13 @@ bench = false
 name = "anomalous-linux-tls-veil"
 path = "src/tls_main.rs"
 required-features = ["tls"]
+test = false
+bench = false
+
+[[bin]]
+name = "anomalous-linux-loader-entry-veil"
+path = "src/loader_entry_main.rs"
+required-features = ["loader-entry"]
 test = false
 bench = false
 

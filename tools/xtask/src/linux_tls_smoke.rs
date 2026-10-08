@@ -16,6 +16,7 @@ const profile: smoke_profile = smoke_profile {
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&linux_loader_entry_smoke::feature)
         && veil_application_smoke::selected(
             &features
                 .iter()
@@ -395,6 +396,7 @@ mod tests {
             assert!(!owned_workspace::selected(&combined));
         }
         for higher in [
+            linux_loader_entry_smoke::feature,
             "fault_test",
             "circle_test",
             "control_test",

@@ -3,6 +3,8 @@
 //! Retained native source bytes, independent of executable formats and policy.
 //! A caller identity or numeric grant is inert metadata. The embedding must
 //! authenticate the current task and its copy before offering kernel bytes.
+//! The opt-in provisioning origin instead requires an explicit privileged boot
+//! controller; it cannot impersonate a task or use the task upload operations.
 
 use crate::identity::task_identity;
 use crate::memory::physical::{
@@ -66,6 +68,14 @@ enum source_phase {
     released,
 }
 
+/// Provenance metadata, never a constructor for execution or access authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum source_origin {
+    task(task_identity),
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    provisioned(core::num::NonZeroU64),
+}
+
 struct retained_source {
     lease: frame_lease,
     bound: bool,
@@ -77,7 +87,7 @@ struct retained_source {
 /// upload from the same task incarnation. No user pointer is retained here.
 #[must_use = "retain the source owner until verified cleanup succeeds"]
 pub(super) struct owned_source {
-    uploader: task_identity,
+    origin: source_origin,
     grant: u64,
     length: u64,
     pages: usize,
@@ -99,6 +109,32 @@ impl owned_source {
         length: u64,
         budget: source_budget,
     ) -> Result<Self, source_error> {
+        Self::new_origin(source_origin::task(uploader), grant, length, budget)
+    }
+
+    /// Create an inert owner for bytes supplied by a privileged boot controller.
+    /// Numeric grants or firmware contents never authorize this operation.
+    ///
+    /// # Safety
+    /// The caller is the explicitly selected boot provisioning controller, has
+    /// assigned a fresh nonzero grant and retains the owner through cleanup.
+    /// It must not attribute these bytes to a task or permit task upload APIs.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) unsafe fn new_provisioned(
+        grant: u64,
+        length: u64,
+        budget: source_budget,
+    ) -> Result<Self, source_error> {
+        let nonzero = core::num::NonZeroU64::new(grant).ok_or(source_error::invalid_binding)?;
+        Self::new_origin(source_origin::provisioned(nonzero), grant, length, budget)
+    }
+
+    fn new_origin(
+        origin: source_origin,
+        grant: u64,
+        length: u64,
+        budget: source_budget,
+    ) -> Result<Self, source_error> {
         if grant == 0 {
             return Err(source_error::invalid_binding);
         }
@@ -112,7 +148,7 @@ impl owned_source {
             return Err(source_error::invalid_budget);
         }
         Ok(Self {
-            uploader,
+            origin,
             grant,
             length,
             pages,
@@ -173,6 +209,38 @@ impl owned_source {
         memory: &mut impl source_memory,
     ) -> Result<(), source_error> {
         self.validate_append(caller, grant, offset, bytes.len())?;
+        // SAFETY: Task authentication and the caller's retained copy contract
+        // precede the same owned write/readback path used by provisioning.
+        unsafe { self.append_bytes(offset, bytes, memory) }
+    }
+
+    /// Append a sequential controller-owned chunk, with the same complete
+    /// write/readback and retry semantics as a task-origin source.
+    ///
+    /// # Safety
+    /// The selected privileged controller supplies nonaliasing kernel bytes;
+    /// it retains the independent source lease and physical-access owner under
+    /// sole-BSP IF-clear/NMI-masked exclusion. This is not a task upload gate.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) unsafe fn append_provisioned(
+        &mut self,
+        grant: u64,
+        offset: u64,
+        bytes: &[u8],
+        memory: &mut impl source_memory,
+    ) -> Result<(), source_error> {
+        self.validate_provisioned(grant)?;
+        self.validate_chunk(offset, bytes.len())?;
+        // SAFETY: Checked provisioned origin and caller's exclusive ownership.
+        unsafe { self.append_bytes(offset, bytes, memory) }
+    }
+
+    unsafe fn append_bytes(
+        &mut self,
+        offset: u64,
+        bytes: &[u8],
+        memory: &mut impl source_memory,
+    ) -> Result<(), source_error> {
         let range = self.chunk_range(offset, bytes.len())?;
         // SAFETY: Complete owned destination, checked chunk and nonaliasing
         // trusted slice under the embedding's exclusion interval.
@@ -209,6 +277,10 @@ impl owned_source {
         length: usize,
     ) -> Result<(), source_error> {
         self.validate_uploader(caller, grant)?;
+        self.validate_chunk(offset, length)
+    }
+
+    fn validate_chunk(&self, offset: u64, length: usize) -> Result<(), source_error> {
         if self.phase != source_phase::receiving {
             return Err(source_error::invalid_state);
         }
@@ -221,6 +293,20 @@ impl owned_source {
 
     pub(super) fn seal(&mut self, caller: task_identity, grant: u64) -> Result<(), source_error> {
         self.validate_uploader(caller, grant)?;
+        self.seal_complete()
+    }
+
+    /// # Safety
+    /// Only the selected privileged provisioning controller may seal this
+    /// source after checking its complete external-input contract. IF is clear
+    /// and no importer or consumer can concurrently access the retained owner.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) unsafe fn seal_provisioned(&mut self, grant: u64) -> Result<(), source_error> {
+        self.validate_provisioned(grant)?;
+        self.seal_complete()
+    }
+
+    fn seal_complete(&mut self) -> Result<(), source_error> {
         if self.phase != source_phase::receiving {
             return Err(source_error::invalid_state);
         }
@@ -284,8 +370,16 @@ impl owned_source {
         Ok(())
     }
 
-    pub(super) const fn uploader(&self) -> task_identity {
-        self.uploader
+    pub(super) const fn origin(&self) -> source_origin {
+        self.origin
+    }
+
+    pub(super) const fn uploader(&self) -> Option<task_identity> {
+        match self.origin {
+            source_origin::task(identity) => Some(identity),
+            #[cfg(any(test, feature = "linux_loader_entry_test"))]
+            source_origin::provisioned(_) => None,
+        }
     }
 
     pub(super) const fn grant(&self) -> u64 {
@@ -314,10 +408,22 @@ impl owned_source {
     }
 
     fn validate_uploader(&self, caller: task_identity, grant: u64) -> Result<(), source_error> {
-        if caller != self.uploader || grant == 0 || grant != self.grant {
+        if self.origin != source_origin::task(caller) || grant == 0 || grant != self.grant {
             return Err(source_error::invalid_binding);
         }
         Ok(())
+    }
+
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    fn validate_provisioned(&self, grant: u64) -> Result<(), source_error> {
+        match self.origin {
+            source_origin::provisioned(expected)
+                if expected.get() == grant && self.grant == grant =>
+            {
+                Ok(())
+            }
+            _ => Err(source_error::invalid_binding),
+        }
     }
 
     fn owned_range(&self) -> Result<physical_range, source_error> {
@@ -360,8 +466,12 @@ impl sealed_source_reader<'_> {
         self.owner.length
     }
 
-    pub(super) const fn uploader(&self) -> task_identity {
-        self.owner.uploader
+    pub(super) const fn origin(&self) -> source_origin {
+        self.owner.origin
+    }
+
+    pub(super) const fn uploader(&self) -> Option<task_identity> {
+        self.owner.uploader()
     }
 
     pub(super) const fn grant(&self) -> u64 {
@@ -639,7 +749,7 @@ mod tests {
         let owner = source(4097);
         assert_eq!(owner.pages, 2);
         assert_eq!((owner.length(), owner.received()), (4097, 0));
-        assert_eq!((owner.uploader(), owner.grant()), (uploader(), grant));
+        assert_eq!((owner.uploader(), owner.grant()), (Some(uploader()), grant));
         assert_eq!(owner.retained_range(), None);
     }
 
@@ -674,7 +784,7 @@ mod tests {
         let reader = owner.reader().unwrap();
         assert_eq!(
             (reader.length(), reader.uploader(), reader.grant()),
-            (4101, uploader(), grant)
+            (4101, Some(uploader()), grant)
         );
         let mut observed = [0; 8];
         unsafe { reader.read(4093, &mut observed, &mut memory) }.unwrap();
@@ -965,5 +1075,154 @@ mod tests {
             unsafe { owner.append(uploader(), grant, 0, b"x", &mut memory) },
             Err(source_error::invalid_state)
         );
+    }
+
+    fn provisioned(length: u64) -> owned_source {
+        // SAFETY: This isolated modeled test is the explicit provisioning
+        // controller. It does not fabricate a task or expose a runtime grant.
+        unsafe {
+            owned_source::new_provisioned(
+                grant,
+                length,
+                source_budget {
+                    max_bytes: 3 * frame_size,
+                    max_pages: 3,
+                },
+            )
+        }
+        .unwrap()
+    }
+
+    #[test]
+    fn provisioned_and_task_origins_cannot_exchange_append_or_seal_authority() {
+        let mut ledger = [0; frames / 4];
+        let mut allocator = allocator(&mut ledger);
+        let before = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut task = source(3);
+        let mut boot = provisioned(3);
+        unsafe { task.allocate(&mut allocator, &mut memory) }.unwrap();
+        unsafe { boot.allocate(&mut allocator, &mut memory) }.unwrap();
+        let io = (memory.writes, memory.reads);
+        assert_eq!(boot.uploader(), None);
+        assert_eq!(task.origin(), source_origin::task(uploader()));
+        assert_eq!(
+            boot.origin(),
+            source_origin::provisioned(core::num::NonZeroU64::new(grant).unwrap())
+        );
+        assert_eq!(
+            boot.validate_append(uploader(), grant, 0, 3),
+            Err(source_error::invalid_binding)
+        );
+        assert_eq!(
+            unsafe { boot.append(uploader(), grant, 0, b"bad", &mut memory) },
+            Err(source_error::invalid_binding)
+        );
+        assert_eq!(
+            boot.seal(uploader(), grant),
+            Err(source_error::invalid_binding)
+        );
+        assert_eq!(
+            unsafe { task.append_provisioned(grant, 0, b"bad", &mut memory) },
+            Err(source_error::invalid_binding)
+        );
+        assert_eq!(
+            unsafe { task.seal_provisioned(grant) },
+            Err(source_error::invalid_binding)
+        );
+        for wrong in [0, grant + 1] {
+            assert_eq!(
+                unsafe { boot.append_provisioned(wrong, 0, b"bad", &mut memory) },
+                Err(source_error::invalid_binding)
+            );
+            assert_eq!(
+                unsafe { boot.seal_provisioned(wrong) },
+                Err(source_error::invalid_binding)
+            );
+        }
+        assert_eq!((memory.writes, memory.reads), io);
+        assert_eq!((task.received(), boot.received()), (0, 0));
+        unsafe { boot.append_provisioned(grant, 0, b"elf", &mut memory) }.unwrap();
+        unsafe { boot.seal_provisioned(grant) }.unwrap();
+        let reader = boot.reader().unwrap();
+        assert_eq!(reader.origin(), boot.origin());
+        assert_eq!(reader.uploader(), None);
+        let mut output = [0; 3];
+        unsafe { reader.read(0, &mut output, &mut memory) }.unwrap();
+        assert_eq!(&output, b"elf");
+        unsafe { boot.cleanup(&mut allocator, &mut memory) }.unwrap();
+        unsafe { task.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(allocator.accounting(), before);
+    }
+
+    #[test]
+    fn provisioned_partial_write_and_failed_clear_keep_lease_and_retry_progress() {
+        let mut ledger = [0; frames / 4];
+        let mut allocator = allocator(&mut ledger);
+        let before = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut owner = provisioned(4101);
+        unsafe { owner.allocate(&mut allocator, &mut memory) }.unwrap();
+        let range = owner.retained_range();
+        memory.fail_write = true;
+        assert_eq!(
+            unsafe { owner.append_provisioned(grant, 0, &[0x51; 4096], &mut memory) },
+            Err(source_error::write_failed)
+        );
+        assert_eq!(owner.received(), 0);
+        assert_eq!(
+            unsafe { owner.seal_provisioned(grant) },
+            Err(source_error::incomplete)
+        );
+        memory.fail_write = false;
+        unsafe { owner.append_provisioned(grant, 0, &[0x52; 4096], &mut memory) }.unwrap();
+        assert_eq!(
+            unsafe { owner.append_provisioned(grant, 0, b"replay", &mut memory) },
+            Err(source_error::invalid_offset)
+        );
+        unsafe { owner.append_provisioned(grant, 4096, b"later", &mut memory) }.unwrap();
+        unsafe { owner.seal_provisioned(grant) }.unwrap();
+        memory.fail_clear = Some(memory.clears + 1);
+        assert_eq!(
+            unsafe { owner.cleanup(&mut allocator, &mut memory) },
+            Err(source_error::frame(frame_error::clearing_failed))
+        );
+        assert_eq!(owner.retained_range(), range);
+        assert_eq!(owner.reader().err(), Some(source_error::invalid_state));
+        assert_eq!(
+            unsafe { owner.seal_provisioned(grant) },
+            Err(source_error::invalid_state)
+        );
+        assert_eq!(
+            allocator.accounting().active_leases,
+            before.active_leases + 1
+        );
+        assert_eq!(allocator.accounting().bound_leases, before.bound_leases);
+        memory.fail_clear = None;
+        unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(allocator.accounting(), before);
+        assert!(
+            memory.bytes[memory.bounds(range.unwrap()).unwrap()]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+    }
+
+    #[test]
+    fn provisioned_constructor_rejects_zero_grant_and_overflowing_or_exceeded_budgets() {
+        let budget = source_budget {
+            max_bytes: 4096,
+            max_pages: 1,
+        };
+        assert!(matches!(
+            unsafe { owned_source::new_provisioned(0, 1, budget) },
+            Err(source_error::invalid_binding)
+        ));
+        for length in [0, 4097, u64::MAX] {
+            assert!(matches!(
+                unsafe { owned_source::new_provisioned(grant, length, budget) },
+                Err(source_error::invalid_budget)
+            ));
+        }
     }
 }

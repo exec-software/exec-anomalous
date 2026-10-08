@@ -19,6 +19,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.contains(&"veil_application_test")
         && !features.contains(&"shared_veil_test")
         && !features.contains(&"linux_tls_test")
+        && !features.contains(&"linux_loader_entry_test")
         && elf_application_smoke::selected(
             &features
                 .iter()

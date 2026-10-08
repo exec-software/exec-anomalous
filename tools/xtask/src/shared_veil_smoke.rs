@@ -18,6 +18,7 @@ const profile: smoke_profile = smoke_profile {
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
         && !features.contains(&"linux_tls_test")
+        && !features.contains(&"linux_loader_entry_test")
         && veil_application_smoke::selected(
             &features
                 .iter()
