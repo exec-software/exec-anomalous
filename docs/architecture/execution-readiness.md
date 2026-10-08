@@ -40,13 +40,34 @@ Linux TLS guest proof. The
 [Linux FS and Eager CPU Log](../../notebook/Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
 retains the qualification receipts.
 
-The next measurable execution step is unchanged `true`/ld.so admission and a
-real loader SYSCALL, using separately provisioned bounded source bytes and the
-existing exact executable intervals. It must report unsupported operations
-explicitly. This step does not yet establish `true` exit 0: regular-file
-descriptor semantics and dynamic mapping/protection remain separate service
-boundaries. ELF interpretation stays outside the kernel. The dated audit below
-records the scope of earlier profiles rather than a broader compatibility claim.
+[ADR 0079](../adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md)
+now connects unchanged `true` and its interpreter to owned mappings and a real
+Linux initial stack. A separate privileged QEMU input supplies retained source
+bytes; the host constructs the native plan and ELF interpretation stays outside
+the kernel. The default-off profile runs the unchanged interpreter beside a
+native peer and userspace veil.
+
+TCG and KVM runs at 96/320 MiB reached the interpreter's genuine syscall 12,
+`brk(0)`, at `0x600284c9`. The userspace veil selected unsupported retirement
+with `-ENOSYS` result bits. The caller was never resumed and no Linux exit was
+observed; the three tasks and their source, mapping, TLS and CPU owners were
+retired with resource restoration. This establishes interpreter execution to a
+service boundary, not execution of the main `true` entry or completion of
+`true`. The TCG/Intel and KVM/AMD runs used identical retained kernel/image bytes.
+Missing input, wrong length and wrong hash were rejected in the provisioning
+tests. VirtualBox booted but refused `application_cpu_amd_error_pointers` and
+was powered off; this is not a successful VirtualBox execution proof. The
+29-target regression run, additional fresh CPU-workspace regression and final
+evidence audit passed. Independent baseline reviews explain every changed image;
+no OOM was observed. The
+[Linux Loader Entry Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Entry%20Log.md)
+retains the exact artifacts, failures, memory records and qualification limits.
+
+Next resolve the observed program-break request and continue to the next
+attributable loader-service boundary. Regular-file descriptors, dynamic mapping
+and protection, dependency loading and libc startup remain needed for an actual
+`true` exit, followed by the larger Antimatter/Electron environment. The dated
+audit below records the scope of earlier profiles.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 

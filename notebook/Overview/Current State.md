@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-07
+date: 2026-10-08
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -26,9 +26,9 @@ The first Linux artifact slice now implements host-only multi-segment/PIE image
 planning and failure-atomic initial-stack construction under
 [ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md). Actual
 `true`, interpreter, libc and Electron layouts pass independent structural
-inspection. Owned mapping is the native prerequisite implemented below;
-actual Linux image/startup integration and Linux loader services remain open.
-No ordinary Linux executable has run inside Anomalous yet. The
+inspection. That host-only checkpoint did not execute a Linux image. The owned
+mapping and source prerequisites below now support the separate interpreter-entry
+increment under ADR 0079; general Linux loader services remain open. The
 [Linux Image and Startup Log](../Development/2026-10-07%20Linux%20Image%20and%20Startup%20Log.md)
 records exact qualification and memory evidence.
 
@@ -75,11 +75,33 @@ is a capability refusal, not a guest execution pass. The
 [Linux FS and Eager CPU Log](../Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
 records exact artifacts, failed attempts, emitted reviews and memory evidence.
 
-Next is admitting unchanged `true` and its interpreter from a separate bounded
-source transport, constructing their real mappings and initial stack, and
-reaching a genuine loader SYSCALL through the veil. A reported unsupported
-loader boundary will not count as `true` completing. Linux file/descriptor and
-dynamic mapping/protection services remain needed for completion with libc.
+The default-off loader-entry profile now implements
+[ADR 0079](../../docs/adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md).
+It maps unchanged `true` and its interpreter from a separately provisioned,
+retained source snapshot and enters the interpreter with a Linux initial stack.
+The kernel admits native mapping/source facts; ELF interpretation and Linux
+syscall policy remain outside it.
+
+TCG and KVM boots at 96/320 MiB reached actual interpreter syscall 12, `brk(0)`,
+at `0x600284c9` with return RIP `0x600284cb`. A separate native userspace veil
+selected `-ENOSYS` retirement. All three tasks retired, source and mapping
+resources were reclaimed, and TLS/CPU state was cleared or restored as required.
+Linux never received that result: the caller was
+retired without a return, and neither a Linux exit nor the main `true` entry was
+observed. This is real interpreter execution to a service boundary, not `true`
+completion. TCG/Intel and KVM/AMD used identical retained kernel/image bytes.
+Provisioning tests rejected missing input, wrong length and wrong hash.
+VirtualBox booted but refused `application_cpu_amd_error_pointers`, and cleanup
+powered it off; no VirtualBox execution pass is claimed. All 29 required/affected
+targets and an additional fresh CPU-workspace regression passed. The final
+evidence audit passed, including independently reviewed baseline changes and
+memory records, with no observed OOM. The
+[Linux Loader Entry Log](../Development/2026-10-08%20Linux%20Loader%20Entry%20Log.md)
+records exact artifacts, failed attempts, qualification and remaining limits.
+
+Next resolve the observed program-break request and continue to the next loader
+boundary. Linux file/descriptor and dynamic mapping/protection services,
+dependency loading and libc startup remain needed for an actual `true` exit.
 The application target remains the existing Linux Antimatter/Electron build;
 no native frontend rewrite is required.
 
