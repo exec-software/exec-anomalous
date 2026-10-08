@@ -1,9 +1,9 @@
-//! Exact serial-only proof of the first unchanged interpreter SYSCALL boundary.
+//! Exact serial-only proof of one unchanged interpreter reply and its next SYSCALL.
 use super::*;
 use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
 
 pub(super) const feature: &str = "linux_loader_entry_test";
-const events: [&str; 11] = [
+const events: [&str; 13] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -13,6 +13,8 @@ const events: [&str; 11] = [
     "boot.ready",
     "kernel.interrupts.ready",
     "kernel.linux_loader_entry_test.ready",
+    "kernel.linux_loader_entry_test.boundary",
+    "kernel.linux_loader_entry_test.reply",
     "kernel.linux_loader_entry_test.boundary",
     "kernel.linux_loader_entry_test.passed",
 ];
@@ -112,7 +114,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter reached a genuine SYSCALL, userspace selected an unsupported boundary, and all owners were retired at96/320MiB; no Linux exit or true completion claimed"
+        "Unchanged interpreter resumed after one userspace brk query reply and reached a second genuine SYSCALL; all owners retired at 96/320 MiB, with no Linux exit or true completion claimed"
     );
     Ok(())
 }
@@ -192,13 +194,16 @@ fn verify_records(
     if source.len() as u64 != plan[2] || linux_loader_entry_artifact::fnv64(source) != plan[3] {
         return Err("oracle source differs from retained plan".into());
     }
-    verify_boundary(&records[9], plan, source)?;
-    let passed = &records[10];
+    verify_boundary(&records[9], plan, source, 1)?;
+    verify_reply(&records[10], &records[9], plan)?;
+    verify_boundary(&records[11], plan, source, 2)?;
+    let passed = &records[12];
     require_control_header(
         passed,
-        events[10],
+        events[12],
         &[
             "raw_calls",
+            "caller_returns",
             "native_calls",
             "retired_tasks",
             "source_cleared",
@@ -208,8 +213,13 @@ fn verify_records(
             "request_cleared",
         ],
     )?;
-    for (name, value) in [("raw_calls", 1), ("native_calls", 5), ("retired_tasks", 3)] {
-        require_number(passed, events[10], name, value)?;
+    for (name, value) in [
+        ("raw_calls", 2),
+        ("caller_returns", 1),
+        ("native_calls", 7),
+        ("retired_tasks", 3),
+    ] {
+        require_number(passed, events[12], name, value)?;
     }
     for name in [
         "source_cleared",
@@ -218,7 +228,7 @@ fn verify_records(
         "resources_restored",
         "request_cleared",
     ] {
-        require_bool(passed, events[10], name, true)?;
+        require_bool(passed, events[12], name, true)?;
     }
     Ok(run_evidence {
         total_frames: required_number(&records[4], events[4], "total_frames")?,
@@ -231,9 +241,11 @@ fn verify_boundary(
     record: &structured_record,
     plan: &[u64; plan_word_count],
     source: &[u8],
+    sequence: u64,
 ) -> Result<(), String> {
     let event = events[9];
     let raw_fields = [
+        "sequence",
         "number",
         "arg0",
         "arg1",
@@ -262,9 +274,23 @@ fn verify_boundary(
     for name in raw_fields {
         required_number(record, event, name)?;
     }
-    require_number(record, event, "result_bits", (-38i64) as u64)?;
+    require_number(record, event, "sequence", sequence)?;
+    require_number(
+        record,
+        event,
+        "result_bits",
+        if sequence == 1 {
+            plan[15]
+        } else {
+            (-38i64) as u64
+        },
+    )?;
+    if sequence == 1 {
+        require_number(record, event, "number", 12)?;
+        require_number(record, event, "arg0", 0)?;
+    }
     require_number(record, event, "fs_base", 0)?;
-    require_bool(record, event, "returned_to_caller", false)?;
+    require_bool(record, event, "returned_to_caller", sequence == 1)?;
     require_bool(record, event, "linux_exit_observed", false)?;
     require_bool(record, event, "syscall_bytes_verified", true)?;
     let instruction = required_number(record, event, "syscall_instruction")?;
@@ -309,14 +335,101 @@ fn verify_boundary(
     Ok(())
 }
 
+// This proof-only serial encoding is explicitly 22 little-endian words. It is
+// neither Rust-layout deserialization nor a new stable native wire format.
+fn reply_frame(record: &structured_record, field: &str) -> Result<[u64; 22], String> {
+    let value = required_string(record, events[10], field)?;
+    if value.len() != 352
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(format!(
+            "loader reply {field} is not canonical 176-byte lowercase hex"
+        ));
+    }
+    let mut frame = [0; 22];
+    for (word, digits) in frame.iter_mut().zip(value.as_bytes().chunks_exact(16)) {
+        let mut bytes = [0; 8];
+        for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
+            let nibble = |digit| {
+                if digit <= b'9' {
+                    digit - b'0'
+                } else {
+                    digit - b'a' + 10
+                }
+            };
+            *byte = nibble(pair[0]) * 16 + nibble(pair[1]);
+        }
+        *word = u64::from_le_bytes(bytes);
+    }
+    Ok(frame)
+}
+
+fn verify_reply(
+    record: &structured_record,
+    boundary: &structured_record,
+    plan: &[u64; plan_word_count],
+) -> Result<(), String> {
+    let event = events[10];
+    require_control_header(
+        record,
+        event,
+        &[
+            "sequence",
+            "result_bits",
+            "frame_before_hex",
+            "frame_after_hex",
+            "committed",
+        ],
+    )?;
+    require_number(record, event, "sequence", 1)?;
+    require_number(record, event, "result_bits", plan[15])?;
+    require_bool(record, event, "committed", true)?;
+    let before = reply_frame(record, "frame_before_hex")?;
+    let after = reply_frame(record, "frame_after_hex")?;
+    // RAX, RCX, RDX, RSI, RDI, R8..R11, RIP and RSP must name the first
+    // observed invocation, not a self-consistent unrelated saved frame.
+    for (index, field) in [
+        (0, "number"),
+        (2, "rcx"),
+        (3, "arg2"),
+        (5, "arg1"),
+        (6, "arg0"),
+        (7, "arg4"),
+        (8, "arg5"),
+        (9, "arg3"),
+        (10, "r11"),
+        (17, "instruction_pointer"),
+        (20, "stack_pointer"),
+    ] {
+        if before[index] != required_number(boundary, events[9], field)? {
+            return Err(format!(
+                "loader reply frame differs from first boundary {field}"
+            ));
+        }
+    }
+    if before[15] != 0x100
+        || before[16] != 0
+        || before[18] != 0x33
+        || before[21] != 0x2b
+        || before[19] != before[10]
+        || after[0] != plan[15]
+        || before[1..] != after[1..]
+    {
+        return Err("loader reply must preserve the admitted caller frame except RAX".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
         let mut plan = [0; plan_word_count];
-        let source = vec![0x90, 0x0f, 0x05, 0x90];
-        plan[2] = 4;
+        let source = vec![0x90, 0x0f, 0x05, 0x90, 0x90, 0x0f, 0x05, 0x90];
+        plan[2] = 8;
         plan[3] = linux_loader_entry_artifact::fnv64(&source);
         plan[4] = 0x60023340;
         plan[5] = stack_end - 352;
@@ -324,8 +437,8 @@ mod tests {
         plan[13] = 0x40000040;
         plan[14] = 0x60000000;
         plan[15] = 0x40009000;
-        plan[43..46].copy_from_slice(&[0x60001000, 0, 4]);
-        plan[72..74].copy_from_slice(&[0x60001000, 0x60001004]);
+        plan[43..46].copy_from_slice(&[0x60001000, 0, 8]);
+        plan[72..74].copy_from_slice(&[0x60001000, 0x60001008]);
         let boot = [
             r#"{"schema":1,"event":"boot.kernel.enter","level":"info","arch":"x86_64"}"#,
             r#"{"schema":1,"event":"kernel.fault_path.ready","level":"info","vectors":32,"tss":true,"double_fault_ist":1,"nmi_ist":2,"nmi_masked":true}"#,
@@ -337,19 +450,67 @@ mod tests {
             r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
         ].join("\n");
         let ready = format!(
-            r#"{{"schema":1,"event":"{}","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":4,"source_fnv64":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
+            r#"{{"schema":1,"event":"{}","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":8,"source_fnv64":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
             events[8], plan[3], plan[4], plan[5], plan[12], plan[13], plan[14], plan[15]
         );
-        let boundary = format!(
-            r#"{{"schema":1,"event":"{}","level":"info","number":12,"arg0":0,"arg1":0,"arg2":0,"arg3":0,"arg4":0,"arg5":0,"instruction_pointer":1610616835,"syscall_instruction":1610616833,"stack_pointer":{},"rcx":1610616835,"r11":514,"fs_base":0,"result_bits":18446744073709551578,"returned_to_caller":false,"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+        let first = format!(
+            r#"{{"schema":1,"event":"{}","level":"info","sequence":1,"number":12,"arg0":0,"arg1":17,"arg2":29,"arg3":31,"arg4":43,"arg5":59,"instruction_pointer":1610616835,"syscall_instruction":1610616833,"stack_pointer":{},"rcx":1610616835,"r11":514,"fs_base":0,"result_bits":{},"returned_to_caller":true,"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
             events[9],
-            stack_end - 1024
+            stack_end - 1024,
+            plan[15]
+        );
+        let mut before = core::array::from_fn::<_, 22, _>(|index| 0xfeed0000 + index as u64);
+        for (index, value) in [
+            (0, 12),
+            (2, 1610616835),
+            (3, 29),
+            (5, 17),
+            (6, 0),
+            (7, 43),
+            (8, 59),
+            (9, 31),
+            (10, 514),
+            (15, 0x100),
+            (16, 0),
+            (17, 1610616835),
+            (18, 0x33),
+            (19, 514),
+            (20, stack_end - 1024),
+            (21, 0x2b),
+        ] {
+            before[index] = value;
+        }
+        let mut after = before;
+        after[0] = plan[15];
+        let reply = format!(
+            r#"{{"schema":1,"event":"{}","level":"info","sequence":1,"result_bits":{},"frame_before_hex":"{}","frame_after_hex":"{}","committed":true}}"#,
+            events[10],
+            plan[15],
+            frame_hex(&before),
+            frame_hex(&after)
+        );
+        let second = format!(
+            r#"{{"schema":1,"event":"{}","level":"info","sequence":2,"number":9,"arg0":2048,"arg1":17,"arg2":29,"arg3":31,"arg4":43,"arg5":59,"instruction_pointer":1610616839,"syscall_instruction":1610616837,"stack_pointer":{},"rcx":1610616839,"r11":582,"fs_base":0,"result_bits":18446744073709551578,"returned_to_caller":false,"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+            events[11],
+            stack_end - 1064
         );
         let passed = format!(
-            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":1,"native_calls":5,"retired_tasks":3,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
-            events[10]
+            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":2,"caller_returns":1,"native_calls":7,"retired_tasks":3,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+            events[12]
         );
-        ([boot, ready, boundary, passed].join("\n"), plan, source)
+        (
+            [boot, ready, first, reply, second, passed].join("\n"),
+            plan,
+            source,
+        )
+    }
+
+    fn frame_hex(frame: &[u64; 22]) -> String {
+        frame
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     #[test]
@@ -373,19 +534,23 @@ mod tests {
         for extra in ["private output", "{}", lines[9]] {
             assert!(verify_records(&format!("{valid}\n{extra}"), &plan, &source).is_err());
         }
-        let mut changed = source.clone();
-        changed[1] = 0x90;
-        let mut new_plan = plan;
-        new_plan[3] = linux_loader_entry_artifact::fnv64(&changed);
-        let record = json_parser::new(lines[9]).parse_record().unwrap();
-        assert!(verify_boundary(&record, &new_plan, &changed).is_err());
+        for (record_index, source_index, sequence) in [(9, 1, 1), (11, 5, 2)] {
+            let mut changed = source.clone();
+            changed[source_index] = 0x90;
+            let mut new_plan = plan;
+            new_plan[3] = linux_loader_entry_artifact::fnv64(&changed);
+            let record = json_parser::new(lines[record_index])
+                .parse_record()
+                .unwrap();
+            assert!(verify_boundary(&record, &new_plan, &changed, sequence).is_err());
+        }
     }
 
     #[test]
     fn rejects_unknown_duplicate_missing_and_wrong_typed_fields() {
         let (valid, plan, source) = fixture();
         let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
-        for index in 8..11 {
+        for index in 8..events.len() {
             let record = json_parser::new(&lines[index]).parse_record().unwrap();
             for field in record.keys() {
                 for remove in [true, false] {
@@ -415,7 +580,10 @@ mod tests {
     fn rejects_frame_confusion_and_false_completion_claims() {
         let (valid, plan, source) = fixture();
         for (from, to) in [
-            ("\"native_calls\":5", "\"native_calls\":4"),
+            ("\"native_calls\":7", "\"native_calls\":5"),
+            ("\"raw_calls\":2", "\"raw_calls\":1"),
+            ("\"caller_returns\":1", "\"caller_returns\":0"),
+            ("\"committed\":true", "\"committed\":false"),
             (
                 "\"linux_exit_observed\":false",
                 "\"linux_exit_observed\":true",
@@ -440,6 +608,167 @@ mod tests {
         }
         assert!(verify_records(&"x".repeat(65537), &plan, &source).is_err());
         assert!(verify_records(&format!("{}\n{valid}", " ".repeat(4097)), &plan, &source).is_err());
+    }
+
+    #[test]
+    fn reply_hex_is_exact_lowercase_little_endian_without_layout_assumptions() {
+        let text = format!("0807060504030201{}0000000000000080", "00".repeat(20 * 8));
+        let record = json_parser::new(&format!(r#"{{"frame_before_hex":"{text}"}}"#))
+            .parse_record()
+            .unwrap();
+        let words = reply_frame(&record, "frame_before_hex").unwrap();
+        assert_eq!(words[0], 0x0102_0304_0506_0708);
+        assert_eq!(words[21], 1 << 63);
+        assert!(words[1..21].iter().all(|word| *word == 0));
+        for invalid in [
+            text[..350].to_string(),
+            format!("{text}00"),
+            format!("AB{}", &text[2..]),
+            format!("gg{}", &text[2..]),
+            format!("é{}", &text[2..]),
+            format!("0x{}", &text[2..]),
+        ] {
+            let mut changed = record.clone();
+            changed.insert("frame_before_hex".into(), json_scalar::string(invalid));
+            assert!(reply_frame(&changed, "frame_before_hex").is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_every_changed_reply_byte_and_correlates_before_frame_to_first_request() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        let reply = json_parser::new(&lines[10]).parse_record().unwrap();
+        let before = reply_frame(&reply, "frame_before_hex").unwrap();
+        let after = reply_frame(&reply, "frame_after_hex").unwrap();
+        for field in ["frame_before_hex", "frame_after_hex"] {
+            for byte in 0..176 {
+                let mut words = if field == "frame_before_hex" {
+                    before
+                } else {
+                    after
+                };
+                words[byte / 8] ^= 1 << (byte % 8 * 8);
+                let mut changed = reply.clone();
+                changed.insert(field.into(), json_scalar::string(frame_hex(&words)));
+                let mut edited = lines.clone();
+                edited[10] = render(&changed);
+                assert!(
+                    verify_records(&edited.join("\n"), &plan, &source).is_err(),
+                    "{field} byte {byte}"
+                );
+            }
+        }
+        // Mutating both snapshots equally must not conceal a different first
+        // invocation or an invalid hardware frame behind a preservation claim.
+        for index in [0, 2, 3, 5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20, 21] {
+            let (mut changed_before, mut changed_after) = (before, after);
+            changed_before[index] ^= 1;
+            changed_after[index] ^= 1;
+            let mut changed = reply.clone();
+            changed.insert(
+                "frame_before_hex".into(),
+                json_scalar::string(frame_hex(&changed_before)),
+            );
+            changed.insert(
+                "frame_after_hex".into(),
+                json_scalar::string(frame_hex(&changed_after)),
+            );
+            let mut edited = lines.clone();
+            edited[10] = render(&changed);
+            assert!(
+                verify_records(&edited.join("\n"), &plan, &source).is_err(),
+                "word {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn requires_one_brk_query_reply_fresh_second_sequence_and_complete_cleanup() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        for (index, field, value) in [
+            (9, "sequence", 2),
+            (9, "number", 13),
+            (9, "arg0", 1),
+            (9, "result_bits", 0),
+            (10, "sequence", 2),
+            (10, "result_bits", 0),
+            (11, "sequence", 1),
+            (11, "result_bits", plan[15]),
+            (12, "raw_calls", 3),
+            (12, "caller_returns", 2),
+            (12, "native_calls", 8),
+            (12, "retired_tasks", 2),
+        ] {
+            let mut changed = json_parser::new(&lines[index]).parse_record().unwrap();
+            changed.insert(field.into(), json_scalar::number(value.to_string()));
+            let mut edited = lines.clone();
+            edited[index] = render(&changed);
+            assert!(
+                verify_records(&edited.join("\n"), &plan, &source).is_err(),
+                "record {index} field {field}"
+            );
+        }
+        for field in [
+            "source_cleared",
+            "tls_cleared",
+            "cpu_restored",
+            "resources_restored",
+            "request_cleared",
+        ] {
+            let mut changed = json_parser::new(&lines[12]).parse_record().unwrap();
+            changed.insert(field.into(), json_scalar::boolean(false));
+            let mut edited = lines.clone();
+            edited[12] = render(&changed);
+            assert!(
+                verify_records(&edited.join("\n"), &plan, &source).is_err(),
+                "{field}"
+            );
+        }
+        // The second operation is evidence to report, not a guessed Linux
+        // service implementation. CPU-dependent loader paths may differ.
+        for number in [0, 12, 60, 158, u64::MAX] {
+            let mut changed = json_parser::new(&lines[11]).parse_record().unwrap();
+            changed.insert("number".into(), json_scalar::number(number.to_string()));
+            let mut edited = lines.clone();
+            edited[11] = render(&changed);
+            verify_records(&edited.join("\n"), &plan, &source).unwrap();
+        }
+    }
+
+    #[test]
+    fn both_boundaries_require_unique_checked_source_spans_and_hardware_relationships() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().collect::<Vec<_>>();
+        for (index, sequence) in [(9, 1), (11, 2)] {
+            let record = json_parser::new(lines[index]).parse_record().unwrap();
+            let mut duplicate = plan;
+            duplicate[46..49].copy_from_slice(&plan[43..46]);
+            assert!(verify_boundary(&record, &duplicate, &source, sequence).is_err());
+            for source_offset in [source.len() as u64, u64::MAX] {
+                let mut changed = plan;
+                changed[44] = source_offset;
+                assert!(verify_boundary(&record, &changed, &source, sequence).is_err());
+            }
+            for (field, value) in [
+                ("instruction_pointer", u64::MAX),
+                ("syscall_instruction", u64::MAX),
+                ("stack_pointer", stack_start - 1),
+                ("stack_pointer", stack_end),
+                ("rcx", 0),
+                ("r11", 2),
+                ("r11", 0x3202),
+                ("fs_base", 1),
+            ] {
+                let mut changed = record.clone();
+                changed.insert(field.into(), json_scalar::number(value.to_string()));
+                assert!(
+                    verify_boundary(&changed, &plan, &source, sequence).is_err(),
+                    "sequence {sequence} field {field}"
+                );
+            }
+        }
     }
 
     #[test]

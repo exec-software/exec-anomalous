@@ -1,7 +1,8 @@
-//! One unchanged interpreter reaches one supervised userspace policy boundary.
+//! Resume one unchanged interpreter through a supervised userspace reply.
 //! ELF interpretation and Linux operation policy remain outside this module.
 use super::application_cpu::{self, x86_64_application_enter, x86_64_application_resume_kernel};
 use super::linux_loader_plan::native_plan;
+use super::linux_loader_reply::{completion, frame_words, returned_frame};
 use super::linux_loader_source::source_controller;
 use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
@@ -58,6 +59,7 @@ macro_rules! address {
 
 #[derive(Clone, Copy, Default)]
 struct boundary {
+    sequence: u64,
     number: u64,
     arguments: [u64; 6],
     instruction_pointer: u64,
@@ -83,12 +85,15 @@ struct runtime {
     waiting: Option<scheduler_veil_wait_authorization>,
     request: [u8; 80],
     sequence: u64,
+    next_sequence: u64,
+    caller_returns: u64,
     calls: u64,
     raw_calls: u64,
     entries: u64,
     returns: u64,
     last_tick: u64,
-    boundary: boundary,
+    boundaries: [boundary; 2],
+    reply_frames: [[u64; 22]; 2],
     kernel_cr3: u64,
     bootstrap_stack: u64,
     kernel_stack: u64,
@@ -224,18 +229,31 @@ impl runtime {
             .unwrap_or_else(|e| fail(e.reason()));
         self.terminal[index] = true;
     }
-    fn complete_boundary(&mut self, value: scheduler_frame) -> *mut scheduler_frame {
-        // The userspace policy selects result bits. This native endpoint accepts
-        // only terminal disposition and no staged effect in this bounded proof.
-        if !self.authenticated_request(value.destination_index)
-            || value.data != 2
-            || value.register_10 != 0
-            || value.register_8 != 0
-            || value.register_9 != 0
-            || self.raw_calls != 1
-        {
-            fail("loader_completion");
+    fn complete_boundary(
+        &mut self,
+        frame: *mut scheduler_frame,
+        value: scheduler_frame,
+    ) -> *mut scheduler_frame {
+        // Number/result interpretation belongs to the userspace veil. This
+        // native proof admits one effect-free reply and then one retirement.
+        let completion =
+            completion::decode(self.sequence, self.raw_calls, self.caller_returns, value)
+                .unwrap_or_else(|_| fail("loader_completion"));
+        if !self.authenticated_request(completion.sequence) {
+            fail("loader_completion_authority");
         }
+        let caller_frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        let veil_frame = self.execution.frame(2).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, caller_frame)
+            || veil_frame != frame
+            || !self.frame_valid(veil_frame)
+        {
+            fail("loader_reply_frames");
+        }
+        // SAFETY: Sealed pending caller and exact current veil frame have been
+        // authenticated before preparation. Neither mapping can be withdrawn.
+        let before = unsafe { ptr::read(caller_frame) };
+        let expected = returned_frame(before, completion.result_bits);
         let prepared = self
             .scheduler
             .prepare_call_reply(&mut self.tasks, &mut self.pending, &mut self.waiting)
@@ -248,14 +266,39 @@ impl runtime {
                 prepared.authorization(),
             )
             .unwrap_or_else(|_| fail("loader_reply_caller"));
-        if prepared.commit().task() != self.identities[0] {
+        if prepared.transition().task() != self.identities[0]
+            || prepared.transition().context() != scheduler_context::saved
+        {
             fail("loader_reply_task");
         }
-        self.boundary.result_bits = value.source_index;
+        // All validation precedes the infallible scheduler commit. The exact
+        // retained frame pointers remain live throughout this IF-clear interval.
+        prepared.commit();
+        self.boundaries[self.raw_calls as usize - 1].result_bits = completion.result_bits;
         self.sequence = 0;
         self.request.fill(0);
-        // No hardware selection or IRET of the caller occurs. It becomes the
-        // logical current task only for the native scheduler retirement step.
+        if completion.action == 0 {
+            self.reply_frames[0] = frame_words(before);
+            // SAFETY: Only RAX changes in the sealed caller frame. Prepare the
+            // suspended veil's successful gate result for its next exact wake.
+            unsafe {
+                (*caller_frame).accumulator = completion.result_bits;
+                (*veil_frame).accumulator = 0;
+                (*veil_frame).data = 0;
+                (*veil_frame).counter = 0;
+                self.reply_frames[1] = frame_words(ptr::read(caller_frame));
+            }
+            if self.reply_frames[1] != frame_words(expected) {
+                fail("loader_reply_frame_effect");
+            }
+            self.caller_returns += 1;
+            // Keep the sealed waiting-veil token for the second handoff. Select
+            // restores the caller root/TSS/SYSCALL controls; leave_dispatch then
+            // stages task FS and restores its eager CPU image before IRET.
+            return self.select(0);
+        }
+        // Terminal disposition performs no hardware selection or IRET of the
+        // caller. It is logically current only for scheduler retirement.
         self.scheduler
             .retire_waiting_veil(&mut self.tasks, &mut self.waiting)
             .unwrap_or_else(|_| fail("loader_retire_veil"));
@@ -328,12 +371,15 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         ptr::addr_of_mut!((*pointer).waiting).write(None);
         ptr::addr_of_mut!((*pointer).request).write([0; 80]);
         ptr::addr_of_mut!((*pointer).sequence).write(0);
+        ptr::addr_of_mut!((*pointer).next_sequence).write(1);
+        ptr::addr_of_mut!((*pointer).caller_returns).write(0);
         ptr::addr_of_mut!((*pointer).calls).write(0);
         ptr::addr_of_mut!((*pointer).raw_calls).write(0);
         ptr::addr_of_mut!((*pointer).entries).write(0);
         ptr::addr_of_mut!((*pointer).returns).write(0);
         ptr::addr_of_mut!((*pointer).last_tick).write(0);
-        ptr::addr_of_mut!((*pointer).boundary).write(boundary::default());
+        ptr::addr_of_mut!((*pointer).boundaries).write([boundary::default(); 2]);
+        ptr::addr_of_mut!((*pointer).reply_frames).write([[0; 22]; 2]);
         ptr::addr_of_mut!((*pointer).kernel_cr3).write(paging::read_cr3());
         ptr::addr_of_mut!((*pointer).bootstrap_stack)
             .write(descriptors::selected_privilege_stack_top());
@@ -404,7 +450,7 @@ fn run_owned(
     allocator: &mut frame_allocator<'_>,
     plan: &native_plan,
     initial: frame_accounting,
-) -> (boundary, &'static str, u64) {
+) -> ([boundary; 2], [[u64; 22]; 2], &'static str, u64) {
     let state = initialize(allocator, plan);
     for id in state.identities {
         state
@@ -482,8 +528,10 @@ fn run_owned(
         || state.waiting.is_some()
         || state.sequence != 0
         || state.request.iter().any(|b| *b != 0)
-        || state.raw_calls != 1
-        || state.calls != 5
+        || state.raw_calls != 2
+        || state.caller_returns != 1
+        || state.next_sequence != 3
+        || state.calls != 7
         || state.entries != state.returns
     {
         fail("loader_continuation");
@@ -523,7 +571,12 @@ fn run_owned(
     {
         fail("loader_final_ownership");
     }
-    let result = (state.boundary, state.cpu.cpu_vendor(), state.calls);
+    let result = (
+        state.boundaries,
+        state.reply_frames,
+        state.cpu.cpu_vendor(),
+        state.calls,
+    );
     storage_busy.store(false, Ordering::Release);
     result
 }
@@ -586,7 +639,11 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
 ) -> *mut scheduler_frame {
     let state = enter_dispatch();
     state.capture(frame);
-    if state.selected != 0 || state.sequence != 0 || state.pending.is_some() || state.raw_calls != 0
+    if state.selected != 0
+        || state.sequence != 0
+        || state.pending.is_some()
+        || state.raw_calls >= 2
+        || state.raw_calls != state.caller_returns
     {
         fail("loader_raw_state");
     }
@@ -622,7 +679,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         value.register_8,
         value.register_9,
     ];
-    state.boundary = boundary {
+    let sequence = state.next_sequence;
+    let next_sequence = sequence
+        .checked_add(1)
+        .filter(|_| sequence != 0)
+        .unwrap_or_else(|| fail("loader_request_exhausted"));
+    state.boundaries[state.raw_calls as usize] = boundary {
+        sequence,
         number: value.accumulator,
         arguments,
         instruction_pointer: value.instruction_pointer,
@@ -635,11 +698,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
             .unwrap_or_else(|e| fail(e.reason())),
         result_bits: 0,
     };
-    // This one-shot runtime admits exactly one request; sealed scheduler owner,
-    // task generations and request correlation provide authority, not the number.
-    state.sequence = 1;
-    state.request = anomalous_veil_protocol::invocation::new(1, value.accumulator, arguments)
-        .unwrap()
+    // Fresh numeric correlation accompanies, but never replaces, the sealed
+    // scheduler owner and exact task generations. No Linux policy is chosen.
+    let request = anomalous_veil_protocol::invocation::new(sequence, value.accumulator, arguments)
+        .unwrap_or_else(|_| fail("loader_request_geometry"))
         .encode();
     let prepared = state
         .scheduler
@@ -651,10 +713,21 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
             &mut state.pending,
         )
         .unwrap_or_else(|_| fail("loader_handoff"));
-    if prepared.commit().task() != state.identities[2] {
+    if prepared.transition().task() != state.identities[2]
+        || prepared.transition().context()
+            != if state.raw_calls == 0 {
+                scheduler_context::initial
+            } else {
+                scheduler_context::saved
+            }
+    {
         fail("loader_handoff_task");
     }
-    state.raw_calls = 1;
+    prepared.commit();
+    state.sequence = sequence;
+    state.next_sequence = next_sequence;
+    state.request = request;
+    state.raw_calls += 1;
     let selected = state.select(2);
     leave_dispatch(state, selected)
 }
@@ -718,7 +791,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = (0, state.sequence, 80);
             frame
         }
-        20 if state.selected == 2 && state.started[2] => state.complete_boundary(value),
+        20 if state.selected == 2 && state.started[2] => state.complete_boundary(frame, value),
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
             if [
                 value.destination_index,
@@ -808,7 +881,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    let (boundary, vendor, calls) = memory::with_frame_allocator(|allocator| {
+    let (boundaries, reply_frames, vendor, calls) = memory::with_frame_allocator(|allocator| {
         let initial = allocator.accounting();
         run_owned(allocator, plan, initial)
     })
@@ -831,27 +904,50 @@ pub(super) fn run() -> ! {
         plan.reported_break,
         vendor
     );
+    for (index, boundary) in boundaries.into_iter().enumerate() {
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","sequence":{},"number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":{},"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
+            boundary.sequence,
+            boundary.number,
+            boundary.arguments[0],
+            boundary.arguments[1],
+            boundary.arguments[2],
+            boundary.arguments[3],
+            boundary.arguments[4],
+            boundary.arguments[5],
+            boundary.instruction_pointer,
+            boundary.instruction_pointer - 2,
+            boundary.stack_pointer,
+            boundary.rcx,
+            boundary.r11,
+            boundary.fs_base,
+            boundary.result_bits,
+            index == 0
+        );
+        if index == 0 {
+            let _ = write!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.reply","level":"info","sequence":{},"result_bits":{},"frame_before_hex":""#,
+                boundary.sequence, boundary.result_bits
+            );
+            for word in reply_frames[0] {
+                for byte in word.to_le_bytes() {
+                    let _ = write!(serial, "{byte:02x}");
+                }
+            }
+            let _ = write!(serial, r#"","frame_after_hex":""#);
+            for word in reply_frames[1] {
+                for byte in word.to_le_bytes() {
+                    let _ = write!(serial, "{byte:02x}");
+                }
+            }
+            let _ = writeln!(serial, r#"","committed":true}}"#);
+        }
+    }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.boundary","level":"info","number":{},"arg0":{},"arg1":{},"arg2":{},"arg3":{},"arg4":{},"arg5":{},"instruction_pointer":{},"syscall_instruction":{},"stack_pointer":{},"rcx":{},"r11":{},"fs_base":{},"result_bits":{},"returned_to_caller":false,"linux_exit_observed":false,"syscall_bytes_verified":true}}"#,
-        boundary.number,
-        boundary.arguments[0],
-        boundary.arguments[1],
-        boundary.arguments[2],
-        boundary.arguments[3],
-        boundary.arguments[4],
-        boundary.arguments[5],
-        boundary.instruction_pointer,
-        boundary.instruction_pointer - 2,
-        boundary.stack_pointer,
-        boundary.rcx,
-        boundary.r11,
-        boundary.fs_base,
-        boundary.result_bits
-    );
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":1,"native_calls":{},"retired_tasks":3,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.passed","level":"info","raw_calls":2,"caller_returns":1,"native_calls":{},"retired_tasks":3,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
         calls
     );
     super::qemu_exit_success();

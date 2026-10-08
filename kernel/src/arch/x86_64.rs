@@ -267,6 +267,8 @@ mod interrupts;
 mod linux_application_calls;
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
 mod linux_loader_plan;
+#[cfg(feature = "linux_loader_entry_test")]
+mod linux_loader_reply;
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
 mod linux_loader_source;
 #[cfg(feature = "linux_application_test")]

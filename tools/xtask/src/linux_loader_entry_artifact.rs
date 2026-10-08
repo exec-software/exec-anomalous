@@ -13,6 +13,8 @@ pub(super) const stack_end: u64 = stack_start + 65536;
 const program_hash: &str = "913a39cd38f353497086bcf317b12f91f93c23b51869cea763b8340b4f84cfd3";
 const interpreter_hash: &str = "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14";
 const prefix: &str = "x86_64_linux_loader_entry";
+const policy_magic: u64 = u64::from_le_bytes(*b"ANLPOL01");
+const policy_size: usize = 128;
 const budget: linux_image::limits = linux_image::limits {
     image_bytes: source_limit as u64,
     program_headers: 32,
@@ -31,6 +33,42 @@ struct process_plan {
     source: Vec<u8>,
     stack: Vec<u8>,
     stack_used: usize,
+}
+
+// This userspace personality state is inert launch data, not permission to map
+// or allocate memory. Only the kernel-supplied role word changes at startup.
+fn policy_record(initial_break: u64) -> Result<[u8; policy_size], String> {
+    if initial_break == 0 || initial_break & 4095 != 0 || initial_break >= 1 << 47 {
+        return Err("loader policy break is not a nonzero lower-canonical page boundary".into());
+    }
+    let mut bytes = [0; policy_size];
+    for (slot, value) in
+        bytes[..40]
+            .chunks_exact_mut(8)
+            .zip([0, policy_magic, 1, policy_size as u64, initial_break])
+    {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn validate_policy(bytes: &[u8], initial_break: u64) -> Result<(), String> {
+    if bytes != policy_record(initial_break)? {
+        return Err("loader policy differs from the exact versioned host plan facts".into());
+    }
+    Ok(())
+}
+
+fn install_policy(data: &mut [u8], initial_break: u64) -> Result<(), String> {
+    let policy = policy_record(initial_break)?;
+    let policy_prefix = data
+        .get_mut(..policy_size)
+        .ok_or("native loader data lacks the complete policy prefix")?;
+    if policy_prefix.iter().any(|byte| *byte != 0) {
+        return Err("native loader policy prefix was not reserved zero data".into());
+    }
+    policy_prefix.copy_from_slice(&policy);
+    Ok(())
 }
 
 pub(super) fn fnv64(bytes: &[u8]) -> u64 {
@@ -372,6 +410,14 @@ pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<
             "retained plan/source/stack differ from independently rebuilt inert facts".into(),
         );
     }
+    let data = held_bytes(&output.join("data.bin"), 8192)?;
+    let policy = data
+        .get(..policy_size)
+        .ok_or("retained native data lacks the complete policy prefix")?;
+    validate_policy(policy, expected.words[15])?;
+    if held_bytes(&output.join("policy.bin"), policy_size)? != policy {
+        return Err("retained policy bytes differ from the native data prefix".into());
+    }
     Ok((expected.words, source))
 }
 
@@ -414,8 +460,13 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         "anomalous-linux-loader-entry-veil",
         "native.elf",
     )?;
-    let native =
+    let mut native =
         elf_application_artifact::inspect_vessel(root, &native_path, "anomalous_linux_veil", true)?;
+    // Inspect the original ELF first, then populate only its reserved deployment
+    // data prefix. The original canary and every later initialized byte survive.
+    install_policy(&mut native.rw, process.words[15])?;
+    validate_policy(&native.rw[..policy_size], process.words[15])?;
+    fs::write(output.join("policy.bin"), &native.rw[..policy_size]).map_err(|e| e.to_string())?;
     let artifact = artifact {
         object: output.join("payload.o"),
         blobs: [plan, native.rx, native.rw],
@@ -445,17 +496,33 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         .collect::<Vec<_>>()
         .join(",");
     let report = format!(
-        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL01\",\"policy_version\":1,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break query only; no heap mapping authority\",\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
         sha256(&process.source)?,
         sha256(&artifact.blobs[0])?,
         sha256(&random)?,
-        process.stack_used
+        process.stack_used,
+        process.words[15],
+        sha256(&artifact.blobs[2][..policy_size])?
     );
     fs::write(output.join("report.json"), report).map_err(|e| e.to_string())?;
     Ok(artifact)
 }
 
 pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Result<(), String> {
+    if artifact.blobs[0].len() != plan_word_count * 8 {
+        return Err("loader linked plan has an invalid length".into());
+    }
+    let initial_break = u64::from_le_bytes(
+        artifact.blobs[0][15 * 8..16 * 8]
+            .try_into()
+            .map_err(|_| "loader initial break word is incomplete")?,
+    );
+    validate_policy(
+        artifact.blobs[2]
+            .get(..policy_size)
+            .ok_or("loader linked native data lacks its policy prefix")?,
+        initial_break,
+    )?;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
     let symbols = native_application_artifact::listing(root, path)?;
@@ -523,6 +590,7 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     if symbols.contains("linux_loader_entry")
         || bytes.windows(8).any(|value| value == b"ANLEPLN1")
+        || bytes.windows(8).any(|value| value == b"ANLPOL01")
         || bytes
             .windows(b"kernel.linux_loader_entry_test".len())
             .any(|value| value == b"kernel.linux_loader_entry_test")
@@ -633,10 +701,83 @@ mod tests {
     }
 
     #[test]
+    fn policy_encodes_full_width_personality_fact_and_zero_reserved_words() {
+        let initial_break = 0x7fff_1234_5000;
+        let policy = policy_record(initial_break).unwrap();
+        assert_eq!(policy.len(), 128);
+        assert_eq!(&policy[..8], &[0; 8]);
+        assert_eq!(&policy[8..16], b"ANLPOL01");
+        assert_eq!(&policy[16..24], &1u64.to_le_bytes());
+        assert_eq!(&policy[24..32], &128u64.to_le_bytes());
+        assert_eq!(&policy[32..40], &initial_break.to_le_bytes());
+        assert_eq!(&policy[40..], &[0; 88]);
+        validate_policy(&policy, initial_break).unwrap();
+    }
+
+    #[test]
+    fn policy_rejects_every_mutated_byte_wrong_length_and_unbound_break() {
+        let initial_break = 0x4000_9000;
+        let policy = policy_record(initial_break).unwrap();
+        for index in 0..policy_size {
+            let mut changed = policy;
+            changed[index] ^= 1;
+            assert!(
+                validate_policy(&changed, initial_break).is_err(),
+                "accepted changed policy byte{index}"
+            );
+        }
+        assert!(validate_policy(&policy[..policy_size - 1], initial_break).is_err());
+        let mut oversized = policy.to_vec();
+        oversized.push(0);
+        assert!(validate_policy(&oversized, initial_break).is_err());
+        assert!(validate_policy(&policy, initial_break + 4096).is_err());
+        // Runtime-assigned roles are never accepted as host artifact state.
+        for role in [1u64, 2] {
+            let mut changed = policy;
+            changed[..8].copy_from_slice(&role.to_le_bytes());
+            assert!(validate_policy(&changed, initial_break).is_err());
+        }
+    }
+
+    #[test]
+    fn policy_install_preserves_canary_and_rejects_atomically() {
+        let initial_break = 0x4000_9000;
+        let mut original = vec![0; policy_size];
+        original.extend_from_slice(&0x454c_465f_4441_5441u64.to_le_bytes());
+        original.extend_from_slice(&[0x73; 37]);
+        let mut valid = original.clone();
+        install_policy(&mut valid, initial_break).unwrap();
+        validate_policy(&valid[..policy_size], initial_break).unwrap();
+        assert_eq!(&valid[policy_size..], &original[policy_size..]);
+        for invalid_break in [0, 1, initial_break + 1, 1 << 47, u64::MAX] {
+            let mut changed = original.clone();
+            assert!(install_policy(&mut changed, invalid_break).is_err());
+            assert_eq!(changed, original);
+        }
+        for length in [0, 8, policy_size - 1] {
+            let mut short = vec![0; length];
+            let before = short.clone();
+            assert!(install_policy(&mut short, initial_break).is_err());
+            assert_eq!(short, before);
+        }
+        for index in 0..policy_size {
+            let mut occupied = original.clone();
+            occupied[index] = 0x5a;
+            let before = occupied.clone();
+            assert!(install_policy(&mut occupied, initial_break).is_err());
+            assert_eq!(occupied, before);
+        }
+        let before = valid.clone();
+        assert!(install_policy(&mut valid, initial_break).is_err());
+        assert_eq!(valid, before);
+    }
+
+    #[test]
     fn default_image_rejects_new_profile_markers() {
         verify_absent("ordinary", b"ordinary").unwrap();
         assert!(verify_absent("x86_64_linux_loader_entry_payload_start", b"").is_err());
         assert!(verify_absent("", b"ANLEPLN1").is_err());
+        assert!(verify_absent("", b"ANLPOL01").is_err());
         assert!(verify_absent("", b"kernel.linux_loader_entry_test.ready").is_err());
     }
 }
