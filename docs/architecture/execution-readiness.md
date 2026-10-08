@@ -41,10 +41,11 @@ Linux TLS guest proof. The
 retains the qualification receipts.
 
 [ADR 0079](../adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md)
-now connects unchanged `true` and its interpreter to owned mappings and a real
+records the previous one-boundary checkpoint, connecting unchanged `true` and
+its interpreter to owned mappings and a real
 Linux initial stack. A separate privileged QEMU input supplies retained source
 bytes; the host constructs the native plan and ELF interpretation stays outside
-the kernel. The default-off profile runs the unchanged interpreter beside a
+the kernel. That default-off proof ran the unchanged interpreter beside a
 native peer and userspace veil.
 
 TCG and KVM runs at 96/320 MiB reached the interpreter's genuine syscall 12,
@@ -63,11 +64,33 @@ no OOM was observed. The
 [Linux Loader Entry Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Entry%20Log.md)
 retains the exact artifacts, failures, memory records and qualification limits.
 
-Next resolve the observed program-break request and continue to the next
-attributable loader-service boundary. Regular-file descriptors, dynamic mapping
-and protection, dependency loading and libc startup remain needed for an actual
-`true` exit, followed by the larger Antimatter/Electron environment. The dated
-audit below records the scope of earlier profiles.
+[ADR 0080](../adr/0080-resume-an-unchanged-linux-interpreter-after-a-userspace-reply.md)
+now advances the same opt-in profile to one committed userspace reply and a
+second genuine syscall. TCG and KVM at 96/320 MiB passed with identical image
+bytes. The veil answered `brk(0)` with the plan-derived current break,
+`0x40009000`; the complete saved-frame comparison shows only RAX changed.
+The unchanged interpreter resumed and reached syscall 21, `access`, at
+`0x60029489`, with mode 4 and pointer `0x60033720`. The retained read-only
+interpreter bytes at that pointer contain `/etc/ld.so.preload`.
+
+The second call was recorded and retired with userspace-selected `-ENOSYS`
+bits; those bits were not returned to Linux. The thirteen-record proof requires
+two raw calls, one caller return, seven native calls, three retired tasks and
+complete source/mapping/TLS/CPU cleanup. Provisioning tests again rejected all
+three malformed-input cases. VirtualBox booted but refused
+`application_cpu_amd_error_pointers` before userspace and was powered off. The
+29-target regression run and final evidence audit passed; all five development
+baseline images remained byte-identical and no OOM was observed. The
+[Linux Loader Reply Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Reply%20Log.md)
+retains the final qualification evidence and the reviewed audit-label correction.
+
+This implements a break query, with no heap growth or new mappings. The path
+observation establishes neither a guest filesystem nor an `access` result.
+Next qualify bounded pathname copying and userspace file-access policy at this
+boundary. Regular-file descriptors, dynamic mapping and protection, dependency
+loading and libc startup remain needed for an actual `true` exit, followed by
+the larger Antimatter/Electron environment. Neither main `true` execution nor
+Antimatter startup is established. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 

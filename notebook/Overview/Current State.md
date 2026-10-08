@@ -75,10 +75,10 @@ is a capability refusal, not a guest execution pass. The
 [Linux FS and Eager CPU Log](../Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
 records exact artifacts, failed attempts, emitted reviews and memory evidence.
 
-The default-off loader-entry profile now implements
+The previous one-boundary loader-entry checkpoint is recorded in
 [ADR 0079](../../docs/adr/0079-reach-an-unchanged-linux-interpreter-service-boundary.md).
-It maps unchanged `true` and its interpreter from a separately provisioned,
-retained source snapshot and enters the interpreter with a Linux initial stack.
+It mapped unchanged `true` and its interpreter from a separately provisioned,
+retained source snapshot and entered the interpreter with a Linux initial stack.
 The kernel admits native mapping/source facts; ELF interpretation and Linux
 syscall policy remain outside it.
 
@@ -99,11 +99,32 @@ memory records, with no observed OOM. The
 [Linux Loader Entry Log](../Development/2026-10-08%20Linux%20Loader%20Entry%20Log.md)
 records exact artifacts, failed attempts, qualification and remaining limits.
 
-Next resolve the observed program-break request and continue to the next loader
-boundary. Linux file/descriptor and dynamic mapping/protection services,
-dependency loading and libc startup remain needed for an actual `true` exit.
-The application target remains the existing Linux Antimatter/Electron build;
-no native frontend rewrite is required.
+The current increment advances that same default-off profile under
+[ADR 0080](../../docs/adr/0080-resume-an-unchanged-linux-interpreter-after-a-userspace-reply.md).
+TCG and KVM at 96/320 MiB passed with identical image bytes: the userspace veil
+answered `brk(0)` with the declared current break, `0x40009000`, and the
+unchanged interpreter actually resumed. The saved before/after frames differ
+only in RAX. Its next real boundary was syscall 21, `access`, at `0x60029489`:
+mode 4, pointer `0x60033720`, naming `/etc/ld.so.preload` in initialized
+read-only interpreter bytes.
+
+The veil selected unsupported retirement at that second boundary without
+returning its `-ENOSYS` bits to Linux. The exact thirteen-record proof covers
+two raw calls, one caller return, seven native calls, three retirements and
+complete ownership restoration. All three negative provisioning cases passed.
+VirtualBox booted but refused `application_cpu_amd_error_pointers` before
+userspace and was powered off. All 29 regression targets and the final evidence
+audit passed. All five baseline images remained byte-identical, all 481 frozen
+source files remained unchanged and no OOM was observed. The
+[Linux Loader Reply Log](../Development/2026-10-08%20Linux%20Loader%20Reply%20Log.md)
+records final results, retained evidence and the reviewed audit-label correction.
+
+No heap growth, guest filesystem, file-access result, main `true` execution or
+Linux exit is claimed. The next boundary needs bounded pathname copying and
+userspace file-access policy. File descriptors, dynamic mapping/protection,
+dependency loading and libc startup remain open before a real `true` exit.
+The larger target remains the existing Linux Antimatter/Electron build, which
+is not running inside Anomalous yet; no native frontend rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical
