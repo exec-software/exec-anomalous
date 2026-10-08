@@ -27,8 +27,8 @@ planning and failure-atomic initial-stack construction under
 [ADR 0074](../../docs/adr/0074-plan-linux-images-and-initial-stacks.md). Actual
 `true`, interpreter, libc and Electron layouts pass independent structural
 inspection. Owned mapping is the native prerequisite implemented below;
-TLS/Linux-entry composition and Linux loader services remain open. No ordinary Linux executable has
-run inside Anomalous yet. The
+actual Linux image/startup integration and Linux loader services remain open.
+No ordinary Linux executable has run inside Anomalous yet. The
 [Linux Image and Startup Log](../Development/2026-10-07%20Linux%20Image%20and%20Startup%20Log.md)
 records exact qualification and memory evidence.
 
@@ -58,13 +58,30 @@ required checks and ten affected regressions passed. The
 records the 96-byte owner, 72-byte entry capsule, corrected storage-clearing
 finding, emitted stack review and memory guard evidence.
 
-Next is composing TLS with the existing eager CPU owner and Linux SYSCALL path.
-The userspace veil needs a native sealed pending-caller FS effect; it must not
-change its own FS on the caller's behalf. Existing application/Linux zero-TLS
-rules stay intact until that composition is qualified. Actual Linux image/startup
-integration, dynamic mapping/protection and the loader's Linux file/startup
-services also remain unchanged-`true` gates. Antimatter/Electron remains the
-subsequent real application target.
+The bounded Linux FS/eager-CPU composition is now qualified under
+[ADR 0078](../../docs/adr/0078-compose-linux-fs-and-eager-cpu-ownership.md).
+A Linux caller, native service and userspace veil retain separate per-task CPU
+state under the existing eager owner. Userspace `ARCH_SET_FS`/`ARCH_GET_FS`
+policy uses a sealed pending-caller effect; exact reply commit changes the
+caller's retained FS value. The fixture verifies FS-relative memory, selected
+caller x87/XMM15/MXCSR state, timer entry/return, cooperative switches, contained
+faults and explicit retirement clearing. Earlier zero-TLS profiles retain
+their requirements.
+
+Final TCG/KVM boots at 96/320 MiB and the bounded capture oracle passed, together
+with all sixteen required checks and twelve affected regressions. VirtualBox
+booted but refused `application_cpu_amd_error_pointers` before userspace; this
+is a capability refusal, not a guest execution pass. The
+[Linux FS and Eager CPU Log](../Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
+records exact artifacts, failed attempts, emitted reviews and memory evidence.
+
+Next is admitting unchanged `true` and its interpreter from a separate bounded
+source transport, constructing their real mappings and initial stack, and
+reaching a genuine loader SYSCALL through the veil. A reported unsupported
+loader boundary will not count as `true` completing. Linux file/descriptor and
+dynamic mapping/protection services remain needed for completion with libc.
+The application target remains the existing Linux Antimatter/Electron build;
+no native frontend rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

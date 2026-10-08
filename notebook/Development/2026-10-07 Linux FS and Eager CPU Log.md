@@ -2,7 +2,7 @@
 title: "Linux FS and Eager CPU Log"
 date: 2026-10-07
 tags: [linux, tls, syscall, userspace, cpu, ownership, qualification]
-status: qualification-in-progress
+status: qualified-bounded-proof
 ---
 
 # Linux FS and Eager CPU Log
@@ -87,7 +87,7 @@ reviewed: its preparation checkpoint still uses 48,752 bytes, leaving 16,784
 accounting by 16 bytes in both old and new artifacts: gate/timer/fault are
 3,328/3,392/3,264. This is an accounting correction, not increased stack usage.
 
-## Qualification checkpoint
+## Qualification
 
 Focused host suites passed: 588 kernel tests, 329 tooling tests after the
 instruction-profile extension, and 16 policy tests after the Linux boundary
@@ -97,9 +97,29 @@ The exact final image passed QEMU TCG and actual KVM at 96/320 MiB, plus separat
 host-quit captures. Both backends produced the same captured frame hash:
 `72f805481723f5ef47763584a72b6fe1b069df19ab792a970c261b722d7b64fd`.
 
-VirtualBox and the complete sixteen required plus twelve affected regression
-targets are still pending at this code checkpoint. Acceptance and the final
-evidence audit will be recorded after those runs finish.
+The complete sixteen required plus twelve affected regression targets passed
+against the final frozen source. The serial jobs took 1,696.95 seconds in total.
+The affected targets covered native TLS, multi-region and copied-source owners,
+sustained dispatch, application CPU state, ELF/Linux application entry, the
+single/shared veil, ELF relaunch, the native editor workspace and its owned
+workspace image. The code checkpoint is `59ab9a0`; the final source freeze was
+taken before that commit, and all 474 captured files match the committed tree.
+
+VirtualBox 7.2.6 booted the exact final image at 320 MiB but refused
+`application_cpu_amd_error_pointers` before userspace. The harness retained the
+nine-record transcript and powered off the isolated VM. Its failed harness
+result remains in the audit as an unsupported CPU capability; no Linux TLS
+guest execution pass is claimed for VirtualBox.
+
+Four retained image baselines are byte-identical: normal, workspace development,
+owned workspace and owned workspace CPU. The native-editor image changes only
+twenty bytes: eleven Rust panic-location line fields account for twelve bytes,
+and two derived boot checksums account for eight. Adding twelve source lines
+before those scheduler locations explains the shift. Independent reconstruction
+reproduces the entire changed image; the captured matching ELF corroborates
+unchanged instructions, payloads, writable data, entry and mapping geometry.
+Its accepted image hash is
+`7df1201eb10289e01462411af347d251359c365894af8e418fab8b8114544bf5`.
 
 All builds/tests/VMs run serially under the unchanged guard: one Cargo job,
 one test thread, MemoryHigh 4 GiB, MemoryMax 6 GiB, swap cap 512 MiB, a 30-second
@@ -107,7 +127,22 @@ quiet admission period, one-second pressure sampling and a 4 GiB available
 memory floor. Developmental failures are retained: a test binding collided
 with a phase constant, selected-out helpers needed exact feature gating, and
 the legacy instruction inspector initially refused the intentional FP/FS
-fixture. No guarded OOM or pressure abort has been observed at this checkpoint.
+fixture. Across all retained attempts, peak scope memory was 4,297,056,256 bytes
+(4.002 GiB), and minimum host available memory was 9,460,166,656 bytes
+(8.810 GiB). The final 28-target run retained at least 20,089,024,512 available
+bytes (18.709 GiB). No guarded OOM, hard-limit event or pressure abort was
+observed; the host OOM-kill counter remained zero. Collected systemd units and
+inaccessible journal data are recorded as unavailable, not historical zeros.
+One-second sampling does not claim continuous observation of brief pressure.
+
+The final evidence audit passed. It binds 37 selected successful jobs, seven
+artifact sets, the exact TCG/KVM captures, the separate VirtualBox refusal,
+independent reviews and all earlier failed attempts. No unexplained baseline
+image change remains. The manifest SHA-256 is
+`1760ad2c7b104f037b665595b4f7b1df499d83bfdaed5f4e349635aa8b3aef5b`;
+the `final-audit-v1/receipt.json` SHA-256 is
+`bacf26b38dff6a0e696615507461e54b272aba9f87ced01e745f9dba8c24b66b`.
+Final documentation changes do not alter the qualified source or artifacts.
 
 Host evidence is retained at
 `/home/nathan/Documents/Codex/2026-10-03/let/work/linux-tls`, including all guard
@@ -116,8 +151,23 @@ invocations and transcripts. Generated artifacts remain outside Git.
 
 ## Remaining execution work
 
-Actual Linux image/startup integration, dynamic mapping/protection and the
-loader's Linux filesystem/descriptor services remain gates before unchanged
-dynamic `true`. Clone/threads, signals, user GS, XSAVE and SMP are outside this
-proof. The larger process, file, display and input environment needed by
-Antimatter/Electron follows the small unchanged executable.
+The next measurable step is entering the unchanged `true` interpreter on its
+real mappings and Linux initial stack, delivering its first real SYSCALL to
+the supervised veil, and reporting the next unsupported service explicitly.
+That boundary is not successful completion of `true`.
+
+The inspected main/interpreter layout fits nine regions and 88 user pages,
+including its 64 KiB stack. Their 290,152 source bytes do not fit the current
+kernel's remaining boot staging space. A separate bounded read-only source
+transport is therefore an explicit prerequisite; the five-sector durable test
+device is not already a general loader source. Mixed-role source admission,
+real startup facts and checked suspended copies must join the existing owners
+without retaining fixture-only FS/FP assumptions or putting large buffers on
+the bootstrap stack.
+
+Dynamic mapping/protection and Linux regular-file/descriptor services remain
+gates before unchanged dynamic `true` completes with libc. Clone/threads,
+signals, user GS, XSAVE and SMP are outside this proof. The larger process,
+file, display and input environment needed by Antimatter/Electron follows the
+small unchanged executable. The evidence folder's `next-linux-execution.md`
+records the inspected source hashes, integration seams and proposed acceptance.

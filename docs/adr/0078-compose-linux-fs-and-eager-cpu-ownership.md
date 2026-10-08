@@ -1,6 +1,6 @@
 # ADR 0078: Compose Linux FS and eager CPU ownership
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Accepted for the bounded supervised Linux FS/eager-CPU composition
 - Date: 2026-10-07
 - Builds on: ADRs 0048, 0053, 0073 and 0077
 
@@ -95,10 +95,25 @@ reported separately and never counted as a successful guest proof. Serialize
 builds and VMs under the unchanged memory guard, retain failed attempts, run
 all repository-required and affected regressions, and compare image baselines.
 
+The bounded implementation is qualified: final TCG/KVM runs passed at 96/320 MiB,
+with 26-record transcripts and captures whose oracle verifies the public
+384×24 fixture region (9,216 pixels), not whole-desktop semantics. All sixteen
+required checks and twelve affected regressions passed. VirtualBox booted but
+refused `application_cpu_amd_error_pointers` before userspace; cleanup powered
+off the VM. This is an observed capability refusal, not a Linux TLS execution
+pass. Exact source/artifact bindings, corrected attempts, emitted reviews and
+memory evidence are retained in the
+[Linux FS and Eager CPU Log](../../notebook/Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md).
+
 This proof does not execute unchanged dynamic `true`, libc or Electron. It
 does not provide clone/thread creation, signal delivery, user GS, FSGSBASE,
 XSAVE, SMP, dynamic memory mapping or Linux descriptor services. Those remain
 separate work needed to launch the existing Linux Antimatter application.
+
+The next admission step connects separately provisioned source snapshots and
+real image/startup plans to this composition, executing unchanged ld.so until
+an attributable loader-service boundary. Reaching that boundary must not be
+reported as successful completion of `true`.
 
 ## Architecture references
 

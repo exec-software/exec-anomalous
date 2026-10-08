@@ -24,14 +24,29 @@ required checks and ten affected regressions passed; the
 [Task-owned FS Bases Log](../../notebook/Development/2026-10-07%20Task-owned%20FS%20Bases%20Log.md)
 records the source/artifact and memory evidence. This isolated GPR proof retains
 zero GS/KERNEL_GS bases and disables FSGSBASE. Existing application/Linux
-profiles still require zero TLS bases.
+profiles retain their zero-TLS requirements.
+[ADR 0078](../adr/0078-compose-linux-fs-and-eager-cpu-ownership.md) separately
+qualifies the opt-in three-task Linux FS/eager-CPU composition. Linux option
+numbers and errors remain userspace policy; native staging binds an FS update
+to the exact suspended caller and scheduler reply. Actual FS canaries, selected
+caller FP witnesses, timer entry/return, cooperative switching and fault/exit
+cleanup are covered. All three eager images start clean and peers retain zero
+FS; this fixture does not seed distinct live FP patterns in both peers.
 
-The next composition joins this TLS mechanism to the eager CPU owner and Linux
-entry path, keeping Linux policy in the userspace veil and binding FS changes
-to the exact pending caller/reply. Actual image/startup integration, dynamic
-mapping/protection and Linux filesystem/descriptor services remain concrete
-guest blockers before unchanged dynamic `true`. ELF interpretation stays
-outside the kernel.
+TCG/KVM 96/320 MiB boots, bounded captures and all 28 required/affected targets
+passed. VirtualBox refused the existing `application_cpu_amd_error_pointers`
+capability gate before userspace and was powered off. It is not a successful
+Linux TLS guest proof. The
+[Linux FS and Eager CPU Log](../../notebook/Development/2026-10-07%20Linux%20FS%20and%20Eager%20CPU%20Log.md)
+retains the qualification receipts.
+
+The next measurable execution step is unchanged `true`/ld.so admission and a
+real loader SYSCALL, using separately provisioned bounded source bytes and the
+existing exact executable intervals. It must report unsupported operations
+explicitly. This step does not yet establish `true` exit 0: regular-file
+descriptor semantics and dynamic mapping/protection remain separate service
+boundaries. ELF interpretation stays outside the kernel. The dated audit below
+records the scope of earlier profiles rather than a broader compatibility claim.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
