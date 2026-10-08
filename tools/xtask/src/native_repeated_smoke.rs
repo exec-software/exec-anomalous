@@ -1301,6 +1301,7 @@ mod tests {
             "linux_application_test",
             "veil_application_test",
             "shared_veil_test",
+            "linux_tls_test",
             "fault_test",
             "circle_test",
             "control_test",

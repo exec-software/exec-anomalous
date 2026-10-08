@@ -566,7 +566,11 @@ unsafe fn write_efer(value: u64) {
 }
 
 #[cfg(not(test))]
-core::arch::global_asm!(include_str!("application_cpu_entry.S"), options(att_syntax));
+core::arch::global_asm!(
+    include_str!("application_cpu_entry.S"),
+    owned_tls_enabled = const cfg!(all(not(test), any(feature = "owned_tls_test", feature = "linux_tls_test"))) as usize,
+    options(att_syntax)
+);
 
 // This continuation deliberately keeps the CPU session active with its clean
 // kernel image selected. It is separate from the terminal resume contract,
@@ -584,6 +588,9 @@ core::arch::global_asm!(
     "movw %ax, %ss",
     "movw %ax, %fs",
     "movw %ax, %gs",
+    ".if {owned_tls_enabled}",
+    "callq x86_64_task_tls_resume_kernel",
+    ".endif",
     "movq %rsi, %rsp",
     "popq %r15",
     "popq %r14",
@@ -594,6 +601,7 @@ core::arch::global_asm!(
     "movq %rdi, %rax",
     "retq",
     ".size x86_64_application_checkpoint_kernel, . - x86_64_application_checkpoint_kernel",
+    owned_tls_enabled = const cfg!(all(not(test), any(feature = "owned_tls_test", feature = "linux_tls_test"))) as usize,
     options(att_syntax)
 );
 

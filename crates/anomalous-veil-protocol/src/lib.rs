@@ -223,6 +223,16 @@ pub struct stage_receipt {
     pub length: u64,
 }
 
+/// Native effects on the authenticated suspended caller, never on the veil.
+/// Query takes [sequence, 0, 0, 0, 0, 0]; stage takes [sequence, base, 0, 0, 0, 0].
+/// The stage returns the sequence token and zero length. Only exact completion
+/// may commit it; rejection or veil retirement discards the proposal.
+pub const caller_fs_query_operation: u64 = 21;
+pub const caller_fs_stage_operation: u64 = 22;
+
+#[cfg(feature = "linux-tls-policy")]
+pub mod linux_tls_policy;
+
 #[cfg(test)]
 mod tests {
     use super::*;

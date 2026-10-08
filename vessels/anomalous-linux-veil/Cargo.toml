@@ -6,9 +6,20 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = []
+tls = ["anomalous-veil-protocol/linux-tls-policy"]
+
 [[bin]]
 name = "anomalous-linux-veil"
 path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "anomalous-linux-tls-veil"
+path = "src/tls_main.rs"
+required-features = ["tls"]
 test = false
 bench = false
 

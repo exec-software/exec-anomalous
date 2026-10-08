@@ -360,6 +360,18 @@ impl scheduler_call_authorization {
     pub(crate) const fn sequence(&self) -> u64 {
         self.reservation.sequence
     }
+
+    /// Inert correlation metadata for a supervisor-held staged TLS effect.
+    /// These words cannot construct call authority or identify another caller.
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    pub(crate) const fn correlation_words(&self) -> [u64; 4] {
+        [
+            self.reservation.owner,
+            self.reservation.service,
+            self.reservation.sequence,
+            self.reservation.return_sequence,
+        ]
+    }
 }
 
 /// The veil is blocked between calls; only its original caller relation can

@@ -89,7 +89,12 @@ x86_64_task_tls_capture_entry:
     jne .Ltls_capture_failed
     cmpq $1, x86_64_task_tls_capsule+{capsule_slot}(%rip)
     jb .Ltls_capture_failed
-    cmpq $2, x86_64_task_tls_capsule+{capsule_slot}(%rip)
+    movq x86_64_task_tls_active_slots(%rip), %rax
+    cmpq $2, %rax
+    jb .Ltls_capture_failed
+    cmpq ${max_task_count}, %rax
+    ja .Ltls_capture_failed
+    cmpq %rax, x86_64_task_tls_capsule+{capsule_slot}(%rip)
     ja .Ltls_capture_failed
     xorl %eax, %eax
     movw %fs, %ax
@@ -126,7 +131,12 @@ x86_64_task_tls_restore_user:
     jne .Ltls_return_failed
     cmpq $1, x86_64_task_tls_capsule+{capsule_slot}(%rip)
     jb .Ltls_return_failed
-    cmpq $2, x86_64_task_tls_capsule+{capsule_slot}(%rip)
+    movq x86_64_task_tls_active_slots(%rip), %rax
+    cmpq $2, %rax
+    jb .Ltls_return_failed
+    cmpq ${max_task_count}, %rax
+    ja .Ltls_return_failed
+    cmpq %rax, x86_64_task_tls_capsule+{capsule_slot}(%rip)
     ja .Ltls_return_failed
     cmpq $0x33, 144(%rdi)
     jne .Ltls_return_failed

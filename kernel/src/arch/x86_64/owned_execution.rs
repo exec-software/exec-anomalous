@@ -572,7 +572,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
 
     /// Whole-region observation for the shared-service isolation proof. This is
     /// privileged controller evidence, not a user-copy or cross-task capability.
-    #[cfg(feature = "shared_veil_test")]
+    #[cfg(all(feature = "shared_veil_test", not(feature = "linux_tls_test")))]
     pub(super) fn proof_private_hashes(&self, index: usize) -> Option<[u64; 2]> {
         if !self.prepared || !self.selecting || self.finishing || self.released {
             return None;

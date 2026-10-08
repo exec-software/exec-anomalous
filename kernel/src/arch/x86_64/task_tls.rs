@@ -6,10 +6,15 @@
 //! restores a staged base only after the final user-selector loads.
 
 use crate::identity::task_identity;
+#[cfg(any(test, feature = "linux_tls_test"))]
+use crate::{
+    scheduler::{scheduler_call_authorization, scheduler_table},
+    task::task_table,
+};
 use core::{
     arch::asm,
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 const fs_msr: u32 = 0xc000_0100;
@@ -34,6 +39,8 @@ pub(super) enum tls_error {
     observation,
     base,
     restore,
+    authorization,
+    exhausted,
 }
 impl tls_error {
     pub(super) const fn reason(self) -> &'static str {
@@ -45,6 +52,8 @@ impl tls_error {
             Self::observation => "task_tls_observation",
             Self::base => "task_tls_base",
             Self::restore => "task_tls_restore",
+            Self::authorization => "task_tls_authorization",
+            Self::exhausted => "task_tls_exhausted",
         }
     }
 }
@@ -89,6 +98,12 @@ impl capsule {
 const _: () = assert!(core::mem::size_of::<capsule>() == 72);
 
 static owner_taken: AtomicBool = AtomicBool::new(false);
+static next_owner: AtomicU64 = AtomicU64::new(1);
+static active_owner: AtomicU64 = AtomicU64::new(0);
+// This word is zero while inactive, and exactly the admitted slot count while
+// active. Assembly cannot accept a third slot from a two-slot session.
+#[unsafe(no_mangle)]
+static mut x86_64_task_tls_active_slots: u64 = 0;
 // SAFETY: Sole BSP with IRQ/NMI excluded. The session acquires the singleton
 // before publishing phase1; only the inspected assembly and that session write
 // it. The entry/return capsule is never a userspace mapping or escaped slice.
@@ -148,6 +163,15 @@ impl task_state {
             fs: 0,
         }
     }
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    fn identity_words(&self) -> [u64; 4] {
+        [
+            self.task_slot,
+            self.task_generation,
+            self.circle_slot,
+            self.circle_generation,
+        ]
+    }
     fn matches(&self, identity: task_identity) -> bool {
         self.task_slot == identity.task().slot() as u64
             && self.task_generation == identity.task().generation_value()
@@ -157,32 +181,83 @@ impl task_state {
 }
 const _: () = assert!(core::mem::size_of::<task_state>() == 5 * 8);
 
+/// One inert proposal for an exact sealed suspended call. This retained slot
+/// is move-only and padding-free; discard and successful commit wipe it in
+/// place, rather than leaving an Option's inactive payload behind.
+#[cfg(any(test, feature = "linux_tls_test"))]
+#[repr(C)]
+#[must_use = "retain the pending FS proposal until commit or explicit discard"]
+pub(super) struct suspended_fs_update {
+    owner: u64,
+    caller: [u64; 4],
+    veil: [u64; 4],
+    correlation: [u64; 4],
+    previous: u64,
+    proposed: u64,
+}
+#[cfg(any(test, feature = "linux_tls_test"))]
+impl suspended_fs_update {
+    pub(super) const fn new() -> Self {
+        Self {
+            owner: 0,
+            caller: [0; 4],
+            veil: [0; 4],
+            correlation: [0; 4],
+            previous: 0,
+            proposed: 0,
+        }
+    }
+    pub(super) fn is_pending(&self) -> bool {
+        self.owner != 0
+    }
+    pub(super) fn storage_is_cleared(&self) -> bool {
+        // SAFETY: repr(C) fifteen contiguous u64 words; no padding or pointers.
+        let words = ptr::from_ref(self).cast::<u64>();
+        (0..15).all(|index| unsafe { ptr::read_volatile(words.add(index)) } == 0)
+    }
+    pub(super) fn discard(&mut self) {
+        // SAFETY: Exclusively borrowed exact private proposal storage. It owns
+        // no scheduler authority and has never changed a caller's FS state.
+        unsafe { ptr::write_volatile(self, Self::new()) };
+    }
+}
+#[cfg(any(test, feature = "linux_tls_test"))]
+const _: () = assert!(core::mem::size_of::<suspended_fs_update>() == 15 * 8);
+
 // Pure state transitions are exercised without executing privileged operations.
 #[repr(C)]
 #[derive(Debug, Eq, PartialEq)]
-struct state {
-    tasks: [task_state; 2],
-    // Zero means none/inactive; live indices are stored as one or two.
+struct state_group<const task_count: usize> {
+    tasks: [task_state; task_count],
+    // Zero means none/inactive; live indices are stored as one through N.
     current: u64,
     active: u64,
 }
-impl state {
+impl<const task_count: usize> state_group<task_count> {
     const fn new() -> Self {
         Self {
-            tasks: [task_state::empty(); 2],
+            tasks: [task_state::empty(); task_count],
             current: 0,
             active: 0,
         }
     }
     fn prepare(
         &mut self,
-        identities: [task_identity; 2],
+        identities: [task_identity; task_count],
         hardware: controls,
     ) -> Result<(), tls_error> {
-        if self.active != 0 || self.tasks != [task_state::empty(); 2] || self.current != 0 {
+        if !(task_count == 2 || (cfg!(any(test, feature = "linux_tls_test")) && task_count == 3))
+            || self.active != 0
+            || self.tasks != [task_state::empty(); task_count]
+            || self.current != 0
+        {
             return Err(tls_error::state);
         }
-        if identities[0] == identities[1] {
+        if identities
+            .iter()
+            .enumerate()
+            .any(|(index, identity)| identities[..index].contains(identity))
+        {
             return Err(tls_error::identity);
         }
         if !hardware.clean() {
@@ -193,7 +268,7 @@ impl state {
         Ok(())
     }
     fn index(&self, identity: task_identity) -> Result<usize, tls_error> {
-        if self.active != 1 {
+        if self.active == 0 {
             return Err(tls_error::state);
         }
         self.tasks
@@ -202,7 +277,7 @@ impl state {
             .ok_or(tls_error::identity)
     }
     fn check(&self, entry: &capsule, hardware: controls, phase: u64) -> Result<(), tls_error> {
-        if self.active != 1 || entry.phase != phase {
+        if self.active == 0 || entry.phase != phase {
             return Err(tls_error::state);
         }
         if !hardware.clean() {
@@ -295,6 +370,95 @@ impl state {
     ) -> Result<u64, tls_error> {
         Ok(self.tasks[self.current_index(entry, hardware, identity)?].fs)
     }
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    fn suspended_indices(
+        &self,
+        entry: &capsule,
+        hardware: controls,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+    ) -> Result<(usize, usize), tls_error> {
+        scheduler
+            .validate_call_authorization(tasks, authority)
+            .map_err(|_| tls_error::authorization)?;
+        let veil = self.current_index(entry, hardware, authority.veil())?;
+        let caller = self.index(authority.caller())?;
+        if caller == veil {
+            return Err(tls_error::authorization);
+        }
+        Ok((caller, veil))
+    }
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    fn query_suspended(
+        &self,
+        entry: &capsule,
+        hardware: controls,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+    ) -> Result<u64, tls_error> {
+        let (caller, _) = self.suspended_indices(entry, hardware, tasks, scheduler, authority)?;
+        Ok(self.tasks[caller].fs)
+    }
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    #[allow(clippy::too_many_arguments)] // Explicit independent ownership observations.
+    fn stage_suspended(
+        &self,
+        entry: &capsule,
+        hardware: controls,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+        update: &mut suspended_fs_update,
+        value: u64,
+    ) -> Result<(), tls_error> {
+        let (caller, veil) =
+            self.suspended_indices(entry, hardware, tasks, scheduler, authority)?;
+        if !update.storage_is_cleared() {
+            return Err(tls_error::state);
+        }
+        if value >= user_limit {
+            return Err(tls_error::base);
+        }
+        *update = suspended_fs_update {
+            owner: self.active,
+            caller: self.tasks[caller].identity_words(),
+            veil: self.tasks[veil].identity_words(),
+            correlation: authority.correlation_words(),
+            previous: self.tasks[caller].fs,
+            proposed: value,
+        };
+        Ok(())
+    }
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    #[allow(clippy::too_many_arguments)] // Explicit independent ownership observations.
+    fn commit_suspended(
+        &mut self,
+        entry: &capsule,
+        hardware: controls,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+        update: &mut suspended_fs_update,
+    ) -> Result<(), tls_error> {
+        let (caller, veil) =
+            self.suspended_indices(entry, hardware, tasks, scheduler, authority)?;
+        if update.owner != self.active
+            || update.caller != self.tasks[caller].identity_words()
+            || update.veil != self.tasks[veil].identity_words()
+            || update.correlation != authority.correlation_words()
+            || update.previous != self.tasks[caller].fs
+            || update.proposed >= user_limit
+        {
+            return Err(tls_error::authorization);
+        }
+        // No fallible operation follows the effect. Hardware stays zero until
+        // this exact caller is subsequently selected for the final return.
+        self.tasks[caller].fs = update.proposed;
+        update.discard();
+        Ok(())
+    }
     fn retire(
         &mut self,
         entry: &capsule,
@@ -316,17 +480,19 @@ impl state {
     }
     fn finish_ready(&self, entry: &capsule, hardware: controls) -> Result<(), tls_error> {
         self.check(entry, hardware, clean_kernel)?;
-        if *entry != capsule::clean() || self.current != 0 || self.tasks != [task_state::empty(); 2]
+        if *entry != capsule::clean()
+            || self.current != 0
+            || self.tasks != [task_state::empty(); task_count]
         {
             return Err(tls_error::state);
         }
         Ok(())
     }
     fn is_cleared(&self) -> bool {
-        // SAFETY: repr(C), two five-u64 records plus two u64 words; the exact
-        // size assertion excludes all padding. Read only this live owner.
+        // SAFETY: repr(C), a contiguous array of five-u64 records plus two
+        // u64 words. Every component is eight-byte aligned with no padding.
         let words = ptr::from_ref(self).cast::<u64>();
-        (0..12).all(|index| unsafe { ptr::read_volatile(words.add(index)) } == 0)
+        (0..task_count * 5 + 2).all(|index| unsafe { ptr::read_volatile(words.add(index)) } == 0)
     }
     fn clear(&mut self) {
         // SAFETY: This exact private, padding-free owner is exclusively borrowed.
@@ -334,7 +500,10 @@ impl state {
         unsafe { ptr::write_volatile(self, Self::new()) };
     }
 }
-const _: () = assert!(core::mem::size_of::<state>() == 12 * 8);
+const _: () = assert!(core::mem::size_of::<state_group<2>>() == 12 * 8);
+const _: () = assert!(core::mem::size_of::<state_group<3>>() == 17 * 8);
+#[cfg(test)]
+type state = state_group<2>;
 
 fn valid_frame(frame: u64) -> bool {
     frame >= 0xffff_8000_0000_0000 && frame.is_multiple_of(8) && frame.checked_add(22 * 8).is_some()
@@ -344,36 +513,50 @@ fn valid_frame(frame: u64) -> bool {
 /// bootstrap continuation. Hardware ownership is never inferred from an index.
 #[must_use = "retain TLS ownership until explicit finish after bootstrap resume"]
 #[repr(transparent)]
-pub(super) struct session {
-    state: state,
+pub(super) struct session_group<const task_count: usize> {
+    state: state_group<task_count>,
 }
-impl session {
+pub(super) type session = session_group<2>;
+impl<const task_count: usize> session_group<task_count> {
     pub(super) const fn new() -> Self {
         Self {
-            state: state::new(),
+            state: state_group::new(),
         }
     }
     /// # Safety
-    /// Exact two committed identities, sole BSP, IF clear/NMI masked. All task
+    /// Exact admitted committed identities, sole BSP, IF clear/NMI masked. All task
     /// storage and the supervisor capsule remain resident until explicit finish.
     pub(super) unsafe fn prepare(
         &mut self,
-        identities: [task_identity; 2],
+        identities: [task_identity; task_count],
     ) -> Result<(), tls_error> {
         let hardware = observe_controls();
-        if read_capsule() != capsule::zero() {
+        if read_capsule() != capsule::zero()
+            || read_active_slots() != 0
+            || active_owner.load(Ordering::Acquire) != 0
+        {
             return Err(tls_error::state);
         }
         // Validate without publishing ownership or changing this session.
-        let mut candidate = state::new();
+        let mut candidate = state_group::new();
         candidate.prepare(identities, hardware)?;
-        if self.state != state::new() {
+        if self.state != state_group::new() {
             return Err(tls_error::state);
         }
         owner_taken
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| tls_error::state)?;
+        let nonce = match issue_owner(&next_owner) {
+            Ok(nonce) => nonce,
+            Err(error) => {
+                owner_taken.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+        candidate.active = nonce;
         self.state = candidate;
+        active_owner.store(nonce, Ordering::Release);
+        write_active_slots(task_count as u64);
         write_capsule(capsule::clean());
         Ok(())
     }
@@ -417,6 +600,75 @@ impl session {
         self.state
             .get(&read_capsule(), observe_controls(), identity)
     }
+    /// # Safety
+    /// The execution owner has just validated this exact sealed suspended
+    /// caller and the current veil's root/TSS/frame/stack under IF/NMI exclusion.
+    /// The owner, scheduler and task records remain stable throughout the call.
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    pub(super) unsafe fn query_suspended_fs(
+        &self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+    ) -> Result<u64, tls_error> {
+        self.require_owner()?;
+        self.state.query_suspended(
+            &read_capsule(),
+            observe_controls(),
+            tasks,
+            scheduler,
+            authority,
+        )
+    }
+    /// Prepare an inert FS effect for the sealed caller, never the running veil.
+    /// Rejections leave the owner and retained update slot unchanged.
+    ///
+    /// # Safety
+    /// Same exact execution-owner validation and exclusion as query_suspended_fs.
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    pub(super) unsafe fn stage_suspended_fs(
+        &self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+        update: &mut suspended_fs_update,
+        value: u64,
+    ) -> Result<(), tls_error> {
+        self.require_owner()?;
+        self.state.stage_suspended(
+            &read_capsule(),
+            observe_controls(),
+            tasks,
+            scheduler,
+            authority,
+            update,
+            value,
+        )
+    }
+    /// # Safety
+    /// Repeat the execution-owner validation for this exact blocked caller.
+    /// These three immutable inputs come from the held prepared scheduler reply.
+    /// All other fallible effect/frame checks precede this call; immediately
+    /// commit that reply after success, without a fallible or scheduling step.
+    /// Rejections retain both owner and proposal for a valid retry or discard.
+    #[cfg(any(test, feature = "linux_tls_test"))]
+    pub(super) unsafe fn commit_suspended_fs(
+        &mut self,
+        tasks: &task_table,
+        scheduler: &scheduler_table,
+        authority: &scheduler_call_authorization,
+        update: &mut suspended_fs_update,
+    ) -> Result<(), tls_error> {
+        self.require_owner()?;
+        self.state.commit_suspended(
+            &read_capsule(),
+            observe_controls(),
+            tasks,
+            scheduler,
+            authority,
+            update,
+        )
+    }
     /// Retire only after the runtime has made this exact task unresumable.
     /// Kernel-only API; an identity value does not grant callers retirement.
     pub(super) fn retire(&mut self, identity: task_identity) -> Result<(), tls_error> {
@@ -425,7 +677,7 @@ impl session {
             .retire(&read_capsule(), observe_controls(), identity)
     }
     /// # Safety
-    /// Both tasks are retired, bootstrap CR3/RSP/TSS restored, IF clear/NMI
+    /// All admitted tasks are retired, bootstrap CR3/RSP/TSS restored, IF clear/NMI
     /// masked. Retain owner on any readback error; no task may ever resume.
     pub(super) unsafe fn finish(&mut self) -> Result<(), tls_error> {
         self.require_owner()?;
@@ -446,6 +698,14 @@ impl session {
         }
         // Explicit volatile overwrite removes per-task identities and bases.
         self.state.clear();
+        write_active_slots(0);
+        active_owner.store(0, Ordering::Release);
+        if !self.state.is_cleared()
+            || read_active_slots() != 0
+            || active_owner.load(Ordering::Acquire) != 0
+        {
+            return Err(tls_error::restore);
+        }
         owner_taken.store(false, Ordering::Release);
         Ok(())
     }
@@ -457,15 +717,41 @@ impl session {
     pub(super) fn storage_is_cleared(&self) -> bool {
         self.state.is_cleared()
             && !owner_taken.load(Ordering::Acquire)
+            && active_owner.load(Ordering::Acquire) == 0
+            && read_active_slots() == 0
             && read_capsule() == capsule::zero()
     }
     fn require_owner(&self) -> Result<(), tls_error> {
-        if self.state.active == 1 && owner_taken.load(Ordering::Acquire) {
+        if self.state.active != 0
+            && self.state.active == active_owner.load(Ordering::Acquire)
+            && owner_taken.load(Ordering::Acquire)
+            && read_active_slots() == task_count as u64
+        {
             Ok(())
         } else {
             Err(tls_error::state)
         }
     }
+}
+
+fn issue_owner(counter: &AtomicU64) -> Result<u64, tls_error> {
+    counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            if next == 0 {
+                None
+            } else {
+                Some(next.checked_add(1).unwrap_or(0))
+            }
+        })
+        .map_err(|_| tls_error::exhausted)
+}
+fn read_active_slots() -> u64 {
+    // SAFETY: Sole BSP under the same exclusion contract as the capsule.
+    unsafe { ptr::read_volatile(ptr::addr_of!(x86_64_task_tls_active_slots)) }
+}
+fn write_active_slots(value: u64) {
+    // SAFETY: Only the singleton owner publishes or clears this supervisor word.
+    unsafe { ptr::write_volatile(ptr::addr_of_mut!(x86_64_task_tls_active_slots), value) };
 }
 
 fn read_capsule() -> capsule {
@@ -513,6 +799,7 @@ fn observe_controls() -> controls {
 
 #[cfg(not(test))]
 core::arch::global_asm!(include_str!("task_tls_entry.S"),
+    max_task_count = const if cfg!(feature = "linux_tls_test") { 3 } else { 2 },
     capsule_phase = const core::mem::offset_of!(capsule, phase),
     capsule_frame = const core::mem::offset_of!(capsule, frame),
     capsule_slot = const core::mem::offset_of!(capsule, slot),
@@ -566,8 +853,8 @@ mod tests {
         entry.phase = captured;
         entry.fs = entry.return_fs;
     }
-    fn consume_initial(
-        value: &mut state,
+    fn consume_initial<const count: usize>(
+        value: &mut state_group<count>,
         entry: &mut capsule,
         identity: task_identity,
         frame: u64,
@@ -893,5 +1180,295 @@ mod tests {
         let bytes = core::ptr::from_ref(value).cast::<u8>();
         (0..core::mem::size_of::<T>())
             .all(|index| unsafe { ptr::read_volatile(bytes.add(index)) } == 0)
+    }
+
+    #[test]
+    fn two_and_three_slot_layouts_remain_bounded_and_duplicate_bindings_are_inert() {
+        assert_eq!(core::mem::size_of::<session>(), 96);
+        assert_eq!(core::mem::size_of::<session_group<3>>(), 136);
+        assert_eq!(core::mem::size_of::<suspended_fs_update>(), 120);
+        let ids = [identity(0, 1), identity(1, 2), identity(2, 3)];
+        for duplicate in [[ids[0], ids[1], ids[0]], [ids[0], ids[1], ids[1]]] {
+            let mut value = state_group::<3>::new();
+            assert_eq!(value.prepare(duplicate, clean()), Err(tls_error::identity));
+            assert!(value.is_cleared());
+        }
+        let mut one = state_group::<1>::new();
+        assert_eq!(one.prepare([ids[0]], clean()), Err(tls_error::state));
+        assert!(one.is_cleared());
+        let mut four = state_group::<4>::new();
+        assert_eq!(four.prepare([ids[0]; 4], clean()), Err(tls_error::state));
+        assert!(four.is_cleared());
+        let mut value = state_group::<3>::new();
+        value.prepare(ids, clean()).unwrap();
+        let mut entry = capsule::clean();
+        consume_initial(&mut value, &mut entry, ids[2], frame_b);
+        value.set(&entry, clean(), ids[2], user_limit - 1).unwrap();
+        assert_eq!(value.get(&entry, clean(), ids[2]), Ok(user_limit - 1));
+        for id in ids {
+            value.retire(&entry, clean(), id).unwrap();
+        }
+        value.finish_ready(&entry, clean()).unwrap();
+        value.clear();
+        assert!(all_bytes_zero(&value));
+    }
+
+    #[test]
+    fn owner_nonce_exhaustion_never_reuses_a_previous_owner() {
+        let counter = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(issue_owner(&counter), Ok(u64::MAX - 1));
+        assert_eq!(issue_owner(&counter), Ok(u64::MAX));
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+        assert_eq!(issue_owner(&counter), Err(tls_error::exhausted));
+        assert_eq!(issue_owner(&counter), Err(tls_error::exhausted));
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
+
+    struct suspended_fixture {
+        _circles: crate::circle::circle_table,
+        tasks: task_table,
+        scheduler: scheduler_table,
+        ids: [task_identity; 3],
+        pending: Option<scheduler_call_authorization>,
+        waiting: Option<crate::scheduler::scheduler_veil_wait_authorization>,
+        value: state_group<3>,
+        entry: capsule,
+    }
+    impl suspended_fixture {
+        fn new() -> Self {
+            use crate::{
+                circle::circle_table,
+                identity::fixture_principal_id,
+                task::{synthetic_origin_metadata, task_binding, task_bounds},
+            };
+            let mut circles = circle_table::new();
+            let mut tasks = task_table::new();
+            let mut scheduler = scheduler_table::new(3).unwrap();
+            let ids = core::array::from_fn(|index| {
+                let circle = circles.create().unwrap();
+                let bounds =
+                    task_bounds::new(0x1000, 0x2000, 0x1000, 0x3000, 0x4000, 0x4000).unwrap();
+                let id = tasks
+                    .create(
+                        &mut circles,
+                        task_binding::new(
+                            circle,
+                            fixture_principal_id::new(index as u64 + 1).unwrap(),
+                            synthetic_origin_metadata::human_role_fixture,
+                            bounds,
+                        ),
+                    )
+                    .unwrap();
+                scheduler.admit(&mut circles, &mut tasks, id).unwrap();
+                id
+            });
+            scheduler.start_next(&mut tasks).unwrap();
+            let mut value = state_group::<3>::new();
+            value.prepare(ids, clean()).unwrap();
+            let mut entry = capsule::clean();
+            consume_initial(&mut value, &mut entry, ids[0], frame_a);
+            value.set(&entry, clean(), ids[0], 0x4000_1234).unwrap();
+            let mut pending = None;
+            let mut waiting = None;
+            scheduler
+                .prepare_call_handoff(&mut tasks, ids[0], ids[2], &mut waiting, &mut pending)
+                .unwrap()
+                .commit();
+            consume_initial(&mut value, &mut entry, ids[2], frame_b);
+            Self {
+                _circles: circles,
+                tasks,
+                scheduler,
+                ids,
+                pending,
+                waiting,
+                value,
+                entry,
+            }
+        }
+        fn authority(&self) -> &scheduler_call_authorization {
+            self.pending.as_ref().unwrap()
+        }
+        fn stage(&self, update: &mut suspended_fs_update, base: u64) -> Result<(), tls_error> {
+            self.value.stage_suspended(
+                &self.entry,
+                clean(),
+                &self.tasks,
+                &self.scheduler,
+                self.authority(),
+                update,
+                base,
+            )
+        }
+        fn query(&self) -> Result<u64, tls_error> {
+            self.value.query_suspended(
+                &self.entry,
+                clean(),
+                &self.tasks,
+                &self.scheduler,
+                self.authority(),
+            )
+        }
+        fn commit(&mut self, update: &mut suspended_fs_update) -> Result<(), tls_error> {
+            self.value.commit_suspended(
+                &self.entry,
+                clean(),
+                &self.tasks,
+                &self.scheduler,
+                self.pending.as_ref().unwrap(),
+                update,
+            )
+        }
+    }
+    fn proposal_words(update: &suspended_fs_update) -> [u64; 15] {
+        // SAFETY: Exact initialized padding-free fifteen-word inert record.
+        let words = ptr::from_ref(update).cast::<u64>();
+        core::array::from_fn(|index| unsafe { ptr::read_volatile(words.add(index)) })
+    }
+
+    #[test]
+    fn sealed_fs_effect_is_inert_until_prepared_reply_and_never_sets_the_veil() {
+        let mut f = suspended_fixture::new();
+        let mut update = suspended_fs_update::new();
+        assert_eq!(f.query(), Ok(0x4000_1234));
+        assert_eq!(
+            f.value.get(&f.entry, clean(), f.ids[0]),
+            Err(tls_error::identity)
+        );
+        let peers = [f.value.tasks[1], f.value.tasks[2]];
+        f.stage(&mut update, 0x7000_5678).unwrap();
+        assert!(update.is_pending());
+        assert_eq!(f.query(), Ok(0x4000_1234));
+        assert_eq!(f.value.get(&f.entry, clean(), f.ids[2]), Ok(0));
+        let reply = f
+            .scheduler
+            .prepare_call_reply(&mut f.tasks, &mut f.pending, &mut f.waiting)
+            .unwrap();
+        f.value
+            .commit_suspended(
+                &f.entry,
+                clean(),
+                reply.tasks(),
+                reply.scheduler(),
+                reply.authorization(),
+                &mut update,
+            )
+            .unwrap();
+        assert!(update.storage_is_cleared() && all_bytes_zero(&update));
+        assert_eq!([f.value.tasks[1], f.value.tasks[2]], peers);
+        assert_eq!(reply.commit().task(), f.ids[0]);
+        consume_initial(&mut f.value, &mut f.entry, f.ids[0], frame_a);
+        assert_eq!(f.value.get(&f.entry, clean(), f.ids[0]), Ok(0x7000_5678));
+        assert!(f.pending.is_none());
+    }
+
+    #[test]
+    fn failed_fs_proposals_and_commits_preserve_exact_owner_and_retained_stage() {
+        let mut f = suspended_fixture::new();
+        let foreign = suspended_fixture::new();
+        assert_eq!(f.ids, foreign.ids);
+        let mut update = suspended_fs_update::new();
+        for bad in [user_limit, 0xffff_8000_0000_0000, u64::MAX] {
+            assert_eq!(f.stage(&mut update, bad), Err(tls_error::base));
+            assert!(update.storage_is_cleared());
+        }
+        f.stage(&mut update, 0).unwrap();
+        let old_update = proposal_words(&update);
+        let old_tasks = f.value.tasks;
+        assert_eq!(f.stage(&mut update, 7), Err(tls_error::state));
+        // A genuine authority for a different scheduler can have every public
+        // identity and sequence equal. The private correlation still rejects it.
+        assert_eq!(f.authority().sequence(), foreign.authority().sequence());
+        assert_eq!(
+            f.value.commit_suspended(
+                &f.entry,
+                clean(),
+                &foreign.tasks,
+                &foreign.scheduler,
+                foreign.authority(),
+                &mut update
+            ),
+            Err(tls_error::authorization)
+        );
+        assert_eq!(f.value.tasks, old_tasks);
+        assert_eq!(proposal_words(&update), old_update);
+        assert_eq!(
+            f.value.query_suspended(
+                &f.entry,
+                clean(),
+                &f.tasks,
+                &foreign.scheduler,
+                f.authority()
+            ),
+            Err(tls_error::authorization)
+        );
+        f.value.active = 99;
+        assert_eq!(f.commit(&mut update), Err(tls_error::authorization));
+        f.value.active = 1;
+        f.value.tasks[0].fs ^= 1;
+        assert_eq!(f.commit(&mut update), Err(tls_error::authorization));
+        f.value.tasks = old_tasks;
+        f.value.current = 1;
+        assert_eq!(f.query(), Err(tls_error::identity));
+        f.value.current = 3;
+        let bad_controls = controls { fs: 1, ..clean() };
+        assert_eq!(
+            f.value.commit_suspended(
+                &f.entry,
+                bad_controls,
+                &f.tasks,
+                &f.scheduler,
+                f.pending.as_ref().unwrap(),
+                &mut update
+            ),
+            Err(tls_error::controls)
+        );
+        assert_eq!(f.value.tasks, old_tasks);
+        assert_eq!(proposal_words(&update), old_update);
+        // Discard is explicitly inert and clears the actual retained bytes.
+        update.discard();
+        assert!(update.storage_is_cleared() && all_bytes_zero(&update));
+        assert_eq!(f.commit(&mut update), Err(tls_error::authorization));
+        assert_eq!(f.value.tasks, old_tasks);
+    }
+
+    #[test]
+    fn fs_stage_cannot_replay_into_a_later_call_or_survive_dependency_retirement() {
+        let mut f = suspended_fixture::new();
+        let mut update = suspended_fs_update::new();
+        f.stage(&mut update, 0x6000_0000).unwrap();
+        let staged_words = proposal_words(&update);
+        f.scheduler
+            .prepare_call_reply(&mut f.tasks, &mut f.pending, &mut f.waiting)
+            .unwrap()
+            .commit();
+        consume_initial(&mut f.value, &mut f.entry, f.ids[0], frame_a);
+        f.scheduler
+            .prepare_call_handoff(
+                &mut f.tasks,
+                f.ids[0],
+                f.ids[2],
+                &mut f.waiting,
+                &mut f.pending,
+            )
+            .unwrap()
+            .commit();
+        consume_initial(&mut f.value, &mut f.entry, f.ids[2], frame_b);
+        assert_eq!(f.commit(&mut update), Err(tls_error::authorization));
+        assert_eq!(proposal_words(&update), staged_words);
+        assert_eq!(f.query(), Ok(0x4000_1234));
+        let fault = f
+            .scheduler
+            .prepare_call_fault(&mut f.tasks, &mut f.pending)
+            .unwrap();
+        fault.commit();
+        f.value.retire(&f.entry, clean(), f.ids[0]).unwrap();
+        f.value.retire(&f.entry, clean(), f.ids[2]).unwrap();
+        assert!(f.pending.is_none());
+        assert!(all_bytes_zero(&f.value.tasks[0]));
+        assert!(all_bytes_zero(&f.value.tasks[2]));
+        update.discard();
+        assert!(update.storage_is_cleared());
+        assert_eq!(f.value.tasks[1].fs, 0);
     }
 }

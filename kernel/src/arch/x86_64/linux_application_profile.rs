@@ -6,12 +6,19 @@ use anomalous_elf_adapter::load_plan;
 use elf_profile::span;
 
 unsafe extern "C" {
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_payload_start: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_payload_end: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_user_fault_instruction: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_data_start: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_data_end: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_elf_start: u8;
+    #[cfg(not(feature = "linux_tls_test"))]
     static x86_64_linux_application_elf_end: u8;
     static x86_64_linux_application_plan_start: u8;
     static x86_64_linux_application_plan_end: u8;
@@ -50,6 +57,7 @@ fn loader_image() -> artifact {
         linux: true,
     }
 }
+#[cfg(not(feature = "linux_tls_test"))]
 fn check_fault(bytes: &[u8], fault: u64) {
     let offset = fault
         .checked_sub(user_code_base)
@@ -58,6 +66,7 @@ fn check_fault(bytes: &[u8], fault: u64) {
         fail("linux_fault_marker");
     }
 }
+#[cfg(not(feature = "linux_tls_test"))]
 pub(super) fn application_image(plan: load_plan) -> artifact {
     let elf = span(
         address!(x86_64_linux_application_elf_start),

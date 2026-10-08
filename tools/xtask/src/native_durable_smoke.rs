@@ -39,6 +39,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "linux_application_test"
                     | "veil_application_test"
                     | "shared_veil_test"
+                    | "linux_tls_test"
             )
         })
         && native_document_smoke::selected(
@@ -1378,6 +1379,7 @@ mod tests {
             "linux_application_test",
             "veil_application_test",
             "shared_veil_test",
+            "linux_tls_test",
             "fault_test",
             "circle_test",
             "control_test",

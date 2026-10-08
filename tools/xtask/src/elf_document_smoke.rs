@@ -29,7 +29,10 @@ pub(super) fn selected(features: &[&str]) -> bool {
         && !features.iter().any(|value| {
             matches!(
                 *value,
-                "linux_application_test" | "veil_application_test" | "shared_veil_test"
+                "linux_application_test"
+                    | "veil_application_test"
+                    | "shared_veil_test"
+                    | "linux_tls_test"
             )
         })
         && native_application_smoke::selected(
@@ -523,6 +526,7 @@ mod tests {
             "linux_application_test",
             "veil_application_test",
             "shared_veil_test",
+            "linux_tls_test",
             "fault_test",
             "circle_test",
             "control_test",

@@ -5,6 +5,12 @@ use super::*;
 use crate::scheduler::{scheduler_call_authorization, scheduler_veil_wait_authorization};
 use core::sync::atomic::AtomicU64;
 
+#[cfg(feature = "linux_tls_test")]
+#[path = "linux_tls_runtime.rs"]
+mod tls_proof;
+#[cfg(feature = "linux_tls_test")]
+use super::super::task_tls;
+
 static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
 static storage_busy: AtomicBool = AtomicBool::new(false);
@@ -15,6 +21,7 @@ unsafe impl Sync for retained_storage {}
 static storage: retained_storage =
     retained_storage(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
 
+#[cfg(not(feature = "linux_tls_test"))]
 unsafe extern "C" {
     static x86_64_veil_application_payload_start: u8;
     static x86_64_veil_application_payload_end: u8;
@@ -29,6 +36,8 @@ struct veil_evidence {
     stages: u64,
     rejected: u64,
     aborted: u64,
+    #[cfg(feature = "linux_tls_test")]
+    tls: tls_proof::tls_evidence,
 }
 struct runtime {
     circles: circle_table,
@@ -37,6 +46,10 @@ struct runtime {
     identities: [task_identity; 3],
     execution: owned_execution_group<3>,
     cpu: application_cpu::cpu_session_group<3>,
+    #[cfg(feature = "linux_tls_test")]
+    tls: task_tls::session_group<3>,
+    #[cfg(feature = "linux_tls_test")]
+    tls_update: task_tls::suspended_fs_update,
     channels: [application_channel; 2],
     last_ack: [u64; 2],
     image: artifact,
@@ -279,6 +292,7 @@ impl runtime {
     }
 }
 
+#[cfg(not(feature = "linux_tls_test"))]
 fn veil_image() -> artifact {
     let rx = elf_profile::span(
         address!(x86_64_veil_application_payload_start),
@@ -328,6 +342,11 @@ fn initialize(
             .write(scheduler_table::new(3).unwrap_or_else(|_| fail("veil_scheduler")));
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
         ptr::addr_of_mut!((*pointer).cpu).write(application_cpu::cpu_session_group::new());
+        #[cfg(feature = "linux_tls_test")]
+        {
+            ptr::addr_of_mut!((*pointer).tls).write(task_tls::session_group::new());
+            ptr::addr_of_mut!((*pointer).tls_update).write(task_tls::suspended_fs_update::new());
+        }
         ptr::addr_of_mut!((*pointer).last_ack).write([0; 2]);
         ptr::addr_of_mut!((*pointer).image).write(images[0]);
         ptr::addr_of_mut!((*pointer).veil_fault).write(images[2].fault);
@@ -467,6 +486,8 @@ fn run_three(
     }
     // SAFETY: Stable CPU storage and all CPU/entry controls remain retained.
     unsafe { state.cpu.prepare_linux() }.unwrap_or_else(|e| fail(e));
+    #[cfg(feature = "linux_tls_test")]
+    unsafe { state.tls.prepare(state.identities) }.unwrap_or_else(|e| fail(e.reason()));
     if (0..3).any(|index| {
         !state
             .cpu
@@ -497,11 +518,19 @@ fn run_three(
     }
     // SAFETY: Only IF-clear handlers borrow the stable runtime until continuation.
     let status = unsafe {
+        #[cfg(feature = "linux_tls_test")]
+        (*pointer).stage_tls(frame);
         if !(*pointer).cpu.restore_task(0) {
             fail("veil_initial_cpu");
         }
         x86_64_application_enter(frame, ptr::addr_of_mut!((*pointer).kernel_stack))
     };
+    #[cfg(feature = "linux_tls_test")]
+    {
+        // Bootstrap is restored but every task mapping remains retained.
+        unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
+        state.validate_tls_finished();
+    }
     if status != completion_status
         || is_active()
         || dispatch_active.load(Ordering::Acquire)
@@ -592,6 +621,8 @@ fn enter_dispatch() -> &'static mut runtime {
     unsafe { &mut *pointer }
 }
 fn leave_dispatch(state: &mut runtime, frame: *mut scheduler_frame) -> *mut scheduler_frame {
+    #[cfg(feature = "linux_tls_test")]
+    state.stage_tls(frame);
     // SAFETY: Selected task owns its stable eager CPU image.
     if !unsafe { state.cpu.restore_task(state.selected) } {
         fail("veil_cpu_restore");
@@ -604,6 +635,13 @@ pub(super) fn timer(
     observed: monotonic_instant,
 ) -> Option<*mut interrupts::interrupt_frame> {
     let state = enter_dispatch();
+    #[cfg(feature = "linux_tls_test")]
+    {
+        if !state.frame_valid(frame.cast()) {
+            fail("linux_tls_timer_frame");
+        }
+        state.consume_tls(frame.cast());
+    }
     // SAFETY: Exclusive handler owns stable eager CPU image.
     if !unsafe { state.cpu.save_current(state.selected) }
         || !state.frame_valid(frame.cast())
@@ -616,10 +654,19 @@ pub(super) fn timer(
     }
     state.last_tick = observed.tick();
     state.evidence.timer_ticks += 1;
+    #[cfg(feature = "linux_tls_test")]
+    state.observe_tls_timer();
     Some(leave_dispatch(state, frame.cast()).cast())
 }
 pub(super) fn syscall(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     let state = enter_dispatch();
+    #[cfg(feature = "linux_tls_test")]
+    {
+        if !state.frame_valid(frame) {
+            fail("linux_tls_syscall_frame");
+        }
+        state.consume_tls(frame);
+    }
     // SAFETY: Hardware entry has switched from untrusted RSP to owned stack.
     if state.selected != 0
         || state.sequence != 0
@@ -631,6 +678,8 @@ pub(super) fn syscall(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     {
         fail("veil_raw_frame");
     }
+    #[cfg(feature = "linux_tls_test")]
+    state.observe_caller_fp();
     // SAFETY: Complete retained frame checked above; no syscall interpretation.
     let value = unsafe { ptr::read(frame) };
     if !super::super::linux_syscall::entry_frame_matches_hardware(value) {
@@ -736,6 +785,8 @@ impl runtime {
         ]
     }
     fn clear_request(&mut self) {
+        #[cfg(feature = "linux_tls_test")]
+        self.tls_update.discard();
         self.sequence = 0;
         self.request.fill(0);
         self.stage_kind = 0;
@@ -984,6 +1035,32 @@ impl runtime {
                 )
                 .map_err(|_| 3u64)?;
         }
+        #[cfg(feature = "linux_tls_test")]
+        if self.stage_kind == 4 {
+            self.execution
+                .validate_suspended_caller(
+                    prepared.tasks(),
+                    &self.circles,
+                    prepared.scheduler(),
+                    authority,
+                )
+                .map_err(|_| 4u64)?;
+            // SAFETY: Revalidated retained caller and exclusive prepared reply;
+            // successful metadata commit is followed only by infallible reply.
+            unsafe {
+                self.tls.commit_suspended_fs(
+                    prepared.tasks(),
+                    prepared.scheduler(),
+                    authority,
+                    &mut self.tls_update,
+                )
+            }
+            .map_err(|_| 4u64)?;
+            self.veil_evidence.tls.commits += 1;
+            if self.stage_address == super::super::linux_tls_fixture::full_width_base {
+                self.veil_evidence.tls.full_width_commits += 1;
+            }
+        }
         // All fallible checks are complete. Reply wake/select commits without
         // failure after the effect, and RAX is the only changed caller register.
         if prepared.commit().task() != self.identities[0] {
@@ -1021,6 +1098,8 @@ impl runtime {
         self.scheduler
             .retire_waiting_veil(&mut self.tasks, &mut self.waiting)
             .unwrap_or_else(|_| fail("veil_retire_wait"));
+        #[cfg(feature = "linux_tls_test")]
+        self.retire_tls(2);
         self.terminal[2] = true;
         self.evidence.exits += 1;
     }
@@ -1035,12 +1114,16 @@ impl runtime {
             self.scheduler
                 .complete_current(&mut self.tasks, self.identities[index])
                 .unwrap_or_else(|_| fail("veil_complete_last"));
+            #[cfg(feature = "linux_tls_test")]
+            self.retire_tls(index);
             self.finish();
         }
         let transition = self
             .scheduler
             .complete_current_and_dispatch(&mut self.tasks, self.identities[index])
             .unwrap_or_else(|_| fail("veil_complete"));
+        #[cfg(feature = "linux_tls_test")]
+        self.retire_tls(index);
         let peer = 1 - index;
         if transition.dispatch().task() != self.identities[peer] {
             fail("veil_complete_peer");
@@ -1058,6 +1141,13 @@ fn veil_channel_status(error: channel_error) -> u64 {
 
 pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     let state = enter_dispatch();
+    #[cfg(feature = "linux_tls_test")]
+    {
+        if !state.frame_valid(frame) {
+            fail("linux_tls_gate_frame");
+        }
+        state.consume_tls(frame);
+    }
     // SAFETY: Only native service/veil have an enabled native gate contract.
     if state.selected == 0
         || !unsafe { state.cpu.save_current(state.selected) }
@@ -1129,14 +1219,31 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                     value.register_10,
                     value.register_8,
                 ),
+                #[cfg(feature = "linux_tls_test")]
+                21 | 22 => state.tls_operation(value),
                 20 => {
                     let before = state.effect_observation();
+                    #[cfg(feature = "linux_tls_test")]
+                    let tls_before = (
+                        state.caller_fs(),
+                        state.tls_update.is_pending(),
+                        state.tls_update.storage_is_cleared(),
+                    );
                     match state.complete(value) {
                         Ok(next) => {
                             selected = next;
                             (0, 0, 0)
                         }
                         Err(status) => {
+                            #[cfg(feature = "linux_tls_test")]
+                            if (
+                                state.caller_fs(),
+                                state.tls_update.is_pending(),
+                                state.tls_update.storage_is_cleared(),
+                            ) != tls_before
+                            {
+                                fail("linux_tls_rejected_effect_changed");
+                            }
                             if state.effect_observation() != before {
                                 fail("veil_rejected_effect_changed");
                             }
@@ -1245,6 +1352,13 @@ pub(super) fn fault(
     snapshot: exceptions::exception_snapshot,
 ) -> Option<*mut exceptions::exception_frame> {
     let state = enter_dispatch();
+    #[cfg(feature = "linux_tls_test")]
+    {
+        if !state.frame_owned(frame.cast()) {
+            fail("linux_tls_fault_frame");
+        }
+        state.consume_tls(frame.cast());
+    }
     // SAFETY: Exclusive handler owns the interrupted task's eager CPU image.
     if !unsafe { state.cpu.save_current(state.selected) }
         || !state.frame_owned(frame.cast())
@@ -1262,12 +1376,18 @@ pub(super) fn fault(
         && state.evidence.sends == [1, 0]
         && state.evidence.deliveries == [0, 0]
     {
+        #[cfg(feature = "linux_tls_test")]
+        {
+            state.observe_caller_fp();
+        }
         state.close_channels();
         state.retire_veil();
         let transition = state
             .scheduler
             .fault_current(&mut state.tasks, state.identities[0])
             .unwrap_or_else(|_| fail("veil_producer_fault"));
+        #[cfg(feature = "linux_tls_test")]
+        state.retire_tls(0);
         if transition.dispatch().task() != state.identities[1] {
             fail("veil_fault_peer");
         }
@@ -1277,18 +1397,38 @@ pub(super) fn fault(
         && state.selected == 2
         && snapshot.instruction_pointer == state.veil_fault
         && state.authenticated_request(state.sequence)
-        && state.stage_kind == 1
+        && state.stage_kind
+            == if cfg!(feature = "linux_tls_test") {
+                4
+            } else {
+                1
+            }
         && state.evidence.sends == [0, 0]
         && state.evidence.deliveries == [0, 0]
         && state.channels[0].phase() == channel_phase::empty
     {
+        #[cfg(feature = "linux_tls_test")]
+        if state.caller_fs() != Ok(0) || !state.tls_update.is_pending() {
+            fail("linux_tls_abort_effect");
+        }
         state.clear_request();
+        #[cfg(feature = "linux_tls_test")]
+        {
+            if state.caller_fs() != Ok(0) || !state.tls_update.storage_is_cleared() {
+                fail("linux_tls_abort_clear");
+            }
+        }
         state.veil_evidence.aborted += 1;
         let transition = state
             .scheduler
             .prepare_call_fault(&mut state.tasks, &mut state.pending)
             .unwrap_or_else(|_| fail("veil_dependency_fault"))
             .commit();
+        #[cfg(feature = "linux_tls_test")]
+        {
+            state.retire_tls(0);
+            state.retire_tls(2);
+        }
         if transition.task() != state.identities[1] {
             fail("veil_dependency_peer");
         }
@@ -1327,8 +1467,12 @@ pub(super) fn run() -> ! {
     let (initial, vendor, baseline, records) = memory::with_frame_allocator(|allocator| {
         let initial = allocator.accounting();
         let native = elf_profile::application_images(elf_profile::expected_plan())[0];
+        #[cfg(not(feature = "linux_tls_test"))]
         let linux = linux_profile::application_image(linux_profile::expected_plan());
+        #[cfg(not(feature = "linux_tls_test"))]
         let veil = veil_image();
+        #[cfg(feature = "linux_tls_test")]
+        let (linux, veil) = tls_proof::images();
         let (vendor, normal) = run_pair(
             allocator,
             [native, native],
@@ -1430,39 +1574,44 @@ pub(super) fn run() -> ! {
         fail("veil_final_interrupts");
     }
     emit_evidence(initial, vendor, baseline);
-    let mut serial = serial_port::com1();
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.veil_application_test.ready","level":"info","tasks":3,"scenarios":3,"data_frames":48,"table_frames":27,"leases":15,"request_bytes":80,"policy":"userspace","startup":"fixed_fixture"}}"#
-    );
-    for (scenario, (e, v)) in records.into_iter().enumerate() {
+    #[cfg(feature = "linux_tls_test")]
+    tls_proof::emit(records);
+    #[cfg(not(feature = "linux_tls_test"))]
+    {
+        let mut serial = serial_port::com1();
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.veil_application_test.scenario","level":"info","scenario":{},"raw_calls":{},"completions":{},"stages":{},"rejected":{},"aborted":{},"cooperative_switches":{},"timer_ticks":{},"surface_sends":{},"input_sends":{},"surface_deliveries":{},"input_deliveries":{},"surface_acks":{},"input_acks":{},"discarded":{},"exits":{},"faults":{},"rows":{}}}"#,
-            scenario,
-            v.raw_calls,
-            v.completions,
-            v.stages,
-            v.rejected,
-            v.aborted,
-            e.switches,
-            e.timer_ticks,
-            e.sends[0],
-            e.sends[1],
-            e.deliveries[0],
-            e.deliveries[1],
-            e.acknowledgements[0],
-            e.acknowledgements[1],
-            e.discarded,
-            e.exits,
-            e.faults,
-            e.rows
+            r#"{{"schema":1,"event":"kernel.veil_application_test.ready","level":"info","tasks":3,"scenarios":3,"data_frames":48,"table_frames":27,"leases":15,"request_bytes":80,"policy":"userspace","startup":"fixed_fixture"}}"#
+        );
+        for (scenario, (e, v)) in records.into_iter().enumerate() {
+            let _ = writeln!(
+                serial,
+                r#"{{"schema":1,"event":"kernel.veil_application_test.scenario","level":"info","scenario":{},"raw_calls":{},"completions":{},"stages":{},"rejected":{},"aborted":{},"cooperative_switches":{},"timer_ticks":{},"surface_sends":{},"input_sends":{},"surface_deliveries":{},"input_deliveries":{},"surface_acks":{},"input_acks":{},"discarded":{},"exits":{},"faults":{},"rows":{}}}"#,
+                scenario,
+                v.raw_calls,
+                v.completions,
+                v.stages,
+                v.rejected,
+                v.aborted,
+                e.switches,
+                e.timer_ticks,
+                e.sends[0],
+                e.sends[1],
+                e.deliveries[0],
+                e.deliveries[1],
+                e.acknowledgements[0],
+                e.acknowledgements[1],
+                e.discarded,
+                e.exits,
+                e.faults,
+                e.rows
+            );
+        }
+        let _ = writeln!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.veil_application_test.passed","level":"info","application_tasks":9,"hashes_equal":true,"pixels_equal":true,"abort_unpublished":true,"resources_restored":true,"authority_revoked":true}}"#
         );
     }
-    let _ = writeln!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.veil_application_test.passed","level":"info","application_tasks":9,"hashes_equal":true,"pixels_equal":true,"abort_unpublished":true,"resources_restored":true,"authority_revoked":true}}"#
-    );
     super::super::qemu_exit_success();
     super::super::halt_forever()
 }

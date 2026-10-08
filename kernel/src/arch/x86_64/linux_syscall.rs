@@ -2,8 +2,10 @@
 
 //! Feature-private long-mode SYSCALL entry ownership, not Linux service policy.
 //! The sole BSP owns the MSRs and two supervisor scratch words with IRQ/NMI
-//! excluded. FS/GS/KERNEL_GS bases remain zero; no SWAPGS or user-stack write is
-//! needed. The inspected entry builds the existing frame and returns by IRETQ.
+//! excluded. Kernel checks require all FS/GS/KERNEL_GS bases zero. In the opt-in
+//! TLS composition, the separate TLS owner captures and scrubs user FS before
+//! those checks. No SWAPGS or user-stack write is needed. The inspected entry
+//! builds the existing frame and returns by IRETQ.
 //!
 //! ISA references: Intel SDM Vol.2, SYSCALL; AMD APM Vol.2 section6.1.1.
 //! Linux's arch/x86/entry/entry_64.S likewise saves user RSP and selects trusted
@@ -369,7 +371,11 @@ fn entry_is_resident(_: u64) -> bool {
         feature = "desktop_dev"
     ))
 ))]
-core::arch::global_asm!(include_str!("linux_syscall_entry.S"), options(att_syntax));
+core::arch::global_asm!(
+    include_str!("linux_syscall_entry.S"),
+    owned_tls_enabled = const cfg!(all(not(test), any(feature = "owned_tls_test", feature = "linux_tls_test"))) as usize,
+    options(att_syntax)
+);
 
 #[cfg(test)]
 mod tests {

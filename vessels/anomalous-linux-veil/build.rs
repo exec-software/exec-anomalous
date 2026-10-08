@@ -10,4 +10,11 @@ fn main() {
     println!("cargo:rustc-link-arg-bin=anomalous-linux-veil=--build-id=none");
     println!("cargo:rustc-link-arg-bin=anomalous-linux-veil=-z");
     println!("cargo:rustc-link-arg-bin=anomalous-linux-veil=max-page-size=0x1000");
+    println!(
+        "cargo:rustc-link-arg-bin=anomalous-linux-tls-veil=-T{}",
+        script.display()
+    );
+    println!("cargo:rustc-link-arg-bin=anomalous-linux-tls-veil=--build-id=none");
+    println!("cargo:rustc-link-arg-bin=anomalous-linux-tls-veil=-z");
+    println!("cargo:rustc-link-arg-bin=anomalous-linux-tls-veil=max-page-size=0x1000");
 }

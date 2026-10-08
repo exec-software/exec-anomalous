@@ -259,6 +259,8 @@ mod interrupts;
 mod linux_application_calls;
 #[cfg(feature = "linux_application_test")]
 mod linux_syscall;
+#[cfg(any(test, feature = "linux_tls_test"))]
+mod linux_tls_fixture;
 mod mapping_plan;
 #[cfg(all(
     any(feature = "owned_dispatcher_test", feature = "owned_workspace_test"),
@@ -337,7 +339,7 @@ mod owned_tls_fixture;
 mod owned_tls_runtime;
 #[cfg(any(test, feature = "owned_workspace_test"))]
 mod owned_workspace_fault;
-#[cfg(any(test, feature = "owned_tls_test"))]
+#[cfg(any(test, feature = "owned_tls_test", feature = "linux_tls_test"))]
 mod task_tls;
 mod user_copy;
 mod user_entry_plan;
@@ -531,12 +533,12 @@ pub use interrupts::{external_interrupt_error, external_interrupt_state};
 
 global_asm!(
     include_str!("x86_64/exception_entry.S"),
-    owned_tls_enabled = const cfg!(all(feature = "owned_tls_test", not(test))) as usize,
+    owned_tls_enabled = const cfg!(all(any(feature = "owned_tls_test", feature = "linux_tls_test"), not(test))) as usize,
     options(att_syntax)
 );
 global_asm!(
     include_str!("x86_64/interrupt_entry.S"),
-    owned_tls_enabled = const cfg!(all(feature = "owned_tls_test", not(test))) as usize,
+    owned_tls_enabled = const cfg!(all(any(feature = "owned_tls_test", feature = "linux_tls_test"), not(test))) as usize,
     options(att_syntax)
 );
 #[cfg(all(
@@ -613,7 +615,7 @@ global_asm!(
 ))]
 global_asm!(
     include_str!("x86_64/scheduler_test_entry.S"),
-    owned_tls_enabled = const cfg!(all(feature = "owned_tls_test", not(test))) as usize,
+    owned_tls_enabled = const cfg!(all(any(feature = "owned_tls_test", feature = "linux_tls_test"), not(test))) as usize,
     options(att_syntax)
 );
 #[cfg(all(
@@ -1092,7 +1094,7 @@ global_asm!(
 #[cfg(feature = "owned_multi_region_test")]
 global_asm!(
     include_str!("x86_64/owned_multi_region_entry.S"),
-    owned_tls_enabled = const cfg!(all(feature = "owned_tls_test", not(test))) as usize,
+    owned_tls_enabled = const cfg!(all(any(feature = "owned_tls_test", feature = "linux_tls_test"), not(test))) as usize,
     owned_source_enabled = const cfg!(feature = "owned_source_test") as usize,
     owned_tls_proof_enabled = const cfg!(all(feature = "owned_tls_test", not(feature = "owned_source_test"))) as usize,
     options(att_syntax)
@@ -1171,6 +1173,7 @@ global_asm!(
 ))]
 global_asm!(
     include_str!("x86_64/native_application_entry.S"),
+    owned_tls_enabled = const cfg!(all(any(feature = "owned_tls_test", feature = "linux_tls_test"), not(test))) as usize,
     options(att_syntax)
 );
 

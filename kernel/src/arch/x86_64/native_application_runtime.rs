@@ -92,9 +92,12 @@ mod linux_calls;
 mod linux_profile;
 
 #[cfg(feature = "veil_application_test")]
-#[cfg_attr(feature = "shared_veil_test", path = "shared_veil_runtime.rs")]
 #[cfg_attr(
-    not(feature = "shared_veil_test"),
+    all(feature = "shared_veil_test", not(feature = "linux_tls_test")),
+    path = "shared_veil_runtime.rs"
+)]
+#[cfg_attr(
+    any(feature = "linux_tls_test", not(feature = "shared_veil_test")),
     path = "veil_application_runtime.rs"
 )]
 mod veil_profile;

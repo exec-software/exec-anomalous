@@ -245,11 +245,34 @@ pub(super) fn inspect_vessel(
     prefix: &str,
     initialized: bool,
 ) -> Result<inspected_image, String> {
-    inspect_vessel_profile(root, path, prefix, initialized, false, false)
+    inspect_vessel_profile(root, path, prefix, initialized, false, false, false)
 }
 
 pub(super) fn inspect_linux_vessel(root: &Path, path: &Path) -> Result<inspected_image, String> {
-    inspect_vessel_profile(root, path, "anomalous_linux_client", true, true, false)
+    inspect_vessel_profile(
+        root,
+        path,
+        "anomalous_linux_client",
+        true,
+        true,
+        false,
+        false,
+    )
+}
+
+pub(super) fn inspect_linux_tls_vessel(
+    root: &Path,
+    path: &Path,
+) -> Result<inspected_image, String> {
+    inspect_vessel_profile(
+        root,
+        path,
+        "anomalous_linux_client",
+        true,
+        true,
+        false,
+        true,
+    )
 }
 
 pub(super) fn inspect_native_runtime_vessel(
@@ -263,6 +286,7 @@ pub(super) fn inspect_native_runtime_vessel(
         false,
         false,
         true,
+        false,
     )
 }
 
@@ -277,6 +301,7 @@ pub(super) fn inspect_native_document_vessel(
         false,
         false,
         true,
+        false,
     )
 }
 
@@ -291,6 +316,7 @@ pub(super) fn inspect_native_relaunch_vessel(
         false,
         false,
         true,
+        false,
     )
 }
 
@@ -305,6 +331,7 @@ pub(super) fn inspect_native_durable_vessel(
         false,
         false,
         true,
+        false,
     )
 }
 
@@ -315,6 +342,7 @@ fn inspect_vessel_profile(
     initialized: bool,
     linux: bool,
     native_runtime: bool,
+    linux_tls: bool,
 ) -> Result<inspected_image, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let parsed = parse_elf64(&bytes)?;
@@ -401,13 +429,31 @@ fn inspect_vessel_profile(
         {
             return Err("Linux syscall return or poll tail geometry changed".into());
         }
-        native_application_artifact::inspect_linux_instructions(
-            &disassembly,
-            &rx,
-            text.size,
-            fault,
-            &syscalls,
-        )?;
+        if linux_tls {
+            let profile = native_application_artifact::linux_tls_instruction_profile::from_symbols(
+                &symbols,
+                &rx,
+                text.size,
+                symbol("bss_start")?,
+                symbol("bss_end")?,
+            )?;
+            native_application_artifact::inspect_linux_tls_instructions(
+                &disassembly,
+                &rx,
+                text.size,
+                fault,
+                &syscalls,
+                &profile,
+            )?;
+        } else {
+            native_application_artifact::inspect_linux_instructions(
+                &disassembly,
+                &rx,
+                text.size,
+                fault,
+                &syscalls,
+            )?;
+        }
     } else {
         native_application_artifact::inspect_instructions(&disassembly, &rx, text.size, fault)?;
     }

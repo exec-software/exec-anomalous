@@ -63,7 +63,7 @@ static mut buffer_storage: client_buffers = client_buffers {
 fn syscall(number: u64, first: u64, second: u64, third: u64) -> i64 {
     // SAFETY: The assembly stub preserves the SysV callee-saved registers. Any
     // passed pointer is opaque to it and is checked by the syscall personality.
-    unsafe { anomalous_linux_client_syscall3(number, first, second, third) }
+    unsafe { selected_syscall(number, first, second, third) }
 }
 
 fn yield_peer() {
@@ -261,12 +261,12 @@ fn encode_surface(state: &editor_state, sequence: u64, buffers: &mut client_buff
 }
 
 fn source(fault: bool, buffers: &mut client_buffers) -> ! {
-    // Descriptor role checks precede pointer checks; failed copy does not queue
-    // a record or consume the first implicit sequence number.
+    #[cfg(feature = "tls")]
+    tls::probe();
     assert_eq!(syscall(u64::MAX, 0, 0, 0), not_implemented);
     // SAFETY: The leaf fixture preserves SysV state, asserts its own red zone
     // and GPR/RCX/R11 results, and performs a second unsupported raw syscall.
-    assert_eq!(unsafe { anomalous_linux_client_entry_probe() }, 1);
+    assert_eq!(unsafe { selected_entry_probe() }, 1);
     assert_eq!(
         syscall(
             1_u64 << 32,
@@ -304,7 +304,7 @@ fn source(fault: bool, buffers: &mut client_buffers) -> ! {
         if fault {
             // SAFETY: This no-return symbol is the separately admitted UD2. It
             // uses no arming syscall and is reached only after packet one queued.
-            unsafe { anomalous_linux_client_fault_instruction() }
+            unsafe { selected_fault() }
         }
         wait_surface_ack();
         if sequence == 7 {
@@ -408,3 +408,16 @@ fn panic(_: &PanicInfo<'_>) -> ! {
     // Only the distinct fixture marker can be the expected queued-task fault.
     unsafe { asm!("ud2", options(noreturn, nomem, nostack)) }
 }
+
+#[cfg(feature = "tls")]
+mod tls;
+#[cfg(feature = "tls")]
+use tls::{
+    entry_probe as selected_entry_probe, fault as selected_fault, syscall as selected_syscall,
+};
+#[cfg(not(feature = "tls"))]
+use {
+    anomalous_linux_client_entry_probe as selected_entry_probe,
+    anomalous_linux_client_fault_instruction as selected_fault,
+    anomalous_linux_client_syscall3 as selected_syscall,
+};

@@ -42,6 +42,10 @@ x86_64_linux_syscall_trusted_stack:
     pushq %rbx
     pushq %rax
     movq $0, x86_64_linux_syscall_user_stack(%rip)
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_capture_entry
+.endif
     movw $linux_syscall_kernel_data_selector, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -66,6 +70,10 @@ x86_64_linux_syscall_trusted_stack:
     xorw %ax, %ax
     movw %ax, %fs
     movw %ax, %gs
+.if {owned_tls_enabled}
+    movq %rsp, %rdi
+    callq x86_64_task_tls_restore_user
+.endif
     popq %rax
     popq %rbx
     popq %rcx

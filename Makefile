@@ -29,6 +29,16 @@ dispatcher-image:
 dispatcher-smoke:
 	cargo xtask dispatcher-smoke
 
+.PHONY: linux-tls-inspect linux-tls-image linux-tls-smoke
+linux-tls-inspect:
+	cargo xtask linux-tls-inspect
+
+linux-tls-image:
+	cargo xtask build-linux-tls
+
+linux-tls-smoke:
+	cargo xtask smoke-linux-tls
+
 shared-veil-inspect:
 	cargo xtask shared-veil-inspect
 
@@ -284,6 +294,7 @@ check:
 	cargo test --package anomalous-elf-adapter --features linux_image
 	cargo test --package anomalous-veil-protocol
 	cargo test --package anomalous-veil-protocol --features linux-policy
+	cargo test --package anomalous-veil-protocol --features linux-tls-policy
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
@@ -327,6 +338,11 @@ check:
 	cargo test --package kernel --lib --features elf_relaunch_test
 	cargo test --package kernel --lib --features elf_application_test
 	cargo test --package kernel --lib --features linux_application_test
+	cargo test --package kernel --lib --features linux_tls_test
+	cargo test --package kernel --lib --features linux_tls_test,workspace_dev
+	cargo test --package kernel --lib --features linux_tls_test,shared_veil_test
+	cargo test --package kernel --lib --features linux_tls_test,application_profile_test
+	cargo test --package kernel --lib --features linux_tls_test,native_editor_workspace_test
 	cargo test --package kernel --lib --features shared_veil_test
 	cargo test --package kernel --lib --features veil_application_test
 	cargo test --package kernel --lib --features ny_object_test
@@ -383,6 +399,7 @@ check:
 	cargo xtask elf-application-image
 	cargo xtask build-linux-application
 	cargo xtask build-shared-veil
+	cargo xtask build-linux-tls
 	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
@@ -409,8 +426,11 @@ check:
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none --all-features -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features tls -- -D warnings
+	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
+	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-tls-policy -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings
@@ -523,6 +543,11 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features elf_application_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,shared_veil_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,application_profile_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,native_editor_workspace_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features shared_veil_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features veil_application_test -- -D warnings

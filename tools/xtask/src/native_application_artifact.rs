@@ -348,7 +348,7 @@ pub(super) fn inspect_instructions(
     text_size: u64,
     fault: u64,
 ) -> Result<(), String> {
-    inspect_instruction_profile(disassembly, image, text_size, fault, None)
+    inspect_instruction_profile(disassembly, image, text_size, fault, None, None)
 }
 
 pub(super) fn inspect_linux_instructions(
@@ -361,7 +361,215 @@ pub(super) fn inspect_linux_instructions(
     if syscalls.len() != 2 || syscalls[0] == syscalls[1] {
         return Err("Linux instruction profile requires two distinct syscall markers".into());
     }
-    inspect_instruction_profile(disassembly, image, text_size, fault, Some(syscalls))
+    inspect_instruction_profile(disassembly, image, text_size, fault, Some(syscalls), None)
+}
+
+/// Exact feature-private additions to the ordinary Linux instruction profile.
+/// This is a fixture profile, not a general TLS/FP executable admission policy.
+pub(super) struct linux_tls_instruction_profile {
+    sites: Vec<linux_tls_instruction_site>,
+}
+struct linux_tls_instruction_site {
+    address: u64,
+    bytes: Vec<u8>,
+    mnemonic: &'static str,
+    fs: bool,
+}
+impl linux_tls_instruction_profile {
+    pub(super) fn from_symbols(
+        symbols: &str,
+        image: &[u8],
+        text_size: u64,
+        bss_start: u64,
+        bss_end: u64,
+    ) -> Result<Self, String> {
+        let text_end = image_base
+            .checked_add(text_size)
+            .ok_or("TLS text overflow")?;
+        if text_size == 0
+            || text_size > image.len() as u64
+            || bss_start < 0x800088
+            || bss_start.checked_add(8).is_none_or(|end| end > bss_end)
+            || bss_end > 0x802000
+        {
+            return Err("TLS helper data geometry invalid".into());
+        }
+        let mut spans = Vec::new();
+        for (suffix, expected_size) in [("load", 31), ("check", 128), ("canary", 62), ("spin", 78)]
+        {
+            let name = format!("anomalous_linux_client_tls_{suffix}");
+            let matching = symbols
+                .lines()
+                .filter_map(|line| {
+                    let fields = line.split_whitespace().collect::<Vec<_>>();
+                    (fields.first().copied() == Some(name.as_str())).then_some(fields)
+                })
+                .collect::<Vec<_>>();
+            if matching.len() != 1 {
+                return Err("TLS helper symbol missing or duplicated".into());
+            }
+            let fields = &matching[0];
+            if fields.len() != 4 || !matches!(fields[1], "T" | "t") {
+                return Err("TLS helper lacks sized text symbol".into());
+            }
+            let start =
+                u64::from_str_radix(fields[2], 16).map_err(|_| "TLS helper address malformed")?;
+            let size =
+                u64::from_str_radix(fields[3], 16).map_err(|_| "TLS helper size malformed")?;
+            let end = start.checked_add(size).ok_or("TLS helper overflow")?;
+            if size != expected_size
+                || start < image_base
+                || end > text_end
+                || spans
+                    .iter()
+                    .any(|&(other_start, other_end)| start < other_end && other_start < end)
+            {
+                return Err("TLS helper extent changed or overlaps".into());
+            }
+            spans.push((start, end));
+        }
+        let mut profile = Self { sites: Vec::new() };
+        // Only these seven extra legacy-FP sites are admitted. RIP-relative
+        // loads must address the literal qualified constants beyond .text;
+        // stores must target the beginning of the inspected writable BSS.
+        for (helper, offset, prefix, value, mnemonic) in [
+            (0, 2, &[0xd9, 0x2d][..], &[0x7f, 0x07][..], "fldcw"),
+            (
+                0,
+                8,
+                &[0x0f, 0xae, 0x15][..],
+                &[0x80, 0x3f, 0, 0][..],
+                "ldmxcsr",
+            ),
+            (
+                0,
+                15,
+                &[0xdd, 0x05][..],
+                &[0, 0, 0, 0, 0, 0, 0xf0, 0x3f][..],
+                "fldl",
+            ),
+            (1, 0, &[0xd9, 0x3d][..], &[][..], "fnstcw"),
+            (1, 21, &[0x0f, 0xae, 0x1d][..], &[][..], "stmxcsr"),
+            (1, 44, &[0xdd, 0x15][..], &[][..], "fstl"),
+        ] {
+            let address = spans[helper].0 + offset;
+            let start = (address - image_base) as usize;
+            let length = prefix.len() + 4;
+            let bytes = image
+                .get(start..start + length)
+                .ok_or("TLS FP instruction missing")?;
+            if &bytes[..prefix.len()] != prefix {
+                return Err("TLS FP instruction encoding changed".into());
+            }
+            let displacement = i32::from_le_bytes(bytes[prefix.len()..].try_into().unwrap()) as i64;
+            let target = (address + length as u64)
+                .checked_add_signed(displacement)
+                .ok_or("TLS FP target overflow")?;
+            if value.is_empty() {
+                if target != bss_start {
+                    return Err("TLS FP scratch target changed".into());
+                }
+            } else if target < text_end
+                || image.get(
+                    (target - image_base) as usize..(target - image_base) as usize + value.len(),
+                ) != Some(value)
+            {
+                return Err("TLS FP constant target changed".into());
+            }
+            profile.sites.push(linux_tls_instruction_site {
+                address,
+                bytes: bytes.to_vec(),
+                mnemonic,
+                fs: false,
+            });
+        }
+        for (helper, offset, bytes, mnemonic, fs) in [
+            (0, 0, &[0xdb, 0xe3][..], "fninit", false),
+            (
+                2,
+                0,
+                &[0x64, 0x48, 0x83, 0x3c, 0x25, 0, 0, 0, 0, 0][..],
+                "cmpq",
+                true,
+            ),
+            (
+                2,
+                16,
+                &[0x64, 0x48, 0x83, 0x3c, 0x25, 8, 0, 0, 0, 0][..],
+                "cmpq",
+                true,
+            ),
+            (
+                2,
+                28,
+                &[0x64, 0x48, 0x89, 0x3c, 0x25, 0, 0, 0, 0][..],
+                "mov",
+                true,
+            ),
+            (
+                2,
+                37,
+                &[0x64, 0x48, 0xc7, 0x04, 0x25, 8, 0, 0, 0, 1, 0, 0, 0][..],
+                "movq",
+                true,
+            ),
+            (
+                2,
+                50,
+                &[0x64, 0x48, 0x39, 0x3c, 0x25, 0, 0, 0, 0][..],
+                "cmp",
+                true,
+            ),
+            (
+                3,
+                31,
+                &[0x64, 0x48, 0x39, 0x04, 0x25, 0, 0, 0, 0][..],
+                "cmp",
+                true,
+            ),
+            (
+                3,
+                42,
+                &[0x64, 0x48, 0xff, 0x04, 0x25, 8, 0, 0, 0][..],
+                "incq",
+                true,
+            ),
+        ] {
+            let address = spans[helper].0 + offset;
+            let start = (address - image_base) as usize;
+            if image.get(start..start + bytes.len()) != Some(bytes) {
+                return Err("TLS helper encoding changed".into());
+            }
+            profile.sites.push(linux_tls_instruction_site {
+                address,
+                bytes: bytes.to_vec(),
+                mnemonic,
+                fs,
+            });
+        }
+        Ok(profile)
+    }
+}
+
+pub(super) fn inspect_linux_tls_instructions(
+    disassembly: &str,
+    image: &[u8],
+    text_size: u64,
+    fault: u64,
+    syscalls: &[u64],
+    profile: &linux_tls_instruction_profile,
+) -> Result<(), String> {
+    if syscalls.len() != 2 || syscalls[0] == syscalls[1] {
+        return Err("TLS Linux profile requires two distinct syscall markers".into());
+    }
+    inspect_instruction_profile(
+        disassembly,
+        image,
+        text_size,
+        fault,
+        Some(syscalls),
+        Some(profile),
+    )
 }
 
 fn inspect_instruction_profile(
@@ -370,6 +578,7 @@ fn inspect_instruction_profile(
     text_size: u64,
     fault: u64,
     syscalls: Option<&[u64]>,
+    linux_tls: Option<&linux_tls_instruction_profile>,
 ) -> Result<(), String> {
     // This is a CPU instruction-profile check, not control-flow integrity or an
     // arbitrary hostile executable validator. Rust may use internal jump tables.
@@ -404,6 +613,7 @@ fn inspect_instruction_profile(
     let mut cursor = image_base;
     let mut gate_count = 0;
     let mut found_fault = false;
+    let mut tls_sites_seen = 0;
     for line in disassembly.lines() {
         let Some((address, body)) = line.split_once(':') else {
             continue;
@@ -444,20 +654,34 @@ fn inspect_instruction_profile(
         let instruction_end = address
             .checked_add(raw.len() as u64)
             .ok_or("native instruction overflow")?;
+        let tls_site = linux_tls.is_some_and(|profile| {
+            profile.sites.iter().any(|site| {
+                site.address == address
+                    && site.bytes == raw
+                    && site.mnemonic == mnemonic
+                    && site.fs == operands.contains("%fs:")
+                    && prefixes.is_empty()
+            })
+        });
+        if tls_site {
+            tls_sites_seen += 1;
+        }
         if address != cursor
             || raw.is_empty()
             || raw.len() > 15
             || instruction_end > end
             || image.get((address - image_base) as usize..(instruction_end - image_base) as usize)
                 != Some(raw.as_slice())
-            || !allowed
-                .split_ascii_whitespace()
-                .any(|value| value == mnemonic)
+            || (!tls_site
+                && !allowed
+                    .split_ascii_whitespace()
+                    .any(|value| value == mnemonic))
             || [
-                "%fs", "%gs", "%ymm", "%zmm", "%k", "%bnd", "%tmm", "%cr", "%dr", "%mm",
+                "%gs", "%ymm", "%zmm", "%k", "%bnd", "%tmm", "%cr", "%dr", "%mm",
             ]
             .iter()
             .any(|register| operands.contains(register))
+            || (operands.contains("%fs") && !tls_site)
             || prefixes.iter().any(|prefix| match *prefix {
                 "data16" | "cs" => !matches!(mnemonic, "nop" | "nopl" | "nopw"),
                 "rep" | "repz" | "repnz" => !matches!(
@@ -523,6 +747,7 @@ fn inspect_instruction_profile(
         || gate_count == 0
         || !found_fault
         || syscalls.is_some_and(|markers| gate_count != markers.len())
+        || linux_tls.is_some_and(|profile| tls_sites_seen != profile.sites.len())
     {
         return Err("native disassembly coverage or required gate/fault missing".into());
     }
@@ -982,6 +1207,238 @@ mod tests {
                 bytes.len() as u64,
                 fault,
                 &markers
+            )
+            .is_err()
+        );
+    }
+
+    fn linux_tls_fixture() -> (Vec<u8>, String, String, u64, [u64; 2]) {
+        let mut bytes = vec![0x90; 416];
+        let text_size = 400;
+        let symbols="anomalous_linux_client_tls_load T 400010 1f\nanomalous_linux_client_tls_check t 400040 80\nanomalous_linux_client_tls_canary T 4000d0 3e\nanomalous_linux_client_tls_spin T 400120 4e\n".to_owned();
+        bytes[400..402].copy_from_slice(&[0x7f, 7]);
+        bytes[402..406].copy_from_slice(&[0x80, 0x3f, 0, 0]);
+        bytes[406..414].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0xf0, 0x3f]);
+        let mut instructions: Vec<(usize, Vec<u8>, String)> = vec![
+            (0, vec![0x0f, 0x05], "syscall".into()),
+            (2, vec![0x0f, 0x05], "syscall".into()),
+            (4, vec![0x0f, 0x0b], "ud2".into()),
+            (16, vec![0xdb, 0xe3], "fninit".into()),
+            (
+                208,
+                vec![0x64, 0x48, 0x83, 0x3c, 0x25, 0, 0, 0, 0, 0],
+                "cmpq $0x0,%fs:0x0".into(),
+            ),
+            (
+                224,
+                vec![0x64, 0x48, 0x83, 0x3c, 0x25, 8, 0, 0, 0, 0],
+                "cmpq $0x0,%fs:0x8".into(),
+            ),
+            (
+                236,
+                vec![0x64, 0x48, 0x89, 0x3c, 0x25, 0, 0, 0, 0],
+                "mov %rdi,%fs:0x0".into(),
+            ),
+            (
+                245,
+                vec![0x64, 0x48, 0xc7, 0x04, 0x25, 8, 0, 0, 0, 1, 0, 0, 0],
+                "movq $0x1,%fs:0x8".into(),
+            ),
+            (
+                258,
+                vec![0x64, 0x48, 0x39, 0x3c, 0x25, 0, 0, 0, 0],
+                "cmp %rdi,%fs:0x0".into(),
+            ),
+            (
+                319,
+                vec![0x64, 0x48, 0x39, 0x04, 0x25, 0, 0, 0, 0],
+                "cmp %rax,%fs:0x0".into(),
+            ),
+            (
+                330,
+                vec![0x64, 0x48, 0xff, 0x04, 0x25, 8, 0, 0, 0],
+                "incq %fs:0x8".into(),
+            ),
+        ];
+        for (offset, mut raw, target, mnemonic) in [
+            (18, vec![0xd9, 0x2d], image_base + 400, "fldcw"),
+            (24, vec![0x0f, 0xae, 0x15], image_base + 402, "ldmxcsr"),
+            (31, vec![0xdd, 0x05], image_base + 406, "fldl"),
+            (64, vec![0xd9, 0x3d], 0x800090, "fnstcw"),
+            (85, vec![0x0f, 0xae, 0x1d], 0x800090, "stmxcsr"),
+            (108, vec![0xdd, 0x15], 0x800090, "fstl"),
+        ] {
+            let displacement =
+                (target as i64 - (image_base + offset as u64 + raw.len() as u64 + 4) as i64) as i32;
+            raw.extend(displacement.to_le_bytes());
+            instructions.push((offset, raw, format!("{mnemonic} 0x{displacement:x}(%rip)")));
+        }
+        instructions.sort_by_key(|entry| entry.0);
+        let mut listing = String::new();
+        let mut cursor = 0;
+        for (offset, raw, instruction) in instructions {
+            while cursor < offset {
+                listing.push_str(&format!("{:x}:\t90\tnop\n", image_base + cursor as u64));
+                cursor += 1;
+            }
+            bytes[offset..offset + raw.len()].copy_from_slice(&raw);
+            let hex = raw
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            listing.push_str(&format!(
+                "{:x}:\t{hex}\t{instruction}\n",
+                image_base + offset as u64
+            ));
+            cursor = offset + raw.len();
+        }
+        while cursor < text_size {
+            listing.push_str(&format!("{:x}:\t90\tnop\n", image_base + cursor as u64));
+            cursor += 1;
+        }
+        (
+            bytes,
+            listing,
+            symbols,
+            text_size as u64,
+            [image_base, image_base + 2],
+        )
+    }
+
+    #[test]
+    fn tls_only_instruction_extension_requires_exact_helpers_and_keeps_legacy_bans() {
+        let (bytes, listing, symbols, text_size, syscalls) = linux_tls_fixture();
+        let profile = linux_tls_instruction_profile::from_symbols(
+            &symbols, &bytes, text_size, 0x800090, 0x802000,
+        )
+        .unwrap();
+        assert_eq!(profile.sites.len(), 14);
+        inspect_linux_tls_instructions(
+            &listing,
+            &bytes,
+            text_size,
+            image_base + 4,
+            &syscalls,
+            &profile,
+        )
+        .unwrap();
+        assert!(
+            inspect_linux_instructions(&listing, &bytes, text_size, image_base + 4, &syscalls)
+                .is_err()
+        );
+        assert!(inspect_instructions(&listing, &bytes, text_size, image_base + 4).is_err());
+        for (old, new) in [
+            ("fninit", "finit"),
+            ("fldcw", "fldenv"),
+            ("%fs:", "%gs:"),
+            ("incq %fs:0x8", "wrfsbase %rax"),
+            ("fninit", "vzeroall"),
+            ("fninit", "rdmsr"),
+            ("fninit", "cli"),
+            ("fninit", "syscall"),
+        ] {
+            assert!(
+                inspect_linux_tls_instructions(
+                    &listing.replace(old, new),
+                    &bytes,
+                    text_size,
+                    image_base + 4,
+                    &syscalls,
+                    &profile
+                )
+                .is_err(),
+                "accepted {new}"
+            );
+        }
+        assert!(
+            inspect_linux_tls_instructions(
+                &listing,
+                &bytes,
+                text_size,
+                image_base + 4,
+                &[image_base, image_base + 3],
+                &profile
+            )
+            .is_err()
+        );
+        // Valid encodings at another address do not gain authority from opcode alone.
+        let mut changed = bytes.clone();
+        changed[6..8].copy_from_slice(&[0xdb, 0xe3]);
+        let moved = listing.replace(
+            "400006:\t90\tnop\n400007:\t90\tnop\n",
+            "400006:\tdb e3\tfninit\n",
+        );
+        assert!(
+            inspect_linux_tls_instructions(
+                &moved,
+                &changed,
+                text_size,
+                image_base + 4,
+                &syscalls,
+                &profile
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tls_instruction_metadata_encodings_targets_and_spans_are_fail_closed() {
+        let (bytes, _, symbols, text_size, _) = linux_tls_fixture();
+        for changed in [
+            symbols.replace("400010 1f", "400010 20"),
+            symbols.replace("400040 80", "400020 80"),
+            symbols.replace("400120 4e", "fffffffffffffff0 4e"),
+            symbols.replace(" T ", " R "),
+            format!("{symbols}{symbols}"),
+        ] {
+            assert!(
+                linux_tls_instruction_profile::from_symbols(
+                    &changed, &bytes, text_size, 0x800090, 0x802000
+                )
+                .is_err()
+            );
+        }
+        for offset in [
+            16, 18, 24, 31, 64, 85, 108, 208, 224, 236, 245, 258, 319, 330, 400, 402, 406,
+        ] {
+            let mut changed = bytes.clone();
+            changed[offset] ^= 1;
+            assert!(
+                linux_tls_instruction_profile::from_symbols(
+                    &symbols, &changed, text_size, 0x800090, 0x802000
+                )
+                .is_err(),
+                "accepted changed byte {offset}"
+            );
+        }
+        // Operand displacement/width and selector changes cannot reuse a trusted site.
+        for (offset, value) in [(20, 0), (66, 0), (208, 0x65), (229, 16)] {
+            let mut changed = bytes.clone();
+            changed[offset] = value;
+            assert_ne!(changed, bytes);
+            assert!(
+                linux_tls_instruction_profile::from_symbols(
+                    &symbols, &changed, text_size, 0x800090, 0x802000
+                )
+                .is_err()
+            );
+        }
+        for (start, end) in [(0x800090, 0x800097), (0, 0x802000), (0x800090, u64::MAX)] {
+            assert!(
+                linux_tls_instruction_profile::from_symbols(
+                    &symbols, &bytes, text_size, start, end
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            linux_tls_instruction_profile::from_symbols(
+                &symbols,
+                &bytes,
+                u64::MAX,
+                0x800090,
+                0x802000
             )
             .is_err()
         );
