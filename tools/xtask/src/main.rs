@@ -860,8 +860,7 @@ const semantic_surface_expected_events: &[&str] = &[
 ];
 const semantic_presentation_event_prefix: &str = "kernel.semantic_surface_presentation_test.";
 const semantic_presentation_failed_event: &str = "kernel.semantic_surface_presentation_test.failed";
-const semantic_presentation_passed_event: &str =
-    r#""event":"kernel.semantic_surface_presentation_test.passed""#;
+const semantic_presentation_passed_event: &str = "kernel.semantic_surface_presentation_test.passed";
 const semantic_presentation_transcript_limit: usize = 64 * 1024;
 const semantic_presentation_stderr_limit: usize = 64 * 1024;
 const semantic_presentation_expected_events: &[&str] = &[
@@ -8428,7 +8427,7 @@ fn wait_for_semantic_presentation_event(
     loop {
         let transcript =
             read_bounded_optional_utf8_file(serial_log, semantic_presentation_transcript_limit)?;
-        if transcript.contains(semantic_presentation_passed_event) {
+        if semantic_presentation_passed_record_is_complete(&transcript) {
             return Ok(());
         }
         if let Some(_status) = child
@@ -8448,6 +8447,35 @@ fn wait_for_semantic_presentation_event(
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn semantic_presentation_passed_record_is_complete(transcript: &str) -> bool {
+    // Serial writes can expose the event name before the rest of its record.
+    // Do not send QEMU quit until the final canonical CRLF is present. This is
+    // only a capture trigger; the complete private transcript and pixel oracle
+    // still control publication after the process has exited.
+    let Some(body) = transcript.strip_suffix("\r\n") else {
+        return false;
+    };
+    let final_record = body.rsplit("\r\n").next().unwrap_or("");
+    let Ok(fields) = supervised_renderer_canonical_fields(final_record) else {
+        return false;
+    };
+    let Some(expected) = semantic_presentation_feature_fields.last() else {
+        return false;
+    };
+    if fields.as_slice() != *expected {
+        return false;
+    }
+    let Ok(record) = json_parser::new(final_record).parse_record() else {
+        return false;
+    };
+    record_string(&record, "event") == Some(semantic_presentation_passed_event)
+        && record_string(&record, "level") == Some("info")
+        && matches!(record.get("schema"), Some(json_scalar::number(value)) if value == "1")
+        && expected[3..].iter().all(|field| {
+            matches!(record.get(*field), Some(json_scalar::number(value)) if value.parse::<u64>().is_ok())
+        })
 }
 
 fn remove_supervised_renderer_capture_artifacts() -> Result<(), String> {
@@ -19820,6 +19848,58 @@ mod tests {
 
         fs::remove_dir(&second).expect("remove second-path obstruction");
         fs::remove_dir_all(&build).expect("remove build-input test directory");
+    }
+
+    #[test]
+    fn semantic_presentation_capture_waits_for_every_byte_of_the_final_record() {
+        let valid = valid_semantic_presentation_transcript();
+        let final_start = valid
+            .strip_suffix("\r\n")
+            .expect("canonical fixture termination")
+            .rfind("\r\n")
+            .expect("fixture has preceding records")
+            + 2;
+        let (preceding, final_record) = valid.split_at(final_start);
+        assert!(final_record.is_ascii());
+        assert!(semantic_presentation_passed_record_is_complete(&valid));
+        assert!(semantic_presentation_passed_record_is_complete(
+            final_record
+        ));
+        for end in 0..final_record.len() {
+            assert!(
+                !semantic_presentation_passed_record_is_complete(&format!(
+                    "{preceding}{}",
+                    &final_record[..end]
+                )),
+                "capture accepted the final record after only {end} bytes"
+            );
+        }
+
+        for record in [
+            final_record.replace(".passed\"", ".failed\""),
+            final_record.replace(".passed\"", ".passed.extra\""),
+            final_record.replace("\"event\":\"", "\"event\":0,\"unexpected\":\""),
+            final_record.replace("\"schema\":1", "\"schema\":2"),
+            final_record.replace("\"schema\":1", "\"schema\":\"1\""),
+            final_record.replace("\"level\":\"info\"", "\"level\":\"error\""),
+            final_record.replace("\"rite_calls\":777", "\"rite_calls\":\"777\""),
+            final_record.replace("\"rite_calls\":777", "\"rite_calls\":garbage"),
+            final_record.replace("\"frame_commits\":1}", "\"frame_commits\":1,}"),
+            final_record.replace("{\"schema\"", "{ \"schema\""),
+            final_record.replace("\r\n", "\n"),
+            format!("{final_record}\r\n"),
+            format!("{final_record}{{\"event\":\"unfinished"),
+        ] {
+            assert!(
+                !semantic_presentation_passed_record_is_complete(&format!("{preceding}{record}")),
+                "capture accepted a malformed or wrong final record"
+            );
+        }
+        // An earlier complete success record cannot hide a later wrong event.
+        let later = final_record.replace(".passed\"", ".failed\"");
+        assert!(!semantic_presentation_passed_record_is_complete(&format!(
+            "{valid}{later}"
+        )));
     }
 
     #[test]
