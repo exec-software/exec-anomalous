@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-08
+date: 2026-10-11
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -140,7 +140,7 @@ refused the existing CPU capability gate and powered off. The
 [Linux Loader Access Log](../Development/2026-10-08%20Linux%20Loader%20Access%20Log.md)
 records final evidence, memory observations and exact scope.
 
-The current increment under
+The preceding increment under
 [ADR 0082](../../docs/adr/0082-answer-the-loader-cache-probe-with-fresh-caller-authority.md)
 copies the third pathname under fresh sealed caller authority and answers the
 explicitly declared cache absence with `-ENOENT`. Separate reply journals and
@@ -155,20 +155,35 @@ images remained identical, all 482 final frozen source files were unchanged
 and no OOM was observed. VirtualBox refused the existing CPU capability gate
 and powered off without a semantic pass.
 
-The fourth actual request is another `openat`, with pathname pointer
-`0x7fff0000eec0` in writable stack memory. Its pathname is unknown: this proof
-does not copy it, and initial source bytes cannot reconstruct runtime writes.
+The fourth actual request was another `openat`, with pathname pointer
+`0x7fff0000eec0` in writable stack memory. Its pathname remained unknown in that
+proof, which did not copy it; initial source bytes cannot reconstruct runtime writes.
 The
 [Linux Loader Cache Log](../Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
 records the exact boundaries, qualification and next-service handoff.
 
-The next boundary needs an authenticated copy of the live stack pathname before
-selecting userspace namespace behavior. A successful open needs a held file
-source and task-bound descriptor services. No heap growth, general guest
-filesystem, main `true` execution or Linux exit is claimed. Dynamic mapping and
-protection, dependency loading and TLS/libc startup remain open before a real
-`true` exit. The existing Linux Antimatter/Electron build is not running inside
-Anomalous yet; no native frontend rewrite is required.
+The current increment under
+[ADR 0083](../../docs/adr/0083-observe-the-loaders-live-pathname-before-file-service.md)
+qualifies the live stack copy. All four TCG/KVM 96/320 MiB runs observed
+`/lib/x86_64-linux-gnu/glibc-hwcaps/x86-64-v2/libc.so.6`, 55 bytes including
+NUL, with equal complete terminal frames. Each run retains three actual Linux
+returns, performs eighteen rejected copy probes and retires all three owners
+with complete resource restoration. It does not answer the fourth request.
+All 29 required/affected targets, three provisioning rejection cases and the
+final evidence audit passed. All five development images remained identical
+and all 482 frozen source hashes were unchanged. Peak guarded scope memory was
+3.50 GiB, with no observed OOM or pressure abort. VirtualBox again refused the
+existing CPU capability gate before userspace and powered off. The
+[Linux Loader Live Path Log](../Development/2026-10-11%20Linux%20Loader%20Live%20Path%20Log.md)
+records the exact evidence and preserved focused lint failure.
+
+The next namespace decision must address that actual name; the current v3
+policy declares only the preload and cache paths absent. A successful open
+needs a pinned held file and task-bound descriptor services. No heap growth,
+general guest filesystem, main `true` execution or Linux exit is claimed.
+Dynamic mapping and protection, dependency loading and TLS/libc startup remain
+open before a real `true` exit. The existing Linux Antimatter/Electron build is
+not running inside Anomalous yet; no native frontend rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

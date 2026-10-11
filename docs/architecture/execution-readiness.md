@@ -125,13 +125,32 @@ separate. The
 [Linux Loader Cache Log](../../notebook/Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
 records qualification and the retained first presentation failure.
 
-The next service first needs an authenticated copy of that live stack pathname.
-A successful open then needs an explicit namespace binding to a held file and
-task-bound descriptor services. Regular-file operations, dynamic mapping and
-protection, dependency loading and TLS/libc startup remain needed for a real
-`true` exit and the larger Antimatter/Electron environment. No general filesystem,
-main `true` execution or Antimatter startup is established. The dated audit below
-records earlier scopes.
+[ADR 0083](../adr/0083-observe-the-loaders-live-pathname-before-file-service.md)
+now qualifies authenticated observation of that live pathname. All four
+TCG/KVM 96/320 MiB runs copied
+`/lib/x86_64-linux-gnu/glibc-hwcaps/x86-64-v2/libc.so.6` from the owned stack:
+55 bytes including NUL, with the complete terminal caller frame unchanged.
+Each eighteen-record proof reports four raw calls, three returns, 120 native
+calls and 109 copy attempts (91 successes, eighteen rejections), then complete
+retirement. This measures the actual request without assigning namespace
+meaning or returning a fourth result. The 256-byte pathname capture budget introduces
+no global native path or depth limit.
+
+All 29 required/affected targets, negative provisioning and the final evidence
+audit passed. All five development images remained identical, all 482 frozen
+source files remained unchanged and no OOM was observed. VirtualBox refused
+the existing CPU capability gate and powered off. The
+[Linux Loader Live Path Log](../../notebook/Development/2026-10-11%20Linux%20Loader%20Live%20Path%20Log.md)
+records the independent reviews, exact captures, corrected lint failure and
+memory/evidence limits.
+
+The next service needs an explicit namespace decision for the actual captured
+name. A successful open requires a pinned held file and task-bound descriptor
+services; the existing v3 policy declares only preload/cache absence. Regular-file
+operations, dynamic mapping and protection, dependency loading and TLS/libc
+startup remain needed for a real `true` exit and the larger Antimatter/Electron
+environment. No general filesystem, main `true` execution or Antimatter startup
+is established. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
