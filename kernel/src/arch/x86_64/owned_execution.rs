@@ -761,7 +761,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// copy_to_user; this check is not a transferable permission token.
     #[cfg(any(
         feature = "native_durable_test",
-        feature = "native_editor_workspace_test"
+        feature = "native_editor_workspace_test",
+        feature = "linux_loader_entry_test"
     ))]
     #[allow(dead_code)] // Combined-feature proofs may select a different runtime.
     pub(super) fn preflight_to_user(
@@ -3108,6 +3109,42 @@ impl<const task_count: usize> owned_execution_group<task_count> {
 
 #[cfg(feature = "linux_loader_entry_test")]
 impl owned_execution_group<3> {
+    /// Read a bounded sealed-source chunk through this execution owner's
+    /// already-live physical alias. This does not select a source grant,
+    /// authenticate a task, or publish any bytes to userspace. Metadata errors
+    /// leave the destination untouched; a backend failure may dirty a prefix,
+    /// so the embedding must discard and clear its scratch on every error.
+    ///
+    /// # Safety
+    /// Sole BSP, IF clear/NMI masked. The embedding retains the sealed source
+    /// owner and this execution group throughout the read, separately validates
+    /// the authenticated request and any eventual userspace output, and lends
+    /// initialized kernel scratch that cannot alias the retained source. No
+    /// source slice, physical pointer or scratch reference may escape the call.
+    pub(super) unsafe fn read_loader_source(
+        &mut self,
+        reader: &super::owned_source::sealed_source_reader<'_>,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<(), &'static str> {
+        if !self.prepared
+            || !self.selecting
+            || self.finishing
+            || self.released
+            || super::interrupts::interrupts_enabled()
+            || !self.access.is_current()
+            || !self.current_stack_is_owned()
+        {
+            return Err("loader_source_read_state");
+        }
+        // SAFETY: The borrowing reader retains the sealed lease; this borrow
+        // retains the current alias. The caller supplies nonaliasing kernel
+        // scratch under the same excluded ownership interval. The reader
+        // checks the complete nonempty <=4096-byte logical extent first.
+        unsafe { reader.read(offset, destination, &mut self.access) }
+            .map_err(|_| "loader_source_read")
+    }
+
     /// Prepare one nine-region sealed-source caller and two ordinary native
     /// roles. The controller selects this mixed profile; source bytes do not.
     /// No task is published until the separate commit calls succeed.

@@ -16,6 +16,9 @@ pub mod loader_policy;
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
+#[cfg(feature = "source-read")]
+pub mod source_read;
+
 pub const request_size: usize = 80;
 pub const packet_capacity: usize = 4096;
 pub const request_operation: u64 = 16;

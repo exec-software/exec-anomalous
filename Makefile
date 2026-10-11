@@ -307,6 +307,7 @@ check:
 	cargo test --package anomalous-veil-protocol --features linux-tls-policy
 	cargo test --package anomalous-veil-protocol --features linux-loader-policy
 	cargo test --package anomalous-veil-protocol --features read-only-files
+	cargo test --package anomalous-veil-protocol --features source-read
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
@@ -451,6 +452,7 @@ check:
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-tls-policy -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features read-only-files -- -D warnings
+	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features source-read -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --all-targets -- -D warnings
 	cargo clippy --package anomalous-desktop-theme --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-desktop-workspace --all-targets -- -D warnings

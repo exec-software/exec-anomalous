@@ -205,9 +205,25 @@ observed; VirtualBox's existing CPU capability refusal remains unqualified.
 The [Read-only File Service Log](../Development/2026-10-11%20Read-only%20File%20Service%20Log.md)
 retains the exact receipts, failed attempts and native integration gaps.
 
-The core borrows a complete immutable byte slice. A native chunk-readable file
-backend is still needed; the selected 2,190,608-byte libc does not fit the current
-512 KiB guest source profile. Native integration must supply authenticated
+[ADR 0085](../../docs/adr/0085-native-retained-file-source-reads.md) adds a
+separate retained libc source and native bounded source reads. The native veil
+consumes all 2,190,608 bytes in 536 reads, exercises 10 rejected reads, and reports
+its consumed length/hash while the fourth Linux invocation remains suspended.
+The existing process plan, startup source and ANLPOL03 policy remain unchanged;
+libc adds 535 owned source pages and one lease, with no additional Linux mappings.
+The [Native File Source Log](../Development/2026-10-11%20Native%20File%20Source%20Log.md)
+tracks the qualification receipts and remaining integration work.
+
+TCG/KVM passed at 96/320 MiB, all 29 required/affected commands passed, and six
+negative provisioning cases refused before userspace entry. Four baseline images
+are byte-identical; the editor image has only independently reviewed diagnostic
+line/checksum changes. An earlier pressure abort was preserved and retried under
+the unchanged guard, with no observed OOM kill. VirtualBox still refuses its
+existing CPU capability gate before source import.
+
+The file-service core still borrows a complete immutable byte slice. Adapt its
+backend to the new bounded source operation while preserving publication
+and offset semantics. Native file-service integration must supply authenticated
 caller identity and fresh service incarnations, then join staged caller copyout
 and exact reply completion to descriptor/offset publication. The veil's delayed
 acknowledgement and fault/lost-reply containment are not proven by the synchronous

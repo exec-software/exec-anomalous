@@ -2,8 +2,9 @@
 //!
 //! Reviewed protocol: https://www.qemu.org/docs/master/specs/fw_cfg.html
 //! Selector OUT16 at 0x510, sequential data IN8 at 0x511, directory selector
-//! 0x19 with big-endian fields. The only admitted item is
-//! `opt/anomalous-linux-source`, supplied using QEMU's `-fw_cfg ...,file=...`.
+//! 0x19 with big-endian fields. The trusted controller selects one exact item,
+//! supplied using QEMU's `-fw_cfg ...,file=...`. The original constructor keeps
+//! `opt/anomalous-linux-source` and its 512-KiB budget unchanged.
 //! No DMA, data-port writes, arbitrary selector access or task upload is exposed.
 //!
 //! The linked controller supplies the exact length and FNV-1a-64 independently
@@ -108,6 +109,8 @@ pub(super) struct source_controller {
     grant: u64,
     length: u64,
     expected_fnv: u64,
+    name: &'static [u8],
+    budget: source_budget,
     observed_fnv: u64,
     chunks: u64,
     scratch_retained: bool,
@@ -122,13 +125,35 @@ impl source_controller {
         expected_length: u64,
         expected_fnv64: u64,
     ) -> Result<Self, source_load_error> {
-        validate_input(grant, expected_length)?;
+        Self::new_configured(
+            grant,
+            expected_length,
+            expected_fnv64,
+            file_name,
+            source_byte_limit,
+        )
+    }
+
+    /// Explicit per-source provisioning facts selected by the trusted boot
+    /// controller. The item name is firmware transport metadata, not a guest
+    /// pathname or authority supplied by a task. Byte/page budgets apply only
+    /// to this retained source; they do not change the original constructor.
+    pub(super) fn new_configured(
+        grant: u64,
+        expected_length: u64,
+        expected_fnv64: u64,
+        name: &'static [u8],
+        byte_limit: u64,
+    ) -> Result<Self, source_load_error> {
+        let budget = validate_input(grant, expected_length, name, byte_limit)?;
         Ok(Self {
             source: None,
             access: bootstrap_physical_access::new(),
             grant,
             length: expected_length,
             expected_fnv: expected_fnv64,
+            name,
+            budget,
             observed_fnv: fnv_offset,
             chunks: 0,
             scratch_retained: false,
@@ -168,21 +193,13 @@ impl source_controller {
                 return Err(source_load_error::scratch_not_clear);
             }
             let mut ports = hardware_ports;
-            let mut stream = firmware_stream::open(&mut ports, self.length)?;
+            let mut stream =
+                firmware_stream::open(&mut ports, self.length, self.name, self.budget.max_bytes)?;
             // SAFETY: The explicitly privileged caller chose the origin; this
             // source is retained before allocation or any physical mutation.
             self.source = Some(
-                unsafe {
-                    owned_source::new_provisioned(
-                        self.grant,
-                        self.length,
-                        source_budget {
-                            max_bytes: source_byte_limit,
-                            max_pages: (source_byte_limit / 4096) as usize,
-                        },
-                    )
-                }
-                .map_err(source_load_error::source)?,
+                unsafe { owned_source::new_provisioned(self.grant, self.length, self.budget) }
+                    .map_err(source_load_error::source)?,
             );
             // SAFETY: Exclusive bootstrap root, no execution alias/borrowers.
             unsafe { self.access.install() }.map_err(|_| source_load_error::alias_install)?;
@@ -315,11 +332,31 @@ impl source_controller {
     }
 }
 
-fn validate_input(grant: u64, length: u64) -> Result<(), source_load_error> {
-    if grant == 0 || length == 0 || length > source_byte_limit {
+fn validate_input(
+    grant: u64,
+    length: u64,
+    name: &[u8],
+    byte_limit: u64,
+) -> Result<source_budget, source_load_error> {
+    // A directory entry has a u32 byte length and a 56-byte NUL-terminated
+    // transport name. These wire geometry checks impose no guest path limit.
+    if grant == 0
+        || length == 0
+        || length > byte_limit
+        || byte_limit == 0
+        || byte_limit > u64::from(u32::MAX)
+        || name.is_empty()
+        || name.len() >= 56
+        || name.contains(&0)
+    {
         return Err(source_load_error::invalid_input);
     }
-    Ok(())
+    let max_pages =
+        usize::try_from(byte_limit.div_ceil(4096)).map_err(|_| source_load_error::invalid_input)?;
+    Ok(source_budget {
+        max_bytes: byte_limit,
+        max_pages,
+    })
 }
 
 fn scratch_is_zero(scratch: &[u8]) -> bool {
@@ -431,10 +468,15 @@ struct directory_scan {
     remaining: u32,
     expected_length: u64,
     selected: Option<u16>,
+    name: &'static [u8],
 }
 
 impl directory_scan {
-    fn new(count: u32, expected_length: u64) -> Result<Self, source_load_error> {
+    fn new(
+        count: u32,
+        expected_length: u64,
+        name: &'static [u8],
+    ) -> Result<Self, source_load_error> {
         if count > directory_capacity {
             return Err(source_load_error::directory_count);
         }
@@ -442,6 +484,7 @@ impl directory_scan {
             remaining: count,
             expected_length,
             selected: None,
+            name,
         })
     }
 
@@ -457,7 +500,7 @@ impl directory_scan {
         if end == 0 || entry[6..8] != [0; 2] {
             return Err(source_load_error::directory_entry);
         }
-        if &name[..end] == file_name {
+        if &name[..end] == self.name {
             if self.selected.is_some() {
                 return Err(source_load_error::duplicate_entry);
             }
@@ -490,8 +533,10 @@ impl firmware_stream {
     fn open(
         ports: &mut impl firmware_ports,
         expected_length: u64,
+        name: &'static [u8],
+        byte_limit: u64,
     ) -> Result<Self, source_load_error> {
-        validate_input(1, expected_length)?;
+        validate_input(1, expected_length, name, byte_limit)?;
         ports.select(0);
         if read_array::<4>(ports) != *b"QEMU" {
             return Err(source_load_error::signature);
@@ -502,7 +547,7 @@ impl firmware_stream {
         }
         ports.select(0x19);
         let count = u32::from_be_bytes(read_array(ports));
-        let mut scan = directory_scan::new(count, expected_length)?;
+        let mut scan = directory_scan::new(count, expected_length, name)?;
         for _ in 0..count {
             scan.observe(&read_array(ports))?;
         }
@@ -659,7 +704,8 @@ mod tests {
             entry(file_name, 0x31, payload.len() as u32),
         ];
         let mut ports = ports::new(&entries, &payload);
-        let mut stream = firmware_stream::open(&mut ports, 4101).unwrap();
+        let mut stream =
+            firmware_stream::open(&mut ports, 4101, file_name, source_byte_limit).unwrap();
         assert_eq!(ports.selections, [0, 1, 0x19, 0x31]);
         let mut first = [0; source_chunk_limit];
         stream.read(&mut ports, &mut first).unwrap();
@@ -676,6 +722,136 @@ mod tests {
         assert_eq!(untouched, [0xa5]);
         assert_eq!(ports.reads, reads);
         assert_eq!(ports.selections, [0, 1, 0x19, 0x31]);
+    }
+
+    #[test]
+    fn configured_item_is_selected_independently_of_the_original_source() {
+        const second_name: &[u8] = b"opt/anomalous/linux-loader-file-source";
+        let payload: Vec<u8> = (0..4101).map(|i| (i as u8).wrapping_mul(23)).collect();
+        let entries = [
+            entry(file_name, 0x30, 3),
+            entry(second_name, 0x31, payload.len() as u32),
+        ];
+        let mut ports = ports::new(&entries, &payload);
+        ports.files.push((0x30, b"elf".to_vec()));
+        let mut original =
+            firmware_stream::open(&mut ports, 3, file_name, source_byte_limit).unwrap();
+        let mut first = [0; 3];
+        original.read(&mut ports, &mut first).unwrap();
+        assert_eq!(&first, b"elf");
+        let mut second = firmware_stream::open(&mut ports, 4101, second_name, 4101).unwrap();
+        let mut chunk = [0; source_chunk_limit];
+        second.read(&mut ports, &mut chunk).unwrap();
+        assert_eq!(&chunk[..], &payload[..4096]);
+        let mut tail = [0; 5];
+        second.read(&mut ports, &mut tail).unwrap();
+        assert_eq!(&tail[..], &payload[4096..]);
+        assert_eq!(ports.selections, [0, 1, 0x19, 0x30, 0, 1, 0x19, 0x31]);
+
+        for entries in [
+            vec![entry(file_name, 0x30, 3)],
+            vec![entry(
+                b"opt/anomalous/linux-loader-file-source-other",
+                0x31,
+                4101,
+            )],
+        ] {
+            let mut ports = ports::new(&entries, &payload);
+            assert_eq!(
+                firmware_stream::open(&mut ports, 4101, second_name, 4101).err(),
+                Some(source_load_error::missing_entry)
+            );
+            assert_eq!(ports.selections, [0, 1, 0x19]);
+        }
+        let mut ports = ports::new(&[entries[0], entries[1], entries[1]], &payload);
+        assert_eq!(
+            firmware_stream::open(&mut ports, 4101, second_name, 4101).err(),
+            Some(source_load_error::duplicate_entry)
+        );
+        assert_eq!(ports.selections, [0, 1, 0x19]);
+    }
+
+    #[test]
+    fn configured_budgets_round_pages_without_widening_original_limits() {
+        const second_name: &[u8] = b"opt/anomalous/linux-loader-file-source";
+        let controller = source_controller::new_configured(
+            0x4c450002,
+            2_190_608,
+            17,
+            second_name,
+            8 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(controller.name, second_name);
+        assert_eq!(controller.length(), 2_190_608);
+        assert_eq!(controller.grant, 0x4c450002);
+        assert_eq!(controller.expected_fnv, 17);
+        assert_eq!(
+            controller.budget,
+            source_budget {
+                max_bytes: 8 * 1024 * 1024,
+                max_pages: 2048
+            }
+        );
+        assert!(!controller.is_ready());
+        assert!(controller.reader().is_err());
+        assert!(matches!(
+            source_controller::new(1, 2_190_608, 17),
+            Err(source_load_error::invalid_input)
+        ));
+        let original = source_controller::new(1, source_byte_limit, 19).unwrap();
+        assert_eq!(original.name, file_name);
+        assert_eq!(
+            original.budget,
+            source_budget {
+                max_bytes: source_byte_limit,
+                max_pages: 128
+            }
+        );
+        let rounded = source_controller::new_configured(2, 4097, 0, second_name, 4097).unwrap();
+        assert_eq!(
+            rounded.budget,
+            source_budget {
+                max_bytes: 4097,
+                max_pages: 2
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_configured_names_and_budgets_touch_no_firmware() {
+        const longest_name: &[u8] = &[b'x'; 55];
+        let mut ports = ports::new(&[entry(longest_name, 0x31, 1)], b"x");
+        let mut stream = firmware_stream::open(&mut ports, 1, longest_name, 1).unwrap();
+        let mut byte = [0];
+        stream.read(&mut ports, &mut byte).unwrap();
+        assert_eq!(&byte, b"x");
+        for (length, name, byte_limit) in [
+            (0, file_name, source_byte_limit),
+            (1, file_name, 0),
+            (2, file_name, 1),
+            (1, file_name, u64::from(u32::MAX) + 1),
+            (u64::MAX, file_name, u64::MAX),
+            (1, b"".as_slice(), source_byte_limit),
+            (1, b"embedded\0nul".as_slice(), source_byte_limit),
+            (1, &[b'x'; 56], source_byte_limit),
+        ] {
+            assert!(matches!(
+                source_controller::new_configured(1, length, 0, name, byte_limit),
+                Err(source_load_error::invalid_input)
+            ));
+            let mut ports = ports::new(&[], &[]);
+            assert_eq!(
+                firmware_stream::open(&mut ports, length, name, byte_limit).err(),
+                Some(source_load_error::invalid_input)
+            );
+            assert!(ports.selections.is_empty());
+            assert_eq!(ports.reads, 0);
+        }
+        assert!(matches!(
+            source_controller::new_configured(0, 1, 0, file_name, source_byte_limit),
+            Err(source_load_error::invalid_input)
+        ));
     }
 
     #[test]
@@ -707,10 +883,13 @@ mod tests {
         ));
         for (entries, expected) in malformed {
             let mut ports = ports::new(&entries, b"elf");
-            assert_eq!(firmware_stream::open(&mut ports, 3).err(), Some(expected));
+            assert_eq!(
+                firmware_stream::open(&mut ports, 3, file_name, source_byte_limit).err(),
+                Some(expected)
+            );
             assert_eq!(ports.selections, [0, 1, 0x19]);
         }
-        let mut scan = directory_scan::new(2, 3).unwrap();
+        let mut scan = directory_scan::new(2, 3, file_name).unwrap();
         scan.observe(&valid).unwrap();
         assert_eq!(scan.finish(), Err(source_load_error::directory_count));
     }
@@ -724,7 +903,7 @@ mod tests {
             ));
             let mut ports = ports::new(&[], &[]);
             assert_eq!(
-                firmware_stream::open(&mut ports, length).err(),
+                firmware_stream::open(&mut ports, length, file_name, source_byte_limit).err(),
                 Some(source_load_error::invalid_input)
             );
             assert!(ports.selections.is_empty());
@@ -739,7 +918,10 @@ mod tests {
         ] {
             let mut ports = ports::new(&[entry(file_name, 0x31, 3)], b"elf");
             ports.files[index].1 = bytes.to_vec();
-            assert_eq!(firmware_stream::open(&mut ports, 3).err(), Some(error));
+            assert_eq!(
+                firmware_stream::open(&mut ports, 3, file_name, source_byte_limit).err(),
+                Some(error)
+            );
             assert_eq!(ports.selections.len(), selections);
         }
         assert_eq!(hash_bytes(fnv_offset, b"hello"), 0xa430d84680aabd0b);
@@ -772,7 +954,8 @@ mod tests {
                 &payload[..]
             };
             let mut ports = ports::new(&[entry(file_name, 0x31, 4101)], physical);
-            let mut stream = firmware_stream::open(&mut ports, 4101).unwrap();
+            let mut stream =
+                firmware_stream::open(&mut ports, 4101, file_name, source_byte_limit).unwrap();
             let mut memory = ram {
                 bytes: vec![0xa5; 16 * 4096],
                 fail_write: failure == 3,

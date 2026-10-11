@@ -4,13 +4,15 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
 //! Bounded userspace break and declared-absent-path policies.
-//! The veil answers brk/access/openat, captures the fourth live pathname, then retires.
-//! This supplies no heap growth, general filesystem or Linux exit service.
+//! The veil answers brk/access/openat, captures the fourth live pathname and
+//! consumes a separately retained native source before retiring that request.
+//! This supplies no fourth Linux return, file open, caller copyout or Linux exit.
 
 use anomalous_veil_protocol::{
     caller_read_operation, complete_operation, completion_action, invocation,
     loader_policy::{self, access_outcome, read_error, record_size, startup_policy},
     native_status, request_operation, request_size,
+    source_read::{self, source_binding, source_report},
 };
 use core::{arch::global_asm, panic::PanicInfo, ptr};
 
@@ -19,6 +21,26 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".data.elf_canary")]
 static anomalous_linux_veil_data_canary: u64 = 0x454c_465f_4441_5441;
+
+// The host fills only this dedicated inert binding after independently checking
+// the original zero record, preserved policy and canary. Volatile reads below
+// observe provisioned data; numeric fields alone convey no source authority.
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".data.file_source")]
+static anomalous_linux_veil_file_source: [u8; source_read::binding_size] =
+    [0; source_read::binding_size];
+
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".bss.file_source_report")]
+static mut anomalous_linux_veil_file_source_report: [u8; source_read::report_size] =
+    [0; source_read::report_size];
+
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".bss.file_source_buffer")]
+static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chunk_limit] =
+    [0; source_read::source_chunk_limit];
+
+const source_boundary_witness: u64 = 0x801ff8;
 
 #[repr(C)]
 struct call_record {
@@ -169,6 +191,217 @@ fn caller_byte(sequence: u64, address: u64) -> Result<u8, read_error> {
     }
 }
 
+fn file_binding() -> source_binding {
+    assert_eq!(
+        ptr::addr_of!(anomalous_linux_veil_file_source) as u64,
+        0x800000 + source_read::binding_offset as u64
+    );
+    let mut bytes = [0; source_read::binding_size];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        // SAFETY: Exact initialized binding retained in this task's RW mapping.
+        *byte = unsafe {
+            ptr::read_volatile(
+                ptr::addr_of!(anomalous_linux_veil_file_source)
+                    .cast::<u8>()
+                    .add(index),
+            )
+        };
+    }
+    source_binding::decode(&bytes).expect("invalid file source binding")
+}
+
+fn source_buffer() -> *mut u8 {
+    ptr::addr_of_mut!(anomalous_linux_veil_file_source_buffer).cast()
+}
+
+fn fill_source_buffer(value: u8) {
+    for index in 0..source_read::source_chunk_limit {
+        // SAFETY: This task exclusively owns the exact linker-bounded BSS
+        // buffer. No Rust reference or source reader survives a native call.
+        unsafe { ptr::write_volatile(source_buffer().add(index), value) };
+    }
+}
+
+fn check_source_buffer(start: usize, value: u8) {
+    assert!(start <= source_read::source_chunk_limit);
+    for index in start..source_read::source_chunk_limit {
+        // SAFETY: Observe the complete retained BSS suffix after each gate.
+        assert_eq!(
+            unsafe { ptr::read_volatile(source_buffer().add(index)) },
+            value
+        );
+    }
+}
+
+fn set_boundary_witness(value: u8) {
+    for index in 0..8 {
+        // SAFETY: The admitted native RW region covers two complete pages;
+        // linker assertions reserve its final eight bytes outside static data.
+        unsafe { ptr::write_volatile((source_boundary_witness + index) as *mut u8, value) };
+    }
+}
+
+fn check_source_canaries(witness: u8) {
+    // SAFETY: This admitted RX entry begins with CLD (0xfc), independently
+    // inspected by the host. Witness the actual rejected RX destination too.
+    assert_eq!(unsafe { ptr::read_volatile(0x400000 as *const u8) }, 0xfc);
+    // SAFETY: Existing initialized canary and explicitly reserved RW tail.
+    assert_eq!(
+        unsafe { ptr::read_volatile(ptr::addr_of!(anomalous_linux_veil_data_canary)) },
+        0x454c_465f_4441_5441
+    );
+    for index in 0..8 {
+        assert_eq!(
+            unsafe { ptr::read_volatile((source_boundary_witness + index) as *const u8) },
+            witness
+        );
+    }
+}
+
+fn source_probe(arguments: [u64; 6], expected: native_status) {
+    let record = call(source_read::source_read_operation, arguments);
+    assert_eq!(
+        (record.status, record.value, record.auxiliary),
+        (expected as u64, 0, 0)
+    );
+    check_source_buffer(0, 0xa5);
+    check_source_canaries(0xa5);
+}
+
+fn source_probes(sequence: u64, binding: source_binding) {
+    assert!(sequence > 1 && binding.length() >= source_read::stream_first_chunk as u64);
+    let grant = binding.grant();
+    let destination = source_buffer() as u64;
+    fill_source_buffer(0xa5);
+    set_boundary_witness(0xa5);
+    source_probe([0, grant, 0, destination, 1, 0], native_status::invalid);
+    source_probe(
+        [sequence - 1, grant, 0, destination, 1, 0],
+        native_status::invalid,
+    );
+    source_probe(
+        [sequence, grant + 1, 0, destination, 1, 0],
+        native_status::denied,
+    );
+    source_probe(
+        [sequence, grant, 0, destination, 0, 0],
+        native_status::invalid,
+    );
+    source_probe(
+        [
+            sequence,
+            grant,
+            0,
+            destination,
+            source_read::source_chunk_limit as u64 + 1,
+            0,
+        ],
+        native_status::invalid,
+    );
+    source_probe(
+        [sequence, grant, u64::MAX, destination, 2, 0],
+        native_status::invalid,
+    );
+    source_probe(
+        [sequence, grant, binding.length(), destination, 1, 0],
+        native_status::invalid,
+    );
+    source_probe(
+        [sequence, grant, 0, 0x400000, 1, 0],
+        native_status::bad_copy,
+    );
+    source_probe(
+        [sequence, grant, 0, source_boundary_witness, 16, 0],
+        native_status::bad_copy,
+    );
+    source_probe(
+        [sequence, grant, 0, destination, 1, 1],
+        native_status::invalid,
+    );
+    fill_source_buffer(0);
+    set_boundary_witness(0);
+    check_source_buffer(0, 0);
+    check_source_canaries(0);
+}
+
+fn publish_source_report(length: u64, fnv64: u64, chunks: u64) {
+    let bytes = source_report::new(length, fnv64, chunks)
+        .expect("invalid consumed source report")
+        .encode();
+    for (index, byte) in bytes.iter().enumerate() {
+        // SAFETY: The first dedicated BSS record belongs exclusively to this
+        // task. The supervisor observes it only while this task is suspended.
+        unsafe {
+            ptr::write_volatile(
+                ptr::addr_of_mut!(anomalous_linux_veil_file_source_report)
+                    .cast::<u8>()
+                    .add(index),
+                *byte,
+            );
+        }
+    }
+}
+
+fn consume_file_source(sequence: u64) {
+    let binding = file_binding();
+    assert_eq!(
+        ptr::addr_of!(anomalous_linux_veil_file_source_report) as u64,
+        0x800000 + source_read::report_offset as u64
+    );
+    assert_eq!(source_buffer() as u64, 0x8000d0);
+    source_probes(sequence, binding);
+    let mut offset = 0u64;
+    let mut hash = source_read::fnv_offset;
+    let mut chunks = 0u64;
+    while offset < binding.length() {
+        let capacity = if offset == 0 {
+            source_read::stream_first_chunk
+        } else {
+            source_read::source_chunk_limit
+        };
+        let length = (binding.length() - offset).min(capacity as u64) as usize;
+        check_source_buffer(0, 0);
+        let record = call(
+            source_read::source_read_operation,
+            [
+                sequence,
+                binding.grant(),
+                offset,
+                source_buffer() as u64,
+                length as u64,
+                0,
+            ],
+        );
+        assert_eq!(
+            (record.status, record.value, record.auxiliary),
+            (native_status::ok as u64, length as u64, 0)
+        );
+        for index in 0..length {
+            // SAFETY: Successful exact source copy initialized this retained
+            // private buffer; hash only bytes actually observed after the gate.
+            hash = source_read::hash_byte(hash, unsafe {
+                ptr::read_volatile(source_buffer().add(index))
+            });
+        }
+        check_source_buffer(length, 0);
+        check_source_canaries(0);
+        offset = offset
+            .checked_add(length as u64)
+            .expect("source offset exhausted");
+        chunks = chunks.checked_add(1).expect("source chunks exhausted");
+        publish_source_report(offset, hash, chunks);
+        fill_source_buffer(0);
+    }
+    assert_eq!(offset, binding.length());
+    assert_eq!(hash, binding.fnv64());
+    assert_eq!(
+        Some(chunks),
+        source_read::stream_chunk_count(binding.length())
+    );
+    check_source_buffer(0, 0);
+    check_source_canaries(0);
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     assert!(matches!(role, 1 | 2) && reserved == 0);
@@ -213,6 +446,7 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     copy_probes(fourth.sequence(), fourth.arguments()[1]);
     loader_policy::capture_openat_path(fourth, |address| caller_byte(fourth.sequence(), address))
         .expect("incomplete live loader pathname capture");
+    consume_file_source(fourth.sequence());
     // A complete observation grants no namespace answer or Linux return. Any
     // malformed request, read fault or exhausted work reaches the failure UD2.
     retire(fourth.sequence())

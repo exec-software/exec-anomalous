@@ -170,10 +170,26 @@ VirtualBox's existing capability refusal remains separate. The
 [Read-only File Service Log](../../notebook/Development/2026-10-11%20Read-only%20File%20Service%20Log.md)
 records both host and guest evidence and their limits.
 
-The portable model currently borrows a complete contiguous byte slice. Native
-integration needs a separately retained file source and chunk-readable backend:
-the selected libc is 2,190,608 bytes, beyond the current 512 KiB guest source
-profile. Authenticated caller identity, fresh service incarnations, staged
+[ADR 0085](../adr/0085-native-retained-file-source-reads.md) adds a separate
+retained file source to the default-off guest proof. The native veil reads the
+complete pinned libc in bounded chunks while invocation 4 stays suspended.
+The source adds 535 owned pages and one lease, without changing the launch plan,
+its 512 KiB source budget, the 88 Linux user pages or the existing three replies.
+A distinct native deployment binding leaves ANLPOL03 unchanged. The kernel
+checks both its delivered stream and a report derived from bytes consumed by
+userspace. Ten rejected reads preserve destination witnesses. The
+[Native File Source Log](../../notebook/Development/2026-10-11%20Native%20File%20Source%20Log.md)
+records qualification and exact remaining limits.
+
+TCG/KVM at 96/320 MiB and all 29 required/affected commands passed. Six negative
+provisioning cases refused before userspace entry. The final audit preserves an
+earlier pressure abort and a narrowly reviewed diagnostic-only editor image
+change; no OOM kill was observed. VirtualBox still refuses its existing CPU
+capability gate and does not qualify this source-read path.
+
+The portable file-service model still borrows a contiguous byte slice. A
+chunk-backed adapter must join the new source read to descriptor publication.
+Authenticated caller identity, fresh service incarnations, staged
 copyout and reply completion must join descriptor/offset publication, including
 the veil's delayed acknowledgement and fault/lost-reply containment. Those
 native guarantees are not established by a host callback. Regular-file guest

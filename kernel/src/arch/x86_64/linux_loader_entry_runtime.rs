@@ -22,11 +22,18 @@ use crate::scheduler::{
 };
 use crate::task::{task_state, task_table};
 use crate::time::monotonic_instant;
+use anomalous_veil_protocol::source_read::{source_binding, source_request};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const completion_status: u64 = 0x4c45;
 const max_entries: u64 = 10000;
+const file_binding_offset: usize = 136;
+const file_report_address: u64 = 0x8000b0;
+const file_source_name: &[u8] = b"opt/anomalous/linux-loader-file-source";
+const file_source_limit: u64 = 8 * 1024 * 1024;
+const fnv_offset: u64 = 0xcbf29ce484222325;
+const fnv_prime: u64 = 0x100000001b3;
 static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
 static storage_busy: AtomicBool = AtomicBool::new(false);
@@ -109,6 +116,17 @@ impl copy_observation {
             })
     }
 }
+// Retain only bounded counters and the guest's consumed-byte report. In
+// particular, these observations never enlarge the by-value run_observation.
+struct file_copy_observation {
+    attempts: u64,
+    successes: u64,
+    rejections: u64,
+    delivered_bytes: u64,
+    delivered_fnv64: u64,
+    ordered: bool,
+    report: [u8; 32],
+}
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -118,6 +136,9 @@ struct runtime {
     cpu: application_cpu::cpu_session_group<3>,
     tls: task_tls::session_group<3>,
     source: source_controller,
+    file_source: source_controller,
+    file_binding: source_binding,
+    file_copy: file_copy_observation,
     selected: usize,
     started: [bool; 3],
     terminal: [bool; 3],
@@ -265,14 +286,17 @@ impl runtime {
             && sequence != 0
             && sequence == self.sequence
             && self.pending.as_ref().is_some_and(|authority| {
-                self.execution
-                    .validate_suspended_caller(
-                        &self.tasks,
-                        &self.circles,
-                        &self.scheduler,
-                        authority,
-                    )
-                    .is_ok()
+                authority.caller() == self.identities[0]
+                    && authority.veil() == self.identities[2]
+                    && self
+                        .execution
+                        .validate_suspended_caller(
+                            &self.tasks,
+                            &self.circles,
+                            &self.scheduler,
+                            authority,
+                        )
+                        .is_ok()
             })
     }
     fn scratch_is_clear(&self) -> bool {
@@ -280,6 +304,182 @@ impl runtime {
             // SAFETY: Initialized exclusively retained scratch; witness wipe.
             unsafe { ptr::read_volatile(byte) == 0 }
         })
+    }
+    fn clear_scratch(&mut self) {
+        for byte in &mut self.copy_scratch {
+            // SAFETY: Exclusive initialized BSS scratch, including error paths.
+            unsafe { ptr::write_volatile(byte, 0) };
+        }
+    }
+    fn read_file_source(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        if (self.raw_calls, self.caller_returns) != (4, 3)
+            || !self.authenticated_request(self.sequence)
+            || !self.scratch_is_clear()
+        {
+            fail("loader_file_read_phase");
+        }
+        let frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, frame) {
+            fail("loader_file_read_frame");
+        }
+        // SAFETY: The sealed blocked caller and retained supervisor frame were
+        // authenticated above. No task, mapping or pending authority can change
+        // during this IF-clear source/copy interval.
+        let before = frame_words(unsafe { ptr::read(frame) });
+        if self.terminal_frames[0] != before {
+            fail("loader_file_read_pending_frame");
+        }
+        let request = self.request;
+        let sequence = self.sequence;
+        let pending_sequence = self.pending.as_ref().unwrap().sequence();
+        self.file_copy.attempts += 1;
+        let reply = self.copy_file_source(value);
+        self.clear_scratch();
+        if !self.scratch_is_clear()
+            || !self.authenticated_request(sequence)
+            || self.sequence != sequence
+            || self.request != request
+            || self.waiting.is_some()
+            || self.pending.as_ref().unwrap().sequence() != pending_sequence
+            || frame_words(unsafe { ptr::read(frame) }) != before
+        {
+            fail("loader_file_read_effect");
+        }
+        if reply.0 == 0 {
+            self.file_copy.successes += 1;
+        } else {
+            self.file_copy.rejections += 1;
+        }
+        reply
+    }
+    fn copy_file_source(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        let read = match source_request::decode(
+            self.sequence,
+            self.file_binding,
+            [
+                value.destination_index,
+                value.source_index,
+                value.data,
+                value.register_10,
+                value.register_8,
+                value.register_9,
+            ],
+        ) {
+            Ok(read) => read,
+            Err(status) => return (status as u64, 0, 0),
+        };
+        let Some(delivered_bytes) = self
+            .file_copy
+            .delivered_bytes
+            .checked_add(read.length as u64)
+        else {
+            return (4, 0, 0);
+        };
+        // Preflight the entire current veil destination before any source I/O.
+        // A later copy repeats these checks; this is not durable permission.
+        if self
+            .execution
+            .preflight_to_user(
+                &self.tasks,
+                &self.circles,
+                &self.scheduler,
+                self.identities[2],
+                read.destination,
+                read.length,
+            )
+            .is_err()
+        {
+            return (3, 0, 0);
+        }
+        let reader = self
+            .file_source
+            .reader()
+            .unwrap_or_else(|e| fail(e.as_str()));
+        // SAFETY: Sole BSP, IF/NMI excluded. This sealed independent source
+        // remains retained; the execution owner's alias is already live. The
+        // initialized supervisor BSS scratch is disjoint from every source and
+        // task lease, and is wiped before any return, including read failures.
+        if unsafe {
+            self.execution.read_loader_source(
+                &reader,
+                read.offset,
+                &mut self.copy_scratch[..read.length],
+            )
+        }
+        .is_err()
+        {
+            return (3, 0, 0);
+        }
+        if self
+            .execution
+            .copy_to_user(
+                &self.tasks,
+                &self.circles,
+                &self.scheduler,
+                self.identities[2],
+                read.destination,
+                &self.copy_scratch[..read.length],
+            )
+            .is_err()
+        {
+            return (3, 0, 0);
+        }
+        let expected_length = if self.file_copy.delivered_bytes == 0 {
+            self.file_binding.length().min(17)
+        } else {
+            self.file_binding
+                .length()
+                .saturating_sub(self.file_copy.delivered_bytes)
+                .min(caller_read_capacity as u64)
+        };
+        self.file_copy.ordered &=
+            read.offset == self.file_copy.delivered_bytes && read.length as u64 == expected_length;
+        for byte in &self.copy_scratch[..read.length] {
+            self.file_copy.delivered_fnv64 =
+                (self.file_copy.delivered_fnv64 ^ u64::from(*byte)).wrapping_mul(fnv_prime);
+        }
+        self.file_copy.delivered_bytes = delivered_bytes;
+        (0, read.length as u64, 0)
+    }
+    fn capture_file_report(&mut self) {
+        if !self.authenticated_request(self.sequence)
+            || self.file_copy.report != [0; 32]
+            || !self.scratch_is_clear()
+        {
+            fail("loader_file_report_state");
+        }
+        self.execution
+            .copy_from_user(
+                &self.tasks,
+                &self.circles,
+                &self.scheduler,
+                self.identities[2],
+                file_report_address,
+                &mut self.file_copy.report,
+            )
+            .unwrap_or_else(|_| fail("loader_file_report_copy"));
+        let word = |offset| {
+            u64::from_le_bytes(
+                self.file_copy.report[offset..offset + 8]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let chunks =
+            1 + (self.file_binding.length() - self.file_binding.length().min(17)).div_ceil(4096);
+        if &self.file_copy.report[..8] != b"ANFSR001"
+            || word(8) != self.file_binding.length()
+            || word(16) != self.file_binding.fnv64()
+            || word(24) != chunks
+            || !self.file_copy.ordered
+            || self.file_copy.delivered_bytes != self.file_binding.length()
+            || self.file_copy.delivered_fnv64 != self.file_binding.fnv64()
+            || self.file_copy.successes != chunks
+            || self.file_copy.rejections != 10
+            || self.file_copy.attempts != chunks + 10
+        {
+            fail("loader_file_report_evidence");
+        }
     }
     fn read_caller(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !caller_read_phase(self.raw_calls, self.caller_returns)
@@ -309,10 +509,7 @@ impl runtime {
         let sequence = self.sequence;
         self.copy.attempts += 1;
         let reply = self.copy_caller_bytes(value);
-        for byte in &mut self.copy_scratch {
-            // SAFETY: Exclusive initialized BSS scratch, including error paths.
-            unsafe { ptr::write_volatile(byte, 0) };
-        }
+        self.clear_scratch();
         if !self.scratch_is_clear()
             || !self.authenticated_request(sequence)
             || self.sequence != sequence
@@ -405,6 +602,17 @@ impl runtime {
         // authenticated before preparation. Neither mapping can be withdrawn.
         let before = unsafe { ptr::read(caller_frame) };
         if completion.action == 2 {
+            let request = self.request;
+            let pending_sequence = self.pending.as_ref().unwrap().sequence();
+            self.capture_file_report();
+            if self.request != request
+                || !self.authenticated_request(completion.sequence)
+                || self.waiting.is_some()
+                || self.pending.as_ref().unwrap().sequence() != pending_sequence
+                || frame_words(unsafe { ptr::read(caller_frame) }) != frame_words(before)
+            {
+                fail("loader_file_report_effect");
+            }
             // Native copy evidence only: userspace owns byte interpretation and
             // decides when its pathname read has reached a terminator. Validate
             // the complete suspended frame and fresh journal before consuming
@@ -544,6 +752,12 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         address!(x86_64_linux_loader_entry_data_end),
         8192,
     );
+    let file_binding = source_binding::decode(
+        native_rw
+            .get(file_binding_offset..file_binding_offset + 32)
+            .unwrap_or_else(|| fail("loader_file_binding_extent")),
+    )
+    .unwrap_or_else(|_| fail("loader_file_binding"));
     // SAFETY: Exclusive BSS; every field is initialized before a runtime
     // reference exists. CPU/source/launch owners never move after activation.
     unsafe {
@@ -557,6 +771,26 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
             source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
                 .unwrap_or_else(|e| fail(e.as_str())),
         );
+        ptr::addr_of_mut!((*pointer).file_source).write(
+            source_controller::new_configured(
+                file_binding.grant(),
+                file_binding.length(),
+                file_binding.fnv64(),
+                file_source_name,
+                file_source_limit,
+            )
+            .unwrap_or_else(|e| fail(e.as_str())),
+        );
+        ptr::addr_of_mut!((*pointer).file_binding).write(file_binding);
+        ptr::addr_of_mut!((*pointer).file_copy).write(file_copy_observation {
+            attempts: 0,
+            successes: 0,
+            rejections: 0,
+            delivered_bytes: 0,
+            delivered_fnv64: fnv_offset,
+            ordered: true,
+            report: [0; 32],
+        });
         ptr::addr_of_mut!((*pointer).selected).write(0);
         ptr::addr_of_mut!((*pointer).started).write([true, false, false]);
         ptr::addr_of_mut!((*pointer).terminal).write([false; 3]);
@@ -585,8 +819,12 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
         let cpu = &mut *ptr::addr_of_mut!((*pointer).cpu);
         cpu.prepare_linux().unwrap_or_else(|e| fail(e));
         let source = &mut *ptr::addr_of_mut!((*pointer).source);
+        let file_source = &mut *ptr::addr_of_mut!((*pointer).file_source);
         if let Err(error) = source.import(allocator) {
             source
+                .finish(allocator)
+                .unwrap_or_else(|e| fail(e.as_str()));
+            file_source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
             if !cpu.finish() {
@@ -600,6 +838,25 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
             || source.chunks() != plan.source_length.div_ceil(4096)
         {
             fail("loader_source_binding");
+        }
+        if let Err(error) = file_source.import(allocator) {
+            file_source
+                .finish(allocator)
+                .unwrap_or_else(|e| fail(e.as_str()));
+            source
+                .finish(allocator)
+                .unwrap_or_else(|e| fail(e.as_str()));
+            if !cpu.finish() {
+                fail("loader_file_import_cpu_restore");
+            }
+            fail(error.as_str());
+        }
+        if !file_source.is_ready()
+            || file_source.length() != file_binding.length()
+            || file_source.observed_fnv64() != file_binding.fnv64()
+            || file_source.chunks() != file_binding.length().div_ceil(4096)
+        {
+            fail("loader_file_source_binding");
         }
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
@@ -615,6 +872,9 @@ fn initialize(allocator: &mut frame_allocator<'_>, plan: &native_plan) -> &'stat
             execution
                 .finish(allocator, tasks, circles)
                 .unwrap_or_else(|e| fail(e));
+            file_source
+                .finish(allocator)
+                .unwrap_or_else(|e| fail(e.as_str()));
             source
                 .finish(allocator)
                 .unwrap_or_else(|e| fail(e.as_str()));
@@ -657,13 +917,14 @@ fn run_owned(
     }
     // SAFETY: All retained owners are initialized at their final BSS addresses.
     unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
-    let source_pages = plan.source_length.div_ceil(4096) as usize;
+    let source_pages =
+        (plan.source_length.div_ceil(4096) + state.file_binding.length().div_ceil(4096)) as usize;
     let live = allocator.accounting();
     if live.free.checked_add(152 + source_pages) != Some(initial.free)
         || live.data_owned != initial.data_owned + 124 + source_pages
         || live.table_owned != initial.table_owned + 28
-        || live.active_leases != initial.active_leases + 22
-        || live.bound_leases != initial.bound_leases + 22
+        || live.active_leases != initial.active_leases + 23
+        || live.bound_leases != initial.bound_leases + 23
     {
         fail("loader_live_ownership");
     }
@@ -728,7 +989,7 @@ fn run_owned(
         || state.raw_calls != 4
         || state.caller_returns != 3
         || state.next_sequence != 5
-        || state.calls != 65 + state.path_copies[2].length as u64
+        || state.calls != 65 + state.path_copies[2].length as u64 + state.file_copy.attempts
         || state.path_copies[0].attempts != 25
         || state.path_copies[0].successes != 19
         || state.path_copies[0].rejections != 6
@@ -770,6 +1031,7 @@ fn run_owned(
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|e| fail(e));
+    unsafe { state.file_source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     unsafe { state.source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     let scheduler = state
         .scheduler
@@ -777,6 +1039,7 @@ fn run_owned(
         .unwrap_or_else(|_| fail("loader_final_scheduler"));
     if allocator.accounting() != initial
         || !state.source.is_released()
+        || !state.file_source.is_released()
         || state.circles.accounting() != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -1022,6 +1285,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.read_caller(value);
             frame
         }
+        23 if state.selected == 2 && state.started[2] => {
+            reply = state.read_file_source(value);
+            frame
+        }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
             if [
                 value.destination_index,
@@ -1127,12 +1394,22 @@ pub(super) fn run() -> ! {
     if !interrupts::scheduler_interrupts_are_masked() {
         fail("loader_final_interrupts");
     }
+    // SAFETY: This one-shot run has withdrawn active dispatch, retired every
+    // task and completed all source/alias cleanup. No handler or subsequent run
+    // can mutate retained diagnostics while the final transcript is emitted.
+    // Borrowing them avoids expanding the stack-heavy by-value run observation.
+    let retained_state = unsafe { &*storage.0.get().cast::<runtime>() };
+    let file_binding = &retained_state.file_binding;
+    let file_copy = &retained_state.file_copy;
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ready","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":{},"source_fnv64":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.ready","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":{},"source_fnv64":{},"file_source_bytes":{},"file_source_fnv64":{},"file_source_pages":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"{}"}}"#,
         plan.source_length,
         plan.source_fnv64,
+        file_binding.length(),
+        file_binding.fnv64(),
+        file_binding.length().div_ceil(4096),
         plan.entry,
         plan.stack_pointer,
         plan.reported_main_entry,
@@ -1226,6 +1503,24 @@ pub(super) fn run() -> ! {
         serial,
         r#"","copy_attempts":{},"copy_successes":{},"copy_rejections":{},"pending_preserved":true}}"#,
         copy.attempts, copy.successes, copy.rejections
+    );
+    let report_word =
+        |offset| u64::from_le_bytes(file_copy.report[offset..offset + 8].try_into().unwrap());
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.file_source","level":"info","sequence":4,"grant":{},"source_bytes":{},"source_fnv64":{},"source_pages":{},"attempts":{},"successes":{},"rejections":{},"delivered_bytes":{},"delivered_fnv64":{},"guest_bytes":{},"guest_fnv64":{},"guest_chunks":{},"pending_preserved":true,"scratch_cleared":true,"source_cleared":true}}"#,
+        file_binding.grant(),
+        file_binding.length(),
+        file_binding.fnv64(),
+        file_binding.length().div_ceil(4096),
+        file_copy.attempts,
+        file_copy.successes,
+        file_copy.rejections,
+        file_copy.delivered_bytes,
+        file_copy.delivered_fnv64,
+        report_word(8),
+        report_word(16),
+        report_word(24)
     );
     let _ = writeln!(
         serial,

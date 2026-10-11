@@ -12,6 +12,12 @@ pub(super) const stack_start: u64 = 0x7fff_0000_0000;
 pub(super) const stack_end: u64 = stack_start + 65536;
 const program_hash: &str = "913a39cd38f353497086bcf317b12f91f93c23b51869cea763b8340b4f84cfd3";
 const interpreter_hash: &str = "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14";
+pub(super) const file_source_limit: usize = 8 * 1024 * 1024;
+pub(super) const file_source_grant: u64 = 0x4c45_0002;
+pub(super) const file_source_name: &str = "opt/anomalous/linux-loader-file-source";
+const file_source_hash: &str = "85e64f97e348786a8fb4d9f3d52fec289e2fb86bba20f0731dfe61990525e0f7";
+const file_binding_offset: usize = 136;
+const file_binding_size: usize = 32;
 const prefix: &str = "x86_64_linux_loader_entry";
 const policy_magic: u64 = u64::from_le_bytes(*b"ANLPOL03");
 const policy_size: usize = 128;
@@ -79,6 +85,52 @@ fn install_policy(data: &mut [u8], initial_break: u64) -> Result<(), String> {
     }
     policy_prefix.copy_from_slice(&policy);
     Ok(())
+}
+
+// Independent host encoding of the native immutable-source deployment facts.
+// This does not modify the Linux policy or grant access by itself.
+fn file_binding(bytes: &[u8]) -> Result<[u8; file_binding_size], String> {
+    if bytes.is_empty() || bytes.len() > file_source_limit {
+        return Err("file source is outside its explicit8MiB provisioning budget".into());
+    }
+    let mut binding = [0; file_binding_size];
+    for (slot, value) in binding.chunks_exact_mut(8).zip([
+        u64::from_le_bytes(*b"ANFSB001"),
+        file_source_grant,
+        bytes.len() as u64,
+        fnv64(bytes),
+    ]) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    Ok(binding)
+}
+
+fn install_file_binding(data: &mut [u8], bytes: &[u8]) -> Result<(), String> {
+    let binding = file_binding(bytes)?;
+    if data.len() != file_binding_offset + file_binding_size
+        || data[file_binding_offset..].iter().any(|byte| *byte != 0)
+    {
+        return Err("native file binding requires its exact reserved zero deployment area".into());
+    }
+    data[file_binding_offset..].copy_from_slice(&binding);
+    Ok(())
+}
+
+pub(super) fn retained_file_source(root: &Path) -> Result<Vec<u8>, String> {
+    let output = root.join("build/linux-loader-entry");
+    let file = held_bytes(&output.join("file-source.bin"), file_source_limit)?;
+    if sha256(&file)? != file_source_hash {
+        return Err("retained file source differs from its pinned SHA-256".into());
+    }
+    let expected = file_binding(&file)?;
+    let data = held_bytes(&output.join("data.bin"), 8192)?;
+    if data.len() != file_binding_offset + file_binding_size
+        || data[file_binding_offset..] != expected
+        || held_bytes(&output.join("file-binding.bin"), file_binding_size)? != expected
+    {
+        return Err("retained file binding differs from independently rebuilt source facts".into());
+    }
+    Ok(file)
 }
 
 pub(super) fn fnv64(bytes: &[u8]) -> u64 {
@@ -442,6 +494,13 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             "installed true/interpreter hashes changed; review new inputs explicitly".into(),
         );
     }
+    let configured_file = env::var_os("ANOMALOUS_LINUX_LOADER_LIBC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/lib/x86_64-linux-gnu/libc.so.6"));
+    let file_source = held_bytes(&configured_file, file_source_limit)?;
+    if sha256(&file_source)? != file_source_hash {
+        return Err("configured libc hash changed; review new input explicitly".into());
+    }
     let random = retained_random(&output)?;
     let process = process(&program, &interpreter, &random)?;
     let plan = process
@@ -455,6 +514,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         ("source.bin", &process.source),
         ("stack.bin", &process.stack),
         ("plan.bin", &plan),
+        ("file-source.bin", &file_source),
     ] {
         fs::write(output.join(name), bytes).map_err(|e| e.to_string())?;
     }
@@ -472,11 +532,30 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     )?;
     let mut native =
         elf_application_artifact::inspect_vessel(root, &native_path, "anomalous_linux_veil", true)?;
+    let native_symbols = native_application_artifact::listing(root, &native_path)?;
+    for (suffix, expected) in [
+        ("file_source_binding_start", 0x800088),
+        ("file_source_binding_end", 0x8000a8),
+        ("file_source_report_start", 0x8000b0),
+        ("file_source_report_end", 0x8000d0),
+    ] {
+        if symbol_u64_from_listing(&native_symbols, &format!("anomalous_linux_veil_{suffix}"))?
+            != expected
+        {
+            return Err("native source binding/report deployment geometry changed".into());
+        }
+    }
     // Inspect the original ELF first, then populate only its reserved deployment
     // data prefix. The original canary and every later initialized byte survive.
     install_policy(&mut native.rw, process.words[15])?;
+    install_file_binding(&mut native.rw, &file_source)?;
     validate_policy(&native.rw[..policy_size], process.words[15])?;
     fs::write(output.join("policy.bin"), &native.rw[..policy_size]).map_err(|e| e.to_string())?;
+    fs::write(
+        output.join("file-binding.bin"),
+        &native.rw[file_binding_offset..],
+    )
+    .map_err(|e| e.to_string())?;
     let artifact = artifact {
         object: output.join("payload.o"),
         blobs: [plan, native.rx, native.rw],
@@ -515,6 +594,14 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         sha256(&artifact.blobs[2][..policy_size])?
     );
     fs::write(output.join("report.json"), report).map_err(|e| e.to_string())?;
+    let report = format!(
+        "{{\"scope\":\"host-provisioned-native-file-source\",\"executed\":false,\"mapped_into_linux\":false,\"fw_cfg_name\":\"{file_source_name}\",\"grant\":{file_source_grant},\"bytes\":{},\"pages\":{},\"sha256\":\"{file_source_hash}\",\"fnv64\":{},\"binding_sha256\":\"{}\",\"binding_offset\":136,\"binding_bytes\":32,\"report_offset\":176,\"report_bytes\":32,\"source_budget_bytes\":{file_source_limit},\"read_budget_bytes\":4096,\"trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        file_source.len(),
+        file_source.len().div_ceil(4096),
+        fnv64(&file_source),
+        sha256(&artifact.blobs[2][file_binding_offset..])?
+    );
+    fs::write(output.join("file-source-report.json"), report).map_err(|e| e.to_string())?;
     Ok(artifact)
 }
 
@@ -533,6 +620,11 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
             .ok_or("loader linked native data lacks its policy prefix")?,
         initial_break,
     )?;
+    let file_source = retained_file_source(root)?;
+    if artifact.blobs[2].get(file_binding_offset..) != Some(file_binding(&file_source)?.as_slice())
+    {
+        return Err("linked file source binding differs from retained provisioning".into());
+    }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
     let symbols = native_application_artifact::listing(root, path)?;
@@ -603,6 +695,9 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         || bytes
             .windows(8)
             .any(|value| value == b"ANLPOL02" || value == b"ANLPOL03")
+        || bytes
+            .windows(8)
+            .any(|value| value == b"ANFSB001" || value == b"ANFSR001")
         || bytes
             .windows(b"kernel.linux_loader_entry_test".len())
             .any(|value| value == b"kernel.linux_loader_entry_test")
@@ -793,12 +888,54 @@ mod tests {
     }
 
     #[test]
+    fn file_binding_is_exact_separate_and_rejects_reserved_data_changes() {
+        let file = [0x37; 8193];
+        let binding = file_binding(&file).unwrap();
+        assert_eq!(&binding[..8], b"ANFSB001");
+        assert_eq!(&binding[8..16], &file_source_grant.to_le_bytes());
+        assert_eq!(&binding[16..24], &8193u64.to_le_bytes());
+        assert_eq!(&binding[24..], &fnv64(&file).to_le_bytes());
+        assert!(file_binding(&[]).is_err());
+        assert!(file_binding(&vec![0; file_source_limit + 1]).is_err());
+        let mut original = vec![0x53; file_binding_offset];
+        original.resize(file_binding_offset + file_binding_size, 0);
+        let mut data = original.clone();
+        install_file_binding(&mut data, &file).unwrap();
+        assert_eq!(
+            &data[..file_binding_offset],
+            &original[..file_binding_offset]
+        );
+        assert_eq!(&data[file_binding_offset..], &binding);
+        for index in file_binding_offset..original.len() {
+            let mut occupied = original.clone();
+            occupied[index] = 1;
+            let before = occupied.clone();
+            assert!(install_file_binding(&mut occupied, &file).is_err());
+            assert_eq!(occupied, before);
+        }
+        for length in [
+            0,
+            file_binding_offset,
+            original.len() - 1,
+            original.len() + 1,
+        ] {
+            let mut wrong = original.clone();
+            wrong.resize(length, 0);
+            let before = wrong.clone();
+            assert!(install_file_binding(&mut wrong, &file).is_err());
+            assert_eq!(wrong, before);
+        }
+    }
+
+    #[test]
     fn default_image_rejects_new_profile_markers() {
         verify_absent("ordinary", b"ordinary").unwrap();
         assert!(verify_absent("x86_64_linux_loader_entry_payload_start", b"").is_err());
         assert!(verify_absent("", b"ANLEPLN1").is_err());
         assert!(verify_absent("", b"ANLPOL02").is_err());
         assert!(verify_absent("", b"ANLPOL03").is_err());
+        assert!(verify_absent("", b"ANFSB001").is_err());
+        assert!(verify_absent("", b"ANFSR001").is_err());
         assert!(verify_absent("", b"kernel.linux_loader_entry_test.ready").is_err());
     }
 }

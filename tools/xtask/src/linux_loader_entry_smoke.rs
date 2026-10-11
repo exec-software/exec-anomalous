@@ -3,7 +3,7 @@ use super::*;
 use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
 
 pub(super) const feature: &str = "linux_loader_entry_test";
-const events: [&str; 18] = [
+const events: [&str; 19] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
     "boot.omen.accepted",
@@ -21,6 +21,7 @@ const events: [&str; 18] = [
     "kernel.linux_loader_entry_test.reply",
     "kernel.linux_loader_entry_test.boundary",
     "kernel.linux_loader_entry_test.terminal_copy",
+    "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
 const timeout: Duration = Duration::from_secs(60);
@@ -71,6 +72,7 @@ pub(super) fn smoke() -> Result<(), String> {
     build_and_inspect_normal_image()?;
     let image = self::build()?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
+    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
@@ -93,6 +95,15 @@ pub(super) fn smoke() -> Result<(), String> {
                 .to_string()
                 .replace(',', ",,")
         ));
+        command.arg("-fw_cfg").arg(format!(
+            "name={},file={}",
+            linux_loader_entry_artifact::file_source_name,
+            build
+                .join("linux-loader-entry/file-source.bin")
+                .display()
+                .to_string()
+                .replace(',', ",,")
+        ));
         println!("Linux loader-entry QEMU RAM: {memory}");
         let mut observed = None;
         run_qemu_with_transcript(command, timeout, |status, transcript| {
@@ -102,7 +113,7 @@ pub(super) fn smoke() -> Result<(), String> {
             if status.code() != Some(qemu_success_status) {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
-            observed = Some(verify_records(transcript, &plan, &source)?);
+            observed = Some(verify_records(transcript, &plan, &source, &file_source)?);
             Ok(())
         })?;
         evidence.push(observed.ok_or("loader entry emitted no verified evidence")?);
@@ -119,14 +130,16 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter resumed after three userspace replies; its fourth openat pathname was copied from live owned stack memory before retirement at 96/320 MiB, with no fourth return or true completion claimed"
+        "Unchanged interpreter resumed after three userspace replies; while its fourth invocation stayed suspended the native veil copied the live pathname and consumed the complete separate libc source at 96/320 MiB; no Linux file reply or true completion claimed"
     );
     Ok(())
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
-    let (plan, source) = linux_loader_entry_artifact::retained_plan(&repository_root()?)?;
-    verify_records(transcript, &plan, &source).map(|_| ())
+    let root = repository_root()?;
+    let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
+    let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
+    verify_records(transcript, &plan, &source, &file_source).map(|_| ())
 }
 
 #[derive(Clone, Copy)]
@@ -140,6 +153,7 @@ fn verify_records(
     transcript: &str,
     plan: &[u64; plan_word_count],
     source: &[u8],
+    file_source: &[u8],
 ) -> Result<run_evidence, String> {
     if transcript.len() > transcript_byte_limit {
         return Err("loader transcript exceeds64KiB budget".into());
@@ -172,6 +186,12 @@ fn verify_records(
         ("user_pages", 88),
         ("source_bytes", plan[2]),
         ("source_fnv64", plan[3]),
+        ("file_source_bytes", file_source.len() as u64),
+        (
+            "file_source_fnv64",
+            linux_loader_entry_artifact::fnv64(file_source),
+        ),
+        ("file_source_pages", file_source.len().div_ceil(4096) as u64),
         ("initial_rip", plan[4]),
         ("initial_rsp", plan[5]),
         ("main_entry", plan[12]),
@@ -207,10 +227,11 @@ fn verify_records(
     verify_reply(&records[14], &records[13], plan, source, 3)?;
     verify_boundary(&records[15], plan, source, 4)?;
     let terminal_bytes = verify_terminal_copy(&records[16], &records[15], plan)?;
-    let passed = &records[17];
+    let file_attempts = verify_file_source(&records[17], file_source)?;
+    let passed = &records[18];
     require_control_header(
         passed,
-        events[17],
+        events[18],
         &[
             "raw_calls",
             "caller_returns",
@@ -231,13 +252,13 @@ fn verify_records(
     for (name, value) in [
         ("raw_calls", 4),
         ("caller_returns", 3),
-        ("native_calls", 65 + terminal_bytes),
+        ("native_calls", 65 + terminal_bytes + file_attempts),
         ("retired_tasks", 3),
         ("copy_attempts", 54 + terminal_bytes),
         ("copy_successes", 36 + terminal_bytes),
         ("copy_rejections", 18),
     ] {
-        require_number(passed, events[17], name, value)?;
+        require_number(passed, events[18], name, value)?;
     }
     for name in [
         "copy_scratch_cleared",
@@ -248,13 +269,51 @@ fn verify_records(
         "resources_restored",
         "request_cleared",
     ] {
-        require_bool(passed, events[17], name, true)?;
+        require_bool(passed, events[18], name, true)?;
     }
     Ok(run_evidence {
         total_frames: required_number(&records[4], events[4], "total_frames")?,
         free_frames: required_number(&records[4], events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
     })
+}
+
+fn verify_file_source(record: &structured_record, file: &[u8]) -> Result<u64, String> {
+    if file.is_empty() || file.len() > linux_loader_entry_artifact::file_source_limit {
+        return Err("oracle file source is outside its configured budget".into());
+    }
+    let length = file.len() as u64;
+    let hash = linux_loader_entry_artifact::fnv64(file);
+    let chunks = 1 + (length - length.min(17)).div_ceil(4096);
+    let numbers = [
+        ("sequence", 4),
+        ("grant", linux_loader_entry_artifact::file_source_grant),
+        ("source_bytes", length),
+        ("source_fnv64", hash),
+        ("source_pages", length.div_ceil(4096)),
+        ("attempts", chunks + 10),
+        ("successes", chunks),
+        ("rejections", 10),
+        ("delivered_bytes", length),
+        ("delivered_fnv64", hash),
+        ("guest_bytes", length),
+        ("guest_fnv64", hash),
+        ("guest_chunks", chunks),
+    ];
+    let flags = ["pending_preserved", "scratch_cleared", "source_cleared"];
+    let fields = numbers
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(flags)
+        .collect::<Vec<_>>();
+    require_control_header(record, events[17], &fields)?;
+    for (name, value) in numbers {
+        require_number(record, events[17], name, value)?;
+    }
+    for name in flags {
+        require_bool(record, events[17], name, true)?;
+    }
+    Ok(chunks + 10)
 }
 
 fn verify_boundary(
@@ -648,6 +707,16 @@ fn verify_copy(
 mod tests {
     use super::*;
 
+    const test_file_source: &[u8] = &[0x37; 8193];
+
+    fn verify_records(
+        transcript: &str,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+    ) -> Result<run_evidence, String> {
+        super::verify_records(transcript, plan, source, test_file_source)
+    }
+
     const test_terminal_path: &[u8] = b"\xfflive.bin\0";
 
     fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
@@ -685,8 +754,17 @@ mod tests {
             r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#,
         ].join("\n");
         let ready = format!(
-            r#"{{"schema":1,"event":"{}","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":{},"source_fnv64":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
-            events[8], plan[2], plan[3], plan[4], plan[5], plan[12], plan[13], plan[14], plan[15]
+            r#"{{"schema":1,"event":"{}","level":"info","tasks":3,"regions":9,"user_pages":88,"source_bytes":{},"source_fnv64":{},"initial_rip":{},"initial_rsp":{},"main_entry":{},"main_phdr":{},"interpreter_bias":{},"break_start":{},"file_source_bytes":8193,"file_source_fnv64":{},"file_source_pages":3,"source_kind":"privileged_fw_cfg","policy":"userspace","cpu":"GenuineIntel"}}"#,
+            events[8],
+            plan[2],
+            plan[3],
+            plan[4],
+            plan[5],
+            plan[12],
+            plan[13],
+            plan[14],
+            plan[15],
+            linux_loader_entry_artifact::fnv64(test_file_source)
         );
         let mut records = vec![boot, ready];
         for (sequence, number, arg0, arg1, arg2, rip, stack, flags, result) in [
@@ -786,9 +864,14 @@ mod tests {
                 events[10], frame_hex(&before), frame_hex(&after)
             ));
         }
+        let hash = linux_loader_entry_artifact::fnv64(test_file_source);
         records.push(format!(
-            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":4,"caller_returns":3,"native_calls":75,"retired_tasks":3,"copy_attempts":64,"copy_successes":46,"copy_rejections":18,"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
-            events[17]
+            r#"{{"schema":1,"event":"{}","level":"info","sequence":4,"grant":{},"source_bytes":8193,"source_fnv64":{hash},"source_pages":3,"attempts":13,"successes":3,"rejections":10,"delivered_bytes":8193,"delivered_fnv64":{hash},"guest_bytes":8193,"guest_fnv64":{hash},"guest_chunks":3,"pending_preserved":true,"scratch_cleared":true,"source_cleared":true}}"#,
+            events[17], linux_loader_entry_artifact::file_source_grant
+        ));
+        records.push(format!(
+            r#"{{"schema":1,"event":"{}","level":"info","raw_calls":4,"caller_returns":3,"native_calls":88,"retired_tasks":3,"copy_attempts":64,"copy_successes":46,"copy_rejections":18,"copy_scratch_cleared":true,"copy_journal_cleared":true,"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+            events[18]
         ));
         (records.join("\n"), plan, source)
     }
@@ -867,10 +950,53 @@ mod tests {
     }
 
     #[test]
+    fn file_source_requires_exact_host_bytes_guest_consumption_and_cleanup() {
+        let (valid, plan, source) = fixture();
+        let lines = valid.lines().map(str::to_owned).collect::<Vec<_>>();
+        let record = json_parser::new(&lines[17]).parse_record().unwrap();
+        for field in [
+            "sequence",
+            "grant",
+            "source_bytes",
+            "source_fnv64",
+            "source_pages",
+            "attempts",
+            "successes",
+            "rejections",
+            "delivered_bytes",
+            "delivered_fnv64",
+            "guest_bytes",
+            "guest_fnv64",
+            "guest_chunks",
+        ] {
+            let mut changed = record.clone();
+            let old = required_number(&record, events[17], field).unwrap();
+            changed.insert(field.into(), json_scalar::number((old ^ 1).to_string()));
+            assert!(
+                verify_file_source(&changed, test_file_source).is_err(),
+                "{field}"
+            );
+        }
+        for field in ["pending_preserved", "scratch_cleared", "source_cleared"] {
+            let mut changed = record.clone();
+            changed.insert(field.into(), json_scalar::boolean(false));
+            assert!(
+                verify_file_source(&changed, test_file_source).is_err(),
+                "{field}"
+            );
+        }
+        let mut corrupt = test_file_source.to_vec();
+        corrupt[4096] ^= 1;
+        assert!(super::verify_records(&valid, &plan, &source, &corrupt).is_err());
+        assert!(verify_file_source(&record, &[]).is_err());
+        assert!(verify_file_source(&record, &test_file_source[..8192]).is_err());
+    }
+
+    #[test]
     fn rejects_frame_confusion_and_false_completion_claims() {
         let (valid, plan, source) = fixture();
         for (from, to) in [
-            ("\"native_calls\":75", "\"native_calls\":11"),
+            ("\"native_calls\":88", "\"native_calls\":11"),
             ("\"raw_calls\":4", "\"raw_calls\":3"),
             ("\"caller_returns\":3", "\"caller_returns\":2"),
             ("\"committed\":true", "\"committed\":false"),
@@ -1005,13 +1131,13 @@ mod tests {
             (14, "result_bits", 0),
             (15, "sequence", 3),
             (15, "result_bits", (-2i64) as u64),
-            (17, "raw_calls", 3),
-            (17, "caller_returns", 2),
-            (17, "native_calls", 34),
-            (17, "retired_tasks", 2),
-            (17, "copy_attempts", 25),
-            (17, "copy_successes", 19),
-            (17, "copy_rejections", 6),
+            (18, "raw_calls", 3),
+            (18, "caller_returns", 2),
+            (18, "native_calls", 34),
+            (18, "retired_tasks", 2),
+            (18, "copy_attempts", 25),
+            (18, "copy_successes", 19),
+            (18, "copy_rejections", 6),
         ] {
             let mut changed = json_parser::new(&lines[index]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::number(value.to_string()));
@@ -1031,10 +1157,10 @@ mod tests {
             "resources_restored",
             "request_cleared",
         ] {
-            let mut changed = json_parser::new(&lines[17]).parse_record().unwrap();
+            let mut changed = json_parser::new(&lines[18]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::boolean(false));
             let mut edited = lines.clone();
-            edited[17] = render(&changed);
+            edited[18] = render(&changed);
             assert!(
                 verify_records(&edited.join("\n"), &plan, &source).is_err(),
                 "{field}"
@@ -1376,15 +1502,17 @@ mod tests {
             json_scalar::string(bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
         );
         lines[16] = render(&terminal);
-        let mut passed = json_parser::new(&lines[17]).parse_record().unwrap();
+        let file = json_parser::new(&lines[17]).parse_record().unwrap();
+        let source_attempts = verify_file_source(&file, test_file_source).unwrap();
+        let mut passed = json_parser::new(&lines[18]).parse_record().unwrap();
         for (field, value) in [
-            ("native_calls", 65 + length),
+            ("native_calls", 65 + length + source_attempts),
             ("copy_attempts", 54 + length),
             ("copy_successes", 36 + length),
         ] {
             passed.insert(field.into(), json_scalar::number(value.to_string()));
         }
-        lines[17] = render(&passed);
+        lines[18] = render(&passed);
     }
 
     #[test]
@@ -1538,10 +1666,10 @@ mod tests {
             ("copy_rejections", 12),
             ("caller_returns", 4),
         ] {
-            let mut changed = json_parser::new(&lines[17]).parse_record().unwrap();
+            let mut changed = json_parser::new(&lines[18]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::number(value.to_string()));
             let mut edited = lines.clone();
-            edited[17] = render(&changed);
+            edited[18] = render(&changed);
             assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
         }
     }
