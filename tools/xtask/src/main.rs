@@ -23,6 +23,7 @@ mod elf_document_artifact;
 mod elf_document_smoke;
 mod elf_relaunch_artifact;
 mod elf_relaunch_smoke;
+mod file_service_proof;
 mod linux_application_artifact;
 mod linux_application_smoke;
 mod linux_loader_entry_artifact;
@@ -2270,6 +2271,9 @@ fn run() -> Result<(), String> {
         }
         Some("linux-process-inspect") => {
             return linux_process::inspect_process(env::args_os().skip(2).collect());
+        }
+        Some("qualify-read-only-files") => {
+            return file_service_proof::qualify(env::args_os().skip(2).collect());
         }
         _ => {}
     }
@@ -15979,6 +15983,7 @@ Usage:\n\
   cargo xtask linux-application-inspect inspect the Linux producer and deployment image\n\
   cargo xtask linux-image-inspect PATH BIAS executable|shared-object inspect an unchanged Linux ELF\n\
   cargo xtask linux-process-inspect PROGRAM INTERPRETER RANDOM_16_BYTES NEW_OUTPUT_DIRECTORY plan an inert Linux startup\n\
+  cargo xtask qualify-read-only-files PATH SHA256 NEW_OUTPUT_DIRECTORY qualify the host-only read-only file service\n\
   cargo xtask build-linux-application build the bounded Linux SYSCALL comparison image\n\
   cargo xtask smoke-linux-application prove the Linux producer/native service comparison\n\
   cargo xtask verify-linux-application-log <log> validate Linux comparison evidence\n\

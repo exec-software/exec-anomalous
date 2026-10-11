@@ -244,5 +244,6 @@ dependencies = [
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
  "anomalous-native-runtime",
+ "anomalous-veil-protocol",
  "anomalous-window-surface",
 ]

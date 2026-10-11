@@ -144,9 +144,39 @@ the existing CPU capability gate and powered off. The
 records the independent reviews, exact captures, corrected lint failure and
 memory/evidence limits.
 
-The next service needs an explicit namespace decision for the actual captured
-name. A successful open requires a pinned held file and task-bound descriptor
-services; the existing v3 policy declares only preload/cache absence. Regular-file
+Accepted [ADR 0084](../adr/0084-model-read-only-userspace-file-services.md)
+qualifies the portable userspace file-service foundation on the host. The default-off `read-only-files` module declares a complete scoped
+namespace of exact byte names, distinguishing absence from out-of-scope or
+unsupported requests. Borrowed immutable object/version bytes remain pinned
+through task-incarnation descriptor lifetimes, including replacement of the
+same name in another view. Open, bounded sequential read and close update local
+state only after a synchronous publication callback commits; rejection preserves
+committed state, while an unknown outcome or callback unwind revokes the service.
+Explicit per-instance budgets introduce no global path length or depth limit.
+
+The host qualification binds held libc bytes at the base library name
+and declares the observed hwcaps candidate absent within its configured view.
+That declaration does not change the running guest namespace. The existing v3
+guest policy still declares only preload/cache absence, and the ADR 0083 guest
+baseline still returns exactly three results before capturing and retiring the
+fourth request. No fourth guest return or successful guest file open is added.
+
+Both independent descriptor tables delivered all 2,190,608 libc bytes exactly;
+the host verifier checked all 2,739 read publications. All 29 regression commands,
+fresh TCG/KVM 96/320 MiB proofs and the final evidence audit passed; five baseline
+images remained identical. The guard stopped an earlier host-pressure spike,
+then a complete retry passed with unchanged limits. No OOM was observed.
+VirtualBox's existing capability refusal remains separate. The
+[Read-only File Service Log](../../notebook/Development/2026-10-11%20Read-only%20File%20Service%20Log.md)
+records both host and guest evidence and their limits.
+
+The portable model currently borrows a complete contiguous byte slice. Native
+integration needs a separately retained file source and chunk-readable backend:
+the selected libc is 2,190,608 bytes, beyond the current 512 KiB guest source
+profile. Authenticated caller identity, fresh service incarnations, staged
+copyout and reply completion must join descriptor/offset publication, including
+the veil's delayed acknowledgement and fault/lost-reply containment. Those
+native guarantees are not established by a host callback. Regular-file guest
 operations, dynamic mapping and protection, dependency loading and TLS/libc
 startup remain needed for a real `true` exit and the larger Antimatter/Electron
 environment. No general filesystem, main `true` execution or Antimatter startup

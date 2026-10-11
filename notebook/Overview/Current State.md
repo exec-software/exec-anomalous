@@ -162,7 +162,7 @@ The
 [Linux Loader Cache Log](../Development/2026-10-08%20Linux%20Loader%20Cache%20Log.md)
 records the exact boundaries, qualification and next-service handoff.
 
-The current increment under
+The latest qualified guest increment under
 [ADR 0083](../../docs/adr/0083-observe-the-loaders-live-pathname-before-file-service.md)
 qualifies the live stack copy. All four TCG/KVM 96/320 MiB runs observed
 `/lib/x86_64-linux-gnu/glibc-hwcaps/x86-64-v2/libc.so.6`, 55 bytes including
@@ -177,13 +177,45 @@ existing CPU capability gate before userspace and powered off. The
 [Linux Loader Live Path Log](../Development/2026-10-11%20Linux%20Loader%20Live%20Path%20Log.md)
 records the exact evidence and preserved focused lint failure.
 
-The next namespace decision must address that actual name; the current v3
-policy declares only the preload and cache paths absent. A successful open
-needs a pinned held file and task-bound descriptor services. No heap growth,
-general guest filesystem, main `true` execution or Linux exit is claimed.
-Dynamic mapping and protection, dependency loading and TLS/libc startup remain
-open before a real `true` exit. The existing Linux Antimatter/Electron build is
-not running inside Anomalous yet; no native frontend rewrite is required.
+The qualified host checkpoint under accepted
+[ADR 0084](../../docs/adr/0084-model-read-only-userspace-file-services.md)
+qualifies an opt-in portable read-only userspace file service on the host. An explicitly complete namespace scope supplies exact byte-name
+bindings and distinguishes absence from unsupported or out-of-scope requests.
+Task-incarnation descriptor tables retain immutable object/version bytes across
+same-name replacement in another view. Sequential reads use an explicit byte
+budget, with independent offsets, short reads, zero-length reads and EOF.
+Publication rejection preserves committed state; unknown publication or callback
+unwinding revokes the service. Internal handle generations protect retained
+handles, without claiming that a reused Linux integer descriptor rejects stale
+intent. Name slices introduce no fixed path length or depth buffer.
+
+The host qualification read the entire held libc file through two independent
+descriptor tables, with the base library name present and the observed hwcaps candidate
+absent in its configured test view. No such namespace decision is installed in
+the guest: the existing v3 policy still declares only preload/cache absence.
+The three-reply guest baseline remains unchanged, with the fourth request
+captured and retired without another Linux return or a successful file open.
+
+Both retained output streams equal all 2,190,608 pinned libc bytes, and the
+independent host verifier checked all 2,739 read publications. All 29 regression
+commands, fresh TCG/KVM 96/320 MiB proofs and the final evidence audit passed;
+five baseline images remained identical. The unchanged memory guard stopped
+an earlier pressure spike, after which a complete retry passed. No OOM was
+observed; VirtualBox's existing CPU capability refusal remains unqualified.
+The [Read-only File Service Log](../Development/2026-10-11%20Read-only%20File%20Service%20Log.md)
+retains the exact receipts, failed attempts and native integration gaps.
+
+The core borrows a complete immutable byte slice. A native chunk-readable file
+backend is still needed; the selected 2,190,608-byte libc does not fit the current
+512 KiB guest source profile. Native integration must supply authenticated
+caller identity and fresh service incarnations, then join staged caller copyout
+and exact reply completion to descriptor/offset publication. The veil's delayed
+acknowledgement and fault/lost-reply containment are not proven by the synchronous
+host callback. No heap growth, general guest filesystem, main `true` execution
+or Linux exit is claimed. Dynamic mapping and protection, dependency loading
+and TLS/libc startup remain open before a real `true` exit. The existing Linux
+Antimatter/Electron build is not running inside Anomalous yet; no native frontend
+rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

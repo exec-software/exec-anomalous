@@ -12,6 +12,7 @@ anomalous-document-protocol.workspace = true
 anomalous-native-runtime.workspace = true
 anomalous-elf-adapter = { workspace = true, features = ["linux_image"] }
 anomalous-abi.workspace = true
+anomalous-veil-protocol = { workspace = true, features = ["read-only-files"] }
 anomalous-editor-contract = { path = "../../crates/anomalous-editor-contract" }
 anomalous-window-surface.workspace = true
 anomalous-desktop-workspace = { path = "../../crates/anomalous-desktop-workspace", features = ["native_editor_remote"] }
