@@ -440,10 +440,7 @@ fn verify_reply(
     Ok(())
 }
 
-fn verify_frame_boundary(
-    frame: &[u64; 22],
-    boundary: &structured_record,
-) -> Result<(), String> {
+fn verify_frame_boundary(frame: &[u64; 22], boundary: &structured_record) -> Result<(), String> {
     // Correlate every exposed hardware/request word, including all full-width
     // raw arguments even when userspace policy ignores their high bits.
     for (index, field) in [
@@ -534,10 +531,12 @@ fn verify_terminal_copy(
             .checked_mul(4096)
             .and_then(|bytes| region[0].checked_add(bytes))
             .ok_or("terminal pathname mapping extent overflow")?;
-        if region[1] != 0 && address < region_end && region[0] < end {
-            if index != 8 || covering_region.replace(index).is_some() {
-                return Err("terminal pathname has overlapping or foreign mappings".into());
-            }
+        if region[1] != 0
+            && stack_start < region_end
+            && region[0] < stack_end
+            && (index != 8 || covering_region.replace(index).is_some())
+        {
+            return Err("terminal pathname has overlapping or foreign mappings".into());
         }
     }
     if covering_region != Some(8) {
@@ -545,7 +544,9 @@ fn verify_terminal_copy(
     }
     let hex = required_string(record, event, "copy_hex")?;
     if hex.len() != length as usize * 2
-        || !hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return Err("terminal pathname is not canonical length-bound lowercase hex".into());
     }
@@ -762,7 +763,10 @@ mod tests {
             }
             if sequence == 4 {
                 let length = test_terminal_path.len();
-                let hex = test_terminal_path.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+                let hex = test_terminal_path
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
                 records.push(format!(
                     r#"{{"schema":1,"event":"{}","level":"info","sequence":4,"frame_before_hex":"{}","frame_after_hex":"{}","copy_sequence":4,"copy_address":{arg1},"copy_bytes":{length},"copy_hex":"{hex}","copy_attempts":{},"copy_successes":{length},"copy_rejections":6,"pending_preserved":true}}"#,
                     events[16], frame_hex(&before), frame_hex(&before), 6 + length
@@ -1056,8 +1060,12 @@ mod tests {
                 ("arg2", 3, 0xaabbccdd00080000),
                 ("arg3", 9, u64::MAX),
             ] {
-                let mut boundary = json_parser::new(&lines[boundary_index]).parse_record().unwrap();
-                let mut reply = json_parser::new(&lines[observation_index]).parse_record().unwrap();
+                let mut boundary = json_parser::new(&lines[boundary_index])
+                    .parse_record()
+                    .unwrap();
+                let mut reply = json_parser::new(&lines[observation_index])
+                    .parse_record()
+                    .unwrap();
                 boundary.insert(field.into(), json_scalar::number(value.to_string()));
                 let mut edited = lines.clone();
                 edited[boundary_index] = render(&boundary);
@@ -1070,6 +1078,35 @@ mod tests {
                 }
                 edited[observation_index] = render(&reply);
                 verify_records(&edited.join("\n"), &plan, &source).unwrap();
+            }
+            for (field, word, value) in [
+                ("number", 0, 21),
+                ("arg0", 6, 0),
+                ("arg0", 6, 0xffffff9d),
+                ("arg2", 3, 0),
+                ("arg2", 3, 0x80001),
+                ("arg2", 3, 0x80040),
+            ] {
+                let mut boundary = json_parser::new(&lines[boundary_index])
+                    .parse_record()
+                    .unwrap();
+                let mut observation = json_parser::new(&lines[observation_index])
+                    .parse_record()
+                    .unwrap();
+                boundary.insert(field.into(), json_scalar::number(value.to_string()));
+                for name in ["frame_before_hex", "frame_after_hex"] {
+                    let mut frame = reply_frame(&observation, name).unwrap();
+                    // A committed reply has a result in RAX; a terminal copy
+                    // preserves the request number in both complete snapshots.
+                    if word != 0 || name == "frame_before_hex" || observation_index == 16 {
+                        frame[word] = value;
+                    }
+                    observation.insert(name.into(), json_scalar::string(frame_hex(&frame)));
+                }
+                let mut edited = lines.clone();
+                edited[boundary_index] = render(&boundary);
+                edited[observation_index] = render(&observation);
+                assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
             }
         }
     }
@@ -1353,7 +1390,7 @@ mod tests {
     #[test]
     fn terminal_path_is_live_binary_data_with_first_nul_and_derived_counts() {
         let (valid, plan, source) = fixture();
-        let mut maximum = vec![0xff; 255];
+        let mut maximum = (1u8..=u8::MAX).collect::<Vec<_>>();
         maximum.push(0);
         for bytes in [
             vec![0],
@@ -1425,6 +1462,9 @@ mod tests {
         }
         for region in [
             [stack_start, 16, 3],
+            // An overlap elsewhere in the admitted stack invalidates unique
+            // ownership even when it does not intersect the copied pathname.
+            [stack_start, 1, 1],
             [stack_end - 4096, 1, 1],
             [u64::MAX, 1, 3],
             [0, u64::MAX, 3],
@@ -1433,7 +1473,14 @@ mod tests {
             changed[22..25].copy_from_slice(&region);
             assert!(verify_records(&valid, &changed, &source).is_err());
         }
-        for address in [0, 0x60003000, stack_start - 1, stack_end - 1, stack_end, u64::MAX] {
+        for address in [
+            0,
+            0x60003000,
+            stack_start - 1,
+            stack_end - 1,
+            stack_end,
+            u64::MAX,
+        ] {
             let mut edited = lines.clone();
             set_terminal_path(&mut edited, &[b'x', 0], address);
             assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
@@ -1484,7 +1531,13 @@ mod tests {
         changed.insert("committed".into(), json_scalar::boolean(true));
         edited[16] = render(&changed);
         assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());
-        for (field, value) in [("native_calls", 59), ("copy_attempts", 48), ("copy_successes", 36), ("copy_rejections", 12), ("caller_returns", 4)] {
+        for (field, value) in [
+            ("native_calls", 59),
+            ("copy_attempts", 48),
+            ("copy_successes", 36),
+            ("copy_rejections", 12),
+            ("caller_returns", 4),
+        ] {
             let mut changed = json_parser::new(&lines[17]).parse_record().unwrap();
             changed.insert(field.into(), json_scalar::number(value.to_string()));
             let mut edited = lines.clone();
@@ -1504,7 +1557,10 @@ mod tests {
                 let mut hex = text.as_bytes().to_vec();
                 hex[byte * 2] = if hex[byte * 2] == b'0' { b'1' } else { b'0' };
                 let mut changed = original.clone();
-                changed.insert(field.into(), json_scalar::string(String::from_utf8(hex).unwrap()));
+                changed.insert(
+                    field.into(),
+                    json_scalar::string(String::from_utf8(hex).unwrap()),
+                );
                 let mut edited = lines.clone();
                 edited[16] = render(&changed);
                 assert!(verify_records(&edited.join("\n"), &plan, &source).is_err());

@@ -208,11 +208,11 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     }
     let fourth = request();
     assert!(fourth.sequence() > third.sequence());
+    // Each probe and subsequent byte read authenticates this new suspended
+    // invocation. No source snapshot can reconstruct its live stack contents.
     copy_probes(fourth.sequence(), fourth.arguments()[1]);
-    loader_policy::capture_openat_path(fourth, |address| {
-        caller_byte(fourth.sequence(), address)
-    })
-    .expect("incomplete live loader pathname capture");
+    loader_policy::capture_openat_path(fourth, |address| caller_byte(fourth.sequence(), address))
+        .expect("incomplete live loader pathname capture");
     // A complete observation grants no namespace answer or Linux return. Any
     // malformed request, read fault or exhausted work reaches the failure UD2.
     retire(fourth.sequence())
