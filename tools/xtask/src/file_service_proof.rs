@@ -14,6 +14,8 @@ use anomalous_veil_protocol::file_service::{
     namespace_entry, publication, publication_result,
 };
 
+mod source;
+
 const input_limit: usize = 8 * 1024 * 1024;
 const read_trace_limit: usize = input_limit / 4096 + input_limit / 997 + 16;
 const namespace_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
@@ -581,7 +583,8 @@ pub(super) fn qualify(arguments: Vec<OsString>) -> Result<(), String> {
         return Err("held file differs from configured SHA-256; no evidence published".into());
     }
     let proof = prove(&bytes, &digest, path)?;
-    publish(output, &bytes, &proof)?;
+    let source_proof = source::prove(&bytes, &digest)?;
+    publish(output, &bytes, &proof, Some(&source_proof))?;
     println!(
         "Read-only file service host proof retained {} input bytes and two complete delivered streams in {} (no guest execution)",
         bytes.len(),
@@ -693,17 +696,26 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn publish(output: &Path, input: &[u8], proof: &proof_result) -> Result<(), String> {
+fn publish(
+    output: &Path,
+    input: &[u8],
+    proof: &proof_result,
+    source_proof: Option<&source::proof_result>,
+) -> Result<(), String> {
     fs::create_dir(output).map_err(|error| format!("create new proof directory: {error}"))?;
     // A write failure leaves incomplete evidence for inspection. An existing
     // directory is never reused, removed or treated as this attempt's output.
     // The report is last, after every byte stream has been synchronized.
-    for (name, bytes) in [
+    let mut files = vec![
         ("input.bin", input),
         ("owner-a.bin", proof.owner_a.as_slice()),
         ("owner-b.bin", proof.owner_b.as_slice()),
-        ("report.json", proof.report.as_bytes()),
-    ] {
+    ];
+    if let Some(source) = source_proof {
+        files.extend(source.files());
+    }
+    files.push(("report.json", proof.report.as_bytes()));
+    for (name, bytes) in files {
         let mut file = File::create_new(output.join(name))
             .map_err(|error| format!("create {name}: {error}"))?;
         file.write_all(bytes)
@@ -871,7 +883,7 @@ mod tests {
             owner_a: vec![0, 255],
             owner_b: vec![0, 255],
         };
-        publish(&output, &[0, 255], &proof).unwrap();
+        publish(&output, &[0, 255], &proof, None).unwrap();
         for name in ["input.bin", "owner-a.bin", "owner-b.bin"] {
             assert_eq!(fs::read(output.join(name)).unwrap(), [0, 255]);
         }
@@ -879,7 +891,7 @@ mod tests {
             fs::read_to_string(output.join("report.json")).unwrap(),
             proof.report
         );
-        assert!(publish(&output, &[1], &proof).is_err());
+        assert!(publish(&output, &[1], &proof, None).is_err());
         assert_eq!(fs::read(output.join("input.bin")).unwrap(), [0, 255]);
     }
 

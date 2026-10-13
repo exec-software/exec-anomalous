@@ -187,8 +187,19 @@ earlier pressure abort and a narrowly reviewed diagnostic-only editor image
 change; no OOM kill was observed. VirtualBox still refuses its existing CPU
 capability gate and does not qualify this source-read path.
 
-The portable file-service model still borrows a contiguous byte slice. A
-chunk-backed adapter must join the new source read to descriptor publication.
+The portable file-service model now also borrows an immutable source provider
+under [ADR 0086](../adr/0086-read-immutable-file-sources-in-bounded-chunks.md).
+Bounded reads use caller-owned scratch and per-invocation context, with exact
+delivery required before publication. The default slice API shares its offset
+planning and commit path. Scratch clearing is logical, with no claim of volatile
+erasure or abort-time cleanup. This portable foundation still needs a native
+adapter for the retained source operation.
+Independent host verification reconstructed the pinned libc for two clients
+and checked 2,755 operations. All 29 required/affected commands passed; fresh
+TCG/KVM 96/320 MiB runs preserved the earlier native proof and all five baseline
+images remained identical. The
+[Bounded File Backend Log](../../notebook/Development/2026-10-13%20Bounded%20File%20Backend%20Log.md)
+retains exact source, transaction, artifact and memory evidence.
 Authenticated caller identity, fresh service incarnations, staged
 copyout and reply completion must join descriptor/offset publication, including
 the veil's delayed acknowledgement and fault/lost-reply containment. Those

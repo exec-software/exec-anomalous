@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-11
+date: 2026-10-13
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -221,9 +221,24 @@ line/checksum changes. An earlier pressure abort was preserved and retried under
 the unchanged guard, with no observed OOM kill. VirtualBox still refuses its
 existing CPU capability gate before source import.
 
-The file-service core still borrows a complete immutable byte slice. Adapt its
-backend to the new bounded source operation while preserving publication
-and offset semantics. Native file-service integration must supply authenticated
+The portable file-service core now supports a statically dispatched immutable
+source with bounded per-invocation scratch under
+[ADR 0086](../../docs/adr/0086-read-immutable-file-sources-in-bounded-chunks.md).
+It retains the slice-backed API and a single descriptor/offset state machine.
+Source failures and incorrect returned lengths publish no bytes or offset
+change; publication uncertainty and unwinding fence the service. Scratch is
+logically cleared on every returning path and unwind. The
+[Bounded File Backend Log](../Development/2026-10-13%20Bounded%20File%20Backend%20Log.md)
+records the separate host qualification and integration limits.
+
+Two bounded-source clients reconstructed the complete pinned libc. Independent
+verification checked 2,755 operations, while all 29 required/affected commands
+and fresh TCG/KVM 96/320 MiB runs passed. All five development images and the
+native source-read artifacts remain identical. Peak guarded memory was 2.57 GiB,
+with no observed OOM or pressure abort. This remains a host-qualified backend;
+the native guest still makes only its existing three Linux returns.
+
+Native file-service integration must supply authenticated
 caller identity and fresh service incarnations, then join staged caller copyout
 and exact reply completion to descriptor/offset publication. The veil's delayed
 acknowledgement and fault/lost-reply containment are not proven by the synchronous

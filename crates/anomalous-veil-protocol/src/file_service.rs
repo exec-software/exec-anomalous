@@ -15,8 +15,66 @@
 //! nothing; this model does not publish their corresponding Linux errno values.
 //! The embedding binds pending retries to its retained authenticated request and
 //! accounts separately for invocations completed outside these file operations.
-//! File contents here are contiguous borrowed bytes; a future sealed source
-//! adapter needs checked chunk delivery and its own failure containment proof.
+//! Snapshots borrow their immutable provider through every descriptor. Bounded
+//! reads can use per-invocation scratch and an embedding-authenticated context;
+//! the provider and its context do not themselves establish native authority.
+
+/// A provider failure before publication. Failed reads may dirty their entire
+/// supplied destination; none of those bytes are eligible for publication.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum source_error {
+    unavailable,
+    changed,
+    invalid_extent,
+    failed,
+}
+
+/// An immutable, borrowed source with statically dispatched bounded reads.
+///
+/// `Eq` must compare the actual retained snapshot binding, not only a filename
+/// or caller-selected object/version numbers. Equal providers must denote the
+/// same immutable bytes and length. The embedding retains the backing source
+/// for this borrow, authenticates each read context, and rejects revoked or
+/// changed backing storage. This trait cannot establish those external facts.
+///
+/// A successful read reports its exact delivered length. The service rejects
+/// both short and oversized replies instead of publishing a possibly dirty
+/// prefix. Source length is u64; no whole-source usize conversion is required.
+pub trait immutable_file_source: Eq {
+    type read_context: ?Sized;
+
+    fn byte_length(&self) -> u64;
+
+    fn read_at(
+        &self,
+        context: &mut Self::read_context,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<usize, source_error>;
+}
+
+impl immutable_file_source for [u8] {
+    type read_context = ();
+
+    fn byte_length(&self) -> u64 {
+        self.len() as u64
+    }
+
+    fn read_at(
+        &self,
+        _context: &mut (),
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<usize, source_error> {
+        let start = usize::try_from(offset).map_err(|_| source_error::invalid_extent)?;
+        let end = start
+            .checked_add(destination.len())
+            .ok_or(source_error::invalid_extent)?;
+        let bytes = self.get(start..end).ok_or(source_error::invalid_extent)?;
+        destination.copy_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum file_error {
@@ -40,6 +98,9 @@ pub enum file_error {
     stale_handle,
     invalid_budget,
     offset_overflow,
+    invalid_scratch,
+    source_failure(source_error),
+    source_length_mismatch,
     publication_rejected,
     publication_unknown,
 }
@@ -69,25 +130,60 @@ impl client_identity {
 }
 
 /// A borrowed immutable version, not a claim that matching identifiers or a
-/// filename can fetch bytes. The borrow pins the actual bytes for every handle.
+/// filename can fetch bytes. The borrow retains its provider for every handle.
 /// Object/version identifiers must retain their meaning across namespace views;
 /// the trusted provider is responsible for that cross-view identity contract.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct file_snapshot<'a> {
+#[derive(Debug)]
+pub struct file_snapshot<'a, source: immutable_file_source + ?Sized = [u8]> {
     object: u64,
     version: u64,
-    bytes: &'a [u8],
+    source: &'a source,
+    length: u64,
 }
 
 impl<'a> file_snapshot<'a> {
     pub fn new(object: u64, version: u64, bytes: &'a [u8]) -> Result<Self, file_error> {
+        Self::from_source(object, version, bytes)
+    }
+
+    pub const fn bytes(self) -> &'a [u8] {
+        self.source
+    }
+
+    pub const fn len(self) -> usize {
+        self.source.len()
+    }
+}
+
+impl<source: immutable_file_source + ?Sized> Copy for file_snapshot<'_, source> {}
+
+impl<source: immutable_file_source + ?Sized> Clone for file_snapshot<'_, source> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<source: immutable_file_source + ?Sized> PartialEq for file_snapshot<'_, source> {
+    fn eq(&self, other: &Self) -> bool {
+        self.object == other.object
+            && self.version == other.version
+            && self.length == other.length
+            && self.source == other.source
+    }
+}
+
+impl<source: immutable_file_source + ?Sized> Eq for file_snapshot<'_, source> {}
+
+impl<'a, source: immutable_file_source + ?Sized> file_snapshot<'a, source> {
+    pub fn from_source(object: u64, version: u64, source: &'a source) -> Result<Self, file_error> {
         if object == 0 || version == 0 {
             return Err(file_error::invalid_file);
         }
         Ok(Self {
             object,
             version,
-            bytes,
+            source,
+            length: source.byte_length(),
         })
     }
 
@@ -99,16 +195,16 @@ impl<'a> file_snapshot<'a> {
         self.version
     }
 
-    pub const fn bytes(self) -> &'a [u8] {
-        self.bytes
+    pub const fn source(self) -> &'a source {
+        self.source
     }
 
-    pub const fn len(self) -> usize {
-        self.bytes.len()
+    pub const fn byte_length(self) -> u64 {
+        self.length
     }
 
     pub const fn is_empty(self) -> bool {
-        self.bytes.is_empty()
+        self.length == 0
     }
 }
 
@@ -131,14 +227,22 @@ fn descendant(path: &[u8], directory: &[u8]) -> bool {
     path.starts_with(directory) && path.get(directory.len()) == Some(&b'/')
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct namespace_entry<'a> {
+#[derive(Debug, Eq, PartialEq)]
+pub struct namespace_entry<'a, source: immutable_file_source + ?Sized = [u8]> {
     path: &'a [u8],
-    file: file_snapshot<'a>,
+    file: file_snapshot<'a, source>,
 }
 
-impl<'a> namespace_entry<'a> {
-    pub fn new(path: &'a [u8], file: file_snapshot<'a>) -> Result<Self, file_error> {
+impl<source: immutable_file_source + ?Sized> Copy for namespace_entry<'_, source> {}
+
+impl<source: immutable_file_source + ?Sized> Clone for namespace_entry<'_, source> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a, source: immutable_file_source + ?Sized> namespace_entry<'a, source> {
+    pub fn new(path: &'a [u8], file: file_snapshot<'a, source>) -> Result<Self, file_error> {
         if !canonical_path(path) || path == b"/" {
             return Err(file_error::invalid_entry);
         }
@@ -149,7 +253,7 @@ impl<'a> namespace_entry<'a> {
         self.path
     }
 
-    pub const fn file(self) -> file_snapshot<'a> {
+    pub const fn file(self) -> file_snapshot<'a, source> {
         self.file
     }
 }
@@ -162,13 +266,16 @@ impl<'a> namespace_entry<'a> {
 /// No normalization, symlink or directory-open semantics are supplied. Paths
 /// are borrowed slices: this model imposes no fixed name length/depth buffer.
 /// An embedding still accounts for its input/traversal work independently.
-pub struct namespace<'a> {
+pub struct namespace<'a, source: immutable_file_source + ?Sized = [u8]> {
     prefix: &'a [u8],
-    entries: &'a [namespace_entry<'a>],
+    entries: &'a [namespace_entry<'a, source>],
 }
 
-impl<'a> namespace<'a> {
-    pub fn new(prefix: &'a [u8], entries: &'a [namespace_entry<'a>]) -> Result<Self, file_error> {
+impl<'a, source: immutable_file_source + ?Sized> namespace<'a, source> {
+    pub fn new(
+        prefix: &'a [u8],
+        entries: &'a [namespace_entry<'a, source>],
+    ) -> Result<Self, file_error> {
         if !canonical_path(prefix) {
             return Err(file_error::invalid_prefix);
         }
@@ -185,7 +292,7 @@ impl<'a> namespace<'a> {
                 }
                 if previous.file.object == entry.file.object
                     && previous.file.version == entry.file.version
-                    && previous.file.bytes != entry.file.bytes
+                    && previous.file != entry.file
                 {
                     return Err(file_error::inconsistent_file);
                 }
@@ -198,7 +305,7 @@ impl<'a> namespace<'a> {
         self.prefix
     }
 
-    pub fn lookup(&self, path: &[u8]) -> Result<file_snapshot<'a>, file_error> {
+    pub fn lookup(&self, path: &[u8]) -> Result<file_snapshot<'a, source>, file_error> {
         if !canonical_path(path) {
             return Err(file_error::unsupported_path);
         }
@@ -273,12 +380,40 @@ pub enum publication_result {
     unknown,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct descriptor<'a> {
+#[derive(Debug, Eq, PartialEq)]
+struct descriptor<'a, source: immutable_file_source + ?Sized = [u8]> {
     handle: descriptor_handle,
-    file: file_snapshot<'a>,
+    file: file_snapshot<'a, source>,
     offset: u64,
     close_on_exec: bool,
+}
+
+impl<source: immutable_file_source + ?Sized> Copy for descriptor<'_, source> {}
+
+impl<source: immutable_file_source + ?Sized> Clone for descriptor<'_, source> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+struct read_plan<'a, source: immutable_file_source + ?Sized> {
+    index: usize,
+    descriptor: descriptor<'a, source>,
+    length: usize,
+    next_offset: u64,
+}
+
+// This safe core guarantees logical zeroing, including unwinding. It does not
+// guarantee volatile stores, physical remanence removal or zeroing after abort.
+// A native embedding separately clears its retained buffers at trust boundaries.
+struct scratch_guard<'a> {
+    bytes: &'a mut [u8],
+}
+
+impl Drop for scratch_guard<'_> {
+    fn drop(&mut self) {
+        self.bytes.fill(0);
+    }
 }
 
 /// One authenticated caller incarnation and one service lifetime. The trusted
@@ -289,11 +424,11 @@ struct descriptor<'a> {
 /// Slots below `first_descriptor` are explicitly reserved outside this table;
 /// this configuration does not itself create usable standard streams. Capacity
 /// is a supplied per-instance resource budget, not a global descriptor limit.
-pub struct file_service<'a, const capacity: usize> {
+pub struct file_service<'a, const capacity: usize, source: immutable_file_source + ?Sized = [u8]> {
     owner: client_identity,
     incarnation: u64,
     first_descriptor: u32,
-    descriptors: [Option<descriptor<'a>>; capacity],
+    descriptors: [Option<descriptor<'a, source>>; capacity],
     next_generation: u64,
     last_sequence: u64,
     fenced: bool,
@@ -302,12 +437,19 @@ pub struct file_service<'a, const capacity: usize> {
 // Any path out of a publication without a known returned outcome revokes the
 // whole service. In particular, host catch_unwind cannot turn a callback panic
 // after external publication into permission to retry with stale local state.
-struct publication_guard<'service, 'a, const capacity: usize> {
-    service: &'service mut file_service<'a, capacity>,
+struct publication_guard<
+    'service,
+    'a,
+    const capacity: usize,
+    source: immutable_file_source + ?Sized,
+> {
+    service: &'service mut file_service<'a, capacity, source>,
     resolved: bool,
 }
 
-impl<const capacity: usize> Drop for publication_guard<'_, '_, capacity> {
+impl<const capacity: usize, source: immutable_file_source + ?Sized> Drop
+    for publication_guard<'_, '_, capacity, source>
+{
     fn drop(&mut self) {
         if !self.resolved {
             self.service.fence();
@@ -315,7 +457,9 @@ impl<const capacity: usize> Drop for publication_guard<'_, '_, capacity> {
     }
 }
 
-impl<'a, const capacity: usize> file_service<'a, capacity> {
+impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
+    file_service<'a, capacity, source>
+{
     pub fn new(
         owner: client_identity,
         service_incarnation: u64,
@@ -373,7 +517,7 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         &self,
         owner: client_identity,
         handle: descriptor_handle,
-    ) -> Result<(usize, descriptor<'a>), file_error> {
+    ) -> Result<(usize, descriptor<'a, source>), file_error> {
         self.authenticate(owner)?;
         if handle.owner != self.owner || handle.service_incarnation != self.incarnation {
             return Err(file_error::stale_handle);
@@ -386,10 +530,10 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         Ok((index, descriptor))
     }
 
-    fn publication(
+    fn publication<'payload>(
         &mut self,
-        event: publication<'a>,
-        publish: impl FnOnce(publication<'a>) -> publication_result,
+        event: publication<'payload>,
+        publish: impl FnOnce(publication<'payload>) -> publication_result,
     ) -> Result<(), file_error> {
         let mut guard = publication_guard {
             service: self,
@@ -419,7 +563,7 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         &mut self,
         owner: client_identity,
         sequence: u64,
-        namespace: &namespace<'a>,
+        namespace: &namespace<'a, source>,
         path: &[u8],
         close_on_exec: bool,
         publish: impl FnOnce(publication<'a>) -> publication_result,
@@ -455,57 +599,119 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         Ok(handle)
     }
 
-    /// Publish min(count, budget, remaining bytes). A short read caused by the
-    /// supplied work budget is not EOF. Count zero and actual EOF publish an
-    /// empty slice; zero budget with available requested data is an error.
-    pub fn read(
+    fn prepare_read(
+        &self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        count: u64,
+        budget: usize,
+    ) -> Result<read_plan<'a, source>, file_error> {
+        self.invocation(owner, sequence)?;
+        let (index, descriptor) = self.retained(owner, handle)?;
+        let remaining = descriptor
+            .file
+            .length
+            .checked_sub(descriptor.offset)
+            .ok_or(file_error::offset_overflow)?;
+        if count != 0 && remaining != 0 && budget == 0 {
+            return Err(file_error::invalid_budget);
+        }
+        // Only the bounded transfer is narrowed; a source and its offset can
+        // exceed usize on a narrow target without truncation or whole mapping.
+        let length = usize::try_from(remaining.min(count).min(budget as u64))
+            .map_err(|_| file_error::offset_overflow)?;
+        let next_offset = descriptor
+            .offset
+            .checked_add(length as u64)
+            .ok_or(file_error::offset_overflow)?;
+        Ok(read_plan {
+            index,
+            descriptor,
+            length,
+            next_offset,
+        })
+    }
+
+    fn commit_read(&mut self, sequence: u64, mut plan: read_plan<'a, source>) -> usize {
+        plan.descriptor.offset = plan.next_offset;
+        self.descriptors[plan.index] = Some(plan.descriptor);
+        self.last_sequence = sequence;
+        plan.length
+    }
+
+    /// Read min(count, budget, remaining bytes) through the retained provider,
+    /// then publish only an exact successful delivery. Scratch must hold that
+    /// complete planned transfer; a small scratch is not an implicit new budget.
+    /// Zero count and EOF publish an empty slice without calling the provider.
+    ///
+    /// The callback's bytes borrow lasts only for this invocation. It may remain
+    /// suspended while an embedding awaits acknowledgement, but cannot retain
+    /// the slice after returning. No descriptor/offset/watermark change occurs
+    /// until committed acknowledgement. Unknown outcomes and callback unwinding
+    /// fence this service; provider unwinding also conservatively fences it.
+    ///
+    /// The complete supplied scratch is logically zeroed before source access
+    /// and on every return or unwind, including validation errors. This safe
+    /// no_std core does not promise volatile erasure or cleanup after abort.
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_into(
         &mut self,
         owner: client_identity,
         sequence: u64,
         handle: descriptor_handle,
         count: u64,
         budget: usize,
-        publish: impl FnOnce(publication<'a>) -> publication_result,
+        context: &mut source::read_context,
+        scratch: &mut [u8],
+        publish: impl FnOnce(publication<'_>) -> publication_result,
     ) -> Result<usize, file_error> {
-        self.invocation(owner, sequence)?;
-        let (index, mut descriptor) = self.retained(owner, handle)?;
-        let offset = usize::try_from(descriptor.offset).map_err(|_| file_error::offset_overflow)?;
-        let remaining = descriptor
-            .file
-            .bytes
-            .len()
-            .checked_sub(offset)
-            .ok_or(file_error::offset_overflow)?;
-        if count != 0 && remaining != 0 && budget == 0 {
-            return Err(file_error::invalid_budget);
+        let scratch = scratch_guard { bytes: scratch };
+        scratch.bytes.fill(0);
+        let plan = self.prepare_read(owner, sequence, handle, count, budget)?;
+        if plan.length > scratch.bytes.len() {
+            return Err(file_error::invalid_scratch);
         }
-        let length = remaining
-            .min(budget)
-            .min(usize::try_from(count).unwrap_or(usize::MAX));
-        let end = offset
-            .checked_add(length)
-            .ok_or(file_error::offset_overflow)?;
-        let next_offset = descriptor
-            .offset
-            .checked_add(length as u64)
-            .ok_or(file_error::offset_overflow)?;
-        let bytes = descriptor
-            .file
-            .bytes
-            .get(offset..end)
-            .ok_or(file_error::offset_overflow)?;
+        if plan.length != 0 {
+            // The guard fences only on unwind here. Ordinary backend errors
+            // publish nothing and leave all committed service state unchanged.
+            let mut guard = publication_guard {
+                service: self,
+                resolved: false,
+            };
+            let provider = plan.descriptor.file.source;
+            let result = if provider.byte_length() != plan.descriptor.file.length {
+                Err(file_error::source_failure(source_error::changed))
+            } else {
+                provider
+                    .read_at(
+                        context,
+                        plan.descriptor.offset,
+                        &mut scratch.bytes[..plan.length],
+                    )
+                    .map_err(file_error::source_failure)
+                    .and_then(|length| {
+                        if provider.byte_length() != plan.descriptor.file.length {
+                            Err(file_error::source_failure(source_error::changed))
+                        } else if length == plan.length {
+                            Ok(())
+                        } else {
+                            Err(file_error::source_length_mismatch)
+                        }
+                    })
+            };
+            guard.resolved = true;
+            result?;
+        }
         self.publication(
             publication::read {
                 descriptor: handle.fd(),
-                offset: descriptor.offset,
-                bytes,
+                offset: plan.descriptor.offset,
+                bytes: &scratch.bytes[..plan.length],
             },
             publish,
         )?;
-        descriptor.offset = next_offset;
-        self.descriptors[index] = Some(descriptor);
-        self.last_sequence = sequence;
-        Ok(length)
+        Ok(self.commit_read(sequence, plan))
     }
 
     pub fn close(
@@ -552,7 +758,7 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         &self,
         owner: client_identity,
         handle: descriptor_handle,
-    ) -> Result<file_snapshot<'a>, file_error> {
+    ) -> Result<file_snapshot<'a, source>, file_error> {
         self.retained(owner, handle)
             .map(|(_, descriptor)| descriptor.file)
     }
@@ -591,6 +797,44 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
     /// Last committed file operation; not a ledger of every Linux invocation.
     pub const fn last_sequence(&self) -> u64 {
         self.last_sequence
+    }
+}
+
+impl<'a, const capacity: usize> file_service<'a, capacity> {
+    /// Publish borrowed slice bytes using the same offset planning and commit
+    /// as chunk-backed reads. A budget-induced short read is not EOF. Count
+    /// zero and actual EOF publish an empty slice; zero budget with available
+    /// requested data is an error. Existing slice-backed callers need no scratch.
+    pub fn read(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        count: u64,
+        budget: usize,
+        publish: impl FnOnce(publication<'a>) -> publication_result,
+    ) -> Result<usize, file_error> {
+        let plan = self.prepare_read(owner, sequence, handle, count, budget)?;
+        let offset =
+            usize::try_from(plan.descriptor.offset).map_err(|_| file_error::offset_overflow)?;
+        let end = offset
+            .checked_add(plan.length)
+            .ok_or(file_error::offset_overflow)?;
+        let bytes = plan
+            .descriptor
+            .file
+            .source
+            .get(offset..end)
+            .ok_or(file_error::offset_overflow)?;
+        self.publication(
+            publication::read {
+                descriptor: handle.fd(),
+                offset: plan.descriptor.offset,
+                bytes,
+            },
+            publish,
+        )?;
+        Ok(self.commit_read(sequence, plan))
     }
 }
 
@@ -733,7 +977,7 @@ mod tests {
             Err(file_error::invalid_entry)
         );
         assert_eq!(
-            namespace::new(b"/lib/", &[]).err(),
+            namespace::<[u8]>::new(b"/lib/", &[]).err(),
             Some(file_error::invalid_prefix)
         );
         let entry = namespace_entry::new(b"/lib/a", file).unwrap();
@@ -1292,5 +1536,819 @@ mod tests {
             Err(file_error::offset_overflow)
         );
         assert_eq!(state(&service), before);
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum source_mode {
+        exact,
+        short,
+        oversized,
+        unavailable,
+        changed,
+        dirty_failure,
+        unwind,
+    }
+
+    #[derive(Debug)]
+    struct read_context {
+        binding: u64,
+        mode: source_mode,
+        calls: usize,
+    }
+
+    impl read_context {
+        fn new(binding: u64) -> Self {
+            Self {
+                binding,
+                mode: source_mode::exact,
+                calls: 0,
+            }
+        }
+    }
+
+    // A deterministic sparse source can cover u64 extents without allocating
+    // or narrowing the whole source. Context modes model failures in a trusted
+    // adapter; its binding is test correlation, never real caller authority.
+    #[derive(Debug, Eq, PartialEq)]
+    struct chunk_source {
+        binding: u64,
+        length: u64,
+        seed: u8,
+    }
+
+    impl immutable_file_source for chunk_source {
+        type read_context = read_context;
+
+        fn byte_length(&self) -> u64 {
+            self.length
+        }
+
+        fn read_at(
+            &self,
+            context: &mut read_context,
+            offset: u64,
+            destination: &mut [u8],
+        ) -> Result<usize, source_error> {
+            context.calls += 1;
+            assert!(!destination.is_empty());
+            assert!(destination.iter().all(|byte| *byte == 0));
+            destination.fill(0xd5);
+            if context.binding != self.binding {
+                return Err(source_error::changed);
+            }
+            if offset
+                .checked_add(destination.len() as u64)
+                .is_none_or(|end| end > self.length)
+            {
+                return Err(source_error::invalid_extent);
+            }
+            match context.mode {
+                source_mode::exact => {
+                    for (index, byte) in destination.iter_mut().enumerate() {
+                        *byte = offset.wrapping_add(index as u64) as u8 ^ self.seed;
+                    }
+                    Ok(destination.len())
+                }
+                source_mode::short => Ok(destination.len() - 1),
+                source_mode::oversized => Ok(destination.len() + 1),
+                source_mode::unavailable => Err(source_error::unavailable),
+                source_mode::changed => Err(source_error::changed),
+                source_mode::dirty_failure => Err(source_error::failed),
+                source_mode::unwind => panic!("provider failed after dirtying scratch"),
+            }
+        }
+    }
+
+    fn chunk_state<'a, const capacity: usize>(
+        service: &file_service<'a, capacity, chunk_source>,
+    ) -> (
+        [Option<descriptor<'a, chunk_source>>; capacity],
+        u64,
+        u64,
+        bool,
+    ) {
+        (
+            service.descriptors,
+            service.next_generation,
+            service.last_sequence,
+            service.fenced,
+        )
+    }
+
+    #[test]
+    fn chunk_reads_share_descriptor_offsets_and_preserve_original_snapshot() {
+        let old = chunk_source {
+            binding: 80,
+            length: 9,
+            seed: 0x20,
+        };
+        let new = chunk_source {
+            binding: 81,
+            length: 5,
+            seed: 0x40,
+        };
+        let old_file = file_snapshot::from_source(5, 1, &old).unwrap();
+        let new_file = file_snapshot::from_source(5, 2, &new).unwrap();
+        let old_entries = [namespace_entry::new(b"/lib/a", old_file).unwrap()];
+        let new_entries = [namespace_entry::new(b"/lib/a", new_file).unwrap()];
+        let old_view = namespace::new(b"/lib", &old_entries).unwrap();
+        let new_view = namespace::new(b"/lib", &new_entries).unwrap();
+        let mut service = file_service::<3, chunk_source>::new(owner(), 10, 3).unwrap();
+        let first = service
+            .open(owner(), 1, &old_view, b"/lib/a", false, commit)
+            .unwrap();
+        let second = service
+            .open(owner(), 2, &old_view, b"/lib/a", true, commit)
+            .unwrap();
+        let replacement = service
+            .open(owner(), 3, &new_view, b"/lib/a", false, commit)
+            .unwrap();
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        for (sequence, handle, offset, expected) in [
+            (4, first, 0, [0x20, 0x21, 0x22]),
+            (5, first, 3, [0x23, 0x24, 0x25]),
+            (6, second, 0, [0x20, 0x21, 0x22]),
+        ] {
+            assert_eq!(
+                service.read_into(
+                    owner(),
+                    sequence,
+                    handle,
+                    u64::MAX,
+                    3,
+                    &mut context,
+                    &mut scratch,
+                    |event| {
+                        assert_eq!(
+                            event,
+                            publication::read {
+                                descriptor: handle.fd(),
+                                offset,
+                                bytes: &expected,
+                            }
+                        );
+                        publication_result::committed
+                    }
+                ),
+                Ok(3)
+            );
+            assert_eq!(scratch, [0; 8]);
+        }
+        assert_eq!(service.offset(owner(), first), Ok(6));
+        assert_eq!(service.offset(owner(), second), Ok(3));
+        assert_eq!(service.offset(owner(), replacement), Ok(0));
+        assert_eq!(service.file(owner(), first), Ok(old_file));
+        assert_eq!(service.file(owner(), replacement), Ok(new_file));
+        assert!(core::ptr::eq(old_file.source(), &old));
+        assert_eq!(old_file.byte_length(), 9);
+        context.binding = 81;
+        assert_eq!(
+            service.read_into(
+                owner(),
+                7,
+                replacement,
+                2,
+                3,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: replacement.fd(),
+                            offset: 0,
+                            bytes: &[0x40, 0x41],
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(2)
+        );
+        assert_eq!(service.offset(owner(), first), Ok(6));
+        assert_eq!(context.calls, 4);
+        service.close(owner(), 8, first, commit).unwrap();
+        let before = chunk_state(&service);
+        scratch.fill(0xa5);
+        assert_eq!(
+            service.read_into(owner(), 9, first, 1, 1, &mut context, &mut scratch, never),
+            Err(file_error::stale_handle)
+        );
+        assert_eq!(chunk_state(&service), before);
+        assert_eq!(context.calls, 4);
+        assert_eq!(scratch, [0; 8]);
+    }
+
+    #[test]
+    fn chunk_errors_never_publish_dirty_prefix_or_change_committed_state() {
+        let source = chunk_source {
+            binding: 80,
+            length: 9,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let before = chunk_state(&service);
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        for (mode, error) in [
+            (source_mode::short, file_error::source_length_mismatch),
+            (source_mode::oversized, file_error::source_length_mismatch),
+            (
+                source_mode::unavailable,
+                file_error::source_failure(source_error::unavailable),
+            ),
+            (
+                source_mode::changed,
+                file_error::source_failure(source_error::changed),
+            ),
+            (
+                source_mode::dirty_failure,
+                file_error::source_failure(source_error::failed),
+            ),
+        ] {
+            context.mode = mode;
+            scratch.fill(0xa5);
+            assert_eq!(
+                service.read_into(owner(), 2, handle, 4, 4, &mut context, &mut scratch, never),
+                Err(error)
+            );
+            assert_eq!(chunk_state(&service), before);
+            assert_eq!(scratch, [0; 8]);
+        }
+        context.mode = source_mode::exact;
+        context.binding = 81;
+        assert_eq!(
+            service.read_into(owner(), 2, handle, 4, 4, &mut context, &mut scratch, never),
+            Err(file_error::source_failure(source_error::changed))
+        );
+        assert_eq!(chunk_state(&service), before);
+        assert_eq!(scratch, [0; 8]);
+        context.binding = 80;
+        assert_eq!(
+            service.read_into(
+                owner(),
+                2,
+                handle,
+                4,
+                4,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: 0,
+                            bytes: &[0, 1, 2, 3]
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(4)
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(4));
+        assert_eq!(context.calls, 7);
+        assert_eq!(scratch, [0; 8]);
+    }
+
+    #[test]
+    fn zero_eof_and_validation_errors_clear_scratch_without_backend_calls() {
+        let source = chunk_source {
+            binding: 80,
+            length: 3,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let before = chunk_state(&service);
+        let mut context = read_context::new(80);
+        context.mode = source_mode::unwind;
+        let mut scratch = [0xa5; 2];
+        for (client, sequence, count, budget, error) in [
+            (
+                client_identity::new(72, 1).unwrap(),
+                2,
+                1,
+                1,
+                file_error::wrong_owner,
+            ),
+            (owner(), 1, 1, 1, file_error::stale_invocation),
+            (owner(), 2, 1, 0, file_error::invalid_budget),
+            (owner(), 2, 3, 3, file_error::invalid_scratch),
+        ] {
+            scratch.fill(0xa5);
+            assert_eq!(
+                service.read_into(
+                    client,
+                    sequence,
+                    handle,
+                    count,
+                    budget,
+                    &mut context,
+                    &mut scratch,
+                    never
+                ),
+                Err(error)
+            );
+            assert_eq!(chunk_state(&service), before);
+            assert_eq!(scratch, [0; 2]);
+        }
+        assert_eq!(
+            service.read_into(
+                owner(),
+                2,
+                handle,
+                0,
+                0,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: 0,
+                            bytes: &[]
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(0)
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(0));
+        context.mode = source_mode::exact;
+        assert_eq!(
+            service.read_into(
+                owner(),
+                3,
+                handle,
+                3,
+                3,
+                &mut context,
+                &mut [0xa5; 3],
+                commit
+            ),
+            Ok(3)
+        );
+        context.mode = source_mode::unwind;
+        scratch.fill(0xa5);
+        assert_eq!(
+            service.read_into(
+                owner(),
+                4,
+                handle,
+                u64::MAX,
+                0,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: 3,
+                            bytes: &[]
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(0)
+        );
+        assert_eq!(scratch, [0; 2]);
+        assert_eq!(context.calls, 1);
+        assert_eq!(service.last_sequence(), 4);
+        assert_eq!(service.offset(owner(), handle), Ok(3));
+    }
+
+    #[test]
+    fn u64_source_offsets_are_bounded_without_whole_source_usize_conversion() {
+        let source = chunk_source {
+            binding: 80,
+            length: u64::MAX,
+            seed: 0,
+        };
+        let file = file_snapshot::from_source(5, 1, &source).unwrap();
+        let entries = [namespace_entry::new(b"/lib/a", file).unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        assert_eq!(file.byte_length(), u64::MAX);
+        // Private-state injection places the descriptor near the representable
+        // end without iterating over its entire virtual contents. On a 32-bit
+        // target this offset and source length both exceed usize::MAX.
+        service.descriptors[0].as_mut().unwrap().offset = u64::MAX - 3;
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        assert_eq!(
+            service.read_into(
+                owner(),
+                2,
+                handle,
+                u64::MAX,
+                usize::MAX,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: u64::MAX - 3,
+                            bytes: &[0xfc, 0xfd, 0xfe],
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(3)
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(u64::MAX));
+        assert_eq!(scratch, [0; 8]);
+        assert_eq!(
+            service.read_into(
+                owner(),
+                3,
+                handle,
+                u64::MAX,
+                0,
+                &mut context,
+                &mut [],
+                commit
+            ),
+            Ok(0)
+        );
+        assert_eq!(context.calls, 1);
+    }
+
+    #[test]
+    fn rejected_chunk_publication_retries_exact_bytes_and_unknown_fences() {
+        let source = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let before = chunk_state(&service);
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        let mut publications = 0;
+        for outcome in [publication_result::rejected, publication_result::committed] {
+            assert_eq!(
+                service.read_into(
+                    owner(),
+                    2,
+                    handle,
+                    4,
+                    4,
+                    &mut context,
+                    &mut scratch,
+                    |event| {
+                        publications += 1;
+                        assert_eq!(
+                            event,
+                            publication::read {
+                                descriptor: 3,
+                                offset: 0,
+                                bytes: &[0, 1, 2, 3],
+                            }
+                        );
+                        outcome
+                    }
+                ),
+                if outcome == publication_result::committed {
+                    Ok(4)
+                } else {
+                    Err(file_error::publication_rejected)
+                }
+            );
+            assert_eq!(scratch, [0; 8]);
+            if outcome == publication_result::rejected {
+                assert_eq!(chunk_state(&service), before);
+            }
+        }
+        assert_eq!(publications, 2);
+        assert_eq!(service.offset(owner(), handle), Ok(4));
+        assert_eq!(service.last_sequence(), 2);
+        assert_eq!(
+            service.read_into(
+                owner(),
+                3,
+                handle,
+                4,
+                4,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: 4,
+                            bytes: &[4, 5, 6, 7],
+                        }
+                    );
+                    publication_result::unknown
+                }
+            ),
+            Err(file_error::publication_unknown)
+        );
+        assert_eq!(scratch, [0; 8]);
+        assert!(service.is_fenced());
+        assert_eq!(service.open_count(), 0);
+        assert_eq!(service.last_sequence(), 2);
+        assert_eq!(
+            service.read_into(owner(), 3, handle, 1, 1, &mut context, &mut scratch, never),
+            Err(file_error::fenced)
+        );
+        assert_eq!(context.calls, 3);
+    }
+
+    #[test]
+    fn backend_and_publication_unwind_clear_all_scratch_and_fence_service() {
+        let source = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        for provider_panics in [true, false] {
+            let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", false, commit)
+                .unwrap();
+            let mut context = read_context::new(80);
+            context.mode = if provider_panics {
+                source_mode::unwind
+            } else {
+                source_mode::exact
+            };
+            let mut scratch = [0xa5; 8];
+            let mut published = false;
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let _ = service.read_into(
+                    owner(),
+                    2,
+                    handle,
+                    4,
+                    4,
+                    &mut context,
+                    &mut scratch,
+                    |event| {
+                        published = true;
+                        assert_eq!(
+                            event,
+                            publication::read {
+                                descriptor: 3,
+                                offset: 0,
+                                bytes: &[0, 1, 2, 3],
+                            }
+                        );
+                        panic!("lost publication acknowledgement");
+                    },
+                );
+            }));
+            assert!(result.is_err());
+            assert_eq!(published, !provider_panics);
+            assert_eq!(scratch, [0; 8]);
+            assert!(service.is_fenced());
+            assert_eq!(service.open_count(), 0);
+            assert_eq!(service.last_sequence(), 1);
+            assert_eq!(context.calls, 1);
+        }
+    }
+
+    #[test]
+    fn same_file_identity_requires_consistent_provider_and_snapshot_length() {
+        use std::cell::Cell;
+
+        #[derive(Debug, Eq, PartialEq)]
+        struct changing_source {
+            length: Cell<u64>,
+            change_during_read: Cell<bool>,
+        }
+        impl immutable_file_source for changing_source {
+            type read_context = usize;
+
+            fn byte_length(&self) -> u64 {
+                self.length.get()
+            }
+
+            fn read_at(
+                &self,
+                calls: &mut usize,
+                _: u64,
+                destination: &mut [u8],
+            ) -> Result<usize, source_error> {
+                *calls += 1;
+                destination.fill(0xd5);
+                if self.change_during_read.get() {
+                    self.length.set(self.length.get() + 1);
+                }
+                Ok(destination.len())
+            }
+        }
+
+        let a = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let b = chunk_source {
+            binding: 81,
+            length: 8,
+            seed: 0,
+        };
+        let first =
+            namespace_entry::new(b"/lib/a", file_snapshot::from_source(5, 1, &a).unwrap()).unwrap();
+        let changed =
+            namespace_entry::new(b"/lib/b", file_snapshot::from_source(5, 1, &b).unwrap()).unwrap();
+        assert_eq!(
+            namespace::new(b"/lib", &[first, changed]).err(),
+            Some(file_error::inconsistent_file)
+        );
+        let alias = namespace_entry::new(b"/lib/b", first.file()).unwrap();
+        assert!(namespace::new(b"/lib", &[first, alias]).is_ok());
+
+        for change_during_read in [false, true] {
+            let source = changing_source {
+                length: Cell::new(8),
+                change_during_read: Cell::new(change_during_read),
+            };
+            let snapshot = file_snapshot::from_source(5, 1, &source).unwrap();
+            let entries = [namespace_entry::new(b"/lib/a", snapshot).unwrap()];
+            let view = namespace::new(b"/lib", &entries).unwrap();
+            let mut service = file_service::<1, changing_source>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", false, commit)
+                .unwrap();
+            if !change_during_read {
+                source.length.set(9);
+                let changed = namespace_entry::new(
+                    b"/lib/b",
+                    file_snapshot::from_source(5, 1, &source).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    namespace::new(b"/lib", &[entries[0], changed]).err(),
+                    Some(file_error::inconsistent_file)
+                );
+            }
+            let mut calls = 0;
+            let mut scratch = [0xa5; 8];
+            assert_eq!(
+                service.read_into(owner(), 2, handle, 4, 4, &mut calls, &mut scratch, never),
+                Err(file_error::source_failure(source_error::changed))
+            );
+            assert_eq!(calls, usize::from(change_during_read));
+            assert_eq!(scratch, [0; 8]);
+            assert_eq!(service.offset(owner(), handle), Ok(0));
+            assert_eq!(service.last_sequence(), 1);
+            assert!(!service.is_fenced());
+        }
+    }
+
+    #[test]
+    fn default_slice_provider_supports_the_same_bounded_scratch_interface() {
+        let entries = entries();
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let mut scratch = [0xa5; 8];
+        assert_eq!(
+            service.read_into(owner(), 2, handle, 4, 3, &mut (), &mut scratch, |event| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset: 0,
+                        bytes: b"abc"
+                    }
+                );
+                publication_result::committed
+            }),
+            Ok(3)
+        );
+        assert_eq!(scratch, [0; 8]);
+        assert_eq!(
+            service.read(owner(), 3, handle, 4, 4, |event| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset: 3,
+                        bytes: b"def"
+                    }
+                );
+                publication_result::committed
+            }),
+            Ok(3)
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(6));
+    }
+
+    #[test]
+    fn provider_length_unwind_before_and_after_read_fences_and_clears_scratch() {
+        use std::cell::Cell;
+
+        #[derive(Debug, Eq, PartialEq)]
+        struct length_probe {
+            calls: Cell<usize>,
+            panic_at: usize,
+        }
+        impl immutable_file_source for length_probe {
+            type read_context = usize;
+
+            fn byte_length(&self) -> u64 {
+                let calls = self.calls.get() + 1;
+                self.calls.set(calls);
+                assert_ne!(calls, self.panic_at, "length provider unwound");
+                8
+            }
+
+            fn read_at(
+                &self,
+                calls: &mut usize,
+                _: u64,
+                destination: &mut [u8],
+            ) -> Result<usize, source_error> {
+                *calls += 1;
+                destination.fill(0xd5);
+                Ok(destination.len())
+            }
+        }
+
+        for panic_at in [2, 3] {
+            let source = length_probe {
+                calls: Cell::new(0),
+                panic_at,
+            };
+            let snapshot = file_snapshot::from_source(5, 1, &source).unwrap();
+            let entries = [namespace_entry::new(b"/lib/a", snapshot).unwrap()];
+            let view = namespace::new(b"/lib", &entries).unwrap();
+            let mut service = file_service::<1, length_probe>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", false, commit)
+                .unwrap();
+            let mut read_calls = 0;
+            let mut scratch = [0xa5; 8];
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let _ = service.read_into(
+                    owner(),
+                    2,
+                    handle,
+                    4,
+                    4,
+                    &mut read_calls,
+                    &mut scratch,
+                    never,
+                );
+            }));
+            assert!(result.is_err());
+            assert_eq!(source.calls.get(), panic_at);
+            assert_eq!(read_calls, panic_at - 2);
+            assert_eq!(scratch, [0; 8]);
+            assert!(service.is_fenced());
+            assert_eq!(service.open_count(), 0);
+            assert_eq!(service.last_sequence(), 1);
+        }
     }
 }
