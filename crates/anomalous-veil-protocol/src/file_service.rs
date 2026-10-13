@@ -399,6 +399,7 @@ impl<source: immutable_file_source + ?Sized> Clone for descriptor<'_, source> {
 struct read_plan<'a, source: immutable_file_source + ?Sized> {
     index: usize,
     descriptor: descriptor<'a, source>,
+    source_offset: u64,
     length: usize,
     next_offset: u64,
 }
@@ -599,21 +600,27 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
         Ok(handle)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_read(
         &self,
         owner: client_identity,
         sequence: u64,
         handle: descriptor_handle,
+        position: Option<u64>,
         count: u64,
         budget: usize,
     ) -> Result<read_plan<'a, source>, file_error> {
         self.invocation(owner, sequence)?;
         let (index, descriptor) = self.retained(owner, handle)?;
-        let remaining = descriptor
+        let sequential_remaining = descriptor
             .file
             .length
             .checked_sub(descriptor.offset)
             .ok_or(file_error::offset_overflow)?;
+        let source_offset = position.unwrap_or(descriptor.offset);
+        let remaining = position.map_or(sequential_remaining, |offset| {
+            descriptor.file.length.saturating_sub(offset)
+        });
         if count != 0 && remaining != 0 && budget == 0 {
             return Err(file_error::invalid_budget);
         }
@@ -621,13 +628,18 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
         // exceed usize on a narrow target without truncation or whole mapping.
         let length = usize::try_from(remaining.min(count).min(budget as u64))
             .map_err(|_| file_error::offset_overflow)?;
-        let next_offset = descriptor
-            .offset
-            .checked_add(length as u64)
-            .ok_or(file_error::offset_overflow)?;
+        let next_offset = if position.is_some() {
+            descriptor.offset
+        } else {
+            descriptor
+                .offset
+                .checked_add(length as u64)
+                .ok_or(file_error::offset_overflow)?
+        };
         Ok(read_plan {
             index,
             descriptor,
+            source_offset,
             length,
             next_offset,
         })
@@ -666,9 +678,59 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
         scratch: &mut [u8],
         publish: impl FnOnce(publication<'_>) -> publication_result,
     ) -> Result<usize, file_error> {
+        self.read_into_position(
+            owner, sequence, handle, None, count, budget, context, scratch, publish,
+        )
+    }
+
+    /// Read from an explicit unsigned source offset without changing the
+    /// descriptor's sequential offset. An offset at or beyond EOF publishes an
+    /// empty read without calling the provider. Committed publication still
+    /// advances the request watermark; every other acknowledgement, scratch
+    /// clearing and source-validation rule is identical to `read_into`.
+    /// Foreign signed offsets must be validated by their userspace adapter.
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_at_into(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        offset: u64,
+        count: u64,
+        budget: usize,
+        context: &mut source::read_context,
+        scratch: &mut [u8],
+        publish: impl FnOnce(publication<'_>) -> publication_result,
+    ) -> Result<usize, file_error> {
+        self.read_into_position(
+            owner,
+            sequence,
+            handle,
+            Some(offset),
+            count,
+            budget,
+            context,
+            scratch,
+            publish,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read_into_position(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        position: Option<u64>,
+        count: u64,
+        budget: usize,
+        context: &mut source::read_context,
+        scratch: &mut [u8],
+        publish: impl FnOnce(publication<'_>) -> publication_result,
+    ) -> Result<usize, file_error> {
         let scratch = scratch_guard { bytes: scratch };
         scratch.bytes.fill(0);
-        let plan = self.prepare_read(owner, sequence, handle, count, budget)?;
+        let plan = self.prepare_read(owner, sequence, handle, position, count, budget)?;
         if plan.length > scratch.bytes.len() {
             return Err(file_error::invalid_scratch);
         }
@@ -686,7 +748,7 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
                 provider
                     .read_at(
                         context,
-                        plan.descriptor.offset,
+                        plan.source_offset,
                         &mut scratch.bytes[..plan.length],
                     )
                     .map_err(file_error::source_failure)
@@ -706,7 +768,7 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
         self.publication(
             publication::read {
                 descriptor: handle.fd(),
-                offset: plan.descriptor.offset,
+                offset: plan.source_offset,
                 bytes: &scratch.bytes[..plan.length],
             },
             publish,
@@ -814,9 +876,49 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         budget: usize,
         publish: impl FnOnce(publication<'a>) -> publication_result,
     ) -> Result<usize, file_error> {
-        let plan = self.prepare_read(owner, sequence, handle, count, budget)?;
-        let offset =
-            usize::try_from(plan.descriptor.offset).map_err(|_| file_error::offset_overflow)?;
+        self.read_position(owner, sequence, handle, None, count, budget, publish)
+    }
+
+    /// Borrow bytes at an explicit source offset while preserving the
+    /// sequential descriptor offset, using the same contract as `read_at_into`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_at(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        offset: u64,
+        count: u64,
+        budget: usize,
+        publish: impl FnOnce(publication<'a>) -> publication_result,
+    ) -> Result<usize, file_error> {
+        self.read_position(
+            owner,
+            sequence,
+            handle,
+            Some(offset),
+            count,
+            budget,
+            publish,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read_position(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        position: Option<u64>,
+        count: u64,
+        budget: usize,
+        publish: impl FnOnce(publication<'a>) -> publication_result,
+    ) -> Result<usize, file_error> {
+        let plan = self.prepare_read(owner, sequence, handle, position, count, budget)?;
+        // An empty positional read beyond EOF has no source range to narrow.
+        // Preserve the original offset in its publication, including u64::MAX.
+        let offset = usize::try_from(plan.source_offset.min(plan.descriptor.file.length))
+            .map_err(|_| file_error::offset_overflow)?;
         let end = offset
             .checked_add(plan.length)
             .ok_or(file_error::offset_overflow)?;
@@ -829,7 +931,7 @@ impl<'a, const capacity: usize> file_service<'a, capacity> {
         self.publication(
             publication::read {
                 descriptor: handle.fd(),
-                offset: plan.descriptor.offset,
+                offset: plan.source_offset,
                 bytes,
             },
             publish,
@@ -2283,6 +2385,446 @@ mod tests {
             Ok(3)
         );
         assert_eq!(service.offset(owner(), handle), Ok(6));
+    }
+
+    #[test]
+    fn positional_reads_preserve_offset_across_slice_and_scratch_apis() {
+        let entries = entries();
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", true, commit)
+            .unwrap();
+        assert_eq!(service.read(owner(), 2, handle, 2, 2, commit), Ok(2));
+        let retained = service.descriptors;
+        assert_eq!(
+            service.read_at(owner(), 3, handle, 4, u64::MAX, 3, |event| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset: 4,
+                        bytes: b"ef"
+                    }
+                );
+                publication_result::committed
+            }),
+            Ok(2)
+        );
+        assert_eq!(service.descriptors, retained);
+        assert_eq!(service.last_sequence(), 3);
+        let mut scratch = [0xa5; 8];
+        assert_eq!(
+            service.read_at_into(
+                owner(),
+                4,
+                handle,
+                0,
+                u64::MAX,
+                3,
+                &mut (),
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: 0,
+                            bytes: b"abc"
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(3)
+        );
+        assert_eq!(scratch, [0; 8]);
+        assert_eq!(service.descriptors, retained);
+        assert_eq!(service.last_sequence(), 4);
+        assert_eq!(
+            service.read(owner(), 5, handle, 2, 2, |event| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset: 2,
+                        bytes: b"cd"
+                    }
+                );
+                publication_result::committed
+            }),
+            Ok(2)
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(4));
+    }
+
+    #[test]
+    fn positional_zero_and_beyond_eof_reads_preserve_the_requested_offset() {
+        let entries = entries();
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        for (index, (offset, count)) in [(0, 0), (6, u64::MAX), (7, 1), (u64::MAX, u64::MAX)]
+            .into_iter()
+            .enumerate()
+        {
+            let check = |event: publication<'_>| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset,
+                        bytes: &[]
+                    }
+                );
+                publication_result::committed
+            };
+            let sequence = 2 + index as u64 * 2;
+            assert_eq!(
+                service.read_at(owner(), sequence, handle, offset, count, 0, check),
+                Ok(0)
+            );
+            let mut scratch = [0xa5; 8];
+            assert_eq!(
+                service.read_at_into(
+                    owner(),
+                    sequence + 1,
+                    handle,
+                    offset,
+                    count,
+                    0,
+                    &mut (),
+                    &mut scratch,
+                    check
+                ),
+                Ok(0)
+            );
+            assert_eq!(scratch, [0; 8]);
+            assert_eq!(service.offset(owner(), handle), Ok(0));
+            assert_eq!(service.last_sequence(), sequence + 1);
+        }
+    }
+
+    #[test]
+    fn positional_wide_source_reads_do_not_narrow_or_advance_the_descriptor() {
+        let source = chunk_source {
+            binding: 80,
+            length: u64::MAX,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<2, chunk_source>::new(owner(), 10, 3).unwrap();
+        let first = service
+            .open(owner(), 1, &view, b"/lib/a", true, commit)
+            .unwrap();
+        let second = service
+            .open(owner(), 2, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        assert_eq!(
+            service.read_into(owner(), 3, first, 2, 2, &mut context, &mut scratch, commit),
+            Ok(2)
+        );
+        let retained = service.descriptors;
+        assert_eq!(
+            service.read_at_into(
+                owner(),
+                4,
+                first,
+                u64::MAX - 3,
+                u64::MAX,
+                8,
+                &mut context,
+                &mut scratch,
+                |event| {
+                    assert_eq!(
+                        event,
+                        publication::read {
+                            descriptor: 3,
+                            offset: u64::MAX - 3,
+                            bytes: &[252, 253, 254]
+                        }
+                    );
+                    publication_result::committed
+                }
+            ),
+            Ok(3)
+        );
+        assert_eq!(service.descriptors, retained);
+        assert_eq!(service.last_sequence(), 4);
+        assert_eq!(scratch, [0; 8]);
+        // The invalid context would reject any provider access. EOF must avoid it.
+        context.binding = 0;
+        assert_eq!(
+            service.read_at_into(
+                owner(),
+                5,
+                second,
+                u64::MAX,
+                1,
+                0,
+                &mut context,
+                &mut scratch,
+                commit
+            ),
+            Ok(0)
+        );
+        assert_eq!(context.calls, 2);
+        assert_eq!(service.descriptors, retained);
+        assert_eq!(service.last_sequence(), 5);
+    }
+
+    #[test]
+    fn positional_validation_rejects_before_source_or_publication_and_clears_scratch() {
+        let source = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let mut stale = handle;
+        stale.generation += 1;
+        let before = chunk_state(&service);
+        let wrong = client_identity::new(owner().task(), owner().generation() + 1).unwrap();
+        for (identity, sequence, selected, budget, error) in [
+            (wrong, 2, handle, 4, file_error::wrong_owner),
+            (owner(), 0, handle, 4, file_error::stale_invocation),
+            (owner(), 1, handle, 4, file_error::stale_invocation),
+            (owner(), 2, stale, 4, file_error::stale_handle),
+            (owner(), 2, handle, 0, file_error::invalid_budget),
+            (owner(), 2, handle, 4, file_error::invalid_scratch),
+        ] {
+            let mut context = read_context::new(80);
+            let mut scratch = [0xa5; 3];
+            assert_eq!(
+                service.read_at_into(
+                    identity,
+                    sequence,
+                    selected,
+                    2,
+                    4,
+                    budget,
+                    &mut context,
+                    &mut scratch,
+                    never
+                ),
+                Err(error)
+            );
+            assert_eq!(context.calls, 0);
+            assert_eq!(scratch, [0; 3]);
+            assert_eq!(chunk_state(&service), before);
+        }
+    }
+
+    #[test]
+    fn positional_rejection_retries_without_offset_change_and_unknown_fences() {
+        let source = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let mut context = read_context::new(80);
+        let mut scratch = [0xa5; 8];
+        assert_eq!(
+            service.read_into(owner(), 2, handle, 2, 2, &mut context, &mut scratch, commit),
+            Ok(2)
+        );
+        let before = chunk_state(&service);
+        for (sequence, outcome, expected) in [
+            (
+                3,
+                publication_result::rejected,
+                Err(file_error::publication_rejected),
+            ),
+            (3, publication_result::committed, Ok(4)),
+            (
+                4,
+                publication_result::unknown,
+                Err(file_error::publication_unknown),
+            ),
+        ] {
+            assert_eq!(
+                service.read_at_into(
+                    owner(),
+                    sequence,
+                    handle,
+                    3,
+                    4,
+                    4,
+                    &mut context,
+                    &mut scratch,
+                    |event| {
+                        assert_eq!(
+                            event,
+                            publication::read {
+                                descriptor: 3,
+                                offset: 3,
+                                bytes: &[3, 4, 5, 6]
+                            }
+                        );
+                        outcome
+                    }
+                ),
+                expected
+            );
+            assert_eq!(scratch, [0; 8]);
+            match outcome {
+                publication_result::rejected => assert_eq!(chunk_state(&service), before),
+                publication_result::committed => {
+                    assert_eq!(service.descriptors, before.0);
+                    assert_eq!(service.last_sequence(), 3);
+                }
+                publication_result::unknown => {
+                    assert!(service.is_fenced());
+                    assert_eq!(service.open_count(), 0);
+                    assert_eq!(service.last_sequence(), 3);
+                }
+            }
+        }
+        assert_eq!(
+            service.read_at_into(
+                owner(),
+                4,
+                handle,
+                3,
+                4,
+                4,
+                &mut context,
+                &mut scratch,
+                never
+            ),
+            Err(file_error::fenced)
+        );
+        assert_eq!(context.calls, 4);
+    }
+
+    #[test]
+    fn positional_source_failures_and_unwinds_clear_scratch_and_contain_unknown_effects() {
+        let source = chunk_source {
+            binding: 80,
+            length: 8,
+            seed: 0,
+        };
+        let entries = [namespace_entry::new(
+            b"/lib/a",
+            file_snapshot::from_source(5, 1, &source).unwrap(),
+        )
+        .unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        for (mode, expected) in [
+            (source_mode::short, file_error::source_length_mismatch),
+            (source_mode::oversized, file_error::source_length_mismatch),
+            (
+                source_mode::unavailable,
+                file_error::source_failure(source_error::unavailable),
+            ),
+            (
+                source_mode::changed,
+                file_error::source_failure(source_error::changed),
+            ),
+            (
+                source_mode::dirty_failure,
+                file_error::source_failure(source_error::failed),
+            ),
+        ] {
+            let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", false, commit)
+                .unwrap();
+            let before = chunk_state(&service);
+            let mut context = read_context::new(80);
+            context.mode = mode;
+            let mut scratch = [0xa5; 8];
+            assert_eq!(
+                service.read_at_into(
+                    owner(),
+                    2,
+                    handle,
+                    2,
+                    4,
+                    4,
+                    &mut context,
+                    &mut scratch,
+                    never
+                ),
+                Err(expected)
+            );
+            assert_eq!(chunk_state(&service), before);
+            assert_eq!(context.calls, 1);
+            assert_eq!(scratch, [0; 8]);
+        }
+        for provider_panics in [false, true] {
+            let mut service = file_service::<1, chunk_source>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", false, commit)
+                .unwrap();
+            let mut context = read_context::new(80);
+            context.mode = if provider_panics {
+                source_mode::unwind
+            } else {
+                source_mode::exact
+            };
+            let mut scratch = [0xa5; 8];
+            let mut published = false;
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let _ = service.read_at_into(
+                    owner(),
+                    2,
+                    handle,
+                    2,
+                    4,
+                    4,
+                    &mut context,
+                    &mut scratch,
+                    |event| {
+                        published = true;
+                        assert_eq!(
+                            event,
+                            publication::read {
+                                descriptor: 3,
+                                offset: 2,
+                                bytes: &[2, 3, 4, 5]
+                            }
+                        );
+                        panic!("lost positional publication acknowledgement");
+                    },
+                );
+            }));
+            assert!(result.is_err());
+            assert_eq!(published, !provider_panics);
+            assert!(service.is_fenced());
+            assert_eq!(service.open_count(), 0);
+            assert_eq!(service.last_sequence(), 1);
+            assert_eq!(context.calls, 1);
+            assert_eq!(scratch, [0; 8]);
+        }
     }
 
     #[test]

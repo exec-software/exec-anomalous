@@ -165,7 +165,9 @@ struct runtime {
     incarnation: u64,
     last_committed: u64,
     context_queries: u64,
-    delivery: delivery_observation,
+    // Two bounded copyouts per proof lifetime; never moved through the stack.
+    deliveries: [delivery_observation; 2],
+    delivery_index: usize,
     stage_bytes: [u8; caller_read_capacity],
     service_report: [u8; 80],
     fault_vector: u64,
@@ -395,10 +397,28 @@ impl runtime {
             Ok(read) => read,
             Err(status) => return (status as u64, 0, 0),
         };
-        if self.file_proof_complete
-            && (self.delivery.source_reads != 0 || self.delivery.length != 0)
-        {
-            return (4, 0, 0);
+        // Admit the next proof journal before source I/O. Completed journals
+        // remain immutable, and a sealed request can consume only one source
+        // extent. No Linux syscall number or descriptor policy is decoded here.
+        let mut delivery_index = self.delivery_index;
+        if self.file_proof_complete {
+            let delivery = &self.deliveries[delivery_index];
+            if delivery.source_reads != 0 {
+                if !delivery.committed
+                    || delivery.staged
+                    || delivery.sequence >= self.sequence
+                    || self.stage_bytes.iter().any(|byte| *byte != 0)
+                    || delivery_index + 1 >= self.deliveries.len()
+                {
+                    return (4, 0, 0);
+                }
+                delivery_index += 1;
+            }
+            if self.deliveries[delivery_index].source_reads != 0
+                || self.deliveries[delivery_index].length != 0
+            {
+                return (4, 0, 0);
+            }
         }
         let Some(delivered_bytes) = self
             .file_copy
@@ -457,9 +477,11 @@ impl runtime {
             return (3, 0, 0);
         }
         if self.file_proof_complete {
-            self.delivery.source_reads = 1;
-            self.delivery.source_bytes = read.length as u64;
-            self.delivery.source_offset = read.offset;
+            self.delivery_index = delivery_index;
+            self.deliveries[delivery_index].sequence = self.sequence;
+            self.deliveries[self.delivery_index].source_reads = 1;
+            self.deliveries[self.delivery_index].source_bytes = read.length as u64;
+            self.deliveries[self.delivery_index].source_offset = read.offset;
             return (0, read.length as u64, 0);
         }
         let expected_length = if self.file_copy.delivered_bytes == 0 {
@@ -613,7 +635,7 @@ impl runtime {
             // SAFETY: Sole retained supervisor stage, no live transport borrow.
             unsafe { ptr::write_volatile(byte, 0) };
         }
-        self.delivery.staged = false;
+        self.deliveries[self.delivery_index].staged = false;
     }
     fn clear_native_buffer(&mut self, expect_clear: bool) -> bool {
         let read = self
@@ -745,7 +767,7 @@ impl runtime {
         let request = self.request;
         let sequence = self.sequence;
         let sealed_sequence = self.pending.as_ref().unwrap().sequence();
-        if self.delivery.probe_length == 0 {
+        if self.deliveries[self.delivery_index].probe_length == 0 {
             // Diagnostic admission uses only the actual sealed current caller,
             // never the intentionally invalid sequence supplied by the probe.
             // Retain the witness before the first attempted stage, not after.
@@ -770,25 +792,25 @@ impl runtime {
                     &self.scheduler,
                     self.pending.as_ref().unwrap(),
                     value.data,
-                    &mut self.delivery.before[..length],
+                    &mut self.deliveries[self.delivery_index].before[..length],
                 )
                 .unwrap_or_else(|_| fail("loader_stage_probe_before"));
-            self.delivery.probe_address = value.data;
-            self.delivery.probe_length = length;
+            self.deliveries[self.delivery_index].probe_address = value.data;
+            self.deliveries[self.delivery_index].probe_length = length;
         }
         let result = self.prepare_copyout(value);
-        let length = self.delivery.probe_length;
+        let length = self.deliveries[self.delivery_index].probe_length;
         self.execution
             .copy_from_suspended_caller(
                 &self.tasks,
                 &self.circles,
                 &self.scheduler,
                 self.pending.as_ref().unwrap(),
-                self.delivery.probe_address,
+                self.deliveries[self.delivery_index].probe_address,
                 &mut self.copy_scratch[..length],
             )
             .unwrap_or_else(|_| fail("loader_stage_probe_after"));
-        if self.copy_scratch[..length] != self.delivery.before[..length]
+        if self.copy_scratch[..length] != self.deliveries[self.delivery_index].before[..length]
             || self.request != request
             || self.sequence != sequence
             || !self.authenticated_request(sequence)
@@ -797,21 +819,25 @@ impl runtime {
             || frame_words(unsafe {
                 ptr::read(self.execution.frame(0).unwrap_or_else(|e| fail(e)))
             }) != self.reply_frames[self.raw_calls as usize - 1][0]
-            || (result.0 != 0 && (self.delivery.staged || self.stage_bytes.iter().any(|b| *b != 0)))
+            || (result.0 != 0
+                && (self.deliveries[self.delivery_index].staged
+                    || self.stage_bytes.iter().any(|b| *b != 0)))
         {
             fail("loader_stage_probe_effect");
         }
         self.clear_scratch();
         if result.0 != 0 {
-            self.delivery.stage_rejections += 1;
+            self.deliveries[self.delivery_index].stage_rejections += 1;
         }
         result
     }
     fn prepare_copyout(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(value.destination_index)
             || !self.file_proof_complete
-            || self.delivery.staged
-            || self.delivery.length != 0
+            || self.deliveries[self.delivery_index].source_reads != 1
+            || self.deliveries[self.delivery_index].sequence != self.sequence
+            || self.deliveries[self.delivery_index].staged
+            || self.deliveries[self.delivery_index].length != 0
             || value.source_index != 3
             || !(1..=caller_read_capacity as u64).contains(&value.register_10)
             || value.register_9 != 0
@@ -849,16 +875,19 @@ impl runtime {
             self.stage_clear();
             return (3, 0, 0);
         }
-        if value.data != self.delivery.probe_address || length != self.delivery.probe_length {
+        if value.data != self.deliveries[self.delivery_index].probe_address
+            || length != self.deliveries[self.delivery_index].probe_length
+        {
             self.stage_clear();
             return (4, 0, 0);
         }
-        self.delivery.sequence = self.sequence;
-        self.delivery.address = value.data;
-        self.delivery.length = length;
-        self.delivery.bytes[..length].copy_from_slice(&self.stage_bytes[..length]);
-        self.delivery.after[..length].copy_from_slice(&self.delivery.before[..length]);
-        self.delivery.staged = true;
+        let delivery = &mut self.deliveries[self.delivery_index];
+        delivery.sequence = self.sequence;
+        delivery.address = value.data;
+        delivery.length = length;
+        delivery.bytes[..length].copy_from_slice(&self.stage_bytes[..length]);
+        delivery.after[..length].copy_from_slice(&delivery.before[..length]);
+        delivery.staged = true;
         (0, self.sequence, length as u64)
     }
     fn completion_rejected(&mut self, frame: *mut scheduler_frame) -> *mut scheduler_frame {
@@ -871,9 +900,9 @@ impl runtime {
         {
             fail("loader_rejected_frame");
         }
-        if self.delivery.staged {
-            let length = self.delivery.length;
-            if self.stage_bytes[..length] != self.delivery.bytes[..length] {
+        if self.deliveries[self.delivery_index].staged {
+            let length = self.deliveries[self.delivery_index].length;
+            if self.stage_bytes[..length] != self.deliveries[self.delivery_index].bytes[..length] {
                 fail("loader_rejected_stage");
             }
             self.execution
@@ -882,16 +911,17 @@ impl runtime {
                     &self.circles,
                     &self.scheduler,
                     self.pending.as_ref().unwrap(),
-                    self.delivery.address,
+                    self.deliveries[self.delivery_index].address,
                     &mut self.copy_scratch[..length],
                 )
                 .unwrap_or_else(|_| fail("loader_rejected_destination"));
-            if self.copy_scratch[..length] != self.delivery.before[..length] {
+            if self.copy_scratch[..length] != self.deliveries[self.delivery_index].before[..length]
+            {
                 fail("loader_rejected_effect");
             }
             self.clear_scratch();
         }
-        self.delivery.completion_rejections += 1;
+        self.deliveries[self.delivery_index].completion_rejections += 1;
         unsafe {
             (*frame).accumulator = 4;
             (*frame).data = 0;
@@ -917,12 +947,12 @@ impl runtime {
             || value.register_8 != 0
             || value.register_9 != 0
             || value.register_10
-                != if self.delivery.staged {
+                != if self.deliveries[self.delivery_index].staged {
                     self.sequence
                 } else {
                     0
                 }
-            || (value.data == 2 && self.delivery.staged)
+            || (value.data == 2 && self.deliveries[self.delivery_index].staged)
         {
             return self.completion_rejected(frame);
         }
@@ -946,8 +976,8 @@ impl runtime {
             self.terminal_frames = [frame_words(before); 2];
         }
         let old_sequence = self.sequence;
-        let length = if self.delivery.staged {
-            self.delivery.length
+        let length = if self.deliveries[self.delivery_index].staged {
+            self.deliveries[self.delivery_index].length
         } else {
             0
         };
@@ -975,9 +1005,9 @@ impl runtime {
                     &self.circles,
                     prepared.scheduler(),
                     prepared.authorization(),
-                    self.delivery.address,
+                    self.deliveries[self.delivery_index].address,
                     &self.stage_bytes[..length],
-                    &mut self.delivery.after[..length],
+                    &mut self.deliveries[self.delivery_index].after[..length],
                 )
                 .unwrap_or_else(|_| fail("loader_copyout_commit"));
         }
@@ -1001,7 +1031,7 @@ impl runtime {
                 fail("loader_reply_frame_effect");
             }
             if length != 0 {
-                self.delivery.committed = true;
+                self.deliveries[self.delivery_index].committed = true;
             }
             self.stage_clear();
             self.last_committed = old_sequence;
@@ -1114,7 +1144,8 @@ fn initialize(
         );
         ptr::addr_of_mut!((*pointer).last_committed).write(0);
         ptr::addr_of_mut!((*pointer).context_queries).write(0);
-        ptr::write_bytes(ptr::addr_of_mut!((*pointer).delivery), 0, 1);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
+        ptr::addr_of_mut!((*pointer).delivery_index).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).service_report), 0, 1);
         ptr::addr_of_mut!((*pointer).fault_vector).write(0);
@@ -1308,14 +1339,21 @@ fn run_owned(
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
-        || state.delivery.staged
+        || state.delivery_index != if matches!(scenario, 1 | 2) { 0 } else { 1 }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
-        || state.delivery.source_reads != 1
-        || state.delivery.source_bytes != state.delivery.length as u64
-        || state.delivery.length == 0
-        || state.delivery.stage_rejections != 8
-        || state.delivery.completion_rejections != 4
-        || state.delivery.committed != (scenario != 1)
+        || state.deliveries[..=state.delivery_index]
+            .iter()
+            .enumerate()
+            .any(|(index, delivery)| {
+                delivery.staged
+                    || delivery.source_reads != 1
+                    || delivery.source_bytes != delivery.length as u64
+                    || delivery.length == 0
+                    || delivery.stage_rejections != 8
+                    || delivery.completion_rejections != 4
+                    || delivery.committed
+                        != !(index == state.delivery_index && matches!(scenario, 1 | 3))
+            })
         || state.fault_vector != if scenario == 0 { 0 } else { 6 }
         || state.expected_fault != (scenario != 0)
         || !state.native_buffer_cleared
@@ -1716,34 +1754,39 @@ pub(super) fn fault(
             && snapshot.vector == 6
             && snapshot.error_code == 0
             && instruction == [0x0f, 0x0b]
-            && state.delivery.completion_rejections == 4
+            && state.deliveries[state.delivery_index].completion_rejections == 4
             && match state.scenario {
-                1 => {
-                    state.delivery.staged
-                        && !state.delivery.committed
+                1 | 3 => {
+                    state.deliveries[state.delivery_index].staged
+                        && !state.deliveries[state.delivery_index].committed
                         && snapshot.instruction_pointer
                             == address!(x86_64_linux_loader_entry_stage_fault)
-                        && state.sequence == state.delivery.sequence
+                        && state.sequence == state.deliveries[state.delivery_index].sequence
                         && report(2) == state.sequence
-                        && report(8) == 0
+                        && report(8)
+                            == if state.scenario == 1 {
+                                0
+                            } else {
+                                state.deliveries[0].length as u64
+                            }
                         && report(9) == 0
                 }
-                2 => {
-                    !state.delivery.staged
-                        && state.delivery.committed
+                2 | 4 => {
+                    !state.deliveries[state.delivery_index].staged
+                        && state.deliveries[state.delivery_index].committed
                         && snapshot.instruction_pointer
                             == address!(x86_64_linux_loader_entry_unknown_fault)
-                        && state.sequence == state.delivery.sequence + 1
-                        && report(2) == state.delivery.sequence
-                        && report(3) == state.delivery.sequence
+                        && state.sequence == state.deliveries[state.delivery_index].sequence + 1
+                        && report(2) == state.deliveries[state.delivery_index].sequence
+                        && report(3) == state.deliveries[state.delivery_index].sequence
                         && report(5) == 0
                         && report(8) == u64::MAX
                         && report(9) == 1
                 }
                 _ => false,
             };
-        if state.delivery.staged {
-            let length = state.delivery.length;
+        if state.deliveries[state.delivery_index].staged {
+            let length = state.deliveries[state.delivery_index].length;
             if state
                 .execution
                 .copy_from_suspended_caller(
@@ -1751,16 +1794,17 @@ pub(super) fn fault(
                     &state.circles,
                     &state.scheduler,
                     state.pending.as_ref().unwrap(),
-                    state.delivery.address,
-                    &mut state.delivery.after[..length],
+                    state.deliveries[state.delivery_index].address,
+                    &mut state.deliveries[state.delivery_index].after[..length],
                 )
                 .is_err()
-                || state.delivery.before[..length] != state.delivery.after[..length]
+                || state.deliveries[state.delivery_index].before[..length]
+                    != state.deliveries[state.delivery_index].after[..length]
             {
                 state.expected_fault = false;
             }
         }
-        let buffer_valid = state.clear_native_buffer(state.scenario == 2);
+        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4));
         state.expected_fault &= buffer_valid;
         state.archive_pending();
         state.stage_clear();
@@ -1868,7 +1912,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..3 {
+    for scenario in 0..5 {
         let qualified = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             run_owned(allocator, plan, initial, scenario)
@@ -2014,32 +2058,33 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         word(16),
         word(24)
     );
-    let delivery = &state.delivery;
-    let length = delivery.length;
-    let _ = write!(
-        serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.file_delivery","level":"info","scenario":{},"sequence":{},"address":{},"length":{},"source_offset":{},"stage_token":{},"stage_bytes_hex":""#,
-        scenario,
-        delivery.sequence,
-        delivery.address,
-        length,
-        delivery.source_offset,
-        delivery.sequence
-    );
-    emit_hex(&mut serial, &delivery.bytes[..length]);
-    let _ = write!(serial, r#"","before_hex":""#);
-    emit_hex(&mut serial, &delivery.before[..length]);
-    let _ = write!(serial, r#"","after_hex":""#);
-    emit_hex(&mut serial, &delivery.after[..length]);
-    let _ = writeln!(
-        serial,
-        r#"","committed":{},"stage_rejections":{},"completion_rejections":{},"source_reads":{},"source_bytes":{},"rejections_preserved":true,"scratch_cleared":true,"stage_cleared":true}}"#,
-        delivery.committed,
-        delivery.stage_rejections,
-        delivery.completion_rejections,
-        delivery.source_reads,
-        delivery.source_bytes
-    );
+    for delivery in &state.deliveries[..=state.delivery_index] {
+        let length = delivery.length;
+        let _ = write!(
+            serial,
+            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.file_delivery","level":"info","scenario":{},"sequence":{},"address":{},"length":{},"source_offset":{},"stage_token":{},"stage_bytes_hex":""#,
+            scenario,
+            delivery.sequence,
+            delivery.address,
+            length,
+            delivery.source_offset,
+            delivery.sequence
+        );
+        emit_hex(&mut serial, &delivery.bytes[..length]);
+        let _ = write!(serial, r#"","before_hex":""#);
+        emit_hex(&mut serial, &delivery.before[..length]);
+        let _ = write!(serial, r#"","after_hex":""#);
+        emit_hex(&mut serial, &delivery.after[..length]);
+        let _ = writeln!(
+            serial,
+            r#"","committed":{},"stage_rejections":{},"completion_rejections":{},"source_reads":{},"source_bytes":{},"rejections_preserved":true,"scratch_cleared":true,"stage_cleared":true}}"#,
+            delivery.committed,
+            delivery.stage_rejections,
+            delivery.completion_rejections,
+            delivery.source_reads,
+            delivery.source_bytes
+        );
+    }
     let word = |index: usize| {
         u64::from_le_bytes(
             state.service_report[index * 8..index * 8 + 8]
@@ -2110,7 +2155,8 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         successes,
         rejections,
         state.context_queries,
-        !state.delivery.staged && state.stage_bytes.iter().all(|byte| *byte == 0),
+        !state.deliveries[state.delivery_index].staged
+            && state.stage_bytes.iter().all(|byte| *byte == 0),
         state.native_buffer_cleared
     );
     if !qualified {
@@ -2120,7 +2166,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             scenario,
             state.next_sequence,
             state.file_proof_complete,
-            state.delivery.staged,
+            state.deliveries[state.delivery_index].staged,
             state.native_buffer_cleared,
             state.started[0],
             state.started[1],

@@ -180,10 +180,16 @@ fn expected_fault(words: [u64; 10]) -> ! {
     write_report(words);
     // SAFETY: Distinct expected UD2 is accepted only in a matching kernel
     // scenario with independently retained stage, pending and cleanup state.
-    match words[1] {
-        1 => unsafe { anomalous_linux_file_stage_fault() },
-        2 => unsafe { anomalous_linux_file_unknown_fault() },
-        _ => panic!("invalid expected fault scenario"),
+    assert!(
+        (1..=4).contains(&words[1]),
+        "invalid expected fault scenario"
+    );
+    // Odd scenarios stop after staging, even scenarios fence an unknown
+    // publication. A binary branch retains direct emitted fault transfers.
+    if words[1] & 1 != 0 {
+        unsafe { anomalous_linux_file_stage_fault() }
+    } else {
+        unsafe { anomalous_linux_file_unknown_fault() }
     }
 }
 
@@ -286,7 +292,7 @@ pub(super) fn run(
     let mut acknowledged = initial.words[9];
     let mut context = initial;
     let mut first = true;
-    let mut read_probed = false;
+    let mut reads_probed = 0u8;
     for _ in 0..request_budget {
         assert_eq!(context.identity(), initial.identity());
         assert_eq!(context.words[9], acknowledged);
@@ -393,7 +399,11 @@ pub(super) fn run(
                     }
                 }
             }
-            0 => {
+            0 | 17 if current.number() == 0 || arguments[3] <= i64::MAX as u64 => {
+                let positional = current.number() == 17;
+                let probe_bit = if positional { 2 } else { 1 };
+                let stage_fault = mode == if positional { 3 } else { 1 };
+                let unknown_fault = mode == if positional { 4 } else { 2 };
                 let selected = service
                     .handle_for_fd(owner, arguments[0] as u32)
                     .expect("read descriptor not opened");
@@ -405,6 +415,7 @@ pub(super) fn run(
                     sequence,
                     acknowledged,
                 );
+                let source_offset = if positional { arguments[3] } else { before[8] };
                 fill_source_buffer(0);
                 let outcome = {
                     // SAFETY: One native thread exclusively owns this BSS
@@ -417,85 +428,96 @@ pub(super) fn run(
                             source_read::source_chunk_limit,
                         )
                     };
-                    service.read_into(
-                        owner,
-                        sequence,
-                        selected,
-                        arguments[2],
-                        source_read::source_chunk_limit,
-                        &mut context,
-                        scratch,
-                        |event| {
-                            let publication::read {
-                                descriptor,
-                                offset,
-                                bytes,
-                            } = event
-                            else {
-                                return publication_result::unknown;
-                            };
-                            if descriptor != selected.fd() || offset != before[8] {
-                                return publication_result::unknown;
-                            }
-                            if bytes.is_empty() {
-                                let reply = complete(sequence, 0, 0, 0);
-                                if reply == publication_result::committed {
-                                    acknowledged = sequence;
-                                }
-                                return reply;
-                            }
-                            if !read_probed {
-                                stage_probes(
-                                    sequence,
-                                    arguments[1],
-                                    bytes.as_ptr() as u64,
-                                    bytes.len() as u64,
-                                );
-                            }
-                            let staged = call(
-                                stage_operation,
-                                [
-                                    sequence,
-                                    3,
-                                    arguments[1],
-                                    bytes.len() as u64,
-                                    bytes.as_ptr() as u64,
-                                    0,
-                                ],
-                            );
-                            if (staged.status, staged.value, staged.auxiliary)
-                                != (0, sequence, bytes.len() as u64)
-                            {
-                                return publication_result::unknown;
-                            }
-                            if !read_probed {
-                                completion_probes(sequence, bytes.len() as u64);
-                                read_probed = true;
-                            }
-                            if mode == 1 {
-                                expected_fault(before);
-                            }
-                            let reply = complete(
-                                sequence,
-                                bytes.len() as u64,
-                                sequence,
-                                bytes.len() as u64,
-                            );
+                    let publish = |event: publication<'_>| {
+                        let publication::read {
+                            descriptor,
+                            offset,
+                            bytes,
+                        } = event
+                        else {
+                            return publication_result::unknown;
+                        };
+                        if descriptor != selected.fd() || offset != source_offset {
+                            return publication_result::unknown;
+                        }
+                        if bytes.is_empty() {
+                            let reply = complete(sequence, 0, 0, 0);
                             if reply == publication_result::committed {
                                 acknowledged = sequence;
-                                if mode == 2 {
-                                    return publication_result::unknown;
-                                }
                             }
-                            reply
-                        },
-                    )
+                            return reply;
+                        }
+                        if reads_probed & probe_bit == 0 {
+                            stage_probes(
+                                sequence,
+                                arguments[1],
+                                bytes.as_ptr() as u64,
+                                bytes.len() as u64,
+                            );
+                        }
+                        let staged = call(
+                            stage_operation,
+                            [
+                                sequence,
+                                3,
+                                arguments[1],
+                                bytes.len() as u64,
+                                bytes.as_ptr() as u64,
+                                0,
+                            ],
+                        );
+                        if (staged.status, staged.value, staged.auxiliary)
+                            != (0, sequence, bytes.len() as u64)
+                        {
+                            return publication_result::unknown;
+                        }
+                        if reads_probed & probe_bit == 0 {
+                            completion_probes(sequence, bytes.len() as u64);
+                            reads_probed |= probe_bit;
+                        }
+                        if stage_fault {
+                            expected_fault(before);
+                        }
+                        let reply =
+                            complete(sequence, bytes.len() as u64, sequence, bytes.len() as u64);
+                        if reply == publication_result::committed {
+                            acknowledged = sequence;
+                            if unknown_fault {
+                                return publication_result::unknown;
+                            }
+                        }
+                        reply
+                    };
+                    if positional {
+                        service.read_at_into(
+                            owner,
+                            sequence,
+                            selected,
+                            source_offset,
+                            arguments[2],
+                            source_read::source_chunk_limit,
+                            &mut context,
+                            scratch,
+                            publish,
+                        )
+                    } else {
+                        service.read_into(
+                            owner,
+                            sequence,
+                            selected,
+                            arguments[2],
+                            source_read::source_chunk_limit,
+                            &mut context,
+                            scratch,
+                            publish,
+                        )
+                    }
                 };
                 // The callback and scratch borrows have ended. Physical
                 // zeroing here cannot alias a still-live publication slice.
                 fill_source_buffer(0);
                 check_source_buffer(0, 0);
-                if mode == 2 && outcome == Err(file_error::publication_unknown) {
+                if unknown_fault && outcome == Err(file_error::publication_unknown) {
                     assert!(service.is_fenced() && service.open_count() == 0);
                     assert_eq!(service.last_sequence(), before[4]);
                     assert_eq!(acknowledged, sequence);
@@ -509,6 +531,10 @@ pub(super) fn run(
                     ));
                 }
                 outcome.expect("file read publication failed");
+                if positional {
+                    assert_eq!(service.offset(owner, selected), Ok(before[8]));
+                    assert_eq!(service.last_sequence(), sequence);
+                }
                 handle = Some(selected);
             }
             _ => {
