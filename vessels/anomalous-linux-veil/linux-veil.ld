@@ -35,6 +35,9 @@ SECTIONS {
         anomalous_linux_veil_file_source_buffer_start = .;
         KEEP(*(.bss.file_source_buffer))
         anomalous_linux_veil_file_source_buffer_end = .;
+        anomalous_linux_veil_file_service_report_start = .;
+        KEEP(*(.bss.file_service_report))
+        anomalous_linux_veil_file_service_report_end = .;
         *(.bss .bss.* COMMON)
         anomalous_linux_veil_bss_end = .;
     } :data
@@ -54,5 +57,7 @@ ASSERT(anomalous_linux_veil_file_source_report_end - anomalous_linux_veil_file_s
 ASSERT(!DEFINED(anomalous_linux_veil_file_source) || anomalous_linux_veil_file_source_report_start == 0x8000b0, "Linux veil file source report moved")
 ASSERT(anomalous_linux_veil_file_source_buffer_end - anomalous_linux_veil_file_source_buffer_start == (DEFINED(anomalous_linux_veil_file_source) ? 4096 : 0), "Linux veil file source buffer size changed")
 ASSERT(!DEFINED(anomalous_linux_veil_file_source) || anomalous_linux_veil_file_source_buffer_start == 0x8000d0, "Linux veil file source buffer moved")
+ASSERT(anomalous_linux_veil_file_service_report_end - anomalous_linux_veil_file_service_report_start == (DEFINED(anomalous_linux_veil_file_service_report) ? 80 : 0), "Linux veil file service report size changed")
+ASSERT(!DEFINED(anomalous_linux_veil_file_service_report) || anomalous_linux_veil_file_service_report_start == 0x8010d0, "Linux veil file service report moved")
 ASSERT(!DEFINED(anomalous_linux_veil_file_source) || anomalous_linux_veil_data_end <= 0x801ff8, "Linux veil overlaps source boundary witness")
 ASSERT(SIZEOF(.forbidden) == 0, "Linux veil TLS/GOT/PLT forbidden")

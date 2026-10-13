@@ -1,0 +1,540 @@
+//! A native adapter for the portable file service. The trusted deployment
+//! supplies the immutable libc source; this build declares a complete library
+//! subtree. This remains a removable proof with explicit per-request budgets.
+
+use super::*;
+use anomalous_veil_protocol::file_service::{
+    client_identity, descriptor_handle, file_error, file_service, file_snapshot,
+    immutable_file_source, namespace, namespace_entry, publication, publication_result,
+    source_error,
+};
+use anomalous_veil_protocol::stage_operation;
+
+const context_operation: u64 = 24;
+const context_size: usize = 80;
+const request_budget: usize = 32;
+const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
+const library_name: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
+
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".bss.file_service_report")]
+static mut anomalous_linux_veil_file_service_report: [u8; 80] = [0; 80];
+
+core::arch::global_asm!(
+    ".section .text.linux_file_fault,\"ax\",@progbits",
+    ".global anomalous_linux_file_stage_fault",
+    ".type anomalous_linux_file_stage_fault,@function",
+    "anomalous_linux_file_stage_fault:",
+    "ud2",
+    ".size anomalous_linux_file_stage_fault,.-anomalous_linux_file_stage_fault",
+    ".global anomalous_linux_file_unknown_fault",
+    ".type anomalous_linux_file_unknown_fault,@function",
+    "anomalous_linux_file_unknown_fault:",
+    "ud2",
+    ".size anomalous_linux_file_unknown_fault,.-anomalous_linux_file_unknown_fault",
+    options(att_syntax)
+);
+
+unsafe extern "C" {
+    fn anomalous_linux_file_stage_fault() -> !;
+    fn anomalous_linux_file_unknown_fault() -> !;
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct caller_context {
+    words: [u64; 10],
+}
+
+impl caller_context {
+    fn query(sequence: u64) -> Self {
+        let mut bytes = [0; context_size];
+        let reply = call(
+            context_operation,
+            [
+                sequence,
+                bytes.as_mut_ptr() as u64,
+                context_size as u64,
+                0,
+                0,
+                0,
+            ],
+        );
+        assert_eq!(
+            (reply.status, reply.value, reply.auxiliary),
+            (0, sequence, context_size as u64)
+        );
+        let mut words = [0; 10];
+        for (word, bytes) in words.iter_mut().zip(bytes.chunks_exact(8)) {
+            *word = u64::from_le_bytes(bytes.try_into().unwrap());
+        }
+        assert_eq!(words[0].to_le_bytes(), *b"ANFCTX01");
+        assert_eq!(words[1], sequence);
+        assert!(words[2..9].iter().all(|word| *word != 0));
+        assert!(words[9] < sequence);
+        Self { words }
+    }
+
+    fn owner(self) -> client_identity {
+        client_identity::new(self.words[2], self.words[3]).expect("invalid authenticated owner")
+    }
+
+    fn identity(self) -> [u64; 7] {
+        self.words[2..9].try_into().unwrap()
+    }
+
+    fn sequence(self) -> u64 {
+        self.words[1]
+    }
+}
+
+#[derive(Eq, PartialEq)]
+struct native_source {
+    binding: source_binding,
+    identity: [u64; 7],
+}
+
+impl immutable_file_source for native_source {
+    type read_context = caller_context;
+
+    fn byte_length(&self) -> u64 {
+        self.binding.length()
+    }
+
+    fn read_at(
+        &self,
+        context: &mut caller_context,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<usize, source_error> {
+        // The copied context is an authenticated observation, never authority
+        // by itself. The source gate checks the sealed live caller again.
+        let observed = caller_context::query(context.sequence());
+        if observed != *context || observed.identity() != self.identity {
+            return Err(source_error::unavailable);
+        }
+        let reply = call(
+            source_read::source_read_operation,
+            [
+                context.sequence(),
+                self.binding.grant(),
+                offset,
+                destination.as_mut_ptr() as u64,
+                destination.len() as u64,
+                0,
+            ],
+        );
+        if (reply.status, reply.value, reply.auxiliary) == (0, destination.len() as u64, 0) {
+            Ok(destination.len())
+        } else {
+            Err(source_error::failed)
+        }
+    }
+}
+
+fn write_report(words: [u64; 10]) {
+    assert_eq!(
+        ptr::addr_of!(anomalous_linux_veil_file_service_report) as u64,
+        0x8010d0
+    );
+    for (index, word) in words.iter().enumerate() {
+        for (byte, value) in word.to_le_bytes().iter().enumerate() {
+            // SAFETY: Linker-bounded private BSS diagnostic. The kernel reads
+            // this only after this task has entered a gate or fault handler.
+            unsafe {
+                ptr::write_volatile(
+                    ptr::addr_of_mut!(anomalous_linux_veil_file_service_report)
+                        .cast::<u8>()
+                        .add(index * 8 + byte),
+                    *value,
+                )
+            };
+        }
+    }
+}
+
+fn report(
+    service: &file_service<'_, 2, native_source>,
+    owner: client_identity,
+    handle: Option<descriptor_handle>,
+    mode: u64,
+    active: u64,
+    acknowledged: u64,
+) -> [u64; 10] {
+    [
+        u64::from_le_bytes(*b"ANFSPR01"),
+        mode,
+        active,
+        acknowledged,
+        service.last_sequence(),
+        service.open_count() as u64,
+        handle.map_or(0, descriptor_handle::fd) as u64,
+        handle.map_or(0, descriptor_handle::generation),
+        handle
+            .and_then(|handle| service.offset(owner, handle).ok())
+            .unwrap_or(u64::MAX),
+        u64::from(service.is_fenced()),
+    ]
+}
+
+fn expected_fault(words: [u64; 10]) -> ! {
+    write_report(words);
+    // SAFETY: Distinct expected UD2 is accepted only in a matching kernel
+    // scenario with independently retained stage, pending and cleanup state.
+    match words[1] {
+        1 => unsafe { anomalous_linux_file_stage_fault() },
+        2 => unsafe { anomalous_linux_file_unknown_fault() },
+        _ => panic!("invalid expected fault scenario"),
+    }
+}
+
+fn complete(sequence: u64, result: u64, token: u64, length: u64) -> publication_result {
+    let reply = call(
+        complete_operation,
+        [
+            sequence,
+            result,
+            completion_action::return_to_caller as u64,
+            token,
+            0,
+            0,
+        ],
+    );
+    // This exact gate is resumed only by a later sealed invocation. The local
+    // file effect remains uncommitted for the entire scheduling interval.
+    if (reply.status, reply.value, reply.auxiliary) == (0, sequence, length) {
+        publication_result::committed
+    } else if matches!(reply.status, 2..=4) && reply.value == 0 && reply.auxiliary == 0 {
+        publication_result::rejected
+    } else {
+        publication_result::unknown
+    }
+}
+
+fn capture_path(
+    sequence: u64,
+    pointer: u64,
+    path: &mut [u8; loader_policy::pathname_read_budget],
+) -> Result<usize, read_error> {
+    for (index, output) in path.iter_mut().enumerate() {
+        let address = pointer
+            .checked_add(index as u64)
+            .ok_or(read_error::inaccessible)?;
+        *output = caller_byte(sequence, address)?;
+        if *output == 0 {
+            return Ok(index);
+        }
+    }
+    Err(read_error::unsupported)
+}
+
+fn stage_probes(sequence: u64, destination: u64, source: u64, length: u64) {
+    for (arguments, expected) in [
+        ([0, 3, destination, length, source, 0], 4),
+        ([sequence - 1, 3, destination, length, source, 0], 4),
+        ([sequence, 0, destination, length, source, 0], 4),
+        ([sequence, 3, destination, 0, source, 0], 4),
+        ([sequence, 3, destination, 4097, source, 0], 4),
+        ([sequence, 3, destination, length, source, 1], 4),
+        ([sequence, 3, destination, length, u64::MAX, 0], 3),
+        ([sequence, 3, u64::MAX, length, source, 0], 3),
+    ] {
+        let rejected = call(stage_operation, arguments);
+        assert_eq!(
+            (rejected.status, rejected.value, rejected.auxiliary),
+            (expected, 0, 0)
+        );
+    }
+}
+
+fn completion_probes(sequence: u64, length: u64) {
+    for arguments in [
+        [sequence - 1, length, 0, sequence, 0, 0],
+        [sequence, length, 0, 0, 0, 0],
+        [sequence, length, 0, sequence, 1, 0],
+        [sequence, length, 2, sequence, 0, 0],
+    ] {
+        let rejected = call(complete_operation, arguments);
+        assert_eq!(
+            (rejected.status, rejected.value, rejected.auxiliary),
+            (4, 0, 0)
+        );
+    }
+}
+
+pub(super) fn run(
+    mut current: invocation,
+    path: &mut [u8; loader_policy::pathname_read_budget],
+    first_path_length: usize,
+    mode: u64,
+) -> ! {
+    let initial = caller_context::query(current.sequence());
+    assert_eq!(initial.words[9], 3);
+    let owner = initial.owner();
+    let source = native_source {
+        binding: file_binding(),
+        identity: initial.identity(),
+    };
+    let snapshot =
+        file_snapshot::from_source(source.binding.grant(), 1, &source).expect("invalid held file");
+    let entries = [namespace_entry::new(library_name, snapshot).expect("invalid library entry")];
+    let namespace =
+        namespace::new(library_prefix, &entries).expect("invalid complete library scope");
+    // This proof explicitly reserves integer0..2; it supplies no stdio service.
+    let mut service = file_service::<2, native_source>::new(owner, initial.words[8], 3)
+        .expect("invalid service identity");
+    let mut handle = None;
+    let mut acknowledged = initial.words[9];
+    let mut context = initial;
+    let mut first = true;
+    let mut read_probed = false;
+    for _ in 0..request_budget {
+        assert_eq!(context.identity(), initial.identity());
+        assert_eq!(context.words[9], acknowledged);
+        let sequence = current.sequence();
+        assert_eq!(context.sequence(), sequence);
+        if sequence >= request_budget as u64 {
+            write_report(report(
+                &service,
+                owner,
+                handle,
+                mode,
+                sequence,
+                acknowledged,
+            ));
+            retire(sequence);
+        }
+        let arguments = current.arguments();
+        match current.number() {
+            257 | 262
+                if arguments[0] as u32 as i32 == -100
+                    && if current.number() == 257 {
+                        matches!(arguments[2] as u32, 0 | 0x80000)
+                    } else {
+                        arguments[3] as u32 == 0
+                    } =>
+            {
+                let length = if first {
+                    first_path_length
+                } else {
+                    match capture_path(sequence, arguments[1], path) {
+                        Ok(length) => length,
+                        Err(read_error::inaccessible) => {
+                            return_result(sequence, (-14i64) as u64);
+                            acknowledged = sequence;
+                            current = request();
+                            context = caller_context::query(current.sequence());
+                            first = false;
+                            continue;
+                        }
+                        Err(read_error::unsupported) => {
+                            write_report(report(
+                                &service,
+                                owner,
+                                handle,
+                                mode,
+                                sequence,
+                                acknowledged,
+                            ));
+                            retire(sequence);
+                        }
+                    }
+                };
+                if current.number() == 262 {
+                    if !loader_policy::metadata_path_is_absent(&namespace, &path[..length]) {
+                        write_report(report(
+                            &service,
+                            owner,
+                            handle,
+                            mode,
+                            sequence,
+                            acknowledged,
+                        ));
+                        retire(sequence);
+                    }
+                    return_result(sequence, (-2i64) as u64);
+                    acknowledged = sequence;
+                } else {
+                    let opened = service.open(
+                        owner,
+                        sequence,
+                        &namespace,
+                        &path[..length],
+                        arguments[2] as u32 & 0x80000 != 0,
+                        |event| {
+                            if let publication::opened { descriptor } = event {
+                                let outcome = complete(sequence, u64::from(descriptor), 0, 0);
+                                if outcome == publication_result::committed {
+                                    acknowledged = sequence;
+                                }
+                                outcome
+                            } else {
+                                publication_result::unknown
+                            }
+                        },
+                    );
+                    match opened {
+                        Ok(opened) => handle = Some(opened),
+                        Err(file_error::not_found) => {
+                            return_result(sequence, (-2i64) as u64);
+                            acknowledged = sequence;
+                        }
+                        Err(file_error::unsupported_path | file_error::out_of_scope) => {
+                            write_report(report(
+                                &service,
+                                owner,
+                                handle,
+                                mode,
+                                sequence,
+                                acknowledged,
+                            ));
+                            retire(sequence);
+                        }
+                        Err(_) => panic!("file open publication failed"),
+                    }
+                }
+            }
+            0 => {
+                let selected = service
+                    .handle_for_fd(owner, arguments[0] as u32)
+                    .expect("read descriptor not opened");
+                let before = report(
+                    &service,
+                    owner,
+                    Some(selected),
+                    mode,
+                    sequence,
+                    acknowledged,
+                );
+                fill_source_buffer(0);
+                let outcome = {
+                    // SAFETY: One native thread exclusively owns this BSS
+                    // buffer. No other Rust reference exists; the provider's
+                    // mutable borrow is passed to op23, then the callback only
+                    // borrows immutable bytes until delayed acknowledgement.
+                    let scratch = unsafe {
+                        core::slice::from_raw_parts_mut(
+                            source_buffer(),
+                            source_read::source_chunk_limit,
+                        )
+                    };
+                    service.read_into(
+                        owner,
+                        sequence,
+                        selected,
+                        arguments[2],
+                        source_read::source_chunk_limit,
+                        &mut context,
+                        scratch,
+                        |event| {
+                            let publication::read {
+                                descriptor,
+                                offset,
+                                bytes,
+                            } = event
+                            else {
+                                return publication_result::unknown;
+                            };
+                            if descriptor != selected.fd() || offset != before[8] {
+                                return publication_result::unknown;
+                            }
+                            if bytes.is_empty() {
+                                let reply = complete(sequence, 0, 0, 0);
+                                if reply == publication_result::committed {
+                                    acknowledged = sequence;
+                                }
+                                return reply;
+                            }
+                            if !read_probed {
+                                stage_probes(
+                                    sequence,
+                                    arguments[1],
+                                    bytes.as_ptr() as u64,
+                                    bytes.len() as u64,
+                                );
+                            }
+                            let staged = call(
+                                stage_operation,
+                                [
+                                    sequence,
+                                    3,
+                                    arguments[1],
+                                    bytes.len() as u64,
+                                    bytes.as_ptr() as u64,
+                                    0,
+                                ],
+                            );
+                            if (staged.status, staged.value, staged.auxiliary)
+                                != (0, sequence, bytes.len() as u64)
+                            {
+                                return publication_result::unknown;
+                            }
+                            if !read_probed {
+                                completion_probes(sequence, bytes.len() as u64);
+                                read_probed = true;
+                            }
+                            if mode == 1 {
+                                expected_fault(before);
+                            }
+                            let reply = complete(
+                                sequence,
+                                bytes.len() as u64,
+                                sequence,
+                                bytes.len() as u64,
+                            );
+                            if reply == publication_result::committed {
+                                acknowledged = sequence;
+                                if mode == 2 {
+                                    return publication_result::unknown;
+                                }
+                            }
+                            reply
+                        },
+                    )
+                };
+                // The callback and scratch borrows have ended. Physical
+                // zeroing here cannot alias a still-live publication slice.
+                fill_source_buffer(0);
+                check_source_buffer(0, 0);
+                if mode == 2 && outcome == Err(file_error::publication_unknown) {
+                    assert!(service.is_fenced() && service.open_count() == 0);
+                    assert_eq!(service.last_sequence(), before[4]);
+                    assert_eq!(acknowledged, sequence);
+                    expected_fault(report(
+                        &service,
+                        owner,
+                        Some(selected),
+                        mode,
+                        sequence,
+                        acknowledged,
+                    ));
+                }
+                outcome.expect("file read publication failed");
+                handle = Some(selected);
+            }
+            _ => {
+                write_report(report(
+                    &service,
+                    owner,
+                    handle,
+                    mode,
+                    sequence,
+                    acknowledged,
+                ));
+                retire(sequence);
+            }
+        }
+        first = false;
+        current = request();
+        assert!(current.sequence() > sequence);
+        context = caller_context::query(current.sequence());
+    }
+    write_report(report(
+        &service,
+        owner,
+        handle,
+        mode,
+        current.sequence(),
+        acknowledged,
+    ));
+    retire(current.sequence())
+}

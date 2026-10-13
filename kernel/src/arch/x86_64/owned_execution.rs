@@ -1055,6 +1055,50 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         Ok(())
     }
 
+    /// Copy and independently read back actual caller RAM under one admission.
+    /// All returned failures precede the first caller byte modification.
+    #[cfg(feature = "linux_loader_entry_test")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_to_suspended_caller_observed(
+        &mut self,
+        tasks: &task_table,
+        circles: &circle_table,
+        scheduler: &scheduler_table,
+        authorization: &scheduler_call_authorization,
+        user_address: u64,
+        source: &[u8],
+        observed: &mut [u8],
+    ) -> Result<(), user_copy_error> {
+        if source.len() != observed.len() {
+            return Err(user_copy_error::access_unavailable);
+        }
+        let (caller, current_root) =
+            self.suspended_caller_index(tasks, circles, scheduler, authorization)?;
+        let mapping = self.launches[caller]
+            .as_ref()
+            .ok_or(user_copy_error::owner_unavailable)?
+            .mapping();
+        // SAFETY: Exact sealed task/root/frame, sole BSP, IF/NMI excluded.
+        let spans = unsafe {
+            mapping.preflight_inactive_user_copy(
+                &mut self.access,
+                current_root,
+                copy_direction::to_user,
+                user_address,
+                source.len(),
+            )
+        }?;
+        // SAFETY: Complete writable owned caller RAM and disjoint trusted
+        // source/observation. No mapping or alias can change before consumption.
+        let access = unsafe {
+            self.access
+                .prepare_byte_spans(spans.ranges(), copy_direction::to_user)
+        }
+        .map_err(|_| user_copy_error::access_unavailable)?;
+        access.write_from_observed(source, observed);
+        Ok(())
+    }
+
     /// # Safety
     /// IRQ gate or bootstrap caller owns execution, with IF clear and NMI masked.
     /// All retained stacks share an identical supervisor alias in every root.

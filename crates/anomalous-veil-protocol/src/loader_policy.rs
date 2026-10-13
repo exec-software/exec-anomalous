@@ -182,6 +182,23 @@ fn evaluate_absent_path(
     access_outcome::unsupported
 }
 
+/// Interpret one Linux directory suffix for an already-admitted metadata
+/// request. The complete userspace namespace must still prove absence: known
+/// files, implicit directories, scope roots and unsupported syntax stay false.
+/// Removing exactly one slash leaves repeated suffixes invalid. The captured
+/// pathname is retained unchanged, and regular-file opens do not use this path.
+#[cfg(feature = "read-only-files")]
+pub fn metadata_path_is_absent<source: crate::file_service::immutable_file_source + ?Sized>(
+    namespace: &crate::file_service::namespace<'_, source>,
+    path: &[u8],
+) -> bool {
+    let path = path.strip_suffix(b"/").unwrap_or(path);
+    matches!(
+        namespace.lookup(path),
+        Err(crate::file_service::file_error::not_found)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +744,67 @@ mod tests {
                 Err(path_capture_error::budget)
             );
             assert_eq!(count, pathname_read_budget);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "read-only-files"))]
+mod metadata_path_tests {
+    use super::metadata_path_is_absent;
+    use crate::file_service::{file_error, file_snapshot, namespace, namespace_entry};
+
+    #[test]
+    fn one_directory_suffix_allows_proven_absence_without_changing_open_lookup() {
+        let file = file_snapshot::new(1, 1, b"libc").unwrap();
+        let entries = [namespace_entry::new(b"/lib/x86_64-linux-gnu/libc.so.6", file).unwrap()];
+        let namespace = namespace::new(b"/lib/x86_64-linux-gnu", &entries).unwrap();
+        let path = b"/lib/x86_64-linux-gnu/glibc-hwcaps/x86-64-v2/";
+        assert!(metadata_path_is_absent(&namespace, path));
+        assert!(metadata_path_is_absent(&namespace, &path[..path.len() - 1]));
+        assert_eq!(namespace.lookup(path), Err(file_error::unsupported_path));
+    }
+
+    #[test]
+    fn known_file_scope_root_and_implicit_directories_never_become_absent() {
+        let file = file_snapshot::new(1, 1, b"libc").unwrap();
+        let entries = [
+            namespace_entry::new(b"/lib/x86_64-linux-gnu/libc.so.6", file).unwrap(),
+            namespace_entry::new(b"/lib/x86_64-linux-gnu/present/nested/libc.so.6", file).unwrap(),
+        ];
+        let namespace = namespace::new(b"/lib/x86_64-linux-gnu", &entries).unwrap();
+        for path in [
+            &b"/lib/x86_64-linux-gnu/"[..],
+            b"/lib/x86_64-linux-gnu/libc.so.6/",
+            b"/lib/x86_64-linux-gnu/present/",
+            b"/lib/x86_64-linux-gnu/present/nested/",
+        ] {
+            assert!(!metadata_path_is_absent(&namespace, path));
+            assert!(!metadata_path_is_absent(
+                &namespace,
+                &path[..path.len() - 1]
+            ));
+        }
+    }
+
+    #[test]
+    fn malformed_out_of_scope_and_file_descendant_paths_remain_unsupported() {
+        let file = file_snapshot::new(1, 1, b"libc").unwrap();
+        let entries = [namespace_entry::new(b"/lib/x86_64-linux-gnu/libc.so.6", file).unwrap()];
+        let namespace = namespace::new(b"/lib/x86_64-linux-gnu", &entries).unwrap();
+        for path in [
+            &b"/lib/x86_64-linux-gnu/missing//"[..],
+            b"/lib/x86_64-linux-gnu//missing/",
+            b"/lib/x86_64-linux-gnu/./missing/",
+            b"/lib/x86_64-linux-gnu/../missing/",
+            b"/lib/x86_64-linux-gnu/libc.so.6/child/",
+            b"/lib/x86_64-linux-gnux/missing/",
+            b"/other/missing/",
+            b"/lib/x86_64-linux-gnu/missing\0/",
+            b"lib/x86_64-linux-gnu/missing/",
+            b"/",
+            b"",
+        ] {
+            assert!(!metadata_path_is_absent(&namespace, path));
         }
     }
 }

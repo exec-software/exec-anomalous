@@ -3,10 +3,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded userspace break and declared-absent-path policies.
-//! The veil answers brk/access/openat, captures the fourth live pathname and
-//! consumes a separately retained native source before retiring that request.
-//! This supplies no fourth Linux return, file open, caller copyout or Linux exit.
+//! Bounded userspace loader policy and immutable regular-file service.
+//! Native source reads and staged caller copyout publish Linux results through
+//! exact delayed acknowledgement; unsupported operations retire the caller.
 
 use anomalous_veil_protocol::{
     caller_read_operation, complete_operation, completion_action, invocation,
@@ -15,6 +14,8 @@ use anomalous_veil_protocol::{
     source_read::{self, source_binding, source_report},
 };
 use core::{arch::global_asm, panic::PanicInfo, ptr};
+
+mod loader_entry_files;
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
 
@@ -111,7 +112,7 @@ fn return_result(sequence: u64, result: u64) {
     // boundary. The prior native completion has no staged effect or result data.
     assert_eq!(
         (completed.status, completed.value, completed.auxiliary),
-        (native_status::ok as u64, 0, 0)
+        (native_status::ok as u64, sequence, 0)
     );
 }
 
@@ -404,7 +405,7 @@ fn consume_file_source(sequence: u64) {
 
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved == 0);
+    assert!(matches!(role, 1 | 2) && reserved <= 2);
     let policy = startup(role);
     // SAFETY: This is the inspected initialized canary after the policy prefix.
     assert_eq!(
@@ -444,12 +445,17 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     // Each probe and subsequent byte read authenticates this new suspended
     // invocation. No source snapshot can reconstruct its live stack contents.
     copy_probes(fourth.sequence(), fourth.arguments()[1]);
-    loader_policy::capture_openat_path(fourth, |address| caller_byte(fourth.sequence(), address))
-        .expect("incomplete live loader pathname capture");
+    let mut path = [0; loader_policy::pathname_read_budget];
+    let mut copied = 0;
+    let length = loader_policy::capture_openat_path(fourth, |address| {
+        let byte = caller_byte(fourth.sequence(), address)?;
+        path[copied] = byte;
+        copied += 1;
+        Ok(byte)
+    })
+    .expect("incomplete live loader pathname capture");
     consume_file_source(fourth.sequence());
-    // A complete observation grants no namespace answer or Linux return. Any
-    // malformed request, read fault or exhausted work reaches the failure UD2.
-    retire(fourth.sequence())
+    loader_entry_files::run(fourth, &mut path, length - 1, reserved)
 }
 
 #[panic_handler]

@@ -108,6 +108,35 @@ impl<const task_count: usize> physical_byte_spans<'_, task_count> {
             cursor += span.length;
         }
     }
+
+    /// Observe the actual destination through the same retained admission.
+    /// All shape checks precede mutation; the readback cannot reacquire or
+    /// change authority, select another root, or introduce a recoverable error.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) fn write_from_observed(self, source: &[u8], observed: &mut [u8]) {
+        assert_eq!(self.direction, copy_direction::to_user);
+        assert_eq!(source.len(), self.length);
+        assert_eq!(observed.len(), self.length);
+        let mut cursor = 0;
+        for span in &self.spans[..self.count] {
+            for (offset, value) in source[cursor..cursor + span.length].iter().enumerate() {
+                // SAFETY: Complete exclusive writable owned-RAM admission.
+                unsafe { ptr::write_volatile(span.address.add(offset), *value) };
+            }
+            cursor += span.length;
+        }
+        cursor = 0;
+        for span in &self.spans[..self.count] {
+            for (offset, value) in observed[cursor..cursor + span.length]
+                .iter_mut()
+                .enumerate()
+            {
+                // SAFETY: The same readable owned RAM and alias remain held.
+                *value = unsafe { ptr::read_volatile(span.address.add(offset)) };
+            }
+            cursor += span.length;
+        }
+    }
 }
 
 impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
@@ -825,6 +854,64 @@ mod tests {
                 unsafe { access.prepare_byte_spans(ranges, copy_direction::to_user) }.err(),
                 Some(access_error::invalid_state)
             );
+        }
+    }
+
+    #[test]
+    fn observed_copy_reads_actual_scattered_destinations_and_checks_lengths_before_writes() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut access = bootstrap_physical_access::new();
+        let mut backing = [0xa5; 48];
+        let mut spans = [byte_span {
+            address: core::ptr::null_mut(),
+            length: 0,
+        }; copy_span_capacity];
+        spans[0] = byte_span {
+            address: backing.as_mut_ptr().wrapping_add(3),
+            length: 3,
+        };
+        spans[1] = byte_span {
+            address: backing.as_mut_ptr().wrapping_add(35),
+            length: 4,
+        };
+        let source = [1, 2, 3, 4, 5, 6, 7];
+        let mut observed = [0x5a; 9];
+        for (direction, source_length, observed_length) in [
+            (copy_direction::from_user, 7, 7),
+            (copy_direction::to_user, 6, 7),
+            (copy_direction::to_user, 7, 6),
+        ] {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                physical_byte_spans {
+                    spans,
+                    count: 2,
+                    length: 7,
+                    direction,
+                    _access: &mut access,
+                }
+                .write_from_observed(
+                    &source[..source_length],
+                    &mut observed[1..1 + observed_length],
+                );
+            }));
+            assert!(result.is_err());
+            assert_eq!(backing, [0xa5; 48]);
+            assert_eq!(observed, [0x5a; 9]);
+        }
+        physical_byte_spans {
+            spans,
+            count: 2,
+            length: 7,
+            direction: copy_direction::to_user,
+            _access: &mut access,
+        }
+        .write_from_observed(&source, &mut observed[1..8]);
+        assert_eq!(&observed[1..8], &source);
+        assert_eq!(&backing[3..6], &source[..3]);
+        assert_eq!(&backing[35..39], &source[3..]);
+        assert_eq!((observed[0], observed[8]), (0x5a, 0x5a));
+        for untouched in [&backing[..3], &backing[6..35], &backing[39..]] {
+            assert!(untouched.iter().all(|byte| *byte == 0xa5));
         }
     }
 }

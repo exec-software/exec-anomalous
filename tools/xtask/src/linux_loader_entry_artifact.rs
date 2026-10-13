@@ -34,6 +34,42 @@ pub(super) struct artifact {
     pub(super) object: PathBuf,
     blobs: [Vec<u8>; 3],
     fault: u64,
+    file_faults: [u64; 2],
+}
+
+fn file_fault_sites(symbols: &str, rx: &[u8]) -> Result<[u64; 2], String> {
+    let mut sites = [0; 2];
+    for (site, name) in sites.iter_mut().zip([
+        "anomalous_linux_file_stage_fault",
+        "anomalous_linux_file_unknown_fault",
+    ]) {
+        *site = native_durable_artifact::exact_symbol(symbols, name, 'T')?;
+        let offset = site
+            .checked_sub(0x400000)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or("file fault site lies outside native RX")?;
+        if rx.get(offset..offset.saturating_add(2)) != Some(&[0x0f, 0x0b]) {
+            return Err("file fault site is not an exact initialized UD2".into());
+        }
+    }
+    if sites[0] == sites[1] {
+        return Err("file fault scenarios alias the same instruction".into());
+    }
+    Ok(sites)
+}
+
+pub(super) fn retained_file_faults(root: &Path) -> Result<[u64; 2], String> {
+    let output = root.join("build/linux-loader-entry");
+    let path = output.join("native.elf");
+    let native =
+        elf_application_artifact::inspect_vessel(root, &path, "anomalous_linux_veil", true)?;
+    if native.rx != held_bytes(&output.join("payload.bin"), 32768)? {
+        return Err("retained native RX differs from its ELF".into());
+    }
+    file_fault_sites(
+        &native_application_artifact::listing(root, &path)?,
+        &native.rx,
+    )
 }
 
 struct process_plan {
@@ -533,16 +569,21 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     let mut native =
         elf_application_artifact::inspect_vessel(root, &native_path, "anomalous_linux_veil", true)?;
     let native_symbols = native_application_artifact::listing(root, &native_path)?;
+    let file_faults = file_fault_sites(&native_symbols, &native.rx)?;
     for (suffix, expected) in [
         ("file_source_binding_start", 0x800088),
         ("file_source_binding_end", 0x8000a8),
         ("file_source_report_start", 0x8000b0),
         ("file_source_report_end", 0x8000d0),
+        ("file_source_buffer_start", 0x8000d0),
+        ("file_source_buffer_end", 0x8010d0),
+        ("file_service_report_start", 0x8010d0),
+        ("file_service_report_end", 0x801120),
     ] {
         if symbol_u64_from_listing(&native_symbols, &format!("anomalous_linux_veil_{suffix}"))?
             != expected
         {
-            return Err("native source binding/report deployment geometry changed".into());
+            return Err("native file binding/buffer/report deployment geometry changed".into());
         }
     }
     // Inspect the original ELF first, then populate only its reserved deployment
@@ -560,13 +601,26 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         object: output.join("payload.o"),
         blobs: [plan, native.rx, native.rw],
         fault: native.fault,
+        file_faults,
     };
     let mut assembly = String::from(".section .rodata.linux_loader_entry,\"a\",@progbits\n");
     for (name, bytes) in ["plan", "payload", "data"].into_iter().zip(&artifact.blobs) {
         fs::write(output.join(format!("{name}.bin")), bytes).map_err(|e| e.to_string())?;
         assembly.push_str(&format!(".balign 16\n.global {prefix}_{name}_start\n.global {prefix}_{name}_end\n{prefix}_{name}_start:\n.incbin \"{name}.bin\"\n{prefix}_{name}_end:\n"));
     }
-    assembly.push_str(&format!(".global {prefix}_user_fault_instruction\n.set {prefix}_user_fault_instruction, 0x{:x}\n.section .note.GNU-stack,\"\",@progbits\n", artifact.fault));
+    assembly.push_str(&format!(
+        ".global {prefix}_user_fault_instruction\n.set {prefix}_user_fault_instruction, 0x{:x}\n",
+        artifact.fault
+    ));
+    for (name, address) in ["stage_fault", "unknown_fault"]
+        .into_iter()
+        .zip(artifact.file_faults)
+    {
+        assembly.push_str(&format!(
+            ".global {prefix}_{name}\n.set {prefix}_{name}, 0x{address:x}\n"
+        ));
+    }
+    assembly.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     fs::write(output.join("payload.S"), assembly).map_err(|e| e.to_string())?;
     run_checked(
         &output,
@@ -595,7 +649,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     );
     fs::write(output.join("report.json"), report).map_err(|e| e.to_string())?;
     let report = format!(
-        "{{\"scope\":\"host-provisioned-native-file-source\",\"executed\":false,\"mapped_into_linux\":false,\"fw_cfg_name\":\"{file_source_name}\",\"grant\":{file_source_grant},\"bytes\":{},\"pages\":{},\"sha256\":\"{file_source_hash}\",\"fnv64\":{},\"binding_sha256\":\"{}\",\"binding_offset\":136,\"binding_bytes\":32,\"report_offset\":176,\"report_bytes\":32,\"source_budget_bytes\":{file_source_limit},\"read_budget_bytes\":4096,\"trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        "{{\"scope\":\"host-provisioned-native-file-source\",\"executed\":false,\"mapped_into_linux\":false,\"fw_cfg_name\":\"{file_source_name}\",\"grant\":{file_source_grant},\"bytes\":{},\"pages\":{},\"sha256\":\"{file_source_hash}\",\"fnv64\":{},\"binding_sha256\":\"{}\",\"binding_offset\":136,\"binding_bytes\":32,\"report_offset\":176,\"report_bytes\":32,\"source_budget_bytes\":{file_source_limit},\"read_budget_bytes\":4096,\"file_service_report_magic\":\"ANFSPR01\",\"file_service_report_offset\":4304,\"file_service_report_bytes\":80,\"file_service_context_magic\":\"ANFCTX01\",\"file_service_context_bytes\":80,\"namespace_prefix\":\"/lib/x86_64-linux-gnu\",\"namespace_file\":\"/lib/x86_64-linux-gnu/libc.so.6\",\"trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
         file_source.len(),
         file_source.len().div_ceil(4096),
         fnv64(&file_source),
@@ -686,6 +740,16 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
     {
         return Err("loader native failure alias changed".into());
     }
+    for (name, address) in ["stage_fault", "unknown_fault"]
+        .into_iter()
+        .zip(artifact.file_faults)
+    {
+        if native_durable_artifact::exact_symbol(&symbols, &format!("{prefix}_{name}"), 'A')?
+            != address
+        {
+            return Err("loader file fault alias changed".into());
+        }
+    }
     Ok(())
 }
 
@@ -697,7 +761,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
             .any(|value| value == b"ANLPOL02" || value == b"ANLPOL03")
         || bytes
             .windows(8)
-            .any(|value| value == b"ANFSB001" || value == b"ANFSR001")
+            .any(|value| matches!(value, b"ANFSB001" | b"ANFSR001" | b"ANFCTX01" | b"ANFSPR01"))
         || bytes
             .windows(b"kernel.linux_loader_entry_test".len())
             .any(|value| value == b"kernel.linux_loader_entry_test")
@@ -710,6 +774,27 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_faults_require_distinct_initialized_exact_ud2_symbols() {
+        let symbols = "anomalous_linux_file_stage_fault T 400000 2\nanomalous_linux_file_unknown_fault T 400002 2\n";
+        let bytes = [0x0f, 0x0b, 0x0f, 0x0b];
+        assert_eq!(
+            file_fault_sites(symbols, &bytes).unwrap(),
+            [0x400000, 0x400002]
+        );
+        for bad_symbols in [
+            symbols.replace("400002", "400000"),
+            symbols.replace("400002", "400003"),
+            symbols.replace("400002", "3fffff"),
+            symbols.replace(" T ", " D "),
+            format!("{symbols}{symbols}"),
+        ] {
+            assert!(file_fault_sites(&bad_symbols, &bytes).is_err());
+        }
+        assert!(file_fault_sites(symbols, &[0x0f, 0x0b, 0x90, 0x90]).is_err());
+        assert!(file_fault_sites(symbols, &bytes[..3]).is_err());
+    }
 
     fn fixture() -> ([u64; plan_word_count], Vec<u8>) {
         let source = vec![0x53; 128];

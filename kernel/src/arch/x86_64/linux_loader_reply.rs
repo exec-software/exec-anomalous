@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Pure completion shape checks for the bounded four-boundary controller.
+//! Pure caller-copy shape checks and saved-frame helpers.
 //! The runtime separately authenticates the task, saved frames and sealed call
 //! authority. Result bits carry no Linux interpretation or mapping authority.
 use super::scheduler_test::scheduler_frame;
@@ -9,62 +9,12 @@ use super::scheduler_test::scheduler_frame;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum reply_error {
     sequence,
-    phase,
-    action,
-    stage,
     reserved,
     length,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct completion {
-    pub(super) action: u64,
-    pub(super) sequence: u64,
-    pub(super) result_bits: u64,
-}
-
-impl completion {
-    pub(super) fn decode(
-        current_sequence: u64,
-        raw_calls: u64,
-        caller_returns: u64,
-        value: scheduler_frame,
-    ) -> Result<Self, reply_error> {
-        if current_sequence == 0 || value.destination_index != current_sequence {
-            return Err(reply_error::sequence);
-        }
-        let expected_action = match (raw_calls, caller_returns) {
-            (1, 0) => 0,
-            (2, 1) => 0,
-            (3, 2) => 0,
-            (4, 3) => 2,
-            _ => return Err(reply_error::phase),
-        };
-        if value.data != expected_action {
-            return Err(reply_error::action);
-        }
-        if value.register_10 != 0 {
-            return Err(reply_error::stage);
-        }
-        if value.register_8 != 0 || value.register_9 != 0 {
-            return Err(reply_error::reserved);
-        }
-        Ok(Self {
-            action: value.data,
-            sequence: current_sequence,
-            result_bits: value.source_index,
-        })
-    }
-}
-
 /// Native caller-read operation budget, not a pathname or image-size limit.
 pub(super) const caller_read_capacity: usize = 4096;
-
-/// Copy observations are admitted only while one of the three path-probe
-/// invocations is suspended. This phase check supplies no caller authority.
-pub(super) fn caller_read_phase(raw_calls: u64, caller_returns: u64) -> bool {
-    matches!((raw_calls, caller_returns), (2, 1) | (3, 2) | (4, 3))
-}
 
 /// Inert op18 arguments. Exact current veil and sealed pending-call authority
 /// must be authenticated separately before either checked copy. These addresses
@@ -178,25 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn caller_reads_require_an_unreturned_path_probe() {
-        let admitted = [(2, 1), (3, 2), (4, 3)];
-        for calls in [0, 1, 2, 3, 4, 5, u64::MAX] {
-            for returns in [0, 1, 2, 3, 4, 5, u64::MAX] {
-                assert_eq!(
-                    caller_read_phase(calls, returns),
-                    admitted.contains(&(calls, returns)),
-                    "calls={calls}, returns={returns}"
-                );
-            }
-        }
-        // In particular, the first brk request and an already returned fourth
-        // invocation cannot acquire the caller-copy path.
-        assert!(!caller_read_phase(1, 0));
-        assert!(!caller_read_phase(4, 4));
-        assert!(!caller_read_phase(0, u64::MAX));
-    }
-
-    #[test]
     fn every_saved_word_is_ordered_and_only_the_result_changes() {
         let before = distinct_frame();
         let expected = core::array::from_fn(|index| 0x8000 + index as u64);
@@ -206,108 +137,6 @@ mod tests {
             assert_eq!(after[0], result);
             assert_eq!(after[1..], expected[1..]);
             assert_eq!(frame_words(before), expected);
-        }
-    }
-
-    #[test]
-    fn accepts_four_phases_without_interpreting_result_bits() {
-        for result in [0, 1, 0x8000_0000_0000_0000, u64::MAX] {
-            for (raw_calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
-                assert_eq!(
-                    completion::decode(
-                        u64::MAX,
-                        raw_calls,
-                        returns,
-                        reply(u64::MAX, action, result)
-                    ),
-                    Ok(completion {
-                        action,
-                        sequence: u64::MAX,
-                        result_bits: result
-                    })
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn stale_and_zero_sequences_do_not_change_the_supplied_frame() {
-        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
-            for (current, supplied) in [
-                (0, 0),
-                (0, 1),
-                (1, 0),
-                (1, 2),
-                (2, 1),
-                (2, 3),
-                (3, 2),
-                (3, 4),
-                (4, 3),
-                (4, 5),
-                (u64::MAX, 0),
-                (u64::MAX, u64::MAX - 1),
-            ] {
-                let value = reply(supplied, action, 7);
-                let before = frame_words(value);
-                assert_eq!(
-                    completion::decode(current, calls, returns, value),
-                    Err(reply_error::sequence)
-                );
-                assert_eq!(frame_words(value), before);
-            }
-        }
-    }
-
-    #[test]
-    fn invalid_phase_and_action_are_rejected_without_wrapping() {
-        for calls in [0, 1, 2, 3, 4, 5, u64::MAX] {
-            for returns in [0, 1, 2, 3, 4, u64::MAX] {
-                if matches!((calls, returns), (1, 0) | (2, 1) | (3, 2) | (4, 3)) {
-                    continue;
-                }
-                assert_eq!(
-                    completion::decode(1, calls, returns, reply(1, 0, 0)),
-                    Err(reply_error::phase)
-                );
-            }
-        }
-        for (calls, returns, accepted) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
-            for action in [0, 1, 2, 3, u64::MAX] {
-                if action != accepted {
-                    assert_eq!(
-                        completion::decode(2, calls, returns, reply(2, action, 0)),
-                        Err(reply_error::action)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn every_staged_or_reserved_word_rejects_without_changing_frame() {
-        for (calls, returns, action) in [(1, 0, 0), (2, 1, 0), (3, 2, 0), (4, 3, 2)] {
-            for field in 0..3 {
-                for bad in [1, u64::MAX] {
-                    let mut value = reply(2, action, 0xfedc_ba98_7654_3210);
-                    let error = match field {
-                        0 => {
-                            value.register_10 = bad;
-                            reply_error::stage
-                        }
-                        1 => {
-                            value.register_8 = bad;
-                            reply_error::reserved
-                        }
-                        _ => {
-                            value.register_9 = bad;
-                            reply_error::reserved
-                        }
-                    };
-                    let before = frame_words(value);
-                    assert_eq!(completion::decode(2, calls, returns, value), Err(error));
-                    assert_eq!(frame_words(value), before);
-                }
-            }
         }
     }
 

@@ -1,0 +1,1394 @@
+//! Independent physical oracle for three clean bounded file-service lifetimes.
+//! Path classification and descriptor arithmetic are derived here from the
+//! declared fixture, not from userspace's service implementation or counters.
+
+use super::*;
+
+const boundary_limit: usize = 32;
+const line_limit: usize = 32768;
+const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
+const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
+const delivery_event: &str = "kernel.linux_loader_entry_test.file_delivery";
+const service_event: &str = "kernel.linux_loader_entry_test.file_service";
+const containment_event: &str = "kernel.linux_loader_entry_test.containment";
+
+fn check(condition: bool, reason: &str) -> Result<(), String> {
+    condition.then_some(()).ok_or_else(|| reason.into())
+}
+
+fn boolean(record: &structured_record, event: &str, field: &str) -> Result<bool, String> {
+    match record.get(field) {
+        Some(json_scalar::boolean(value)) => Ok(*value),
+        _ => Err(format!("{event}: {field} must be boolean")),
+    }
+}
+
+fn decode_hex(
+    record: &structured_record,
+    event: &str,
+    field: &str,
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    let text = required_string(record, event, field)?;
+    check(
+        length <= 4096 && text.len() == length * 2,
+        "byte witness has wrong bounded length",
+    )?;
+    let mut bytes = Vec::with_capacity(length);
+    let nibble = |byte| match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err("byte witness is not canonical lowercase hex".to_string()),
+    };
+    for pair in text.as_bytes().chunks_exact(2) {
+        bytes.push(nibble(pair[0])? * 16 + nibble(pair[1])?);
+    }
+    Ok(bytes)
+}
+
+fn event(record: &structured_record) -> Result<&str, String> {
+    required_string(record, "loader", "event")
+}
+
+fn next(
+    records: &[structured_record],
+    cursor: &mut usize,
+    expected: &str,
+    scenario: u64,
+) -> Result<structured_record, String> {
+    let mut record = records
+        .get(*cursor)
+        .ok_or("incomplete file-reply transcript")?
+        .clone();
+    require_string(&record, expected, "event", expected)?;
+    require_number(&record, expected, "schema", 1)?;
+    require_string(&record, expected, "level", "info")?;
+    require_number(&record, expected, "scenario", scenario)?;
+    record.remove("scenario");
+    *cursor += 1;
+    Ok(record)
+}
+
+fn mapped_extent(
+    plan: &[u64; plan_word_count],
+    address: u64,
+    length: usize,
+    writable: bool,
+) -> Result<(), String> {
+    let end = address
+        .checked_add(length as u64)
+        .ok_or("caller witness address overflow")?;
+    check(length > 0, "empty caller mapping witness")?;
+    let mut covered = address;
+    let mut regions = plan[16..43]
+        .chunks_exact(3)
+        .filter(|r| r[1] != 0)
+        .collect::<Vec<_>>();
+    regions.sort_by_key(|r| r[0]);
+    for region in regions {
+        let bound = region[1]
+            .checked_mul(4096)
+            .and_then(|n| region[0].checked_add(n))
+            .ok_or("caller region overflow")?;
+        if region[0] < end && address < bound {
+            check(
+                region[0] <= covered && bound > covered && (!writable || region[2] == 3),
+                "caller witness is not covered by its admitted mapping permissions",
+            )?;
+            covered = bound.min(end);
+        }
+    }
+    check(covered == end, "caller witness escaped owned mappings")
+}
+
+fn canonical(path: &[u8]) -> bool {
+    path.first() == Some(&b'/')
+        && !path.contains(&0)
+        && path[1..]
+            .split(|b| *b == b'/')
+            .all(|p| !p.is_empty() && p != b"." && p != b"..")
+}
+
+fn scoped_missing(number: u64, path: &[u8]) -> bool {
+    // Linux directory metadata probes may carry one terminal slash. Keep the
+    // complete raw pathname as evidence, and apply this translation only to
+    // newfstatat; openat does not gain directory traversal semantics here.
+    let path = if number == 262 {
+        path.strip_suffix(b"/").unwrap_or(path)
+    } else {
+        path
+    };
+    canonical(path)
+        && path.starts_with(library_prefix)
+        && path.get(library_prefix.len()) == Some(&b'/')
+        && path != library_path
+        && !path.starts_with(&[library_path, b"/"].concat())
+}
+
+fn pathname(
+    record: &structured_record,
+    boundary: &structured_record,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    sequence: u64,
+) -> Result<Vec<u8>, String> {
+    let current_event = event(record)?;
+    let length = required_number(record, current_event, "copy_bytes")?;
+    if length == 0 {
+        for name in ["copy_sequence", "copy_address"] {
+            require_number(record, current_event, name, 0)?;
+        }
+        require_string(record, current_event, "copy_hex", "")?;
+        return Ok(Vec::new());
+    }
+    check(length <= 256, "pathname escaped per-invocation work budget")?;
+    let number = required_number(boundary, events[9], "number")?;
+    let argument = if number == 21 { "arg0" } else { "arg1" };
+    let address = required_number(boundary, events[9], argument)?;
+    require_number(record, current_event, "copy_sequence", sequence)?;
+    require_number(record, current_event, "copy_address", address)?;
+    let mut bytes = decode_hex(record, current_event, "copy_hex", length as usize)?;
+    check(
+        bytes.last() == Some(&0) && !bytes[..bytes.len() - 1].contains(&0),
+        "pathname does not end at its first NUL",
+    )?;
+    mapped_extent(plan, address, bytes.len(), false)?;
+    if sequence == 2 || sequence == 3 {
+        // The initial constant strings also have independent initialized-source
+        // witnesses. Later loader-built paths are actual mutable caller bytes.
+        verify_copy(record, boundary, plan, source, sequence)?;
+    }
+    bytes.pop();
+    Ok(bytes)
+}
+
+fn boundary_header(
+    record: &structured_record,
+    sequence: u64,
+    returned: bool,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+) -> Result<(), String> {
+    require_control_header(
+        record,
+        events[9],
+        &[
+            "sequence",
+            "number",
+            "arg0",
+            "arg1",
+            "arg2",
+            "arg3",
+            "arg4",
+            "arg5",
+            "instruction_pointer",
+            "syscall_instruction",
+            "stack_pointer",
+            "rcx",
+            "r11",
+            "fs_base",
+            "result_bits",
+            "returned_to_caller",
+            "linux_exit_observed",
+            "syscall_bytes_verified",
+        ],
+    )?;
+    for name in [
+        "sequence",
+        "number",
+        "arg0",
+        "arg1",
+        "arg2",
+        "arg3",
+        "arg4",
+        "arg5",
+        "instruction_pointer",
+        "syscall_instruction",
+        "stack_pointer",
+        "rcx",
+        "r11",
+        "fs_base",
+        "result_bits",
+    ] {
+        required_number(record, events[9], name)?;
+    }
+    require_number(record, events[9], "sequence", sequence)?;
+    require_number(record, events[9], "fs_base", 0)?;
+    require_bool(record, events[9], "returned_to_caller", returned)?;
+    require_bool(record, events[9], "linux_exit_observed", false)?;
+    require_bool(record, events[9], "syscall_bytes_verified", true)?;
+    verify_boundary_hardware(record, plan, source)
+}
+
+struct flow {
+    boundaries: Vec<structured_record>,
+    open_sequence: u64,
+    read_sequence: u64,
+    read_length: usize,
+    copy_bytes: u64,
+    scoped_misses: usize,
+}
+
+impl flow {
+    fn raw_calls(&self) -> u64 {
+        self.boundaries.len() as u64
+    }
+}
+
+pub(super) fn verify(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    check(
+        transcript.len() <= transcript_byte_limit,
+        "file-reply transcript exceeds512KiB proof budget",
+    )?;
+    let mut records = Vec::new();
+    for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
+        check(
+            line.len() <= line_limit && records.len() < 256,
+            "file-reply record budget exhausted",
+        )?;
+        records.push(json_parser::new(line.trim()).parse_record()?);
+    }
+    check(records.len() >= 8, "file-reply boot transcript incomplete")?;
+    for (record, name) in records[..8].iter().zip(events) {
+        require_string(record, name, "event", name)?;
+    }
+    validate_scheduler_boot_records(&records[..8])?;
+    check(
+        source.len() as u64 == plan[2] && linux_loader_entry_artifact::fnv64(source) == plan[3],
+        "oracle source differs from retained plan",
+    )?;
+    check(
+        !file.is_empty() && file.len() <= linux_loader_entry_artifact::file_source_limit,
+        "oracle libc exceeds configured source budget",
+    )?;
+    let mut cursor = 8;
+    let mut incarnations = Vec::new();
+    for scenario in 0..3 {
+        let ready = next(&records, &mut cursor, events[8], scenario)?;
+        let incarnation = verify_ready(&ready, plan, file)?;
+        check(
+            !incarnations.contains(&incarnation),
+            "service incarnation reused across clean lifetimes",
+        )?;
+        incarnations.push(incarnation);
+        let flow = verify_flow(&records, &mut cursor, scenario, plan, source, file)?;
+        let full_source = next(&records, &mut cursor, events[17], scenario)?;
+        let source_attempts = verify_file_source(&full_source, file)?;
+        let delivery = next(&records, &mut cursor, delivery_event, scenario)?;
+        verify_delivery(&delivery, &flow, scenario, plan, file)?;
+        let service = next(&records, &mut cursor, service_event, scenario)?;
+        verify_service(&service, &flow, scenario)?;
+        let containment = next(&records, &mut cursor, containment_event, scenario)?;
+        verify_containment(&containment, &flow, scenario, faults)?;
+        let passed = next(&records, &mut cursor, events[18], scenario)?;
+        verify_passed(&passed, &flow, source_attempts, scenario)?;
+    }
+    check(
+        cursor == records.len(),
+        "file-reply transcript has unexpected trailing records",
+    )?;
+    Ok(run_evidence {
+        total_frames: required_number(&records[4], events[4], "total_frames")?,
+        free_frames: required_number(&records[4], events[4], "free_frames")?,
+        unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
+    })
+}
+
+fn verify_ready(
+    record: &structured_record,
+    plan: &[u64; plan_word_count],
+    file: &[u8],
+) -> Result<u64, String> {
+    let numbers = [
+        ("tasks", 3),
+        ("regions", 9),
+        ("user_pages", 88),
+        ("source_bytes", plan[2]),
+        ("source_fnv64", plan[3]),
+        ("file_source_bytes", file.len() as u64),
+        (
+            "file_source_fnv64",
+            linux_loader_entry_artifact::fnv64(file),
+        ),
+        ("file_source_pages", file.len().div_ceil(4096) as u64),
+        ("initial_rip", plan[4]),
+        ("initial_rsp", plan[5]),
+        ("main_entry", plan[12]),
+        ("main_phdr", plan[13]),
+        ("interpreter_bias", plan[14]),
+        ("break_start", plan[15]),
+    ];
+    let identities = [
+        "incarnation",
+        "caller_task",
+        "caller_generation",
+        "veil_task",
+        "veil_generation",
+    ];
+    let fields = numbers
+        .iter()
+        .map(|(key, _)| *key)
+        .chain(identities)
+        .chain(["source_kind", "policy", "cpu"])
+        .collect::<Vec<_>>();
+    require_control_header(record, events[8], &fields)?;
+    for (key, value) in numbers {
+        require_number(record, events[8], key, value)?;
+    }
+    for key in identities {
+        check(
+            required_number(record, events[8], key)? != 0,
+            "ready contains an empty task/service identity",
+        )?;
+    }
+    check(
+        required_number(record, events[8], "caller_task")?
+            != required_number(record, events[8], "veil_task")?,
+        "caller and veil identities alias",
+    )?;
+    require_string(record, events[8], "source_kind", "privileged_fw_cfg")?;
+    require_string(record, events[8], "policy", "userspace")?;
+    check(
+        ["GenuineIntel", "AuthenticAMD", "HygonGenuine"]
+            .contains(&required_string(record, events[8], "cpu")?),
+        "unqualified file-reply CPU vendor",
+    )?;
+    required_number(record, events[8], "incarnation")
+}
+
+fn path_shape(boundary: &structured_record) -> Result<bool, String> {
+    let number = required_number(boundary, events[9], "number")?;
+    if required_number(boundary, events[9], "arg0")? as u32 as i32 != -100 {
+        return Ok(false);
+    }
+    Ok(match number {
+        257 => matches!(
+            required_number(boundary, events[9], "arg2")? as u32,
+            0 | 0x80000
+        ),
+        262 => required_number(boundary, events[9], "arg3")? as u32 == 0,
+        _ => false,
+    })
+}
+
+fn verify_flow(
+    records: &[structured_record],
+    cursor: &mut usize,
+    scenario: u64,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+) -> Result<flow, String> {
+    let mut flow = flow {
+        boundaries: Vec::new(),
+        open_sequence: 0,
+        read_sequence: 0,
+        read_length: 0,
+        copy_bytes: 0,
+        scoped_misses: 0,
+    };
+    for sequence in 1..=boundary_limit as u64 {
+        let boundary = next(records, cursor, events[9], scenario)?;
+        let returned = boolean(&boundary, events[9], "returned_to_caller")?;
+        boundary_header(&boundary, sequence, returned, plan, source)?;
+        let number = required_number(&boundary, events[9], "number")?;
+        let result = required_number(&boundary, events[9], "result_bits")?;
+        let copied;
+        if returned {
+            let reply = next(records, cursor, events[10], scenario)?;
+            require_control_header(
+                &reply,
+                events[10],
+                &[
+                    "sequence",
+                    "result_bits",
+                    "frame_before_hex",
+                    "frame_after_hex",
+                    "committed",
+                    "copy_sequence",
+                    "copy_address",
+                    "copy_bytes",
+                    "copy_hex",
+                ],
+            )?;
+            require_number(&reply, events[10], "sequence", sequence)?;
+            require_number(&reply, events[10], "result_bits", result)?;
+            require_bool(&reply, events[10], "committed", true)?;
+            let before = reply_frame(&reply, "frame_before_hex")?;
+            let after = reply_frame(&reply, "frame_after_hex")?;
+            verify_frame_boundary(&before, &boundary)?;
+            check(
+                after[0] == result && before[1..] == after[1..],
+                "file reply changed caller frame outside RAX",
+            )?;
+            copied = pathname(&reply, &boundary, plan, source, sequence)?;
+            flow.copy_bytes += required_number(&reply, events[10], "copy_bytes")?;
+            if sequence <= 3 {
+                verify_boundary(&boundary, plan, source, sequence)?;
+                verify_reply(&reply, &boundary, plan, source, sequence)?;
+            } else if path_shape(&boundary)? {
+                check(
+                    !copied.is_empty(),
+                    "path reply lacks complete captured pathname",
+                )?;
+                if number == 257 && copied == library_path {
+                    check(
+                        flow.open_sequence == 0 && result == 3,
+                        "first libc open did not allocate reserved fd3",
+                    )?;
+                    flow.open_sequence = sequence;
+                } else {
+                    check(
+                        scoped_missing(number, &copied) && result == (-2i64) as u64,
+                        "ENOENT was not derived from the explicit complete namespace",
+                    )?;
+                    flow.scoped_misses += 1;
+                }
+            } else if number == 0 {
+                check(
+                    flow.open_sequence != 0 && flow.read_sequence == 0 && copied.is_empty(),
+                    "read lacks opened file or exceeds the one-delivery observation budget",
+                )?;
+                check(
+                    required_number(&boundary, events[9], "arg0")? as u32 == 3,
+                    "read used another descriptor",
+                )?;
+                let length = required_number(&boundary, events[9], "arg2")?
+                    .min(4096)
+                    .min(file.len() as u64);
+                check(
+                    length > 0 && result == length,
+                    "first file read has incorrect actual delivered length",
+                )?;
+                flow.read_sequence = sequence;
+                flow.read_length = length as usize;
+            } else {
+                return Err("unqualified syscall was returned to the Linux caller".into());
+            }
+        } else {
+            check(
+                sequence > 4 && sequence < boundary_limit as u64,
+                "terminal before useful file progress or at observation exhaustion",
+            )?;
+            let terminal = next(records, cursor, events[16], scenario)?;
+            require_control_header(
+                &terminal,
+                events[16],
+                &[
+                    "sequence",
+                    "frame_before_hex",
+                    "frame_after_hex",
+                    "copy_sequence",
+                    "copy_address",
+                    "copy_bytes",
+                    "copy_hex",
+                    "copy_attempts",
+                    "copy_successes",
+                    "copy_rejections",
+                    "pending_preserved",
+                ],
+            )?;
+            require_number(&terminal, events[16], "sequence", sequence)?;
+            require_bool(&terminal, events[16], "pending_preserved", true)?;
+            let before = reply_frame(&terminal, "frame_before_hex")?;
+            let after = reply_frame(&terminal, "frame_after_hex")?;
+            verify_frame_boundary(&before, &boundary)?;
+            check(
+                before == after,
+                "terminal operation changed its suspended caller frame",
+            )?;
+            copied = pathname(&terminal, &boundary, plan, source, sequence)?;
+            let length = required_number(&terminal, events[16], "copy_bytes")?;
+            flow.copy_bytes += length;
+            require_number(&terminal, events[16], "copy_successes", length)?;
+            require_number(&terminal, events[16], "copy_attempts", length)?;
+            require_number(&terminal, events[16], "copy_rejections", 0)?;
+            require_number(
+                &boundary,
+                events[9],
+                "result_bits",
+                if scenario == 0 { (-38i64) as u64 } else { 0 },
+            )?;
+            check(
+                flow.open_sequence > 0 && flow.scoped_misses > 0,
+                "file proof lacks actual scoped miss and successful open",
+            )?;
+            if scenario == 1 {
+                check(
+                    number == 0 && flow.read_sequence == 0 && copied.is_empty(),
+                    "staged fault is not the first pending read",
+                )?;
+                check(
+                    required_number(&boundary, events[9], "arg0")? as u32 == 3,
+                    "staged read used another descriptor",
+                )?;
+                flow.read_sequence = sequence;
+                flow.read_length = required_number(&boundary, events[9], "arg2")?
+                    .min(4096)
+                    .min(file.len() as u64) as usize;
+                check(
+                    flow.read_length > 0,
+                    "staged fault did not stage nonempty data",
+                )?;
+            } else {
+                check(
+                    flow.read_sequence > flow.open_sequence && sequence == flow.read_sequence + 1,
+                    "accepted read did not reach exactly the next real caller boundary",
+                )?;
+                if scenario == 0 {
+                    // Refusal must be a real unsupported operation. A repeated
+                    // supported read or another configured miss cannot satisfy
+                    // this milestone merely by reaching a local proof bound.
+                    check(
+                        number != 0
+                            && !(path_shape(&boundary)?
+                                && (scoped_missing(number, &copied)
+                                    || (number == 257 && copied == library_path))),
+                        "normal terminal falsely classified a supported operation",
+                    )?;
+                    if path_shape(&boundary)? {
+                        check(
+                            !copied.is_empty(),
+                            "terminal path classification lacks bytes",
+                        )?;
+                    }
+                } else {
+                    check(
+                        copied.is_empty(),
+                        "unknown local outcome processed the later request before containment",
+                    )?;
+                }
+            }
+            flow.boundaries.push(boundary);
+            return Ok(flow);
+        }
+        flow.boundaries.push(boundary);
+    }
+    Err("file-reply boundary budget exhausted before terminal evidence".into())
+}
+
+fn verify_delivery(
+    record: &structured_record,
+    flow: &flow,
+    scenario: u64,
+    plan: &[u64; plan_word_count],
+    file: &[u8],
+) -> Result<(), String> {
+    require_control_header(
+        record,
+        delivery_event,
+        &[
+            "sequence",
+            "address",
+            "length",
+            "source_offset",
+            "stage_token",
+            "stage_bytes_hex",
+            "before_hex",
+            "after_hex",
+            "committed",
+            "stage_rejections",
+            "completion_rejections",
+            "source_reads",
+            "source_bytes",
+            "rejections_preserved",
+            "scratch_cleared",
+            "stage_cleared",
+        ],
+    )?;
+    let read = &flow.boundaries[flow.read_sequence as usize - 1];
+    let address = required_number(read, events[9], "arg1")?;
+    for (key, value) in [
+        ("sequence", flow.read_sequence),
+        ("address", address),
+        ("length", flow.read_length as u64),
+        ("source_offset", 0),
+        ("stage_token", flow.read_sequence),
+        ("stage_rejections", 8),
+        ("completion_rejections", 4),
+        ("source_reads", 1),
+        ("source_bytes", flow.read_length as u64),
+    ] {
+        require_number(record, delivery_event, key, value)?;
+    }
+    mapped_extent(plan, address, flow.read_length, true)?;
+    let staged = decode_hex(record, delivery_event, "stage_bytes_hex", flow.read_length)?;
+    let before = decode_hex(record, delivery_event, "before_hex", flow.read_length)?;
+    let after = decode_hex(record, delivery_event, "after_hex", flow.read_length)?;
+    check(
+        staged == file[..flow.read_length],
+        "staged bytes differ from the pinned libc source at descriptor offset0",
+    )?;
+    require_bool(record, delivery_event, "committed", scenario != 1)?;
+    check(
+        after == if scenario == 1 { before } else { staged },
+        "actual caller bytes disagree with the known publication outcome",
+    )?;
+    for key in ["rejections_preserved", "scratch_cleared", "stage_cleared"] {
+        require_bool(record, delivery_event, key, true)?;
+    }
+    Ok(())
+}
+
+fn verify_service(record: &structured_record, flow: &flow, scenario: u64) -> Result<(), String> {
+    require_control_header(
+        record,
+        service_event,
+        &[
+            "active_request_sequence",
+            "acknowledged_sequence",
+            "service_last_sequence",
+            "open_count",
+            "fd",
+            "handle_generation",
+            "offset",
+            "fenced",
+            "report_hex",
+        ],
+    )?;
+    let active = if scenario == 2 {
+        flow.read_sequence
+    } else {
+        flow.raw_calls()
+    };
+    let acknowledged = if scenario == 1 {
+        flow.read_sequence - 1
+    } else {
+        flow.read_sequence
+    };
+    let last = if scenario == 0 {
+        flow.read_sequence
+    } else {
+        flow.open_sequence
+    };
+    let count = if scenario == 2 { 0 } else { 1 };
+    let offset = match scenario {
+        0 => flow.read_length as u64,
+        1 => 0,
+        _ => u64::MAX,
+    };
+    for (key, value) in [
+        ("active_request_sequence", active),
+        ("acknowledged_sequence", acknowledged),
+        ("service_last_sequence", last),
+        ("open_count", count),
+        ("fd", 3),
+        ("handle_generation", 1),
+        ("offset", offset),
+    ] {
+        require_number(record, service_event, key, value)?;
+    }
+    require_bool(record, service_event, "fenced", scenario == 2)?;
+    let expected = [
+        u64::from_le_bytes(*b"ANFSPR01"),
+        scenario,
+        active,
+        acknowledged,
+        last,
+        count,
+        3,
+        1,
+        offset,
+        u64::from(scenario == 2),
+    ]
+    .into_iter()
+    .flat_map(u64::to_le_bytes)
+    .collect::<Vec<_>>();
+    check(
+        decode_hex(record, service_event, "report_hex", 80)? == expected,
+        "userspace diagnostic differs from observed transaction and acknowledgement state",
+    )
+}
+
+fn verify_containment(
+    record: &structured_record,
+    flow: &flow,
+    scenario: u64,
+    faults: [u64; 2],
+) -> Result<(), String> {
+    require_control_header(
+        record,
+        containment_event,
+        &[
+            "fault_vector",
+            "fault_instruction_pointer",
+            "pending_sequence",
+            "last_committed_sequence",
+            "expected_fault",
+            "peer_survived",
+        ],
+    )?;
+    require_number(
+        record,
+        containment_event,
+        "fault_vector",
+        if scenario == 0 { 0 } else { 6 },
+    )?;
+    require_number(
+        record,
+        containment_event,
+        "fault_instruction_pointer",
+        if scenario == 0 {
+            0
+        } else {
+            faults[scenario as usize - 1]
+        },
+    )?;
+    require_number(
+        record,
+        containment_event,
+        "pending_sequence",
+        flow.raw_calls(),
+    )?;
+    require_number(
+        record,
+        containment_event,
+        "last_committed_sequence",
+        flow.raw_calls() - 1,
+    )?;
+    require_bool(record, containment_event, "expected_fault", scenario != 0)?;
+    require_bool(record, containment_event, "peer_survived", true)
+}
+
+fn verify_passed(
+    record: &structured_record,
+    flow: &flow,
+    source_attempts: u64,
+    scenario: u64,
+) -> Result<(), String> {
+    let flags = [
+        "copy_scratch_cleared",
+        "copy_journal_cleared",
+        "stage_cleared",
+        "native_buffer_cleared",
+        "source_cleared",
+        "tls_cleared",
+        "cpu_restored",
+        "resources_restored",
+        "request_cleared",
+    ];
+    let raw = flow.raw_calls();
+    let queries = raw - if scenario == 2 { 3 } else { 2 };
+    let requests = raw - u64::from(scenario == 2);
+    let completions = raw - u64::from(scenario != 0);
+    // Three startup/peer gates; one op16 per fetched invocation; one op20 per
+    // return/retirement plus four deliberately rejected completions; nine
+    // stage calls, one provider read and the separately sealed full stream.
+    let calls =
+        3 + requests + completions + flow.copy_bytes + 18 + source_attempts + queries + 9 + 4 + 1;
+    let numbers = [
+        ("raw_calls", raw),
+        ("caller_returns", raw - 1),
+        ("native_calls", calls),
+        ("retired_tasks", 3),
+        ("copy_attempts", flow.copy_bytes + 18),
+        ("copy_successes", flow.copy_bytes),
+        ("copy_rejections", 18),
+        ("context_queries", queries),
+    ];
+    let fields = numbers
+        .iter()
+        .map(|(key, _)| *key)
+        .chain(flags)
+        .collect::<Vec<_>>();
+    require_control_header(record, events[18], &fields)?;
+    for (key, value) in numbers {
+        require_number(record, events[18], key, value)?;
+    }
+    for key in flags {
+        require_bool(record, events[18], key, true)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const faults: [u64; 2] = [0x400500, 0x400502];
+
+    fn number(record: &mut structured_record, name: &str, value: u64) {
+        record.insert(name.into(), json_scalar::number(value.to_string()));
+    }
+
+    fn string(record: &mut structured_record, name: &str, value: &str) {
+        record.insert(name.into(), json_scalar::string(value.into()));
+    }
+
+    fn flag(record: &mut structured_record, name: &str, value: bool) {
+        record.insert(name.into(), json_scalar::boolean(value));
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn frame_hex(frame: &[u64; 22]) -> String {
+        hex(&frame
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect::<Vec<_>>())
+    }
+
+    fn record(event: &str, scenario: u64) -> structured_record {
+        let mut record = structured_record::new();
+        number(&mut record, "schema", 1);
+        number(&mut record, "scenario", scenario);
+        string(&mut record, "event", event);
+        string(&mut record, "level", "info");
+        record
+    }
+
+    fn render(record: &structured_record) -> String {
+        format!(
+            "{{{}}}",
+            record
+                .iter()
+                .map(|(key, value)| {
+                    let value = match value {
+                        json_scalar::number(value) => value.clone(),
+                        json_scalar::string(value) => format!("{value:?}"),
+                        json_scalar::boolean(value) => value.to_string(),
+                        json_scalar::null => "null".into(),
+                    };
+                    format!("{key:?}:{value}")
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    }
+
+    fn transcript(records: &[structured_record]) -> String {
+        records.iter().map(render).collect::<Vec<_>>().join("\n")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn operation(
+        records: &mut Vec<structured_record>,
+        scenario: u64,
+        sequence: u64,
+        syscall: u64,
+        arguments: [u64; 6],
+        result: u64,
+        returned: bool,
+        path: Option<&[u8]>,
+    ) {
+        let mut boundary = record(events[9], scenario);
+        for (key, value) in [
+            ("sequence", sequence),
+            ("number", syscall),
+            ("instruction_pointer", 0x6000100f),
+            ("syscall_instruction", 0x6000100d),
+            ("stack_pointer", stack_end - 1200),
+            ("rcx", 0x6000100f),
+            ("r11", 582),
+            ("fs_base", 0),
+            ("result_bits", result),
+        ] {
+            number(&mut boundary, key, value);
+        }
+        for (index, value) in arguments.iter().enumerate() {
+            number(&mut boundary, &format!("arg{index}"), *value);
+        }
+        flag(&mut boundary, "returned_to_caller", returned);
+        flag(&mut boundary, "linux_exit_observed", false);
+        flag(&mut boundary, "syscall_bytes_verified", true);
+        records.push(boundary);
+        let mut frame = core::array::from_fn(|index| 0xdead0000 + index as u64);
+        for (index, value) in [
+            (0, syscall),
+            (2, 0x6000100f),
+            (3, arguments[2]),
+            (5, arguments[1]),
+            (6, arguments[0]),
+            (7, arguments[4]),
+            (8, arguments[5]),
+            (9, arguments[3]),
+            (10, 582),
+            (15, 0x100),
+            (16, 0),
+            (17, 0x6000100f),
+            (18, 0x33),
+            (19, 582),
+            (20, stack_end - 1200),
+            (21, 0x2b),
+        ] {
+            frame[index] = value;
+        }
+        let mut reply = record(if returned { events[10] } else { events[16] }, scenario);
+        number(&mut reply, "sequence", sequence);
+        string(&mut reply, "frame_before_hex", &frame_hex(&frame));
+        if returned {
+            frame[0] = result;
+        }
+        string(&mut reply, "frame_after_hex", &frame_hex(&frame));
+        let path_bytes = path.map(|path| [path, &[0]].concat()).unwrap_or_default();
+        number(
+            &mut reply,
+            "copy_sequence",
+            if path.is_some() { sequence } else { 0 },
+        );
+        number(
+            &mut reply,
+            "copy_address",
+            if path.is_some() { arguments[1] } else { 0 },
+        );
+        number(&mut reply, "copy_bytes", path_bytes.len() as u64);
+        string(&mut reply, "copy_hex", &hex(&path_bytes));
+        if returned {
+            number(&mut reply, "result_bits", result);
+            flag(&mut reply, "committed", true);
+        } else {
+            number(&mut reply, "copy_attempts", path_bytes.len() as u64);
+            number(&mut reply, "copy_successes", path_bytes.len() as u64);
+            number(&mut reply, "copy_rejections", 0);
+            flag(&mut reply, "pending_preserved", true);
+        }
+        records.push(reply);
+    }
+
+    fn fixture(
+        length: usize,
+        reverse_misses: bool,
+        trailing_directory_slash: bool,
+    ) -> (Vec<structured_record>, [u64; plan_word_count], Vec<u8>) {
+        let (old, plan, source) = super::super::tests::fixture();
+        let old = old
+            .lines()
+            .map(|line| json_parser::new(line).parse_record().unwrap())
+            .collect::<Vec<_>>();
+        let mut records = old[..8].to_vec();
+        let missing_file = b"/lib/x86_64-linux-gnu/glibc-hwcaps/variant/libc.so.6";
+        let missing_directory: &[u8] = if trailing_directory_slash {
+            b"/lib/x86_64-linux-gnu/glibc-hwcaps/variant/"
+        } else {
+            b"/lib/x86_64-linux-gnu/glibc-hwcaps/variant"
+        };
+        let copied = 36
+            + missing_file.len() as u64
+            + 1
+            + missing_directory.len() as u64
+            + 1
+            + library_path.len() as u64
+            + 1;
+        for scenario in 0..3 {
+            let mut ready = old[8].clone();
+            for (key, value) in [
+                ("scenario", scenario),
+                ("incarnation", 401 + scenario),
+                ("caller_task", 71),
+                ("caller_generation", scenario + 1),
+                ("veil_task", 73),
+                ("veil_generation", scenario + 1),
+            ] {
+                number(&mut ready, key, value);
+            }
+            records.push(ready);
+            for existing in &old[9..15] {
+                let mut value = existing.clone();
+                number(&mut value, "scenario", scenario);
+                records.push(value);
+            }
+            let path_address = stack_end - 512;
+            let candidates: [(u64, &[u8]); 2] = if reverse_misses {
+                [(262, missing_directory), (257, missing_file)]
+            } else {
+                [(257, missing_file), (262, missing_directory)]
+            };
+            for (index, (syscall, path)) in candidates.into_iter().enumerate() {
+                operation(
+                    &mut records,
+                    scenario,
+                    index as u64 + 4,
+                    syscall,
+                    [
+                        0xffff_ff9c,
+                        path_address,
+                        if syscall == 257 {
+                            0x80000
+                        } else {
+                            stack_end - 256
+                        },
+                        0,
+                        17,
+                        19,
+                    ],
+                    (-2i64) as u64,
+                    true,
+                    Some(path),
+                );
+            }
+            operation(
+                &mut records,
+                scenario,
+                6,
+                257,
+                [0xffff_ff9c, path_address, 0x80000, 0, 17, 19],
+                3,
+                true,
+                Some(library_path),
+            );
+            operation(
+                &mut records,
+                scenario,
+                7,
+                0,
+                [3, stack_end - 8192, length as u64, 0, 17, 19],
+                if scenario == 1 { 0 } else { length as u64 },
+                scenario != 1,
+                None,
+            );
+            if scenario != 1 {
+                operation(
+                    &mut records,
+                    scenario,
+                    8,
+                    17,
+                    [3, stack_end - 4096, 784, 64, 17, 19],
+                    if scenario == 0 { (-38i64) as u64 } else { 0 },
+                    false,
+                    None,
+                );
+            }
+            let mut full_source = old[17].clone();
+            number(&mut full_source, "scenario", scenario);
+            records.push(full_source);
+            let mut delivery = record(delivery_event, scenario);
+            for (key, value) in [
+                ("sequence", 7),
+                ("address", stack_end - 8192),
+                ("length", length as u64),
+                ("source_offset", 0),
+                ("stage_token", 7),
+                ("stage_rejections", 8),
+                ("completion_rejections", 4),
+                ("source_reads", 1),
+                ("source_bytes", length as u64),
+            ] {
+                number(&mut delivery, key, value);
+            }
+            string(&mut delivery, "stage_bytes_hex", &hex(&vec![0x37; length]));
+            string(&mut delivery, "before_hex", &hex(&vec![0xa5; length]));
+            string(
+                &mut delivery,
+                "after_hex",
+                &hex(&vec![if scenario == 1 { 0xa5 } else { 0x37 }; length]),
+            );
+            flag(&mut delivery, "committed", scenario != 1);
+            for name in ["rejections_preserved", "scratch_cleared", "stage_cleared"] {
+                flag(&mut delivery, name, true);
+            }
+            records.push(delivery);
+            let mut service = record(service_event, scenario);
+            let active = if scenario == 0 { 8 } else { 7 };
+            let ack = if scenario == 1 { 6 } else { 7 };
+            let last = if scenario == 0 { 7 } else { 6 };
+            let count = if scenario == 2 { 0 } else { 1 };
+            let offset = match scenario {
+                0 => length as u64,
+                1 => 0,
+                _ => u64::MAX,
+            };
+            for (key, value) in [
+                ("active_request_sequence", active),
+                ("acknowledged_sequence", ack),
+                ("service_last_sequence", last),
+                ("open_count", count),
+                ("fd", 3),
+                ("handle_generation", 1),
+                ("offset", offset),
+            ] {
+                number(&mut service, key, value);
+            }
+            flag(&mut service, "fenced", scenario == 2);
+            let report = [
+                u64::from_le_bytes(*b"ANFSPR01"),
+                scenario,
+                active,
+                ack,
+                last,
+                count,
+                3,
+                1,
+                offset,
+                u64::from(scenario == 2),
+            ]
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect::<Vec<_>>();
+            string(&mut service, "report_hex", &hex(&report));
+            records.push(service);
+            let mut containment = record(containment_event, scenario);
+            for (key, value) in [
+                ("fault_vector", if scenario == 0 { 0 } else { 6 }),
+                (
+                    "fault_instruction_pointer",
+                    if scenario == 0 {
+                        0
+                    } else {
+                        faults[scenario as usize - 1]
+                    },
+                ),
+                ("pending_sequence", if scenario == 1 { 7 } else { 8 }),
+                ("last_committed_sequence", if scenario == 1 { 6 } else { 7 }),
+            ] {
+                number(&mut containment, key, value);
+            }
+            flag(&mut containment, "expected_fault", scenario != 0);
+            flag(&mut containment, "peer_survived", true);
+            records.push(containment);
+            let mut passed = record(events[18], scenario);
+            for (key, value) in [
+                ("raw_calls", if scenario == 1 { 7 } else { 8 }),
+                ("caller_returns", if scenario == 1 { 6 } else { 7 }),
+                ("native_calls", [70, 66, 67][scenario as usize] + copied),
+                ("retired_tasks", 3),
+                ("copy_attempts", copied + 18),
+                ("copy_successes", copied),
+                ("copy_rejections", 18),
+                ("context_queries", if scenario == 0 { 6 } else { 5 }),
+            ] {
+                number(&mut passed, key, value);
+            }
+            for name in [
+                "copy_scratch_cleared",
+                "copy_journal_cleared",
+                "stage_cleared",
+                "native_buffer_cleared",
+                "source_cleared",
+                "tls_cleared",
+                "cpu_restored",
+                "resources_restored",
+                "request_cleared",
+            ] {
+                flag(&mut passed, name, true);
+            }
+            records.push(passed);
+        }
+        (records, plan, source)
+    }
+
+    fn verify_fixture(
+        records: &[structured_record],
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+    ) -> Result<run_evidence, String> {
+        verify(
+            &transcript(records),
+            plan,
+            source,
+            super::super::tests::test_file_source,
+            faults,
+        )
+    }
+
+    #[test]
+    fn qualifies_three_lifetimes_with_actual_read_sizes_and_variable_missing_path_order() {
+        for length in [1, 17, 832, 4096] {
+            for reverse in [false, true] {
+                for trailing_slash in [false, true] {
+                    let (records, plan, source) = fixture(length, reverse, trailing_slash);
+                    verify_fixture(&records, &plan, &source).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn requires_all_ordered_records_and_all_clean_lifetimes() {
+        let (records, plan, source) = fixture(17, false, true);
+        for index in 8..records.len() {
+            let mut changed = records.clone();
+            changed.remove(index);
+            assert!(
+                verify_fixture(&changed, &plan, &source).is_err(),
+                "missing{index}"
+            );
+            let mut changed = records.clone();
+            changed.insert(index, records[index].clone());
+            assert!(
+                verify_fixture(&changed, &plan, &source).is_err(),
+                "duplicate{index}"
+            );
+            if index + 1 < records.len() {
+                let mut changed = records.clone();
+                changed.swap(index, index + 1);
+                assert!(
+                    verify_fixture(&changed, &plan, &source).is_err(),
+                    "reorder{index}"
+                );
+            }
+        }
+        let mut changed = records.clone();
+        let ready = changed
+            .iter_mut()
+            .filter(|r| event(r).unwrap() == events[8])
+            .nth(1)
+            .unwrap();
+        number(ready, "incarnation", 401);
+        assert!(verify_fixture(&changed, &plan, &source).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_unknown_duplicate_and_wrong_typed_fields() {
+        let (records, plan, source) = fixture(17, false, true);
+        let mut seen = std::collections::BTreeSet::new();
+        for index in 8..records.len() {
+            if !seen.insert(event(&records[index]).unwrap().to_owned()) {
+                continue;
+            }
+            for field in records[index].keys() {
+                for absent in [false, true] {
+                    let mut changed = records.clone();
+                    if absent {
+                        changed[index].remove(field);
+                    } else {
+                        changed[index].insert(field.clone(), json_scalar::null);
+                    }
+                    assert!(
+                        verify_fixture(&changed, &plan, &source).is_err(),
+                        "{index}:{field}"
+                    );
+                }
+            }
+            let mut changed = records.clone();
+            flag(&mut changed[index], "unexpected", true);
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+            let mut lines = records.iter().map(render).collect::<Vec<_>>();
+            lines[index] = lines[index].replacen('{', "{\"schema\":1,", 1);
+            assert!(
+                verify(
+                    &lines.join("\n"),
+                    &plan,
+                    &source,
+                    super::super::tests::test_file_source,
+                    faults
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_false_absence_positive_metadata_and_path_scope_confusion() {
+        for wrong in [
+            b"/lib/x86_64-linux-gnu-other/no".as_slice(),
+            library_path,
+            b"/lib/x86_64-linux-gnu/libc.so.6/",
+            b"/lib/x86_64-linux-gnu/libc.so.6/child",
+            b"/lib/x86_64-linux-gnu/libc.so.6/child/",
+            b"/lib/x86_64-linux-gnu/../no",
+            b"/lib/x86_64-linux-gnu/../no/",
+            b"/lib/x86_64-linux-gnu/./no/",
+            b"/lib/x86_64-linux-gnu//no/",
+            b"/lib/x86_64-linux-gnu/no//",
+            b"/lib/x86_64-linux-gnu",
+            b"/lib/x86_64-linux-gnu/",
+        ] {
+            for sequence in [4, 5] {
+                let (mut records, plan, source) = fixture(17, false, true);
+                let reply = records
+                    .iter_mut()
+                    .find(|r| {
+                        event(r).unwrap() == events[10]
+                            && required_number(r, events[10], "sequence").unwrap() == sequence
+                    })
+                    .unwrap();
+                let bytes = [wrong, &[0]].concat();
+                number(reply, "copy_bytes", bytes.len() as u64);
+                string(reply, "copy_hex", &hex(&bytes));
+                let reason = verify_fixture(&records, &plan, &source)
+                    .err()
+                    .expect("invalid namespace miss qualified");
+                assert!(
+                    reason.contains("explicit complete namespace")
+                        || reason.contains("first libc open"),
+                    "wrong rejection for sequence{sequence}: {reason}"
+                );
+            }
+        }
+        assert!(!scoped_missing(257, b"/lib/x86_64-linux-gnu/missing/"));
+    }
+
+    #[test]
+    fn rejects_actual_caller_corruption_and_unknown_local_state_reuse() {
+        let (records, plan, source) = fixture(17, false, true);
+        for (scenario, event_name, field, value) in [
+            (0, delivery_event, "after_hex", "a5".repeat(17)),
+            (1, delivery_event, "after_hex", "37".repeat(17)),
+            (2, delivery_event, "stage_bytes_hex", "a5".repeat(17)),
+            (2, service_event, "report_hex", "00".repeat(80)),
+        ] {
+            let mut changed = records.clone();
+            let selected = changed
+                .iter_mut()
+                .find(|r| {
+                    event(r).unwrap() == event_name
+                        && required_number(r, event_name, "scenario").unwrap() == scenario
+                })
+                .unwrap();
+            string(selected, field, &value);
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        }
+        for event_name in [delivery_event, service_event, containment_event, events[18]] {
+            for index in records
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| (event(r).unwrap() == event_name).then_some(i))
+            {
+                for (key, value) in &records[index] {
+                    let mut changed = records.clone();
+                    match value {
+                        json_scalar::number(value) => {
+                            number(&mut changed[index], key, value.parse::<u64>().unwrap() ^ 1)
+                        }
+                        json_scalar::boolean(value) => flag(&mut changed[index], key, !value),
+                        _ => continue,
+                    }
+                    assert!(
+                        verify_fixture(&changed, &plan, &source).is_err(),
+                        "{index}:{key}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_reply_frame_corruption_and_uninitialized_syscall_sites() {
+        let (records, plan, source) = fixture(17, false, true);
+        let index = records
+            .iter()
+            .position(|r| {
+                event(r).unwrap() == events[10]
+                    && required_number(r, events[10], "sequence").unwrap() == 7
+            })
+            .unwrap();
+        let frame = reply_frame(&records[index], "frame_after_hex").unwrap();
+        for word in 0..22 {
+            let mut changed = records.clone();
+            let mut corrupt = frame;
+            corrupt[word] ^= 1;
+            string(&mut changed[index], "frame_after_hex", &frame_hex(&corrupt));
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        }
+        let mut corrupt = source.clone();
+        corrupt[13] = 0x90;
+        let mut changed_plan = plan;
+        changed_plan[3] = linux_loader_entry_artifact::fnv64(&corrupt);
+        let mut changed = records.clone();
+        for ready in changed
+            .iter_mut()
+            .filter(|r| event(r).unwrap() == events[8])
+        {
+            number(ready, "source_fnv64", changed_plan[3]);
+        }
+        assert!(verify_fixture(&changed, &changed_plan, &corrupt).is_err());
+    }
+}

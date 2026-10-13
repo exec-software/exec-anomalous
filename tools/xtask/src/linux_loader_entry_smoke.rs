@@ -1,6 +1,8 @@
-//! Three unchanged interpreter replies and an authenticated live terminal pathname copy.
+//! Unchanged interpreter file replies and contained publication failures.
 use super::*;
 use linux_loader_entry_artifact::{plan_word_count, stack_end, stack_start};
+
+mod file_reply;
 
 pub(super) const feature: &str = "linux_loader_entry_test";
 const events: [&str; 19] = [
@@ -25,7 +27,9 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.passed",
 ];
 const timeout: Duration = Duration::from_secs(60);
-pub(super) const transcript_byte_limit: usize = 64 * 1024;
+// Local proof budgets, including three clean service lifetimes and bounded
+// actual caller/stage byte witnesses. They are not global path or file limits.
+pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
@@ -73,6 +77,7 @@ pub(super) fn smoke() -> Result<(), String> {
     let image = self::build()?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
     let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
+    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
     let mut evidence = Vec::new();
     for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
@@ -113,7 +118,13 @@ pub(super) fn smoke() -> Result<(), String> {
             if status.code() != Some(qemu_success_status) {
                 return Err(format!("loader entry QEMU status was {:?}", status.code()));
             }
-            observed = Some(verify_records(transcript, &plan, &source, &file_source)?);
+            observed = Some(verify_records(
+                transcript,
+                &plan,
+                &source,
+                &file_source,
+                file_faults,
+            )?);
             Ok(())
         })?;
         evidence.push(observed.ok_or("loader entry emitted no verified evidence")?);
@@ -130,7 +141,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter resumed after three userspace replies; while its fourth invocation stayed suspended the native veil copied the live pathname and consumed the complete separate libc source at 96/320 MiB; no Linux file reply or true completion claimed"
+        "Unchanged interpreter file open/read and staged/unknown publication containment verified at 96/320 MiB; the real next unsupported boundary is retained, with no libc startup or true completion claim"
     );
     Ok(())
 }
@@ -139,7 +150,8 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     let root = repository_root()?;
     let (plan, source) = linux_loader_entry_artifact::retained_plan(&root)?;
     let file_source = linux_loader_entry_artifact::retained_file_source(&root)?;
-    verify_records(transcript, &plan, &source, &file_source).map(|_| ())
+    let file_faults = linux_loader_entry_artifact::retained_file_faults(&root)?;
+    verify_records(transcript, &plan, &source, &file_source, file_faults).map(|_| ())
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +162,19 @@ struct run_evidence {
 }
 
 fn verify_records(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file_source: &[u8],
+    file_faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    file_reply::verify(transcript, plan, source, file_source, file_faults)
+}
+
+// Keep the earlier strict source-read oracle and its hostile fixtures as a
+// regression of the preserved proof phase; it cannot accept the new profile.
+#[cfg(test)]
+fn verify_source_records(
     transcript: &str,
     plan: &[u64; plan_word_count],
     source: &[u8],
@@ -385,6 +410,15 @@ fn verify_boundary(
     require_bool(record, event, "returned_to_caller", sequence < 4)?;
     require_bool(record, event, "linux_exit_observed", false)?;
     require_bool(record, event, "syscall_bytes_verified", true)?;
+    verify_boundary_hardware(record, plan, source)
+}
+
+fn verify_boundary_hardware(
+    record: &structured_record,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+) -> Result<(), String> {
+    let event = events[9];
     let instruction = required_number(record, event, "syscall_instruction")?;
     let returned = required_number(record, event, "instruction_pointer")?;
     let stack = required_number(record, event, "stack_pointer")?;
@@ -530,6 +564,7 @@ fn verify_frame_boundary(frame: &[u64; 22], boundary: &structured_record) -> Res
     Ok(())
 }
 
+#[cfg(test)]
 fn verify_terminal_copy(
     record: &structured_record,
     boundary: &structured_record,
@@ -707,19 +742,19 @@ fn verify_copy(
 mod tests {
     use super::*;
 
-    const test_file_source: &[u8] = &[0x37; 8193];
+    pub(super) const test_file_source: &[u8] = &[0x37; 8193];
 
     fn verify_records(
         transcript: &str,
         plan: &[u64; plan_word_count],
         source: &[u8],
     ) -> Result<run_evidence, String> {
-        super::verify_records(transcript, plan, source, test_file_source)
+        super::verify_source_records(transcript, plan, source, test_file_source)
     }
 
     const test_terminal_path: &[u8] = b"\xfflive.bin\0";
 
-    fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
+    pub(super) fn fixture() -> (String, [u64; plan_word_count], Vec<u8>) {
         let mut plan = [0; plan_word_count];
         let mut source = vec![
             0x90, 0x0f, 0x05, 0x90, 0x90, 0x0f, 0x05, 0x90, 0x90, 0x0f, 0x05, 0x90, 0x90, 0x0f,
@@ -987,7 +1022,7 @@ mod tests {
         }
         let mut corrupt = test_file_source.to_vec();
         corrupt[4096] ^= 1;
-        assert!(super::verify_records(&valid, &plan, &source, &corrupt).is_err());
+        assert!(super::verify_source_records(&valid, &plan, &source, &corrupt).is_err());
         assert!(verify_file_source(&record, &[]).is_err());
         assert!(verify_file_source(&record, &test_file_source[..8192]).is_err());
     }
