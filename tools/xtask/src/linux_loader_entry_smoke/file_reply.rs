@@ -1,4 +1,4 @@
-//! Independent physical oracle for five clean bounded file-service lifetimes.
+//! Independent physical oracle for seven clean bounded file-service lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -223,7 +223,6 @@ fn boundary_header(
 struct flow {
     boundaries: Vec<structured_record>,
     open_sequence: u64,
-    read_sequence: u64,
     read_length: usize,
     deliveries: Vec<delivery>,
     copy_bytes: u64,
@@ -235,14 +234,15 @@ struct delivery {
     length: usize,
     offset: usize,
     committed: bool,
+    metadata: bool,
 }
 
 fn unknown_scenario(scenario: u64) -> bool {
-    matches!(scenario, 2 | 4)
+    matches!(scenario, 2 | 4 | 6)
 }
 
 fn staged_scenario(scenario: u64) -> bool {
-    matches!(scenario, 1 | 3)
+    matches!(scenario, 1 | 3 | 5)
 }
 
 impl flow {
@@ -285,7 +285,7 @@ pub(super) fn verify(
     )?;
     let mut cursor = 8;
     let mut incarnations = Vec::new();
-    for scenario in 0..5 {
+    for scenario in 0..7 {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
         let incarnation = verify_ready(&ready, plan, file)?;
         check(
@@ -406,7 +406,6 @@ fn verify_flow(
     let mut flow = flow {
         boundaries: Vec::new(),
         open_sequence: 0,
-        read_sequence: 0,
         read_length: 0,
         deliveries: Vec::new(),
         copy_bytes: 0,
@@ -469,7 +468,7 @@ fn verify_flow(
                     )?;
                     flow.scoped_misses += 1;
                 }
-            } else if number == 0 || number == 17 {
+            } else if matches!(number, 0 | 17 | 5) {
                 check(
                     copied.is_empty(),
                     "file read unexpectedly captured a pathname",
@@ -528,8 +527,8 @@ fn verify_flow(
             )?;
             if staged_scenario(scenario) {
                 check(
-                    number == (if scenario == 1 { 0 } else { 17 }) && copied.is_empty(),
-                    "staged fault is not the selected pending file-read class",
+                    number == [0, 17, 5][(scenario as usize - 1) / 2] && copied.is_empty(),
+                    "staged fault is not the selected pending file operation",
                 )?;
                 append_delivery(&mut flow, &boundary, sequence, 0, false, file)?;
             } else {
@@ -547,6 +546,7 @@ fn verify_flow(
                     // this milestone by reaching a local observation budget.
                     check(
                         number != 0
+                            && number != 5
                             && !(number == 17
                                 && required_number(&boundary, events[9], "arg3")?
                                     <= i64::MAX as u64)
@@ -569,8 +569,13 @@ fn verify_flow(
                 }
             }
             check(
-                flow.deliveries.len() == if scenario == 1 || scenario == 2 { 1 } else { 2 },
-                "file proof lacks its required sequential and positional deliveries",
+                flow.deliveries.len()
+                    == match scenario {
+                        1 | 2 => 1,
+                        3 | 4 => 2,
+                        _ => 3,
+                    },
+                "file proof lacks its required sequential, positional and metadata deliveries",
             )?;
             flow.boundaries.push(boundary);
             return Ok(flow);
@@ -591,15 +596,16 @@ fn append_delivery(
     let number = required_number(boundary, events[9], "number")?;
     check(
         flow.open_sequence != 0
-            && flow.deliveries.len() < 2
-            && number == if flow.deliveries.is_empty() { 0 } else { 17 },
-        "file delivery lacks opened file or violates read-before-pread observation budget",
+            && flow.deliveries.len() < 3
+            && number == [0, 17, 5][flow.deliveries.len()],
+        "file delivery lacks opened file or violates read/pread/metadata observation order",
     )?;
     check(
         required_number(boundary, events[9], "arg0")? as u32 == 3,
         "file read used another descriptor",
     )?;
-    let offset = if number == 0 {
+    let metadata = number == 5;
+    let offset = if number != 17 {
         0
     } else {
         let offset = required_number(boundary, events[9], "arg3")?;
@@ -609,20 +615,23 @@ fn append_delivery(
         )?;
         offset
     };
-    let length = required_number(boundary, events[9], "arg2")?
-        .min(4096)
-        .min((file.len() as u64).saturating_sub(offset));
+    let length = if metadata {
+        144
+    } else {
+        required_number(boundary, events[9], "arg2")?
+            .min(4096)
+            .min((file.len() as u64).saturating_sub(offset))
+    };
     check(
-        length > 0 && (!committed || result == length),
-        "file read has incorrect actual delivered length or no nonempty progress",
+        length > 0 && (!committed || result == if metadata { 0 } else { length }),
+        "file delivery has incorrect Linux result or no nonempty progress",
     )?;
     if number == 0 {
-        flow.read_sequence = sequence;
         flow.read_length = length as usize;
     } else {
         check(
-            sequence == flow.read_sequence + 1,
-            "positional read did not follow the actual sequential read",
+            sequence == flow.deliveries.last().unwrap().sequence + 1,
+            "file delivery did not follow the prior actual completed operation",
         )?;
     }
     flow.deliveries.push(delivery {
@@ -630,6 +639,7 @@ fn append_delivery(
         length: length as usize,
         offset: offset as usize,
         committed,
+        metadata,
     });
     Ok(())
 }
@@ -673,8 +683,15 @@ fn verify_delivery(
         ("stage_token", delivered.sequence),
         ("stage_rejections", 8),
         ("completion_rejections", 4),
-        ("source_reads", 1),
-        ("source_bytes", delivered.length as u64),
+        ("source_reads", u64::from(!delivered.metadata)),
+        (
+            "source_bytes",
+            if delivered.metadata {
+                0
+            } else {
+                delivered.length as u64
+            },
+        ),
     ] {
         require_number(record, delivery_event, key, value)?;
     }
@@ -682,10 +699,14 @@ fn verify_delivery(
     let staged = decode_hex(record, delivery_event, "stage_bytes_hex", delivered.length)?;
     let before = decode_hex(record, delivery_event, "before_hex", delivered.length)?;
     let after = decode_hex(record, delivery_event, "after_hex", delivered.length)?;
-    check(
-        staged == file[delivered.offset..delivered.offset + delivered.length],
-        "staged bytes differ from the pinned libc source at the independently derived read offset",
-    )?;
+    if delivered.metadata {
+        verify_metadata(&staged, file.len())?;
+    } else {
+        check(
+            staged == file[delivered.offset..delivered.offset + delivered.length],
+            "staged bytes differ from the pinned libc source at the independently derived read offset",
+        )?;
+    }
     require_bool(record, delivery_event, "committed", delivered.committed)?;
     check(
         after == if delivered.committed { staged } else { before },
@@ -693,6 +714,57 @@ fn verify_delivery(
     )?;
     for key in ["rejections_preserved", "scratch_cleared", "stage_cleared"] {
         require_bool(record, delivery_event, key, true)?;
+    }
+    Ok(())
+}
+
+// Decode the documented synthetic userspace policy independently of the native
+// encoder. Every byte of the Linux x86-64 stat layout, including padding, is
+// checked; no host stat fields or production serialization helpers are used.
+fn verify_metadata(bytes: &[u8], file_length: usize) -> Result<(), String> {
+    check(
+        bytes.len() == 144,
+        "fstat metadata must cover all 144 bytes",
+    )?;
+    let word = |offset| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+    let half = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    for (offset, expected, field) in [
+        (0, 1, "device"),
+        (8, 1, "inode"),
+        (16, 1, "link count"),
+        (40, 0, "special device"),
+        (48, file_length as u64, "snapshot size"),
+        (56, 4096, "block size hint"),
+        (
+            64,
+            (file_length as u64).div_ceil(512),
+            "512-byte block count",
+        ),
+        (72, 0, "access seconds"),
+        (80, 0, "access nanoseconds"),
+        (88, 0, "modification seconds"),
+        (96, 0, "modification nanoseconds"),
+        (104, 0, "change seconds"),
+        (112, 0, "change nanoseconds"),
+        (120, 0, "reserved word 0"),
+        (128, 0, "reserved word 1"),
+        (136, 0, "reserved word 2"),
+    ] {
+        check(
+            word(offset) == expected,
+            &format!("fstat metadata {field} differs from policy"),
+        )?;
+    }
+    for (offset, expected, field) in [
+        (24, 0o100444, "mode"),
+        (28, 0, "uid"),
+        (32, 0, "gid"),
+        (36, 0, "padding"),
+    ] {
+        check(
+            half(offset) == expected,
+            &format!("fstat metadata {field} differs from policy"),
+        )?;
     }
     Ok(())
 }
@@ -826,12 +898,26 @@ fn verify_passed(
     ];
     let raw = flow.raw_calls();
     let deliveries = flow.deliveries.len() as u64;
-    let queries = raw - 3 - u64::from(unknown_scenario(scenario)) + deliveries;
+    let source_reads = flow
+        .deliveries
+        .iter()
+        .filter(|delivery| !delivery.metadata)
+        .count() as u64;
+    let queries = raw - 3 - u64::from(unknown_scenario(scenario)) + source_reads;
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(scenario != 0);
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
-    // return/retirement. Each delivery adds nine stage calls, four rejected
-    // completions and one provider read, alongside the separately sealed stream.
+    // return/retirement. Each delivery adds nine stage calls and four rejected
+    // completions. Only data reads add a provider call and provider context;
+    // metadata publication has no source access. Its first operation also probes
+    // a bad destination and an unstaged completion before admitting a journal;
+    // these two rejected gates do not belong to its later 8/4 journal counts.
+    // The full source stream is separate.
+    let metadata_probes = 2 * flow
+        .deliveries
+        .iter()
+        .filter(|delivery| delivery.metadata)
+        .count() as u64;
     let calls = 3
         + requests
         + completions
@@ -839,7 +925,9 @@ fn verify_passed(
         + 18
         + source_attempts
         + queries
-        + 14 * deliveries;
+        + 13 * deliveries
+        + source_reads
+        + metadata_probes;
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -1021,12 +1109,29 @@ mod tests {
         records.push(reply);
     }
 
+    fn metadata_fixture(file_length: usize) -> [u8; 144] {
+        let mut bytes = [0; 144];
+        // Fixture values are deliberately independent of the production encoder.
+        for (offset, value) in [
+            (0, 1u64),
+            (8, 1),
+            (16, 1),
+            (48, file_length as u64),
+            (56, 4096),
+            (64, (file_length as u64).div_ceil(512)),
+        ] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[24..28].copy_from_slice(&0o100444u32.to_le_bytes());
+        bytes
+    }
+
     fn fixture(
         length: usize,
         reverse_misses: bool,
         trailing_directory_slash: bool,
     ) -> (Vec<structured_record>, [u64; plan_word_count], Vec<u8>) {
-        fixture_with_pread(length, reverse_misses, trailing_directory_slash, 64, 840, 5)
+        fixture_with_pread(length, reverse_misses, trailing_directory_slash, 64, 840, 9)
     }
 
     fn fixture_with_pread(
@@ -1061,7 +1166,7 @@ mod tests {
             + 1
             + library_path.len() as u64
             + 1;
-        for scenario in 0..5 {
+        for scenario in 0..7 {
             let mut ready = old[8].clone();
             for (key, value) in [
                 ("scenario", scenario),
@@ -1152,11 +1257,23 @@ mod tests {
                     None,
                 );
             }
-            if scenario == 0 || scenario == 4 {
+            if matches!(scenario, 0 | 4 | 5 | 6) {
                 operation(
                     &mut records,
                     scenario,
                     9,
+                    5,
+                    [3, stack_end - 1024, 0xfeed, 0xbeef, 17, 19],
+                    0,
+                    scenario == 0 || scenario == 6,
+                    None,
+                );
+            }
+            if scenario == 0 || scenario == 6 {
+                operation(
+                    &mut records,
+                    scenario,
+                    10,
                     terminal_number,
                     [3, stack_end - 1024, 0, 0, 17, 19],
                     if scenario == 0 { (-38i64) as u64 } else { 0 },
@@ -1170,14 +1287,21 @@ mod tests {
                 number(&mut full_source, field, file_hash);
             }
             records.push(full_source);
-            let delivery_count = if scenario == 1 || scenario == 2 { 1 } else { 2 };
+            let delivery_count = match scenario {
+                1 | 2 => 1,
+                3 | 4 => 2,
+                _ => 3,
+            };
+            let metadata = metadata_fixture(test_file_source.len());
             for index in 0..delivery_count {
                 let (address, delivered_length, offset) = if index == 0 {
                     (stack_end - 8192, length, 0)
-                } else {
+                } else if index == 1 {
                     (stack_end - 4096, pread_length, pread_offset)
+                } else {
+                    (stack_end - 1024, 144, 0)
                 };
-                let committed = !(scenario == 1 || (scenario == 3 && index == 1));
+                let committed = !(staged_scenario(scenario) && index == delivery_count - 1);
                 let mut delivery = record(delivery_event, scenario);
                 for (key, value) in [
                     ("sequence", 7 + index),
@@ -1187,12 +1311,23 @@ mod tests {
                     ("stage_token", 7 + index),
                     ("stage_rejections", 8),
                     ("completion_rejections", 4),
-                    ("source_reads", 1),
-                    ("source_bytes", delivered_length as u64),
+                    ("source_reads", u64::from(index != 2)),
+                    (
+                        "source_bytes",
+                        if index == 2 {
+                            0
+                        } else {
+                            delivered_length as u64
+                        },
+                    ),
                 ] {
                     number(&mut delivery, key, value);
                 }
-                let staged = &test_file_source[offset..offset + delivered_length];
+                let staged = if index == 2 {
+                    &metadata[..]
+                } else {
+                    &test_file_source[offset..offset + delivered_length]
+                };
                 string(&mut delivery, "stage_bytes_hex", &hex(staged));
                 string(
                     &mut delivery,
@@ -1215,7 +1350,7 @@ mod tests {
                 records.push(delivery);
             }
             let mut service = record(service_event, scenario);
-            let raw = [9, 7, 8, 8, 9][scenario as usize];
+            let raw = [10, 7, 8, 8, 9, 9, 10][scenario as usize];
             let active = raw - u64::from(unknown_scenario(scenario));
             let ack = raw - 1;
             let last = ack - u64::from(unknown_scenario(scenario));
@@ -1281,13 +1416,13 @@ mod tests {
                 ("caller_returns", raw - 1),
                 (
                     "native_calls",
-                    [88, 66, 67, 84, 85][scenario as usize] + copied,
+                    [106, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
                 ),
                 ("retired_tasks", 3),
                 ("copy_attempts", copied + 18),
                 ("copy_successes", copied),
                 ("copy_rejections", 18),
-                ("context_queries", [8, 5, 5, 7, 7][scenario as usize]),
+                ("context_queries", [9, 5, 5, 7, 7, 8, 8][scenario as usize]),
             ] {
                 number(&mut passed, key, value);
             }
@@ -1318,7 +1453,7 @@ mod tests {
     }
 
     #[test]
-    fn qualifies_five_lifetimes_with_actual_read_sizes_and_variable_missing_path_order() {
+    fn qualifies_seven_lifetimes_with_actual_read_sizes_and_variable_missing_path_order() {
         for length in [1, 17, 832, 4096] {
             for reverse in [false, true] {
                 for trailing_slash in [false, true] {
@@ -1332,7 +1467,7 @@ mod tests {
     #[test]
     fn derives_positional_lengths_offsets_and_terminal_syscalls_independently() {
         for (offset, count) in [(0, 1), (64, 840), (8192, 512), (7000, u64::MAX)] {
-            for terminal in [5, 9, 1024] {
+            for terminal in [9, 10, 1024] {
                 let (records, plan, source) =
                     fixture_with_pread(832, false, true, offset, count, terminal);
                 verify_fixture(&records, &plan, &source).unwrap();
@@ -1341,8 +1476,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_supported_read_or_pread_retirement_as_normal_completion() {
-        for terminal in [0, 17] {
+    fn rejects_supported_read_pread_or_fstat_retirement_as_normal_completion() {
+        for terminal in [0, 17, 5] {
             let (records, plan, source) = fixture_with_pread(832, false, true, 64, 840, terminal);
             let reason = verify_fixture(&records, &plan, &source)
                 .err()
@@ -1388,11 +1523,97 @@ mod tests {
 
     #[test]
     fn refuses_empty_positional_progress_as_the_milestone() {
-        let (records, plan, source) = fixture_with_pread(832, false, true, 64, 0, 5);
+        let (records, plan, source) = fixture_with_pread(832, false, true, 64, 0, 9);
         assert!(verify_fixture(&records, &plan, &source).is_err());
         let (records, plan, source) =
-            fixture_with_pread(832, false, true, test_file_source.len(), 840, 5);
+            fixture_with_pread(832, false, true, test_file_source.len(), 840, 9);
         assert!(verify_fixture(&records, &plan, &source).is_err());
+    }
+
+    #[test]
+    fn metadata_decoder_covers_every_byte_including_padding_and_reserved_words() {
+        for length in [0, 1, 511, 512, 513, 8193, 2_190_608] {
+            let bytes = metadata_fixture(length);
+            verify_metadata(&bytes, length).unwrap();
+            for index in 0..144 {
+                let mut changed = bytes;
+                changed[index] ^= 1;
+                assert!(
+                    verify_metadata(&changed, length).is_err(),
+                    "length{length}:byte{index}"
+                );
+            }
+            assert!(verify_metadata(&bytes[..143], length).is_err());
+            let mut oversized = bytes.to_vec();
+            oversized.push(0);
+            assert!(verify_metadata(&oversized, length).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_fstat_policy_corruption_even_when_actual_copy_matches_the_stage() {
+        let (records, plan, source) = fixture(832, false, true);
+        for scenario in [0, 5, 6] {
+            let index = records
+                .iter()
+                .position(|r| {
+                    event(r).unwrap() == delivery_event
+                        && required_number(r, delivery_event, "scenario").unwrap() == scenario
+                        && required_number(r, delivery_event, "sequence").unwrap() == 9
+                })
+                .unwrap();
+            for offset in [
+                0, 8, 16, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136,
+            ] {
+                let mut changed = records.clone();
+                let mut metadata = metadata_fixture(test_file_source.len());
+                metadata[offset] ^= 1;
+                string(&mut changed[index], "stage_bytes_hex", &hex(&metadata));
+                if scenario != 5 {
+                    string(&mut changed[index], "after_hex", &hex(&metadata));
+                }
+                let reason = verify_fixture(&changed, &plan, &source)
+                    .err()
+                    .expect("invalid metadata policy qualified");
+                assert!(
+                    reason.contains("fstat metadata"),
+                    "{scenario}:{offset}:{reason}"
+                );
+            }
+            let mut changed = records.clone();
+            let wrong = if scenario == 5 {
+                metadata_fixture(test_file_source.len()).to_vec()
+            } else {
+                vec![0xa5; 144]
+            };
+            string(&mut changed[index], "after_hex", &hex(&wrong));
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn distinguishes_fstat_zero_result_from_its_144_byte_copyout() {
+        let (records, plan, source) = fixture(832, false, true);
+        let mut changed = records.clone();
+        for record in &mut changed {
+            if required_number(record, "test", "scenario").ok() != Some(0)
+                || required_number(record, "test", "sequence").ok() != Some(9)
+            {
+                continue;
+            }
+            if event(record).unwrap() == events[9] {
+                number(record, "result_bits", 144);
+            } else if event(record).unwrap() == events[10] {
+                number(record, "result_bits", 144);
+                let mut frame = reply_frame(record, "frame_after_hex").unwrap();
+                frame[0] = 144;
+                string(record, "frame_after_hex", &frame_hex(&frame));
+            }
+        }
+        let reason = verify_fixture(&changed, &plan, &source)
+            .err()
+            .expect("copyout length returned as fstat result");
+        assert!(reason.contains("incorrect Linux result"), "{reason}");
     }
 
     #[test]

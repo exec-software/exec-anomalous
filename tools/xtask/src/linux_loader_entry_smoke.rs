@@ -26,9 +26,9 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Five complete source-import/service lifetimes also run under KVM.
-const timeout: Duration = Duration::from_secs(120);
-// Local proof budgets, including five clean service lifetimes and bounded
+// Seven complete source-import/service lifetimes also run under KVM.
+const timeout: Duration = Duration::from_secs(180);
+// Local proof budgets, including seven clean service lifetimes and bounded
 // actual caller/stage byte witnesses. They are not global path or file limits.
 pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
@@ -142,7 +142,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file open/read/pread64 and staged/unknown publication containment verified at 96/320 MiB; the real next unsupported boundary is retained, with no libc startup or true completion claim"
+        "Unchanged interpreter file open/read/pread64/fstat and staged/unknown publication containment verified at 96/320 MiB; the real next unsupported boundary is retained, with no libc startup or true completion claim"
     );
     Ok(())
 }

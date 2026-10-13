@@ -208,6 +208,31 @@ impl<'a, source: immutable_file_source + ?Sized> file_snapshot<'a, source> {
     }
 }
 
+/// Inert metadata of an already retained immutable snapshot. These unsigned
+/// native values are neither a foreign stat layout nor authority to read its
+/// bytes. Foreign identity, permissions, timestamps and representation limits
+/// remain the userspace adapter's explicit policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct file_metadata {
+    object: u64,
+    version: u64,
+    length: u64,
+}
+
+impl file_metadata {
+    pub const fn object(self) -> u64 {
+        self.object
+    }
+
+    pub const fn version(self) -> u64 {
+        self.version
+    }
+
+    pub const fn byte_length(self) -> u64 {
+        self.length
+    }
+}
+
 fn canonical_path(path: &[u8]) -> bool {
     if path.first() != Some(&b'/') || path.contains(&0) {
         return false;
@@ -531,10 +556,10 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
         Ok((index, descriptor))
     }
 
-    fn publication<'payload>(
+    fn publication<event>(
         &mut self,
-        event: publication<'payload>,
-        publish: impl FnOnce(publication<'payload>) -> publication_result,
+        event: event,
+        publish: impl FnOnce(event) -> publication_result,
     ) -> Result<(), file_error> {
         let mut guard = publication_guard {
             service: self,
@@ -792,6 +817,33 @@ impl<'a, const capacity: usize, source: immutable_file_source + ?Sized>
             publish,
         )?;
         self.descriptors[index] = None;
+        self.last_sequence = sequence;
+        Ok(())
+    }
+
+    /// Publish metadata from this exact opened snapshot without consulting a
+    /// replacement namespace or invoking its byte provider. Snapshot retention
+    /// and byte-source availability are separate embedding obligations.
+    ///
+    /// Confirmed publication advances only the request watermark; the handle,
+    /// snapshot and sequential offset remain unchanged. Known rejection permits
+    /// an authenticated retry. Unknown publication and callback unwinding fence
+    /// the whole service through the same guard used by open, read and close.
+    pub fn metadata(
+        &mut self,
+        owner: client_identity,
+        sequence: u64,
+        handle: descriptor_handle,
+        publish: impl FnOnce(file_metadata) -> publication_result,
+    ) -> Result<(), file_error> {
+        self.invocation(owner, sequence)?;
+        let (_, descriptor) = self.retained(owner, handle)?;
+        let metadata = file_metadata {
+            object: descriptor.file.object,
+            version: descriptor.file.version,
+            length: descriptor.file.length,
+        };
+        self.publication(metadata, publish)?;
         self.last_sequence = sequence;
         Ok(())
     }
@@ -2825,6 +2877,227 @@ mod tests {
             assert_eq!(context.calls, 1);
             assert_eq!(scratch, [0; 8]);
         }
+    }
+
+    #[test]
+    fn metadata_retains_each_opened_snapshot_and_preserves_descriptor_state() {
+        let old = [
+            namespace_entry::new(b"/lib/a", file_snapshot::new(5, 1, b"abcdef").unwrap()).unwrap(),
+        ];
+        let replacement =
+            [
+                namespace_entry::new(b"/lib/a", file_snapshot::new(5, 2, b"replacement").unwrap())
+                    .unwrap(),
+            ];
+        let old_view = namespace::new(b"/lib", &old).unwrap();
+        let new_view = namespace::new(b"/lib", &replacement).unwrap();
+        let mut service = file_service::<2>::new(owner(), 10, 3).unwrap();
+        let first = service
+            .open(owner(), 1, &old_view, b"/lib/a", true, commit)
+            .unwrap();
+        let second = service
+            .open(owner(), 2, &new_view, b"/lib/a", false, commit)
+            .unwrap();
+        assert_eq!(service.read(owner(), 3, first, 2, 2, commit), Ok(2));
+        let retained = service.descriptors;
+        let next_generation = service.next_generation;
+        for (sequence, handle, version, length) in [(4, first, 1, 6), (5, second, 2, 11)] {
+            assert_eq!(
+                service.metadata(owner(), sequence, handle, |metadata| {
+                    assert_eq!(
+                        (
+                            metadata.object(),
+                            metadata.version(),
+                            metadata.byte_length()
+                        ),
+                        (5, version, length)
+                    );
+                    publication_result::committed
+                }),
+                Ok(())
+            );
+            assert_eq!(service.descriptors, retained);
+            assert_eq!(service.next_generation, next_generation);
+            assert_eq!(service.last_sequence(), sequence);
+        }
+        assert_eq!(
+            service.read(owner(), 6, first, 2, 2, |event| {
+                assert_eq!(
+                    event,
+                    publication::read {
+                        descriptor: 3,
+                        offset: 2,
+                        bytes: b"cd"
+                    }
+                );
+                publication_result::committed
+            }),
+            Ok(2)
+        );
+    }
+
+    #[test]
+    fn metadata_validation_rejects_wrong_or_retired_authority_without_publication() {
+        let entries = entries();
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        let before = state(&service);
+        let wrong = client_identity::new(owner().task(), owner().generation() + 1).unwrap();
+        let mut stale_generation = handle;
+        stale_generation.generation += 1;
+        let mut stale_service = handle;
+        stale_service.service_incarnation += 1;
+        let mut bad_descriptor = handle;
+        bad_descriptor.descriptor += 1;
+        for (identity, sequence, selected, error) in [
+            (wrong, 2, handle, file_error::wrong_owner),
+            (owner(), 0, handle, file_error::stale_invocation),
+            (owner(), 1, handle, file_error::stale_invocation),
+            (owner(), 2, stale_generation, file_error::stale_handle),
+            (owner(), 2, stale_service, file_error::stale_handle),
+            (owner(), 2, bad_descriptor, file_error::bad_descriptor),
+        ] {
+            assert_eq!(
+                service.metadata(identity, sequence, selected, |_| panic!(
+                    "invalid metadata published"
+                )),
+                Err(error)
+            );
+            assert_eq!(state(&service), before);
+        }
+        assert_eq!(service.close(owner(), 2, handle, commit), Ok(()));
+        assert_eq!(
+            service.metadata(owner(), 3, handle, |_| panic!("closed metadata published")),
+            Err(file_error::stale_handle)
+        );
+        let reopened = service
+            .open(owner(), 3, &view, b"/lib/a", false, commit)
+            .unwrap();
+        assert_eq!(
+            service.metadata(owner(), 4, handle, |_| panic!("reused metadata published")),
+            Err(file_error::stale_handle)
+        );
+        service.retire(owner()).unwrap();
+        assert_eq!(
+            service.metadata(owner(), 4, reopened, |_| panic!(
+                "retired metadata published"
+            )),
+            Err(file_error::fenced)
+        );
+    }
+
+    #[test]
+    fn metadata_rejection_retries_and_unknown_or_unwind_fences_all_handles() {
+        let entries = entries();
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        for unwind in [false, true] {
+            let mut service = file_service::<2>::new(owner(), 10, 3).unwrap();
+            let handle = service
+                .open(owner(), 1, &view, b"/lib/a", true, commit)
+                .unwrap();
+            let peer = service
+                .open(owner(), 2, &view, b"/lib/empty", false, commit)
+                .unwrap();
+            assert_eq!(service.read(owner(), 3, handle, 2, 2, commit), Ok(2));
+            let before = state(&service);
+            assert_eq!(
+                service.metadata(owner(), 4, handle, |metadata| {
+                    assert_eq!(metadata.byte_length(), 6);
+                    publication_result::rejected
+                }),
+                Err(file_error::publication_rejected)
+            );
+            assert_eq!(state(&service), before);
+            assert_eq!(
+                service.metadata(owner(), 4, handle, |metadata| {
+                    assert_eq!(
+                        (
+                            metadata.object(),
+                            metadata.version(),
+                            metadata.byte_length()
+                        ),
+                        (5, 1, 6)
+                    );
+                    publication_result::committed
+                }),
+                Ok(())
+            );
+            assert_eq!(service.descriptors, before.0);
+            assert_eq!(service.last_sequence(), 4);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                service.metadata(owner(), 5, handle, |metadata| {
+                    assert_eq!(metadata.byte_length(), 6);
+                    if unwind {
+                        panic!("lost metadata acknowledgement");
+                    }
+                    publication_result::unknown
+                })
+            }));
+            if unwind {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), Err(file_error::publication_unknown));
+            }
+            assert!(service.is_fenced());
+            assert_eq!(service.open_count(), 0);
+            assert_eq!(service.last_sequence(), 4);
+            assert_eq!(
+                service.metadata(owner(), 5, peer, |_| panic!("fenced metadata published")),
+                Err(file_error::fenced)
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_uses_retained_unsigned_length_without_a_byte_provider_call() {
+        use std::cell::Cell;
+        #[derive(Eq, PartialEq)]
+        struct metadata_source {
+            forbid_access: Cell<bool>,
+        }
+        impl immutable_file_source for metadata_source {
+            type read_context = ();
+            fn byte_length(&self) -> u64 {
+                assert!(
+                    !self.forbid_access.get(),
+                    "metadata reread the source length"
+                );
+                u64::MAX
+            }
+            fn read_at(&self, _: &mut (), _: u64, _: &mut [u8]) -> Result<usize, source_error> {
+                panic!("metadata read source bytes")
+            }
+        }
+        let source = metadata_source {
+            forbid_access: Cell::new(false),
+        };
+        let snapshot = file_snapshot::from_source(u64::MAX, u64::MAX, &source).unwrap();
+        let entries = [namespace_entry::new(b"/lib/a", snapshot).unwrap()];
+        let view = namespace::new(b"/lib", &entries).unwrap();
+        let mut service = file_service::<1, metadata_source>::new(owner(), 10, 3).unwrap();
+        let handle = service
+            .open(owner(), 1, &view, b"/lib/a", false, commit)
+            .unwrap();
+        source.forbid_access.set(true);
+        assert_eq!(
+            service.metadata(owner(), 2, handle, |metadata| {
+                assert_eq!(
+                    (
+                        metadata.object(),
+                        metadata.version(),
+                        metadata.byte_length()
+                    ),
+                    (u64::MAX, u64::MAX, u64::MAX)
+                );
+                publication_result::committed
+            }),
+            Ok(())
+        );
+        assert_eq!(service.offset(owner(), handle), Ok(0));
+        assert_eq!(service.last_sequence(), 2);
     }
 
     #[test]

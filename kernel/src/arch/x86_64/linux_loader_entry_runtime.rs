@@ -148,6 +148,25 @@ struct delivery_observation {
     before: [u8; caller_read_capacity],
     after: [u8; caller_read_capacity],
 }
+impl delivery_observation {
+    fn is_pristine(&self) -> bool {
+        self.probe_address == 0
+            && self.probe_length == 0
+            && self.sequence == 0
+            && self.address == 0
+            && self.length == 0
+            && self.source_offset == 0
+            && self.source_reads == 0
+            && self.source_bytes == 0
+            && self.stage_rejections == 0
+            && self.completion_rejections == 0
+            && !self.committed
+            && !self.staged
+            && self.bytes.iter().all(|byte| *byte == 0)
+            && self.before.iter().all(|byte| *byte == 0)
+            && self.after.iter().all(|byte| *byte == 0)
+    }
+}
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -165,8 +184,8 @@ struct runtime {
     incarnation: u64,
     last_committed: u64,
     context_queries: u64,
-    // Two bounded copyouts per proof lifetime; never moved through the stack.
-    deliveries: [delivery_observation; 2],
+    // Three bounded copyouts per proof lifetime; never moved through the stack.
+    deliveries: [delivery_observation; 3],
     delivery_index: usize,
     stage_bytes: [u8; caller_read_capacity],
     service_report: [u8; 80],
@@ -397,24 +416,17 @@ impl runtime {
             Ok(read) => read,
             Err(status) => return (status as u64, 0, 0),
         };
-        // Admit the next proof journal before source I/O. Completed journals
-        // remain immutable, and a sealed request can consume only one source
-        // extent. No Linux syscall number or descriptor policy is decoded here.
+        // Admit a journal before source I/O, but commit its selection only after
+        // the private copy succeeds. Source reads and service-produced copyouts
+        // share sequence-based admission without decoding foreign operations.
         let mut delivery_index = self.delivery_index;
         if self.file_proof_complete {
-            let delivery = &self.deliveries[delivery_index];
-            if delivery.source_reads != 0 {
-                if !delivery.committed
-                    || delivery.staged
-                    || delivery.sequence >= self.sequence
-                    || self.stage_bytes.iter().any(|byte| *byte != 0)
-                    || delivery_index + 1 >= self.deliveries.len()
-                {
-                    return (4, 0, 0);
-                }
-                delivery_index += 1;
-            }
+            let Some(candidate) = self.delivery_candidate() else {
+                return (4, 0, 0);
+            };
+            delivery_index = candidate;
             if self.deliveries[delivery_index].source_reads != 0
+                || self.deliveries[delivery_index].probe_length != 0
                 || self.deliveries[delivery_index].length != 0
             {
                 return (4, 0, 0);
@@ -635,7 +647,9 @@ impl runtime {
             // SAFETY: Sole retained supervisor stage, no live transport borrow.
             unsafe { ptr::write_volatile(byte, 0) };
         }
-        self.deliveries[self.delivery_index].staged = false;
+        if self.deliveries[self.delivery_index].staged {
+            self.deliveries[self.delivery_index].staged = false;
+        }
     }
     fn clear_native_buffer(&mut self, expect_clear: bool) -> bool {
         let read = self
@@ -760,6 +774,28 @@ impl runtime {
         self.context_queries += 1;
         (0, self.sequence, 80)
     }
+    fn delivery_candidate(&self) -> Option<usize> {
+        if !self.file_proof_complete || self.sequence == 0 {
+            return None;
+        }
+        let mut index = self.delivery_index;
+        let delivery = &self.deliveries[index];
+        if delivery.sequence == self.sequence {
+            return (!delivery.committed && !delivery.staged).then_some(index);
+        }
+        if delivery.sequence != 0 {
+            if !delivery.committed
+                || delivery.staged
+                || delivery.sequence >= self.sequence
+                || self.stage_bytes.iter().any(|byte| *byte != 0)
+                || index + 1 >= self.deliveries.len()
+            {
+                return None;
+            }
+            index += 1;
+        }
+        self.deliveries[index].is_pristine().then_some(index)
+    }
     fn stage_copyout(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(self.sequence) || !self.scratch_is_clear() {
             fail("loader_stage_observation_authority");
@@ -767,15 +803,21 @@ impl runtime {
         let request = self.request;
         let sequence = self.sequence;
         let sealed_sequence = self.pending.as_ref().unwrap().sequence();
-        if self.deliveries[self.delivery_index].probe_length == 0 {
+        let Some(candidate) = self.delivery_candidate() else {
+            return (4, 0, 0);
+        };
+        if self.deliveries[candidate].probe_length == 0 {
             // Diagnostic admission uses only the actual sealed current caller,
             // never the intentionally invalid sequence supplied by the probe.
             // Retain the witness before the first attempted stage, not after.
-            let length = usize::try_from(value.register_10)
+            let Some(length) = usize::try_from(value.register_10)
                 .ok()
                 .filter(|length| (1..=caller_read_capacity).contains(length))
-                .unwrap_or_else(|| fail("loader_stage_probe_extent"));
-            self.execution
+            else {
+                return (4, 0, 0);
+            };
+            if self
+                .execution
                 .preflight_to_suspended_caller(
                     &self.tasks,
                     &self.circles,
@@ -784,19 +826,35 @@ impl runtime {
                     value.data,
                     length,
                 )
-                .unwrap_or_else(|_| fail("loader_stage_probe_destination"));
-            self.execution
+                .is_err()
+            {
+                return (3, 0, 0);
+            }
+            if self
+                .execution
                 .copy_from_suspended_caller(
                     &self.tasks,
                     &self.circles,
                     &self.scheduler,
                     self.pending.as_ref().unwrap(),
                     value.data,
-                    &mut self.deliveries[self.delivery_index].before[..length],
+                    &mut self.copy_scratch[..length],
                 )
-                .unwrap_or_else(|_| fail("loader_stage_probe_before"));
-            self.deliveries[self.delivery_index].probe_address = value.data;
-            self.deliveries[self.delivery_index].probe_length = length;
+                .is_err()
+            {
+                self.clear_scratch();
+                return (3, 0, 0);
+            }
+            // No journal changes until the complete witness has been copied.
+            // In particular, a bad first destination preserves the earlier
+            // committed journal and does not consume another observation slot.
+            let delivery = &mut self.deliveries[candidate];
+            delivery.before[..length].copy_from_slice(&self.copy_scratch[..length]);
+            delivery.sequence = sequence;
+            delivery.probe_address = value.data;
+            delivery.probe_length = length;
+            self.delivery_index = candidate;
+            self.clear_scratch();
         }
         let result = self.prepare_copyout(value);
         let length = self.deliveries[self.delivery_index].probe_length;
@@ -834,8 +892,8 @@ impl runtime {
     fn prepare_copyout(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(value.destination_index)
             || !self.file_proof_complete
-            || self.deliveries[self.delivery_index].source_reads != 1
             || self.deliveries[self.delivery_index].sequence != self.sequence
+            || self.deliveries[self.delivery_index].committed
             || self.deliveries[self.delivery_index].staged
             || self.deliveries[self.delivery_index].length != 0
             || value.source_index != 3
@@ -921,7 +979,10 @@ impl runtime {
             }
             self.clear_scratch();
         }
-        self.deliveries[self.delivery_index].completion_rejections += 1;
+        let delivery = &mut self.deliveries[self.delivery_index];
+        if delivery.sequence == self.sequence && !delivery.committed {
+            delivery.completion_rejections += 1;
+        }
         unsafe {
             (*frame).accumulator = 4;
             (*frame).data = 0;
@@ -1339,20 +1400,33 @@ fn run_owned(
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
-        || state.delivery_index != if matches!(scenario, 1 | 2) { 0 } else { 1 }
+        || state.delivery_index
+            != if matches!(scenario, 1 | 2) {
+                0
+            } else if matches!(scenario, 3 | 4) {
+                1
+            } else {
+                2
+            }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
         || state.deliveries[..=state.delivery_index]
             .iter()
             .enumerate()
             .any(|(index, delivery)| {
                 delivery.staged
-                    || delivery.source_reads != 1
-                    || delivery.source_bytes != delivery.length as u64
+                    || delivery.source_reads > 1
+                    || delivery.source_bytes
+                        != if delivery.source_reads == 1 {
+                            delivery.length as u64
+                        } else {
+                            0
+                        }
+                    || (delivery.source_reads == 0 && delivery.source_offset != 0)
                     || delivery.length == 0
                     || delivery.stage_rejections != 8
                     || delivery.completion_rejections != 4
                     || delivery.committed
-                        != !(index == state.delivery_index && matches!(scenario, 1 | 3))
+                        != !(index == state.delivery_index && matches!(scenario, 1 | 3 | 5))
             })
         || state.fault_vector != if scenario == 0 { 0 } else { 6 }
         || state.expected_fault != (scenario != 0)
@@ -1756,7 +1830,7 @@ pub(super) fn fault(
             && instruction == [0x0f, 0x0b]
             && state.deliveries[state.delivery_index].completion_rejections == 4
             && match state.scenario {
-                1 | 3 => {
+                1 | 3 | 5 => {
                     state.deliveries[state.delivery_index].staged
                         && !state.deliveries[state.delivery_index].committed
                         && snapshot.instruction_pointer
@@ -1771,7 +1845,7 @@ pub(super) fn fault(
                             }
                         && report(9) == 0
                 }
-                2 | 4 => {
+                2 | 4 | 6 => {
                     !state.deliveries[state.delivery_index].staged
                         && state.deliveries[state.delivery_index].committed
                         && snapshot.instruction_pointer
@@ -1804,7 +1878,7 @@ pub(super) fn fault(
                 state.expected_fault = false;
             }
         }
-        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4));
+        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4 | 6));
         state.expected_fault &= buffer_valid;
         state.archive_pending();
         state.stage_clear();
@@ -1912,7 +1986,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..5 {
+    for scenario in 0..7 {
         let qualified = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             run_owned(allocator, plan, initial, scenario)

@@ -4,7 +4,7 @@
 
 use super::*;
 use anomalous_veil_protocol::file_service::{
-    client_identity, descriptor_handle, file_error, file_service, file_snapshot,
+    client_identity, descriptor_handle, file_error, file_metadata, file_service, file_snapshot,
     immutable_file_source, namespace, namespace_entry, publication, publication_result,
     source_error,
 };
@@ -15,6 +15,11 @@ const context_size: usize = 80;
 const request_budget: usize = 32;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_name: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
+// This proof namespace's logical file identity is independent of the native
+// source grant. These values and foreign ownership fields do not grant access.
+const library_object: u64 = 1;
+const library_version: u64 = 1;
+const stat_size: usize = 144;
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".bss.file_service_report")]
@@ -181,7 +186,7 @@ fn expected_fault(words: [u64; 10]) -> ! {
     // SAFETY: Distinct expected UD2 is accepted only in a matching kernel
     // scenario with independently retained stage, pending and cleanup state.
     assert!(
-        (1..=4).contains(&words[1]),
+        (1..=6).contains(&words[1]),
         "invalid expected fault scenario"
     );
     // Odd scenarios stop after staging, even scenarios fence an unknown
@@ -252,12 +257,12 @@ fn stage_probes(sequence: u64, destination: u64, source: u64, length: u64) {
     }
 }
 
-fn completion_probes(sequence: u64, length: u64) {
+fn completion_probes(sequence: u64, result: u64) {
     for arguments in [
-        [sequence - 1, length, 0, sequence, 0, 0],
-        [sequence, length, 0, 0, 0, 0],
-        [sequence, length, 0, sequence, 1, 0],
-        [sequence, length, 2, sequence, 0, 0],
+        [sequence - 1, result, 0, sequence, 0, 0],
+        [sequence, result, 0, 0, 0, 0],
+        [sequence, result, 0, sequence, 1, 0],
+        [sequence, result, 2, sequence, 0, 0],
     ] {
         let rejected = call(complete_operation, arguments);
         assert_eq!(
@@ -265,6 +270,116 @@ fn completion_probes(sequence: u64, length: u64) {
             (4, 0, 0)
         );
     }
+}
+
+fn metadata_admission_probes(sequence: u64, source: u64) {
+    // No metadata delivery has been selected yet. An inaccessible first
+    // destination and a completion without a stage must remain inert, including
+    // the prior positional delivery's retained observations.
+    let rejected = call(
+        stage_operation,
+        [sequence, 3, u64::MAX, stat_size as u64, source, 0],
+    );
+    assert_eq!(
+        (rejected.status, rejected.value, rejected.auxiliary),
+        (3, 0, 0)
+    );
+    let rejected = call(complete_operation, [sequence, 0, 0, sequence, 0, 0]);
+    assert_eq!(
+        (rejected.status, rejected.value, rejected.auxiliary),
+        (4, 0, 0)
+    );
+}
+
+struct file_delivery<'a> {
+    sequence: u64,
+    destination: u64,
+    result: u64,
+    probe_bit: u8,
+    stage_fault: bool,
+    unknown_fault: bool,
+    before: &'a [u64; 10],
+    probed: &'a mut u8,
+    acknowledged: &'a mut u64,
+}
+
+impl file_delivery<'_> {
+    fn publish(self, bytes: &[u8]) -> publication_result {
+        if bytes.is_empty() {
+            let reply = complete(self.sequence, self.result, 0, 0);
+            if reply == publication_result::committed {
+                *self.acknowledged = self.sequence;
+            }
+            return reply;
+        }
+        if *self.probed & self.probe_bit == 0 {
+            stage_probes(
+                self.sequence,
+                self.destination,
+                bytes.as_ptr() as u64,
+                bytes.len() as u64,
+            );
+        }
+        let staged = call(
+            stage_operation,
+            [
+                self.sequence,
+                3,
+                self.destination,
+                bytes.len() as u64,
+                bytes.as_ptr() as u64,
+                0,
+            ],
+        );
+        if (staged.status, staged.value, staged.auxiliary) != (0, self.sequence, bytes.len() as u64)
+        {
+            return publication_result::unknown;
+        }
+        if *self.probed & self.probe_bit == 0 {
+            completion_probes(self.sequence, self.result);
+            *self.probed |= self.probe_bit;
+        }
+        if self.stage_fault {
+            expected_fault(*self.before);
+        }
+        let reply = complete(
+            self.sequence,
+            self.result,
+            self.sequence,
+            bytes.len() as u64,
+        );
+        if reply == publication_result::committed {
+            *self.acknowledged = self.sequence;
+            if self.unknown_fault {
+                return publication_result::unknown;
+            }
+        }
+        reply
+    }
+}
+
+fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
+    if bytes.len() != stat_size || metadata.byte_length() > i64::MAX as u64 {
+        return false;
+    }
+    // x86-64 Linux UAPI stat: explicit little-endian fields, including zero
+    // timestamps, padding and reserved words. This is userspace proof policy,
+    // not host metadata, a credential mapping or physical storage accounting.
+    bytes.fill(0);
+    for (offset, value) in [
+        (0, 1u64),                                  // logical library volume
+        (8, metadata.object()),                     // retained immutable file identity
+        (16, 1),                                    // exactly one configured name
+        (48, metadata.byte_length()),               // representable signed Linux size
+        (56, 4096),                                 // preferred I/O size policy
+        (64, metadata.byte_length().div_ceil(512)), // nonsparse logical blocks
+    ] {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[24..28].copy_from_slice(&0o100444u32.to_le_bytes());
+    // uid/gid/rdev are the namespace's synthetic zero values. Linux stat has
+    // no version field; the service still retains and publishes that identity.
+    true
 }
 
 pub(super) fn run(
@@ -280,8 +395,8 @@ pub(super) fn run(
         binding: file_binding(),
         identity: initial.identity(),
     };
-    let snapshot =
-        file_snapshot::from_source(source.binding.grant(), 1, &source).expect("invalid held file");
+    let snapshot = file_snapshot::from_source(library_object, library_version, &source)
+        .expect("invalid held file");
     let entries = [namespace_entry::new(library_name, snapshot).expect("invalid library entry")];
     let namespace =
         namespace::new(library_prefix, &entries).expect("invalid complete library scope");
@@ -292,7 +407,7 @@ pub(super) fn run(
     let mut acknowledged = initial.words[9];
     let mut context = initial;
     let mut first = true;
-    let mut reads_probed = 0u8;
+    let mut deliveries_probed = 0u8;
     for _ in 0..request_budget {
         assert_eq!(context.identity(), initial.identity());
         assert_eq!(context.words[9], acknowledged);
@@ -440,53 +555,18 @@ pub(super) fn run(
                         if descriptor != selected.fd() || offset != source_offset {
                             return publication_result::unknown;
                         }
-                        if bytes.is_empty() {
-                            let reply = complete(sequence, 0, 0, 0);
-                            if reply == publication_result::committed {
-                                acknowledged = sequence;
-                            }
-                            return reply;
+                        file_delivery {
+                            sequence,
+                            destination: arguments[1],
+                            result: bytes.len() as u64,
+                            probe_bit,
+                            stage_fault,
+                            unknown_fault,
+                            before: &before,
+                            probed: &mut deliveries_probed,
+                            acknowledged: &mut acknowledged,
                         }
-                        if reads_probed & probe_bit == 0 {
-                            stage_probes(
-                                sequence,
-                                arguments[1],
-                                bytes.as_ptr() as u64,
-                                bytes.len() as u64,
-                            );
-                        }
-                        let staged = call(
-                            stage_operation,
-                            [
-                                sequence,
-                                3,
-                                arguments[1],
-                                bytes.len() as u64,
-                                bytes.as_ptr() as u64,
-                                0,
-                            ],
-                        );
-                        if (staged.status, staged.value, staged.auxiliary)
-                            != (0, sequence, bytes.len() as u64)
-                        {
-                            return publication_result::unknown;
-                        }
-                        if reads_probed & probe_bit == 0 {
-                            completion_probes(sequence, bytes.len() as u64);
-                            reads_probed |= probe_bit;
-                        }
-                        if stage_fault {
-                            expected_fault(before);
-                        }
-                        let reply =
-                            complete(sequence, bytes.len() as u64, sequence, bytes.len() as u64);
-                        if reply == publication_result::committed {
-                            acknowledged = sequence;
-                            if unknown_fault {
-                                return publication_result::unknown;
-                            }
-                        }
-                        reply
+                        .publish(bytes)
                     };
                     if positional {
                         service.read_at_into(
@@ -535,6 +615,75 @@ pub(super) fn run(
                     assert_eq!(service.offset(owner, selected), Ok(before[8]));
                     assert_eq!(service.last_sequence(), sequence);
                 }
+                handle = Some(selected);
+            }
+            5 => {
+                let selected = service
+                    .handle_for_fd(owner, arguments[0] as u32)
+                    .expect("metadata descriptor not opened");
+                let before = report(
+                    &service,
+                    owner,
+                    Some(selected),
+                    mode,
+                    sequence,
+                    acknowledged,
+                );
+                fill_source_buffer(0);
+                let outcome = {
+                    // SAFETY: The same exclusively owned 4 KiB BSS scratch is
+                    // available after earlier callbacks end. This callback
+                    // encodes only its first 144 bytes and retains that borrow
+                    // through delayed completion; no source provider runs.
+                    let scratch =
+                        unsafe { core::slice::from_raw_parts_mut(source_buffer(), stat_size) };
+                    service.metadata(owner, sequence, selected, |metadata| {
+                        if metadata.object() != snapshot.object()
+                            || metadata.version() != snapshot.version()
+                            || metadata.byte_length() != snapshot.byte_length()
+                        {
+                            return publication_result::unknown;
+                        }
+                        if !encode_stat(metadata, scratch) {
+                            return publication_result::rejected;
+                        }
+                        if deliveries_probed & 4 == 0 {
+                            metadata_admission_probes(sequence, scratch.as_ptr() as u64);
+                        }
+                        file_delivery {
+                            sequence,
+                            destination: arguments[1],
+                            result: 0,
+                            probe_bit: 4,
+                            stage_fault: mode == 5,
+                            unknown_fault: mode == 6,
+                            before: &before,
+                            probed: &mut deliveries_probed,
+                            acknowledged: &mut acknowledged,
+                        }
+                        .publish(scratch)
+                    })
+                };
+                // The callback no longer borrows encoded bytes, so volatile
+                // clearing cannot alias a suspended publication slice.
+                fill_source_buffer(0);
+                check_source_buffer(0, 0);
+                if mode == 6 && outcome == Err(file_error::publication_unknown) {
+                    assert!(service.is_fenced() && service.open_count() == 0);
+                    assert_eq!(service.last_sequence(), before[4]);
+                    assert_eq!(acknowledged, sequence);
+                    expected_fault(report(
+                        &service,
+                        owner,
+                        Some(selected),
+                        mode,
+                        sequence,
+                        acknowledged,
+                    ));
+                }
+                outcome.expect("file metadata publication failed");
+                assert_eq!(service.offset(owner, selected), Ok(before[8]));
+                assert_eq!(service.last_sequence(), sequence);
                 handle = Some(selected);
             }
             _ => {
