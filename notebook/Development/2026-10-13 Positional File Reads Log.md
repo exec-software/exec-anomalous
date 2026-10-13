@@ -4,7 +4,7 @@ Continue from `2929b37`: the existing Linux interpreter opens libc and reads
 832 bytes, then requests `pread64(fd=3, count=840, offset=64)`. The next slice
 implements this request through the existing native source/stage/reply path.
 [ADR 0088](../../docs/adr/0088-read-linux-files-without-advancing-descriptor-offsets.md)
-records the bounded scope. Qualification is pending.
+records the accepted bounded scope. Qualification is complete for this increment.
 
 Evidence is retained at
 `/home/nathan/Documents/Codex/2026-10-03/let/work/linux-pread`.
@@ -104,10 +104,74 @@ range `[64, 904)` has SHA-256
 The actual next request is `fstat(fd=3, statbuf=0x7fff0000ef80)`, syscall 5,
 at return RIP `0x600294bb`. It remains suspended without a Linux return.
 
-## Open work
+Implementation checkpoint `3f60ac8` was committed and pushed after the focused
+checks, all four final QEMU boots and independent physical crosschecking.
 
-Source provisioning refusals, VirtualBox capability result, all required/affected
-checks, baseline image comparison and a final memory audit must precede
-acceptance. The tested implementation is ready for a checkpoint commit while
-those broader qualifications run.
+Final image SHA-256:
+`189b9f543c15a2ea84c37c29379841e76987a9a8a929ea70eac965f46e4b47cf`.
+Kernel ELF SHA-256:
+`ac4c60334b8fa1e05e39892521657be3649b2ac2511f985e2ff5810f60d22b46`.
+Native ELF SHA-256:
+`85e775d4b7e9bf3a274ac3945b4e5546513c3df62ead4425e99b75df9d6c3367`.
+The final 488-file non-Markdown freeze, `source-freeze-v4.json`, has SHA-256
+`f9c0a2af726b385ca0c37e9ffad8779aecce9e85bf7ac8e6663276555f2a7f10`.
+The held review bundle is `focused-v3-artifact`; the host-only deadline change
+produces identical guest artifacts in `focused-v4-artifact` and both final
+physical bundles. Preexisting QEMU logs copied into build-only captures are
+not physical qualification; only the final `tcg-v2-artifact` and
+`kvm-v2-artifact` logs establish those four boots.
+
+All six source-provisioning refusal cases passed for missing, truncated and
+single-byte-corrupted main/libc sources. These establish refusal before a user
+boundary, not independent physical cleanup accounting for provisioning failure.
+VirtualBox 7.2.6 at 320 MiB refused `application_cpu_amd_error_pointers` before
+userspace and was powered off. Its receipt retains the nonzero result and
+`semantic_qualified: false`; source provisioning on VirtualBox remains open.
+
+## Final qualification
+
+All 29 required/affected commands and the final CPU workspace image restoration
+passed. The final source check retains all 488 exact non-Markdown files;
+documentation changes do not alter the tested implementation. All five baseline
+images match their starting bytes exactly, with no metadata exceptions needed.
+ADR 0088 is accepted only for this bounded integration.
+
+Across 19 retained guarded scopes and 81 attempted jobs, observed peak scope
+memory was 2,786,566,144 bytes (2.595 GiB), with at least 20,763,914,240 bytes
+(19.34 GiB) available on the host. No soft/hard-limit event, OOM kill or pressure
+abort was observed. This task's builds, tests, VMs and binary analyses ran
+serially with one Cargo job and one test thread. Complete runner endings,
+sampled host/cgroup counters and accessible unit journals support these claims;
+collected units have no surviving historical exit status. The compile failure,
+indirect-transfer rejection, first KVM deadline failure and VirtualBox capability
+refusal remain failed attempts in the audit.
+
+Final retained receipts:
+
+- `final-audit-v1.json`: `5d046ff262ebda727d3bb132d33b4056c1c16159b100bb6f59c9dda210ec4402`.
+- `memory-audit-final-v1.json`: `1ffda4786e9ca1d6ad86725ee56ad2f1937a85dd53ceb35addc35246e8c2298d`.
+- `baseline-review-v1.json`: `11bd9ae35f9eaaba623f4b1bcda321e6f6c12f928c2573d036afe0b0fdb181a7`.
+- `deadline-review-v1.receipt.json`: `ec7843ab92e6ae5ccca1e9047f0466e3d660fb403fc00c5235c2816c9f5cd514`.
+- `physical-crosscheck-v1.json`: `c9581e4f79ead3723778dbd9f74231d8a90760a24a994b442cf1225d0865be0d`.
+- `kernel-emitted-review-v1.json`: `e8c613aa6eeade0360048c901b71589932211954b774ceec3d637f88ca09485c`.
+- `kernel-emitted-semantics-v1.json`: `0d7a5698f0bae87715c460a4cda0493137d0f8c772fd73311b75457451b6f4a4`.
+- `native-semantics-v1.json`: `64d550e791f136d91c28f7c116ad7067b034b8b381e2694e023ad6035ef61b2b`.
+- `native-crossreview-v1.json`: `dacb9e7089b37c5442ca7576de6bc935ff98b734c061720ca28465706d315b81`.
+
 Neither libc mapping/startup, completion of `true` nor Antimatter launch is claimed.
+
+## Next observed gate
+
+Implement transactional metadata publication for the retained open file. Its
+snapshot identity and sequential offset must survive success or known rejection;
+only confirmed publication advances the service watermark. Uncertain publication
+must retain the existing fencing contract. Encode Linux metadata explicitly in
+userspace with a documented metadata policy rather than importing host authority.
+
+The current copyout proof couples journal selection to a source read and expects
+source bytes to equal staged bytes. Metadata needs a delivery with no source
+read while preserving the two earlier observations. Generalize that bounded
+copyout bookkeeping without adding Linux metadata interpretation to the kernel.
+Existing staged completion already separates the Linux result from the copied
+length. The next proof must independently decode actual caller metadata, retain
+the fault cases, and observe the real following unsupported syscall.

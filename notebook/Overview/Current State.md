@@ -244,8 +244,9 @@ now opens libc as fd 3 and returns its first 832 bytes to the unchanged Linux
 interpreter. Userspace namespace policy supplies real absence decisions for
 missing candidates, including a bounded Linux trailing-slash metadata adapter.
 Exact native context and delayed acknowledgements bind portable state changes
-to the actual caller copyout and reply. The next observed unsupported request is
-`pread64(fd=3, count=840, offset=64)` after eight calls and seven returns.
+to the actual caller copyout and reply. At that checkpoint the next observed
+unsupported request was `pread64(fd=3, count=840, offset=64)` after eight calls
+and seven returns.
 
 The same retained image passes TCG/KVM at 96/320 MiB with three fresh lifetimes:
 normal publication, fault after stage, and unknown local result after accepted
@@ -261,9 +262,30 @@ No OOM was observed. The
 records both earlier failed guest runs, source/artifact pins, emitted reviews and
 qualification limits.
 
-Next implement the observed positional read without changing the descriptor's
-sequential offset. Further file operations, dynamic mapping/protection,
-dependency loading and TLS/libc startup remain open before a real `true` exit.
+The positional-read integration under
+[ADR 0088](../../docs/adr/0088-read-linux-files-without-advancing-descriptor-offsets.md)
+now returns the 840-byte libc program-header range at offset 64. The native veil
+uses the existing authenticated source/stage/reply operations, while the portable
+service commits watermark 8 and preserves fd 3's sequential offset of 832.
+The actual next unsupported request is `fstat(fd=3)`, syscall 5, after nine calls
+and eight Linux returns.
+
+The same reviewed guest artifacts pass TCG/KVM at 96/320 MiB with five fresh
+lifetimes, covering normal delivery plus stage-fault and unknown-local-result
+cases for both sequential and positional reads. Independent host verification
+checks both retained delivery journals against exact source bytes, actual caller
+memory and complete saved frames. Six source-provisioning refusals pass;
+VirtualBox retains its CPU capability refusal and verified poweroff. All 29
+required/affected checks and final CPU workspace image restoration pass. All
+five development baseline images remain byte-identical. Peak guarded memory is
+2.60 GiB, with no observed OOM or pressure abort. The
+[Positional File Reads Log](../Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
+records the source/artifact pins, emitted reviews and qualification limits.
+
+Next implement metadata publication for the observed open-file `fstat`,
+preserving its snapshot identity and sequential offset. Further file operations,
+dynamic mapping/protection, dependency loading and TLS/libc startup remain open
+before a real `true` exit.
 No heap growth, general guest filesystem, main `true` execution or Linux exit is
 claimed. The existing Linux Antimatter/Electron build is not running inside
 Anomalous yet; no native frontend rewrite is required.

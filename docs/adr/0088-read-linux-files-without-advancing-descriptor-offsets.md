@@ -1,6 +1,6 @@
 # ADR 0088: Read Linux files without advancing descriptor offsets
 
-- Status: Proposed; qualification pending
+- Status: Accepted for the bounded positional-read integration
 - Date: 2026-10-13
 - Builds on: ADRs 0084, 0086 and 0087
 
@@ -55,3 +55,22 @@ the unchanged memory guard.
 This does not qualify libc mapping, dynamic linking, completion of `true`, general
 Linux file operations or Antimatter execution. The next unsupported request must
 be observed from the real interpreter rather than prescribed by the test.
+
+## Accepted evidence
+
+Identical reviewed image bytes pass TCG and KVM at 96/320 MiB across all five
+fresh lifetimes. The normal unchanged interpreter receives 840 bytes from libc
+offset 64 and then requests `fstat(fd=3)`, syscall 5, after nine calls and eight
+Linux returns. Its sequential offset remains 832. Separate positional fault
+cases distinguish unchanged caller memory after staging from accepted copyout
+followed by an injected unknown local result and service fencing. Every lifetime
+retires the dependent pair, completes the independent peer and restores ownership.
+
+Six source-provisioning refusal cases, all 29 required/affected checks and final
+CPU workspace image restoration pass. All five development baseline images
+remain byte-identical. No OOM kill, hard-limit event or pressure abort is observed.
+VirtualBox's CPU capability refusal before userspace and verified poweroff remain
+separate from successful QEMU qualification. The
+[Positional File Reads Log](../../notebook/Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
+retains exact source/artifact identities, fresh emitted reviews, physical
+transcripts, earlier failed attempts and final audit receipts.

@@ -207,8 +207,9 @@ The userspace veil derives missing candidate files/directories from its explicit
 complete namespace, opens `libc.so.6` as fd 3, and returns 832 pinned source bytes.
 Authenticated caller/service context, staged copyout, actual caller readback and
 the delayed exact acknowledgement join portable descriptor/offset publication.
-The next actual unsupported request is `pread64(fd=3, count=840, offset=64)`;
-the normal run has eight calls and seven Linux returns, with offset 832.
+At that checkpoint the next actual unsupported request was
+`pread64(fd=3, count=840, offset=64)`; the normal run had eight calls and seven
+Linux returns, with offset 832.
 
 TCG and KVM at 96/320 MiB pass the same image's three fresh lifetimes: normal
 publication, a fault after staging before publication, and an injected unknown
@@ -223,7 +224,27 @@ changes; other development images remain identical. No OOM was observed. The
 [Native File Replies Log](../../notebook/Development/2026-10-13%20Native%20File%20Replies%20Log.md)
 retains exact artifacts, failed attempts and claim boundaries.
 
-Positional reads and other file operations, dynamic mapping/protection,
+The positional-read integration under
+[ADR 0088](../adr/0088-read-linux-files-without-advancing-descriptor-offsets.md)
+now returns the 840-byte ELF program-header range at libc offset 64. The shared
+portable read plan keeps the explicit source offset separate from the retained
+descriptor offset. An exact delayed acknowledgement advances the sequence
+watermark to 8 while the sequential offset remains 832. The real interpreter
+then requests `fstat(fd=3)`, syscall 5, after nine calls and eight Linux returns.
+
+TCG and KVM at 96/320 MiB qualify identical reviewed image bytes across five
+fresh lifetimes: normal delivery, both existing sequential-read fault cases,
+and corresponding positional-read cases. Two retained delivery journals keep
+earlier observations intact; independent host verification compares each actual
+source range, caller bytes and saved frame. Six source-provisioning refusals
+pass. VirtualBox still refuses its CPU capability gate before userspace and is
+powered off. All 29 required/affected checks and final CPU workspace image
+restoration pass; all five development baseline images remain byte-identical.
+Peak guarded memory is 2.60 GiB, with no observed OOM or pressure abort.
+The [Positional File Reads Log](../../notebook/Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
+records the implementation, exact evidence and retained failed attempts.
+
+File metadata and other file operations, dynamic mapping/protection,
 dependency loading and TLS/libc startup remain needed for a real `true` exit
 and the larger Antimatter/Electron environment. This increment does not execute
 the main `true` entry, map libc into Linux, or launch Antimatter. Proof-local
