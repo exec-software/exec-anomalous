@@ -1,6 +1,6 @@
 # ADR 0089: Publish open-file metadata through the Linux veil
 
-- Status: Proposed; qualification pending
+- Status: Accepted for the bounded open-file metadata integration
 - Date: 2026-10-13
 - Builds on: ADRs 0084, 0087 and 0088
 
@@ -80,3 +80,29 @@ Fresh emitted control/stack and instruction-semantics reviews precede physical
 execution. Required and affected checks remain serial under the unchanged memory
 guard. This increment does not qualify libc mapping/startup, completion of `true`,
 general Linux metadata operations or Antimatter execution.
+
+## Accepted evidence
+
+Identical reviewed image bytes pass TCG and KVM at 96/320 MiB across seven
+fresh lifetimes. The unchanged interpreter accepts the 144-byte metadata record
+with result zero, repeats its positional program-header read, then requests
+`mmap(NULL, 2231696, PROT_READ, MAP_PRIVATE | MAP_DENYWRITE, 3, 0)` at sequence
+11. Ten Linux returns precede that unsupported request. Sequential offset 832
+is preserved and the local watermark reaches 10. The request is retained and
+retired without a Linux return or exit.
+
+Independent verification checks all metadata fields and padding, actual caller
+bytes and complete saved frames, source-free metadata, four normal delivery
+journals and all six injected fault windows. Every lifetime retires the
+dependent pair, completes the independent peer and restores owned resources.
+The failed first boot exposed a second positional read beyond the original
+three-journal budget. Its evidence remains failed; the corrected four-journal
+image received fresh source, emitted and physical qualification.
+
+Six source-provisioning refusal cases, all 29 required/affected checks and final
+CPU workspace image restoration pass. All five development baseline images
+remain byte-identical, with no observed OOM or pressure abort. VirtualBox retains
+its CPU capability refusal before userspace and verified poweroff. The
+[Open File Metadata Log](../../notebook/Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
+retains exact artifacts, failed attempts, reviews and audit receipts. Runtime
+mapping, libc startup, completion of `true` and Antimatter remain unqualified.

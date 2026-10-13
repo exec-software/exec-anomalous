@@ -4,7 +4,7 @@ Continue from `4caaf9a`: the unchanged Linux interpreter reads libc's program
 headers, then requests `fstat(fd=3, statbuf=0x7fff0000ef80)`, syscall 5, at return
 RIP `0x600294bb`. [ADR 0089](../../docs/adr/0089-publish-open-file-metadata-through-the-linux-veil.md)
 records the bounded implementation and explicit virtual-file metadata policy.
-Qualification is pending.
+Qualification is complete for this bounded increment.
 
 Evidence is retained at
 `/home/nathan/Documents/Codex/2026-10-03/let/work/linux-fstat`.
@@ -144,11 +144,29 @@ All seven lifetimes retire the dependent pair, complete the independent peer
 and restore resources. Unknown-local-result cases follow exact valid physical
 acknowledgements; they do not claim malformed kernel replies.
 
-## Open work
+## Final qualification
 
-Source provisioning refusals, VirtualBox, all required/affected checks, exact
-development baseline comparison and final memory audit must precede acceptance. The next observed
-unsupported operation is the mapping request above.
+`negative-v1` passed all six missing/short/corrupted executable-source and
+library-source refusals against the corrected image. These refusal logs do not
+independently establish final physical-resource cleanup. `virtualbox-v1` again
+reported `application_cpu_amd_error_pointers` before userspace; the VM was
+verified powered off and remains unqualified for the Linux profile.
+
+`qualification-v1` passed all 29 required/affected targets plus final CPU
+workspace image restoration. `baseline-v1` verifies all five development images
+byte-identical to their starting baselines. The final audit binds all 488 frozen
+final source files, fresh v2 reviews and four passing physical transcripts,
+while accounting for the failed first attempt separately. `memory-audit-final-v1.json` accounts for every completed runner
+scope; `final-audit-v1.json` verifies the complete evidence chain.
+
+Across 18 guarded scopes and 77 attempted jobs, peak memory was
+2,343,718,912 bytes (2.18 GiB); minimum sampled host available memory was
+19.36 GiB. No OOM, hard-limit event or pressure abort was observed.
+The first TCG failure and VirtualBox refusal remain failures in the audit.
+The corrected implementation was committed and pushed as `0b39dc9` after fresh
+TCG/KVM and independent physical verification. The observed next operation is
+the mapping request above; no libc initialization, main `true` execution,
+Linux exit or Antimatter launch is claimed.
 
 ## Next mapping handoff
 

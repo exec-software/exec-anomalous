@@ -267,8 +267,8 @@ The positional-read integration under
 now returns the 840-byte libc program-header range at offset 64. The native veil
 uses the existing authenticated source/stage/reply operations, while the portable
 service commits watermark 8 and preserves fd 3's sequential offset of 832.
-The actual next unsupported request is `fstat(fd=3)`, syscall 5, after nine calls
-and eight Linux returns.
+At that checkpoint the next unsupported request was `fstat(fd=3)`, syscall 5,
+after nine calls and eight Linux returns.
 
 The same reviewed guest artifacts pass TCG/KVM at 96/320 MiB with five fresh
 lifetimes, covering normal delivery plus stage-fault and unknown-local-result
@@ -282,10 +282,33 @@ five development baseline images remain byte-identical. Peak guarded memory is
 [Positional File Reads Log](../Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
 records the source/artifact pins, emitted reviews and qualification limits.
 
-Next implement metadata publication for the observed open-file `fstat`,
-preserving its snapshot identity and sequential offset. Further file operations,
-dynamic mapping/protection, dependency loading and TLS/libc startup remain open
-before a real `true` exit.
+The open-file metadata integration under
+[ADR 0089](../../docs/adr/0089-publish-open-file-metadata-through-the-linux-veil.md)
+now publishes the retained snapshot's 144-byte Linux stat record with result
+zero and no source read. The unchanged interpreter accepts it, repeats its
+positional program-header read, then reaches syscall 9, `mmap`, at sequence 11.
+The observed request is `mmap(NULL, 2231696, PROT_READ,
+MAP_PRIVATE | MAP_DENYWRITE, 3, 0)`. Ten Linux returns precede the unsupported
+mapping request; the sequential offset remains 832 and the service watermark
+reaches 10.
+
+Identical reviewed artifacts pass TCG/KVM at 96/320 MiB across seven fresh
+lifetimes. Four retained normal deliveries include the repeated read; each
+nonempty publication runs its own rejection checks. Independent verification
+checks every metadata byte, actual caller memory, complete frames and all fault
+cleanup. Six source-provisioning refusals, all 29 required/affected checks and
+CPU workspace image restoration pass. All five development baseline images
+remain byte-identical. Peak guarded memory is 2.18 GiB with no observed OOM
+or pressure abort. VirtualBox's CPU capability refusal and verified poweroff
+remain separate. The
+[Open File Metadata Log](../Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
+records the failed first boot, correction, exact evidence and next-slice handoff.
+
+Next implement owned runtime mapping transactions for the observed libc mapping.
+Preserve the full requested extent and correct partial-page/beyond-EOF behavior;
+resolve the live allocator ownership before allocating from a service gate.
+Dynamic protection/remapping, further file operations, dependency loading and
+TLS/libc startup remain open before a real `true` exit.
 No heap growth, general guest filesystem, main `true` execution or Linux exit is
 claimed. The existing Linux Antimatter/Electron build is not running inside
 Anomalous yet; no native frontend rewrite is required.

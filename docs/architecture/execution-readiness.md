@@ -244,12 +244,32 @@ Peak guarded memory is 2.60 GiB, with no observed OOM or pressure abort.
 The [Positional File Reads Log](../../notebook/Development/2026-10-13%20Positional%20File%20Reads%20Log.md)
 records the implementation, exact evidence and retained failed attempts.
 
-File metadata and other file operations, dynamic mapping/protection,
-dependency loading and TLS/libc startup remain needed for a real `true` exit
-and the larger Antimatter/Electron environment. This increment does not execute
-the main `true` entry, map libc into Linux, or launch Antimatter. Proof-local
-work budgets introduce no global path ceiling. The dated audit below records
-earlier scopes.
+[ADR 0089](../adr/0089-publish-open-file-metadata-through-the-linux-veil.md)
+now qualifies open-file metadata and the following repeated positional read.
+The portable service publishes retained object/version/length without provider
+I/O or offset changes; the Linux adapter explicitly encodes all 144 stat bytes,
+returns zero and requires a distinct copied-length acknowledgement. The unchanged
+interpreter then reaches syscall 9, `mmap(NULL, 2231696, PROT_READ,
+MAP_PRIVATE | MAP_DENYWRITE, 3, 0)`, after eleven calls and ten Linux returns.
+That mapping is unsupported and retired without a Linux return or exit.
+
+TCG/KVM at 96/320 MiB pass identical reviewed artifacts across seven lifetimes,
+with four normal delivery journals, per-delivery rejection probes and complete
+fault cleanup. The first three-journal image failed at the repeated read; its
+evidence remains distinct. Fresh review and independent physical verification
+qualify the correction. All six provisioning refusals and 29 required/affected
+checks pass, the CPU workspace image is restored, and all five development
+baseline images are byte-identical. Peak guarded memory is 2.18 GiB with no
+observed OOM or pressure abort. VirtualBox retains its CPU capability refusal
+and verified poweroff. The
+[Open File Metadata Log](../../notebook/Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
+records exact evidence and the runtime-mapping handoff.
+
+Other file operations, dynamic mapping/protection, dependency loading and
+TLS/libc startup remain needed for a real `true` exit and the larger
+Antimatter/Electron environment. This increment does not execute the main `true`
+entry, map libc into Linux, or launch Antimatter. Proof-local work budgets
+introduce no global path ceiling. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
