@@ -273,9 +273,9 @@ fn completion_probes(sequence: u64, result: u64) {
 }
 
 fn metadata_admission_probes(sequence: u64, source: u64) {
-    // No metadata delivery has been selected yet. An inaccessible first
-    // destination and a completion without a stage must remain inert, including
-    // the prior positional delivery's retained observations.
+    // No delivery for this metadata request has been selected yet. An
+    // inaccessible first destination and a completion without a stage must
+    // remain inert, including the prior delivery's retained observations.
     let rejected = call(
         stage_operation,
         [sequence, 3, u64::MAX, stat_size as u64, source, 0],
@@ -295,11 +295,9 @@ struct file_delivery<'a> {
     sequence: u64,
     destination: u64,
     result: u64,
-    probe_bit: u8,
     stage_fault: bool,
     unknown_fault: bool,
     before: &'a [u64; 10],
-    probed: &'a mut u8,
     acknowledged: &'a mut u64,
 }
 
@@ -312,14 +310,14 @@ impl file_delivery<'_> {
             }
             return reply;
         }
-        if *self.probed & self.probe_bit == 0 {
-            stage_probes(
-                self.sequence,
-                self.destination,
-                bytes.as_ptr() as u64,
-                bytes.len() as u64,
-            );
-        }
+        // Every delivery has its own journal, even when the syscall class
+        // repeats. Qualify its rejected stages and completions independently.
+        stage_probes(
+            self.sequence,
+            self.destination,
+            bytes.as_ptr() as u64,
+            bytes.len() as u64,
+        );
         let staged = call(
             stage_operation,
             [
@@ -335,10 +333,7 @@ impl file_delivery<'_> {
         {
             return publication_result::unknown;
         }
-        if *self.probed & self.probe_bit == 0 {
-            completion_probes(self.sequence, self.result);
-            *self.probed |= self.probe_bit;
-        }
+        completion_probes(self.sequence, self.result);
         if self.stage_fault {
             expected_fault(*self.before);
         }
@@ -407,7 +402,6 @@ pub(super) fn run(
     let mut acknowledged = initial.words[9];
     let mut context = initial;
     let mut first = true;
-    let mut deliveries_probed = 0u8;
     for _ in 0..request_budget {
         assert_eq!(context.identity(), initial.identity());
         assert_eq!(context.words[9], acknowledged);
@@ -516,7 +510,6 @@ pub(super) fn run(
             }
             0 | 17 if current.number() == 0 || arguments[3] <= i64::MAX as u64 => {
                 let positional = current.number() == 17;
-                let probe_bit = if positional { 2 } else { 1 };
                 let stage_fault = mode == if positional { 3 } else { 1 };
                 let unknown_fault = mode == if positional { 4 } else { 2 };
                 let selected = service
@@ -559,11 +552,9 @@ pub(super) fn run(
                             sequence,
                             destination: arguments[1],
                             result: bytes.len() as u64,
-                            probe_bit,
                             stage_fault,
                             unknown_fault,
                             before: &before,
-                            probed: &mut deliveries_probed,
                             acknowledged: &mut acknowledged,
                         }
                         .publish(bytes)
@@ -647,18 +638,14 @@ pub(super) fn run(
                         if !encode_stat(metadata, scratch) {
                             return publication_result::rejected;
                         }
-                        if deliveries_probed & 4 == 0 {
-                            metadata_admission_probes(sequence, scratch.as_ptr() as u64);
-                        }
+                        metadata_admission_probes(sequence, scratch.as_ptr() as u64);
                         file_delivery {
                             sequence,
                             destination: arguments[1],
                             result: 0,
-                            probe_bit: 4,
                             stage_fault: mode == 5,
                             unknown_fault: mode == 6,
                             before: &before,
-                            probed: &mut deliveries_probed,
                             acknowledged: &mut acknowledged,
                         }
                         .publish(scratch)

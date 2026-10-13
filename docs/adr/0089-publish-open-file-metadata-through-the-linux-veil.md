@@ -50,7 +50,7 @@ committing a new journal. Reject inaccessible first destinations without changin
 earlier observations. Rejected completions must not increment an earlier
 request's counters. An already-staged request cannot stage again.
 
-Retain three journals in kernel BSS, never by-value on a privilege stack. The
+Retain four journals in kernel BSS, never by-value on a privilege stack. The
 kernel observes zero source reads for service-produced data without interpreting
 Linux metadata or descriptors. The journal count and 4 KiB transfer budget are
 local proof budgets, not filesystem or pathname ceilings.
@@ -63,6 +63,10 @@ copyout with an injected unknown local result. Preserve prior journals and the
 sequential offset of 832. Unknown local outcome follows an exact valid physical
 acknowledgement and must fence without replay. Each lifetime must retire the
 dependent pair, complete the independent peer and restore owned resources.
+
+The normal lifetime includes the real interpreter's repeated positional read
+after metadata. Every nonempty delivery runs its own rejection probes; class-wide
+probe bookkeeping cannot suppress checks on a later delivery.
 
 Before the first metadata journal exists, reject a bad destination and a
 premature completion while retaining the prior read observations. Each admitted

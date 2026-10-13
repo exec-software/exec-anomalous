@@ -571,11 +571,12 @@ fn verify_flow(
             check(
                 flow.deliveries.len()
                     == match scenario {
+                        0 => 4,
                         1 | 2 => 1,
                         3 | 4 => 2,
                         _ => 3,
                     },
-                "file proof lacks its required sequential, positional and metadata deliveries",
+                "file proof lacks its required sequential, positional, metadata and repeated positional deliveries",
             )?;
             flow.boundaries.push(boundary);
             return Ok(flow);
@@ -596,9 +597,9 @@ fn append_delivery(
     let number = required_number(boundary, events[9], "number")?;
     check(
         flow.open_sequence != 0
-            && flow.deliveries.len() < 3
-            && number == [0, 17, 5][flow.deliveries.len()],
-        "file delivery lacks opened file or violates read/pread/metadata observation order",
+            && flow.deliveries.len() < 4
+            && number == [0, 17, 5, 17][flow.deliveries.len()],
+        "file delivery lacks opened file or violates read/pread/metadata/pread observation order",
     )?;
     check(
         required_number(boundary, events[9], "arg0")? as u32 == 3,
@@ -1274,9 +1275,35 @@ mod tests {
                     &mut records,
                     scenario,
                     10,
+                    17,
+                    [
+                        3,
+                        stack_end - 12288,
+                        pread_count,
+                        pread_offset as u64,
+                        17,
+                        19,
+                    ],
+                    if scenario == 0 {
+                        pread_length as u64
+                    } else {
+                        0
+                    },
+                    scenario == 0,
+                    None,
+                );
+            }
+            if scenario == 0 {
+                // Only this fixture chooses a terminal number. The physical
+                // oracle must inspect the actual next request after the second
+                // positional read and reject supported calls as terminals.
+                operation(
+                    &mut records,
+                    scenario,
+                    11,
                     terminal_number,
                     [3, stack_end - 1024, 0, 0, 17, 19],
-                    if scenario == 0 { (-38i64) as u64 } else { 0 },
+                    (-38i64) as u64,
                     false,
                     None,
                 );
@@ -1288,6 +1315,7 @@ mod tests {
             }
             records.push(full_source);
             let delivery_count = match scenario {
+                0 => 4,
                 1 | 2 => 1,
                 3 | 4 => 2,
                 _ => 3,
@@ -1298,8 +1326,10 @@ mod tests {
                     (stack_end - 8192, length, 0)
                 } else if index == 1 {
                     (stack_end - 4096, pread_length, pread_offset)
-                } else {
+                } else if index == 2 {
                     (stack_end - 1024, 144, 0)
+                } else {
+                    (stack_end - 12288, pread_length, pread_offset)
                 };
                 let committed = !(staged_scenario(scenario) && index == delivery_count - 1);
                 let mut delivery = record(delivery_event, scenario);
@@ -1350,7 +1380,7 @@ mod tests {
                 records.push(delivery);
             }
             let mut service = record(service_event, scenario);
-            let raw = [10, 7, 8, 8, 9, 9, 10][scenario as usize];
+            let raw = [11, 7, 8, 8, 9, 9, 10][scenario as usize];
             let active = raw - u64::from(unknown_scenario(scenario));
             let ack = raw - 1;
             let last = ack - u64::from(unknown_scenario(scenario));
@@ -1416,13 +1446,13 @@ mod tests {
                 ("caller_returns", raw - 1),
                 (
                     "native_calls",
-                    [106, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
+                    [124, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
                 ),
                 ("retired_tasks", 3),
                 ("copy_attempts", copied + 18),
                 ("copy_successes", copied),
                 ("copy_rejections", 18),
-                ("context_queries", [9, 5, 5, 7, 7, 8, 8][scenario as usize]),
+                ("context_queries", [11, 5, 5, 7, 7, 8, 8][scenario as usize]),
             ] {
                 number(&mut passed, key, value);
             }
@@ -1492,13 +1522,13 @@ mod tests {
     #[test]
     fn rejects_pread_bytes_from_sequential_offset_and_reused_read_journal() {
         let (records, plan, source) = fixture(832, false, true);
-        for scenario in [0, 3, 4] {
+        for (scenario, sequence) in [(0, 8), (0, 10), (3, 8), (4, 8), (5, 8), (6, 8)] {
             let index = records
                 .iter()
                 .position(|r| {
                     event(r).unwrap() == delivery_event
                         && required_number(r, delivery_event, "scenario").unwrap() == scenario
-                        && required_number(r, delivery_event, "sequence").unwrap() == 8
+                        && required_number(r, delivery_event, "sequence").unwrap() == sequence
                 })
                 .unwrap();
             let mut changed = records.clone();
@@ -1519,6 +1549,69 @@ mod tests {
             changed[index] = changed[index - 1].clone();
             assert!(verify_fixture(&changed, &plan, &source).is_err());
         }
+    }
+
+    #[test]
+    fn derives_repeated_pread_from_its_own_request_and_preserves_prior_journals() {
+        let (mut records, plan, source) = fixture(832, false, true);
+        let boundary = records
+            .iter()
+            .position(|r| {
+                event(r).unwrap() == events[9]
+                    && required_number(r, events[9], "scenario").unwrap() == 0
+                    && required_number(r, events[9], "sequence").unwrap() == 10
+            })
+            .unwrap();
+        let mut changed_operation = Vec::new();
+        operation(
+            &mut changed_operation,
+            0,
+            10,
+            17,
+            [3, stack_end - 16384, 73, 2317, 17, 19],
+            73,
+            true,
+            None,
+        );
+        for (index, record) in changed_operation.into_iter().enumerate() {
+            records[boundary + index] = record;
+        }
+        let delivery = records
+            .iter()
+            .position(|r| {
+                event(r).unwrap() == delivery_event
+                    && required_number(r, delivery_event, "scenario").unwrap() == 0
+                    && required_number(r, delivery_event, "sequence").unwrap() == 10
+            })
+            .unwrap();
+        for (field, value) in [
+            ("address", stack_end - 16384),
+            ("length", 73),
+            ("source_offset", 2317),
+            ("source_bytes", 73),
+        ] {
+            number(&mut records[delivery], field, value);
+        }
+        let bytes = hex(&test_file_source[2317..2317 + 73]);
+        string(&mut records[delivery], "stage_bytes_hex", &bytes);
+        string(&mut records[delivery], "after_hex", &bytes);
+        string(&mut records[delivery], "before_hex", &"a5".repeat(73));
+        verify_fixture(&records, &plan, &source).unwrap();
+
+        let mut changed = records.clone();
+        let reused = hex(&test_file_source[64..64 + 73]);
+        string(&mut changed[delivery], "stage_bytes_hex", &reused);
+        string(&mut changed[delivery], "after_hex", &reused);
+        let reason = verify_fixture(&changed, &plan, &source)
+            .err()
+            .expect("repeated pread reused the earlier request's source offset");
+        assert!(
+            reason.contains("independently derived read offset"),
+            "{reason}"
+        );
+        let mut changed = records.clone();
+        changed[delivery - 2] = changed[delivery].clone();
+        assert!(verify_fixture(&changed, &plan, &source).is_err());
     }
 
     #[test]
@@ -1770,20 +1863,23 @@ mod tests {
     #[test]
     fn rejects_reply_frame_corruption_and_uninitialized_syscall_sites() {
         let (records, plan, source) = fixture(17, false, true);
-        let index = records
-            .iter()
-            .position(|r| {
-                event(r).unwrap() == events[10]
-                    && required_number(r, events[10], "sequence").unwrap() == 7
-            })
-            .unwrap();
-        let frame = reply_frame(&records[index], "frame_after_hex").unwrap();
-        for word in 0..22 {
-            let mut changed = records.clone();
-            let mut corrupt = frame;
-            corrupt[word] ^= 1;
-            string(&mut changed[index], "frame_after_hex", &frame_hex(&corrupt));
-            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        for sequence in [7, 8, 9, 10] {
+            let index = records
+                .iter()
+                .position(|r| {
+                    event(r).unwrap() == events[10]
+                        && required_number(r, events[10], "scenario").unwrap() == 0
+                        && required_number(r, events[10], "sequence").unwrap() == sequence
+                })
+                .unwrap();
+            let frame = reply_frame(&records[index], "frame_after_hex").unwrap();
+            for word in 0..22 {
+                let mut changed = records.clone();
+                let mut corrupt = frame;
+                corrupt[word] ^= 1;
+                string(&mut changed[index], "frame_after_hex", &frame_hex(&corrupt));
+                assert!(verify_fixture(&changed, &plan, &source).is_err());
+            }
         }
         let mut corrupt = source.clone();
         corrupt[13] = 0x90;

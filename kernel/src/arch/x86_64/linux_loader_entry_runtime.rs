@@ -184,8 +184,8 @@ struct runtime {
     incarnation: u64,
     last_committed: u64,
     context_queries: u64,
-    // Three bounded copyouts per proof lifetime; never moved through the stack.
-    deliveries: [delivery_observation; 3],
+    // Four bounded copyouts per proof lifetime; never moved through the stack.
+    deliveries: [delivery_observation; 4],
     delivery_index: usize,
     stage_bytes: [u8; caller_read_capacity],
     service_report: [u8; 80],
@@ -1405,8 +1405,10 @@ fn run_owned(
                 0
             } else if matches!(scenario, 3 | 4) {
                 1
-            } else {
+            } else if scenario != 0 {
                 2
+            } else {
+                3
             }
         || state.stage_bytes.iter().any(|byte| *byte != 0)
         || state.deliveries[..=state.delivery_index]
