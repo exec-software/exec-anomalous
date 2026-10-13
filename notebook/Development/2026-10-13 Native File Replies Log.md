@@ -9,8 +9,8 @@ startup replies and read libc into the native veil, then retired at the fourth
 request. It did not return a successful Linux file open or read.
 
 [ADR 0087](../../docs/adr/0087-return-native-file-service-replies-to-the-linux-loader.md)
-records the proposed integration and containment contract. This log is in
-progress; implementation and qualification results are not yet accepted.
+records the accepted bounded integration and containment contract. Final
+qualification is complete; the earlier failed attempts remain separate below.
 
 ## Evidence and memory policy
 
@@ -46,9 +46,12 @@ publication slice's lifetime.
 
 ## Qualification
 
-The first frozen build passed focused component checks and fresh native/kernel
-emitted reviews. Its first ordinary TCG boot failed qualification after five
-actual syscalls, while the independent peer and complete owned cleanup passed.
+The initial `focused-v1` attempt passed component tests but stopped at kernel
+lint on an unnecessary generic frame-pointer cast. Passing the already typed
+frame fixed inference before `focused-v2` built the image. The first image
+selected for physical qualification passed fresh native/kernel emitted reviews.
+Its first ordinary TCG boot failed qualification after five actual syscalls,
+while the independent peer and complete owned cleanup passed.
 No open/read success is inferred from that failure. The original failed scope
 and a separate hardware-breakpoint diagnostic of the same retained image remain
 in `physical-tcg-v1` and `held-debug-v1`.
@@ -98,8 +101,10 @@ ownership restoration between lifetimes:
 
 Each lifetime separately rechecks the full 2,190,608-byte source, then performs
 one bounded 832-byte service read, eight inert rejected stage probes and four
-inert rejected completion probes. Stage and actual caller bytes match the exact
-libc prefix. Faults are at the two retained UD2 symbols, `0x400054` and
+inert rejected completion probes. Staged bytes match the exact libc prefix in
+every scenario. Actual caller bytes match it in accepted scenarios 0 and 2;
+scenario 1 preserves the prior
+caller bytes. Faults are at the two retained UD2 symbols, `0x400054` and
 `0x400056`; they retire the dependent pair, erase private/staged state and let
 the independent peer complete. The third scenario deliberately injects an
 unknown *local* publication result after a valid physical acknowledgement; it
@@ -117,6 +122,58 @@ Kernel ELF SHA-256:
 Native ELF SHA-256:
 `44190f390b08559293a36f56bd7be42e57538240f7bf15901c9f888562e70669`.
 
-This tested implementation is being checkpointed before completing negative
-provisioning, VirtualBox and the full required/affected regression matrix.
-Acceptance and those remaining results are still pending.
+Implementation checkpoint `beeb190` was committed and pushed after focused
+checks and all four complete QEMU boots. The remaining qualification below
+was completed before the final documentation checkpoint.
+
+## Final qualification
+
+All six retained negative provisioning cases passed: missing, truncated and
+single-byte-corrupted main and libc sources are rejected before a user boundary.
+These serial receipts establish refusal, not independent physical cleanup
+accounting for provisioning failures.
+
+VirtualBox 7.2.6 at 320 MiB booted the identical image, refused
+`application_cpu_amd_error_pointers` before userspace, and was powered off. The
+retained receipt explicitly has `semantic_qualified: false`; its nonzero test
+result is preserved. The QEMU-specific source-provisioning route is not thereby
+qualified on VirtualBox.
+
+All 29 required/affected commands and the final CPU workspace image restoration
+passed under the same serial memory guard. The final source check retains all
+488 exact non-Markdown files; documentation updates do not change the tested
+implementation. ADR 0087 is accepted only for this bounded integration.
+
+The exact baseline review found 9 changed bytes in the editor image,
+accounted for by one decoded Rust panic location record and the recomputed
+Threshold checksums. The source statements, file names, columns, complete machine
+instructions, image geometry, embedded native assets and all other bytes remain
+identical. The other four baseline images are byte-identical. This is an exact
+artifact comparison, not permission to ignore general metadata changes.
+
+Across 21 retained guarded scopes and 86 attempted jobs, observed
+peak scope memory was 4,297,056,256 bytes (4.002 GiB), with at least
+19,333,636,096 bytes (18.01 GiB) available on the host.
+The 4 GiB soft limit caused reclaim during the matrix; no hard-limit event,
+OOM kill or pressure abort was observed. All builds/tests/VMs were serialized
+with one Cargo job and one test thread. Accessible unit journals, complete
+runner endings and sampled host/cgroup counters support these observations;
+collected unit status is unavailable rather than historical zero.
+
+Final retained receipts:
+
+- `final-audit-v2.json`: `f44bf4641d729a97bcb8cdb21a6c7a8df1e304e5c71c88ded369abd6a9134f67`.
+- `memory-audit-final-v1.json`: `61b4d29657ae329ec48a2957ab3c41536e9502f2e2a6e4d4633b4b8154f9cbc5`.
+- `baseline-review-v1/receipt.json`: `80b5216000857898674fd7960d29d585d8e307403ffa1bb021c990f8341a560d`.
+- `kernel-emitted-review-v3.json`: `8d98ee95c7625f25e06f7f026fb0ffef4b9bc5011fe8e1f65ae2ffe8cd43943d`.
+- `kernel-emitted-semantics-v4.json`: `6745768377021db36f34fb7c5379886010bfbc3a96f0bdb3137d19cf13c8991c`.
+- `native-semantics-v4.json`: `c350866fb2f6947f4b87268a9cab27e2a712c8192529809c20121bc6699c5551`.
+
+## Next observed gate
+
+Implement the observed positional read from the same retained libc snapshot,
+without advancing fd 3's sequential offset of 832. The real loader requested
+840 bytes at offset 64. Its following metadata, mapping/protection and runtime
+requests must then be observed and qualified in turn. This checkpoint does not
+map libc into Linux, enter main `true`, complete a Linux exit, or launch the
+existing Antimatter/Electron application.

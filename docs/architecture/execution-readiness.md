@@ -192,7 +192,7 @@ under [ADR 0086](../adr/0086-read-immutable-file-sources-in-bounded-chunks.md).
 Bounded reads use caller-owned scratch and per-invocation context, with exact
 delivery required before publication. The default slice API shares its offset
 planning and commit path. Scratch clearing is logical, with no claim of volatile
-erasure or abort-time cleanup. This portable foundation still needs a native
+erasure or abort-time cleanup. That portable checkpoint required a native
 adapter for the retained source operation.
 Independent host verification reconstructed the pinned libc for two clients
 and checked 2,755 operations. All 29 required/affected commands passed; fresh
@@ -200,14 +200,35 @@ TCG/KVM 96/320 MiB runs preserved the earlier native proof and all five baseline
 images remained identical. The
 [Bounded File Backend Log](../../notebook/Development/2026-10-13%20Bounded%20File%20Backend%20Log.md)
 retains exact source, transaction, artifact and memory evidence.
-Authenticated caller identity, fresh service incarnations, staged
-copyout and reply completion must join descriptor/offset publication, including
-the veil's delayed acknowledgement and fault/lost-reply containment. Those
-native guarantees are not established by a host callback. Regular-file guest
-operations, dynamic mapping and protection, dependency loading and TLS/libc
-startup remain needed for a real `true` exit and the larger Antimatter/Electron
-environment. No general filesystem, main `true` execution or Antimatter startup
-is established. The dated audit below records earlier scopes.
+The native integration under
+[ADR 0087](../adr/0087-return-native-file-service-replies-to-the-linux-loader.md)
+now returns a successful libc open and read to the unchanged Linux interpreter.
+The userspace veil derives missing candidate files/directories from its explicit
+complete namespace, opens `libc.so.6` as fd 3, and returns 832 pinned source bytes.
+Authenticated caller/service context, staged copyout, actual caller readback and
+the delayed exact acknowledgement join portable descriptor/offset publication.
+The next actual unsupported request is `pread64(fd=3, count=840, offset=64)`;
+the normal run has eight calls and seven Linux returns, with offset 832.
+
+TCG and KVM at 96/320 MiB pass the same image's three fresh lifetimes: normal
+publication, a fault after staging before publication, and an injected unknown
+local result after an accepted read. The dependent pair retires, private/staged
+bytes are cleared and an independent peer finishes with restored ownership.
+The unknown-result case fences the portable service without replaying the read.
+Six negative provisioning cases pass. VirtualBox still refuses its CPU capability
+gate before userspace; cleanup powers it off. All 29 required/affected checks and
+the final CPU workspace image restoration passed. The baseline review admits
+only the editor's diagnostic line-number
+changes; other development images remain identical. No OOM was observed. The
+[Native File Replies Log](../../notebook/Development/2026-10-13%20Native%20File%20Replies%20Log.md)
+retains exact artifacts, failed attempts and claim boundaries.
+
+Positional reads and other file operations, dynamic mapping/protection,
+dependency loading and TLS/libc startup remain needed for a real `true` exit
+and the larger Antimatter/Electron environment. This increment does not execute
+the main `true` entry, map libc into Linux, or launch Antimatter. Proof-local
+work budgets introduce no global path ceiling. The dated audit below records
+earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 

@@ -235,18 +235,38 @@ Two bounded-source clients reconstructed the complete pinned libc. Independent
 verification checked 2,755 operations, while all 29 required/affected commands
 and fresh TCG/KVM 96/320 MiB runs passed. All five development images and the
 native source-read artifacts remain identical. Peak guarded memory was 2.57 GiB,
-with no observed OOM or pressure abort. This remains a host-qualified backend;
-the native guest still makes only its existing three Linux returns.
+with no observed OOM or pressure abort. That was a host-qualified backend
+checkpoint; its native guest still made only the existing three Linux returns.
 
-Native file-service integration must supply authenticated
-caller identity and fresh service incarnations, then join staged caller copyout
-and exact reply completion to descriptor/offset publication. The veil's delayed
-acknowledgement and fault/lost-reply containment are not proven by the synchronous
-host callback. No heap growth, general guest filesystem, main `true` execution
-or Linux exit is claimed. Dynamic mapping and protection, dependency loading
-and TLS/libc startup remain open before a real `true` exit. The existing Linux
-Antimatter/Electron build is not running inside Anomalous yet; no native frontend
-rewrite is required.
+The native integration under
+[ADR 0087](../../docs/adr/0087-return-native-file-service-replies-to-the-linux-loader.md)
+now opens libc as fd 3 and returns its first 832 bytes to the unchanged Linux
+interpreter. Userspace namespace policy supplies real absence decisions for
+missing candidates, including a bounded Linux trailing-slash metadata adapter.
+Exact native context and delayed acknowledgements bind portable state changes
+to the actual caller copyout and reply. The next observed unsupported request is
+`pread64(fd=3, count=840, offset=64)` after eight calls and seven returns.
+
+The same retained image passes TCG/KVM at 96/320 MiB with three fresh lifetimes:
+normal publication, fault after stage, and unknown local result after accepted
+publication. Bytes are copied exactly once where accepted; faults retire the
+dependent pair, preserve an independent peer, clear private/staged state and
+restore ownership. Six malformed-source cases pass. VirtualBox again refuses
+`application_cpu_amd_error_pointers` before userspace and is powered off.
+All 29 required/affected checks passed and the CPU workspace image is restored.
+Four development images remain byte-identical; the editor image has only
+individually decoded panic line-number changes and corresponding checksums.
+No OOM was observed. The
+[Native File Replies Log](../Development/2026-10-13%20Native%20File%20Replies%20Log.md)
+records both earlier failed guest runs, source/artifact pins, emitted reviews and
+qualification limits.
+
+Next implement the observed positional read without changing the descriptor's
+sequential offset. Further file operations, dynamic mapping/protection,
+dependency loading and TLS/libc startup remain open before a real `true` exit.
+No heap growth, general guest filesystem, main `true` execution or Linux exit is
+claimed. The existing Linux Antimatter/Electron build is not running inside
+Anomalous yet; no native frontend rewrite is required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

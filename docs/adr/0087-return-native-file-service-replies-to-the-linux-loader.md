@@ -1,6 +1,6 @@
 # ADR 0087: Return native file-service replies to the Linux loader
 
-- Status: Proposed; implementation and physical qualification in progress
+- Status: Accepted for the bounded native file-reply integration
 - Date: 2026-10-13
 - Builds on: ADRs 0079, 0084, 0085 and 0086
 
@@ -86,3 +86,19 @@ belong to this proof operation and introduce no global path ceiling.
 This increment does not map libc into the Linux process, complete dynamic
 linking, finish `true`, or launch Antimatter. Those claims require subsequent
 observed requests and independently qualified services.
+
+## Accepted evidence
+
+TCG and KVM at 96/320 MiB run identical retained image bytes and qualify all
+three fresh lifetimes. The normal unchanged interpreter opens libc as fd 3,
+reads its first 832 bytes and reaches the actual next unsupported syscall,
+`pread64(fd=3, count=840, offset=64)`. Fault cases distinguish untouched caller
+bytes before publication from accepted copyout followed by local service fencing.
+Six malformed-source provisioning cases and all 29 required/affected checks
+pass. The CPU workspace image is restored; the baseline review classifies the
+editor's diagnostic line-number changes without admitting code or layout changes.
+No OOM kill is observed. VirtualBox's CPU capability refusal and poweroff remain
+separate from successful QEMU execution. The
+[Native File Replies Log](../../notebook/Development/2026-10-13%20Native%20File%20Replies%20Log.md)
+retains exact source/artifact identities, earlier failures, emitted reviews,
+physical transcripts and final audit receipts.
