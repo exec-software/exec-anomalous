@@ -265,6 +265,15 @@ and verified poweroff. The
 [Open File Metadata Log](../../notebook/Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
 records exact evidence and the runtime-mapping handoff.
 
+[ADR 0090](../adr/0090-retain-runtime-mapping-transactions.md) introduces the
+next kernel ownership prerequisite: an isolated runtime mapping transaction
+that retains a complete virtual extent, its populated prefix and the backing
+owner. Publication rejection permits retry; accepted or uncertain publication
+requires explicit withdrawal before cleanup. Host qualification is pending.
+It adds no live caller mapping or Linux reply. The
+[Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
+records this separate mechanism and its integration requirements.
+
 Other file operations, dynamic mapping/protection, dependency loading and
 TLS/libc startup remain needed for a real `true` exit and the larger
 Antimatter/Electron environment. This increment does not execute the main `true`

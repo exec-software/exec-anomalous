@@ -304,9 +304,18 @@ remain separate. The
 [Open File Metadata Log](../Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
 records the failed first boot, correction, exact evidence and next-slice handoff.
 
-Next implement owned runtime mapping transactions for the observed libc mapping.
+The next ownership prerequisite is being implemented under
+[ADR 0090](../../docs/adr/0090-retain-runtime-mapping-transactions.md): an isolated
+runtime mapping transaction with retained backing, complete virtual ownership,
+and explicit publication/withdrawal. Host qualification is pending; it does not
+change the loader's observed syscall boundary. The
+[Runtime Mapping Transactions Log](../Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
+records that work separately from the preceding guest qualification.
+
+Next connect the retained transaction to the suspended caller and native reply.
 Preserve the full requested extent and correct partial-page/beyond-EOF behavior;
-resolve the live allocator ownership before allocating from a service gate.
+resolve the live allocator borrow before allocating from a service gate and
+qualify combined root, copy, circle, publication and cleanup ownership.
 Dynamic protection/remapping, further file operations, dependency loading and
 TLS/libc startup remain open before a real `true` exit.
 No heap growth, general guest filesystem, main `true` execution or Linux exit is
