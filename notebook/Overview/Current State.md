@@ -304,11 +304,14 @@ remain separate. The
 [Open File Metadata Log](../Development/2026-10-13%20Open%20File%20Metadata%20Log.md)
 records the failed first boot, correction, exact evidence and next-slice handoff.
 
-The next ownership prerequisite is being implemented under
+The next ownership prerequisite is implemented and host-qualified under
 [ADR 0090](../../docs/adr/0090-retain-runtime-mapping-transactions.md): an isolated
 runtime mapping transaction with retained backing, complete virtual ownership,
-and explicit publication/withdrawal. Host qualification is pending; it does not
-change the loader's observed syscall boundary. The
+and explicit publication/withdrawal. Fifteen new transaction tests, the 626-test
+kernel suite, strict lint and all 29 required/affected checks passed. The final
+audit retains failed attempts, including a guarded host-pressure abort, and
+records zero observed OOM kills. This dormant owner does not change the loader's
+observed syscall boundary. The
 [Runtime Mapping Transactions Log](../Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records that work separately from the preceding guest qualification.
 

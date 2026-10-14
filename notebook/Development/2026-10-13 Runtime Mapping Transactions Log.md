@@ -2,7 +2,7 @@
 title: "Runtime Mapping Transactions Log"
 date: 2026-10-13
 tags: [kernel, memory, ownership, linux, elf]
-status: in-progress
+status: qualified-host-mechanism
 ---
 
 # Runtime Mapping Transactions Log
@@ -105,13 +105,42 @@ proof is unqualified. Scope hard-limit and OOM counters stayed zero; the unit
 exited with status 1 and its cgroup retired. The guard was not relaxed.
 
 HAG requested another quiet window before that abort and then confirmed it was
-using the released host. Anomalous holds all further heavy work until HAG
-explicitly releases it. `qualification-v3` is prepared to rerun the interrupted
-workspace check and the three unstarted jobs, retaining the 26 completed checks
-from the identical frozen source. No already-passed check needs replay merely
-because an independent later job was pressure-aborted.
+using the released host. Anomalous held all further heavy work until HAG
+explicitly released it after native/UI retirement and watcher shutdown.
+`qualification-v3` reruns the interrupted workspace check and the three
+unstarted jobs, retaining the 26 completed checks from the identical frozen
+source. No already-passed check needs replay merely because an independent
+later job was pressure-aborted. HAG's test outcome remains separate from this
+qualification; no cause is attributed to the observed host pressure spike.
 
-The remaining regressions and CPU workspace restoration are pending.
+`qualification-v3` passed all four remaining jobs after the explicit quiet-window
+release. The fresh workspace proof is
+`build/native-editor-workspace-proof-3w9mvfkr`; the interrupted proof remains at
+`build/native-editor-workspace-proof-b_ergecm`. All 29 required/affected targets
+and CPU workspace restoration are complete. The five development images are
+byte-identical to the turn-start baseline. No new VirtualBox run is claimed;
+its previously recorded CPU capability refusal remains separate.
+
+The final audit covers six scopes and 41 attempted jobs, including all three
+failed attempts. Guarded job intervals do not overlap. Peak scoped memory was
+4,297,060,352 bytes (about 4.002 GiB, including cache); the initial broad check
+reclaimed cache at MemoryHigh, with no hard-limit event. Minimum sampled host
+available memory was 13,672,210,432 bytes (about 12.73 GiB). All scope OOM and
+hard-limit counters remained zero, and the host OOM-kill counter was unchanged.
+There was one guarded host-pressure abort, as recorded above. The resumed scope
+peaked at 2,094,575,616 bytes with no pressure abort or OOM event.
+
+`final-audit-v1.json` passed, SHA-256
+`f9ef4fa0509e29131498182e02e002b4d435673934cd71486aa863a53b7d4cda`.
+It binds the 490-file source freeze, exact required/affected successes, focused
+tests, source review, loaded-image comparison and
+`memory-audit-final-v1.json` (SHA-256
+`51d29f70a3ac667f42cb4e9400a4562a94ac27c7cfe30fa36531f413458cffea`).
+Independent review also checked the audit's handling of the deadline and exact
+pressure abort; neither failed scope is relabeled as passed. Implementation
+checkpoint `b28c27e` and the interrupted-run/handoff checkpoint `122fcea` were
+committed and pushed before this final documentation acceptance.
+
 Existing loader evidence still ends at syscall 9 with ten preceding Linux
 returns. No new guest mapping, `true` exit or Antimatter execution is claimed.
 

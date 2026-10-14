@@ -269,8 +269,11 @@ records exact evidence and the runtime-mapping handoff.
 next kernel ownership prerequisite: an isolated runtime mapping transaction
 that retains a complete virtual extent, its populated prefix and the backing
 owner. Publication rejection permits retry; accepted or uncertain publication
-requires explicit withdrawal before cleanup. Host qualification is pending.
-It adds no live caller mapping or Linux reply. The
+requires explicit withdrawal before cleanup. Fifteen new transaction tests in
+the 626-test kernel suite, strict lint and all 29 required/affected regressions
+passed. Five development images remain identical; a deadline and a host-pressure
+abort are preserved separately, with no observed OOM kill. It adds no live caller
+mapping or Linux reply. The
 [Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records this separate mechanism and its integration requirements.
 

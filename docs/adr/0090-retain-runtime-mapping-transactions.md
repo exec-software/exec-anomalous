@@ -1,6 +1,6 @@
 # ADR 0090: Retain runtime mapping transactions
 
-- Status: Proposed; host mechanism qualification pending
+- Status: Accepted for the bounded host mechanism; live integration remains open
 - Date: 2026-10-13
 - Builds on: ADRs 0012, 0041, 0042, 0046 and 0089
 
@@ -84,6 +84,15 @@ Required repository checks and affected mapping/application regressions run
 serially under the existing OOM guard. Existing guest images and transcripts
 remain regression evidence only. No new live operation, wire format, Linux
 syscall result, root splice, TLB behavior or signal delivery is qualified here.
+
+Qualification passed fifteen new transaction tests within the 626-test kernel
+suite, strict lint and all 29 required/affected regression targets. The final
+audit binds the unchanged source snapshot and five identical development images.
+The retained timeout, whole-ELF comparison failure and host-pressure-aborted
+workspace attempt remain explicit; the resumed checks passed without relaxing
+the guard, and no OOM kill was observed. The
+[Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
+records the evidence, loaded-image comparison limits and remaining integration.
 
 ## Integration remaining
 
