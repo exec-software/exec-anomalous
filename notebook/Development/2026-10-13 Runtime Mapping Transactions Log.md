@@ -88,6 +88,57 @@ to the old ELF; no receipt is rebound to the new hash. The retained boot image
 is still
 `3aad3e5c3b9e7cd18fa3b2c0c21ce8b2d83d0cef722583d6b44b484765582923`.
 
-The 29 required/affected regressions and CPU workspace restoration are running.
+The initial `qualification-v1` attempt reached the 900-second `make check`
+deadline during strict kernel lint after successful host tests and image builds.
+It was terminated by the runner, not a failed assertion or OOM. Its single
+attempted job remains failed in the evidence. The scope reached its 4 GiB soft
+limit and reclaimed build cache; hard-limit and OOM counters remained zero.
+`qualification-v2` gives `make check` 1,800 seconds while preserving every
+memory/pressure/concurrency threshold and reruns the full required matrix.
+
+`qualification-v2` passed `make check` in 581.07 seconds and the next 25
+regressions. During `native-editor-workspace-smoke`, the unchanged guard observed
+host-wide full memory pressure of 14.712374568477468% over its rolling two-second
+window, above the 10% limit. It terminated that job at 02:01:43 UTC on October 14.
+The failed attempt remains separate: no test assertion failed, but its workspace
+proof is unqualified. Scope hard-limit and OOM counters stayed zero; the unit
+exited with status 1 and its cgroup retired. The guard was not relaxed.
+
+HAG requested another quiet window before that abort and then confirmed it was
+using the released host. Anomalous holds all further heavy work until HAG
+explicitly releases it. `qualification-v3` is prepared to rerun the interrupted
+workspace check and the three unstarted jobs, retaining the 26 completed checks
+from the identical frozen source. No already-passed check needs replay merely
+because an independent later job was pressure-aborted.
+
+The remaining regressions and CPU workspace restoration are pending.
 Existing loader evidence still ends at syscall 9 with ten preceding Linux
 returns. No new guest mapping, `true` exit or Antimatter execution is claimed.
+
+## Next integration handoff
+
+First split `linux_loader_entry_runtime::{run, run_owned}` into preparation,
+guest execution and teardown. Preparation and teardown take separate lexical
+`with_frame_allocator` borrows; guest execution must hold neither. Preserve
+bootstrap-root restoration before cleanup and never store an allocator pointer
+across entry. Qualify that lifetime change before adding publication.
+
+Then bind preparation to the exact pending sequence, caller generation, saved
+frame and retained source using `owned_execution::suspended_caller_index` and
+`read_loader_source`. Source cleanup must follow runtime mapping withdrawal and
+cleanup. The host tests here retain a source borrow but do not qualify a live
+descriptor close/reopen or suspended-caller transition.
+
+Introduce combined original/runtime ownership before splicing a root. The
+existing `prepared_launch::committed_mapping_mut` contract prohibits payload or
+tree modification. `owned_mapping::verify`,
+`user_copy::validate_loader_suspended_copy_binding` and
+`circle_table::new_multi_region` must agree on the combined layout. A spare root
+entry alone does not establish those invariants.
+
+Finally bind publication to `linux_loader_entry_runtime::complete_boundary` and
+retirement to `owned_execution::finish`. Uncertain publication must retain a
+blocked caller and its owner. Withdrawal must cover the caller's external tree
+references and cached translations before candidate/source cleanup; an inactive
+isolated staging root is insufficient. Fresh emitted review and live failure
+qualification belong to that integration, not this dormant mechanism.
