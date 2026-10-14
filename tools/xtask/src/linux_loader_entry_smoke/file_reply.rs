@@ -938,6 +938,8 @@ fn verify_passed(
         ("copy_successes", flow.copy_bytes),
         ("copy_rejections", 18),
         ("context_queries", queries),
+        ("allocator_service_borrows", 2),
+        ("allocator_nested_denials", 1),
     ];
     let fields = numbers
         .iter()
@@ -1453,6 +1455,8 @@ mod tests {
                 ("copy_successes", copied),
                 ("copy_rejections", 18),
                 ("context_queries", [11, 5, 5, 7, 7, 8, 8][scenario as usize]),
+                ("allocator_service_borrows", 2),
+                ("allocator_nested_denials", 1),
             ] {
                 number(&mut passed, key, value);
             }
@@ -1489,6 +1493,52 @@ mod tests {
                 for trailing_slash in [false, true] {
                     let (records, plan, source) = fixture(length, reverse, trailing_slash);
                     verify_fixture(&records, &plan, &source).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn requires_exact_allocator_borrow_evidence_in_every_lifetime() {
+        let (records, plan, source) = fixture(17, false, true);
+        verify_fixture(&records, &plan, &source).unwrap();
+        for scenario in 0..7 {
+            let index = records
+                .iter()
+                .position(|record| {
+                    event(record).unwrap() == events[18]
+                        && required_number(record, events[18], "scenario").unwrap() == scenario
+                })
+                .unwrap();
+            for (field, expected) in [
+                ("allocator_service_borrows", 2),
+                ("allocator_nested_denials", 1),
+            ] {
+                let mutations = [
+                    None,
+                    Some(json_scalar::number("0".into())),
+                    Some(json_scalar::number((expected - 1u64).to_string())),
+                    Some(json_scalar::number((expected + 1u64).to_string())),
+                    Some(json_scalar::number(u64::MAX.to_string())),
+                    Some(json_scalar::string(expected.to_string())),
+                    Some(json_scalar::boolean(true)),
+                    Some(json_scalar::boolean(false)),
+                    Some(json_scalar::null),
+                ];
+                for (mutation, value) in mutations.into_iter().enumerate() {
+                    let mut changed = records.clone();
+                    if let Some(value) = value {
+                        changed[index].insert(field.into(), value);
+                    } else {
+                        changed[index].remove(field);
+                    }
+                    let reason = verify_fixture(&changed, &plan, &source)
+                        .err()
+                        .expect("invalid allocator lifetime evidence qualified");
+                    assert!(
+                        reason.contains(field),
+                        "scenario{scenario}:{field}:mutation{mutation}:{reason}"
+                    );
                 }
             }
         }

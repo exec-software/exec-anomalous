@@ -184,6 +184,9 @@ struct runtime {
     incarnation: u64,
     last_committed: u64,
     context_queries: u64,
+    allocator_live_accounting: frame_accounting,
+    allocator_service_borrows: u64,
+    allocator_nested_denials: u64,
     // Four bounded copyouts per proof lifetime; never moved through the stack.
     deliveries: [delivery_observation; 4],
     delivery_index: usize,
@@ -712,6 +715,62 @@ impl runtime {
             fail("loader_service_report_header");
         }
     }
+    #[inline(never)]
+    fn probe_allocator_borrow(&mut self) {
+        if !self.authenticated_request(self.sequence)
+            || interrupts::interrupts_enabled()
+            || self.waiting.is_some()
+            || self.allocator_service_borrows != 0
+            || self.allocator_nested_denials != 0
+        {
+            fail("loader_allocator_probe_phase");
+        }
+        let frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, frame) {
+            fail("loader_allocator_probe_frame");
+        }
+        // SAFETY: The sealed blocked caller retains this complete supervisor
+        // frame. IF/NMI and dispatch exclusion cover the entire synchronous
+        // probe; no allocator reference or callback pointer may escape it.
+        let before = frame_words(unsafe { ptr::read(frame) });
+        if self.reply_frames[self.raw_calls as usize - 1][0] != before {
+            fail("loader_allocator_probe_pending_frame");
+        }
+        let request = self.request;
+        let sequence = self.sequence;
+        let pending_sequence = self.pending.as_ref().unwrap().sequence();
+        let maximum_extent = memory::with_frame_allocator(|allocator| {
+            if allocator.accounting() != self.allocator_live_accounting {
+                fail("loader_allocator_probe_accounting");
+            }
+            let mut nested_entered = false;
+            let nested = memory::with_frame_allocator(|_| {
+                nested_entered = true;
+            });
+            if nested_entered || nested != Err(memory::memory_error::allocator_busy) {
+                fail("loader_allocator_probe_nested");
+            }
+            self.allocator_nested_denials += 1;
+            allocator.maximum_physical_extent()
+        })
+        .unwrap_or_else(|e| fail(e.reason()));
+        self.allocator_service_borrows += 1;
+        let reacquired_extent =
+            memory::with_frame_allocator(|allocator| allocator.maximum_physical_extent())
+                .unwrap_or_else(|e| fail(e.reason()));
+        self.allocator_service_borrows += 1;
+        if maximum_extent == 0
+            || reacquired_extent != maximum_extent
+            || !self.authenticated_request(sequence)
+            || self.sequence != sequence
+            || self.request != request
+            || self.waiting.is_some()
+            || self.pending.as_ref().unwrap().sequence() != pending_sequence
+            || frame_words(unsafe { ptr::read(frame) }) != before
+        {
+            fail("loader_allocator_probe_effect");
+        }
+    }
     fn context(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(value.destination_index)
             || value.data != 80
@@ -734,6 +793,11 @@ impl runtime {
             .is_err()
         {
             return (3, 0, 0);
+        }
+        if self.allocator_service_borrows == 0 {
+            self.probe_allocator_borrow();
+        } else if self.allocator_service_borrows != 2 || self.allocator_nested_denials != 1 {
+            fail("loader_allocator_probe_counts");
         }
         if !self.file_proof_complete && self.raw_calls == 4 {
             self.capture_file_report();
@@ -1113,7 +1177,7 @@ impl runtime {
         }
         self.select(1)
     }
-    fn finish(&mut self) -> ! {
+    fn finish(&mut self) -> u64 {
         self.scheduler
             .complete_current(&mut self.tasks, self.identities[1])
             .unwrap_or_else(|_| fail("loader_finish_peer"));
@@ -1130,8 +1194,9 @@ impl runtime {
         let stack = self.kernel_stack;
         active.store(ptr::null_mut(), Ordering::Release);
         dispatch_active.store(false, Ordering::Release);
-        // SAFETY: Exact suspended bootstrap continuation and restored CPU/root.
-        unsafe { x86_64_application_resume_kernel(completion_status, stack) }
+        // End this mutable method borrow before the dispatcher performs the
+        // nonlocal return to the exact saved bootstrap continuation.
+        stack
     }
 }
 
@@ -1205,6 +1270,15 @@ fn initialize(
         );
         ptr::addr_of_mut!((*pointer).last_committed).write(0);
         ptr::addr_of_mut!((*pointer).context_queries).write(0);
+        // All accounting fields are usize. Initialize inert BSS before forming
+        // any runtime reference; preparation replaces this with the live value.
+        ptr::write_bytes(
+            ptr::addr_of_mut!((*pointer).allocator_live_accounting),
+            0,
+            1,
+        );
+        ptr::addr_of_mut!((*pointer).allocator_service_borrows).write(0);
+        ptr::addr_of_mut!((*pointer).allocator_nested_denials).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
@@ -1326,12 +1400,12 @@ fn initialize(
 }
 
 #[inline(never)]
-fn run_owned(
+fn prepare_lifetime(
     allocator: &mut frame_allocator<'_>,
     plan: &native_plan,
     initial: frame_accounting,
     scenario: u64,
-) -> bool {
+) {
     let state = initialize(allocator, plan, scenario);
     for id in state.identities {
         state
@@ -1352,6 +1426,7 @@ fn run_owned(
     {
         fail("loader_live_ownership");
     }
+    state.allocator_live_accounting = live;
     unsafe { state.tls.prepare(state.identities) }.unwrap_or_else(|e| fail(e.reason()));
     if (0..3).any(|index| {
         !state
@@ -1361,45 +1436,92 @@ fn run_owned(
     }) {
         fail("loader_initial_cpu_images");
     }
-    let first = state
-        .scheduler
-        .start_next(&mut state.tasks)
-        .unwrap_or_else(|_| fail("loader_start"));
-    if first.task() != state.identities[0] || first.context() != scheduler_context::initial {
-        fail("loader_first_task");
-    }
-    let frame = state.select(0);
-    let pointer = ptr::from_mut(&mut *state);
-    if active
-        .compare_exchange(
-            ptr::null_mut(),
-            pointer,
-            Ordering::Release,
-            Ordering::Relaxed,
-        )
-        .is_err()
+}
+
+#[inline(never)]
+fn enter_lifetime() -> bool {
+    if !storage_busy.load(Ordering::Acquire)
+        || is_active()
+        || dispatch_active.load(Ordering::Acquire)
+        || interrupts::interrupts_enabled()
     {
-        fail("loader_publication");
+        fail("loader_enter_phase");
     }
-    // SAFETY: Rearm the existing PIT cadence only once, after the first slow
-    // preparation. Later fully cleaned lifetimes retain that running cadence:
-    // cleanup leaves IRQ0 configured and IF clear, and all fresh owners, entry
-    // roots and CPU state are ready before IRET enables delivery. A latched edge
-    // takes the ordinary capture/restore and EOI path, without resetting the
-    // boot timebase or consuming the global one-shot rearm a second time.
-    if scenario == 0 && !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
-        fail("loader_timer_rearm");
-    }
-    let status = unsafe {
-        (*pointer).stage(frame);
-        x86_64_application_enter(frame, ptr::addr_of_mut!((*pointer).kernel_stack))
+    let pointer = storage.0.get().cast::<runtime>();
+    let frame = {
+        // SAFETY: Preparation returned with stable BSS owners and IF clear.
+        // This exclusive borrow ends before guest dispatch can borrow the BSS.
+        let state = unsafe { &mut *pointer };
+        let first = state
+            .scheduler
+            .start_next(&mut state.tasks)
+            .unwrap_or_else(|_| fail("loader_start"));
+        if first.task() != state.identities[0] || first.context() != scheduler_context::initial {
+            fail("loader_first_task");
+        }
+        let frame = state.select(0);
+        if active
+            .compare_exchange(
+                ptr::null_mut(),
+                pointer,
+                Ordering::Release,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            fail("loader_publication");
+        }
+        // SAFETY: Rearm the existing PIT cadence only once, after the first
+        // preparation. Later cleaned lifetimes retain the running cadence;
+        // all fresh owners and CPU state are ready before IRET enables IRQs.
+        if state.scenario == 0 && !unsafe { interrupts::rearm_multi_region_timer_before_entry() } {
+            fail("loader_timer_rearm");
+        }
+        state.stage(frame);
+        frame
     };
+    let entry_rsp: u64;
+    // SAFETY: Observe the original bootstrap continuation stack without access.
+    unsafe {
+        asm!("mov {}, rsp", out(reg) entry_rsp, options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: Only raw pointers to retained BSS/frame storage cross entry. No
+    // runtime reference or allocator borrow survives guest/nonlocal execution.
+    let status =
+        unsafe { x86_64_application_enter(frame, ptr::addr_of_mut!((*pointer).kernel_stack)) };
+    let resumed_rsp: u64;
+    // SAFETY: Read the resumed stack before any teardown allocator acquisition.
+    unsafe {
+        asm!("mov {}, rsp", out(reg) resumed_rsp, options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: Guest dispatch has returned to this retained bootstrap frame.
+    // Validate the complete continuation before acquiring the allocator again.
+    let state = unsafe { &mut *pointer };
+    if status != completion_status
+        || resumed_rsp != entry_rsp
+        || is_active()
+        || dispatch_active.load(Ordering::Acquire)
+        || paging::read_cr3() != state.kernel_cr3
+        || paging::read_cr0() & 8 != state.original_ts
+        || unsafe { descriptors::selected_privilege_stack_top() } != state.bootstrap_stack
+        || interrupts::interrupts_enabled()
+        || !tls_bases_are_zero()
+        || !additional_controls_clear()
+        || !state.cpu.storage_is_cleared()
+        || !state.cpu.linux_entry_is_restored()
+        || !state.cpu.linux_entry_storage_is_cleared()
+    {
+        fail("loader_bootstrap_continuation");
+    }
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
+    let scenario = state.scenario;
     let qualified = !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
+        || state.allocator_service_borrows != 2
+        || state.allocator_nested_denials != 1
         || state.delivery_index
             != if matches!(scenario, 1 | 2) {
                 0
@@ -1434,19 +1556,7 @@ fn run_owned(
         || state.expected_fault != (scenario != 0)
         || !state.native_buffer_cleared
         || state.started != [true; 3]);
-    if status != completion_status
-        || is_active()
-        || dispatch_active.load(Ordering::Acquire)
-        || paging::read_cr3() != state.kernel_cr3
-        || paging::read_cr0() & 8 != state.original_ts
-        || unsafe { descriptors::selected_privilege_stack_top() } != state.bootstrap_stack
-        || interrupts::interrupts_enabled()
-        || !tls_bases_are_zero()
-        || !additional_controls_clear()
-        || !state.tls.storage_is_cleared()
-        || !state.cpu.storage_is_cleared()
-        || !state.cpu.linux_entry_is_restored()
-        || !state.cpu.linux_entry_storage_is_cleared()
+    if !state.tls.storage_is_cleared()
         || state.terminal != [true; 3]
         || state.pending.is_some()
         || state.waiting.is_some()
@@ -1458,6 +1568,15 @@ fn run_owned(
     {
         fail("loader_continuation");
     }
+    qualified
+}
+
+#[inline(never)]
+fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accounting) {
+    // SAFETY: enter_lifetime returned only after bootstrap root/stack, hardware
+    // state and dispatch withdrawal were verified. This is a fresh allocator
+    // borrow and all retained BSS owners remain at their original addresses.
+    let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
     for id in state.identities {
         if !state
             .tasks
@@ -1496,7 +1615,6 @@ fn run_owned(
         fail("loader_final_ownership");
     }
     storage_busy.store(false, Ordering::Release);
-    qualified
 }
 
 pub(super) fn install_gate() -> bool {
@@ -1747,7 +1865,11 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             {
                 fail("loader_peer_exit");
             }
-            state.finish()
+            let stack = state.finish();
+            // SAFETY: The final state borrow ended when finish returned. CPU,
+            // root and TSS are restored, dispatch is withdrawn, and this raw
+            // frame entry retains only the copied bootstrap stack for resume.
+            unsafe { x86_64_application_resume_kernel(completion_status, stack) }
         }
         _ => fail("loader_native_operation"),
     };
@@ -1989,11 +2111,15 @@ pub(super) fn run() -> ! {
         &*plan_storage.0.get().cast::<native_plan>()
     };
     for scenario in 0..7 {
-        let qualified = memory::with_frame_allocator(|allocator| {
+        let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
-            run_owned(allocator, plan, initial, scenario)
+            prepare_lifetime(allocator, plan, initial, scenario);
+            initial
         })
         .unwrap_or_else(|e| fail(e.reason()));
+        let qualified = enter_lifetime();
+        memory::with_frame_allocator(|allocator| finish_lifetime(allocator, initial))
+            .unwrap_or_else(|e| fail(e.reason()));
         emit_observation(plan, qualified);
         if !qualified {
             fail("loader_unqualified_run_after_cleanup");
@@ -2220,7 +2346,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"{}","scenario":{},"raw_calls":{},"caller_returns":{},"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"context_queries":{},"copy_scratch_cleared":true,"copy_journal_cleared":true,"stage_cleared":{},"native_buffer_cleared":{},"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"{}","scenario":{},"raw_calls":{},"caller_returns":{},"native_calls":{},"retired_tasks":3,"copy_attempts":{},"copy_successes":{},"copy_rejections":{},"context_queries":{},"allocator_service_borrows":{},"allocator_nested_denials":{},"copy_scratch_cleared":true,"copy_journal_cleared":true,"stage_cleared":{},"native_buffer_cleared":{},"source_cleared":true,"tls_cleared":true,"cpu_restored":true,"resources_restored":true,"request_cleared":true}}"#,
         if qualified { "passed" } else { "unqualified" },
         if qualified { "info" } else { "error" },
         scenario,
@@ -2231,6 +2357,8 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         successes,
         rejections,
         state.context_queries,
+        state.allocator_service_borrows,
+        state.allocator_nested_denials,
         !state.deliveries[state.delivery_index].staged
             && state.stage_bytes.iter().all(|byte| *byte == 0),
         state.native_buffer_cleared
