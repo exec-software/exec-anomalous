@@ -9,10 +9,14 @@
 
 #[path = "arena.rs"]
 mod allocation;
+mod console;
 mod program_startup;
 mod startup;
 
 pub use allocation::{arena, arena_error};
+pub use console::{
+    console_error, console_transport, console_writer, maximum_write_bytes,
+};
 pub use program_startup::{
     maximum_arena_bytes, maximum_edition_bytes, minimum_arena_bytes, program_descriptor,
     granted_handle, program_startup_error, program_startup_size, service,
