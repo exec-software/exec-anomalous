@@ -4,7 +4,10 @@ use super::application_cpu::{self, x86_64_application_enter, x86_64_application_
 use super::linux_loader_plan::native_plan;
 use super::linux_loader_reply::{caller_read, caller_read_capacity, frame_words, returned_frame};
 use super::linux_loader_source::source_controller;
-use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
+use super::owned_execution::{
+    loader_mapping_context, loader_mapping_observation, owned_execution_group, tls_bases_are_zero,
+    user_stack_top,
+};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
 use super::{descriptors, exceptions, interrupts, linux_syscall, paging, task_tls};
 use crate::circle::circle_table;
@@ -21,6 +24,7 @@ use crate::scheduler::{
 use crate::task::{task_state, task_table};
 use crate::time::monotonic_instant;
 use anomalous_veil_protocol::source_read::{source_binding, source_request};
+use anomalous_veil_protocol::{native_status, source_mapping::source_mapping_request};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
@@ -187,6 +191,11 @@ struct runtime {
     allocator_live_accounting: frame_accounting,
     allocator_service_borrows: u64,
     allocator_nested_denials: u64,
+    mapping_preparations: u64,
+    mapping_rejections: u64,
+    mapping_sequence: u64,
+    mapping_observation: loader_mapping_observation,
+    mapping_readback: [u8; 4096],
     // Four bounded copyouts per proof lifetime; never moved through the stack.
     deliveries: [delivery_observation; 4],
     delivery_index: usize,
@@ -771,6 +780,107 @@ impl runtime {
             fail("loader_allocator_probe_effect");
         }
     }
+    #[inline(never)]
+    fn probe_source_mapping(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        if !self.authenticated_request(self.sequence)
+            || self.waiting.is_some()
+            || interrupts::interrupts_enabled()
+            || !self.file_proof_complete
+            || !self.scratch_is_clear()
+            || self.mapping_readback.iter().any(|byte| *byte != 0)
+        {
+            fail("loader_mapping_probe_phase");
+        }
+        let frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, frame) {
+            fail("loader_mapping_probe_frame");
+        }
+        // SAFETY: The sealed caller remains blocked on this retained complete
+        // supervisor frame throughout the synchronous IF/NMI-excluded probe.
+        let before = frame_words(unsafe { ptr::read(frame) });
+        if self.reply_frames[self.raw_calls as usize - 1][0] != before {
+            fail("loader_mapping_probe_pending_frame");
+        }
+        let sequence = self.sequence;
+        let pending = self.pending.as_ref().unwrap().correlation_words();
+        let invocation = self.request;
+        let request = source_mapping_request::decode(
+            sequence,
+            self.file_binding,
+            [
+                value.destination_index,
+                value.source_index,
+                value.data,
+                value.register_10,
+                value.register_8,
+                value.register_9,
+            ],
+        );
+        let result = match request {
+            Err(status) => Err(status),
+            Ok(_) if self.mapping_preparations != 0 => Err(native_status::invalid),
+            Ok(request) => {
+                let reader = self
+                    .file_source
+                    .reader()
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                memory::with_frame_allocator(|allocator| {
+                    if allocator.accounting() != self.allocator_live_accounting {
+                        fail("loader_mapping_probe_initial_accounting");
+                    }
+                    // SAFETY: Genuine reader and exact sealed caller stay
+                    // borrowed. The existing execution alias and disjoint BSS
+                    // buffers remain live; no guest transfer occurs here.
+                    unsafe {
+                        self.execution.probe_loader_mapping(
+                            allocator,
+                            loader_mapping_context {
+                                tasks: &self.tasks,
+                                circles: &self.circles,
+                                scheduler: &self.scheduler,
+                                authorization: self.pending.as_ref().unwrap(),
+                                binding: self.file_binding,
+                            },
+                            request,
+                            &reader,
+                            (&mut self.copy_scratch, &mut self.mapping_readback),
+                        )
+                    }
+                })
+                .unwrap_or_else(|e| fail(e.reason()))
+            }
+        };
+        if !self.authenticated_request(sequence)
+            || self.sequence != sequence
+            || self.pending.as_ref().unwrap().correlation_words() != pending
+            || self.request != invocation
+            || self.waiting.is_some()
+            || frame_words(unsafe { ptr::read(frame) }) != before
+            || !self.scratch_is_clear()
+            || self.mapping_readback.iter().any(|byte| *byte != 0)
+        {
+            fail("loader_mapping_probe_effect");
+        }
+        match result {
+            Ok(observation) => {
+                self.mapping_preparations = 1;
+                self.mapping_sequence = sequence;
+                self.mapping_observation = observation;
+                (
+                    0,
+                    observation.population.populated_pages,
+                    observation.virtual_pages,
+                )
+            }
+            Err(status) => {
+                self.mapping_rejections = self
+                    .mapping_rejections
+                    .checked_add(1)
+                    .unwrap_or_else(|| fail("loader_mapping_rejections_exhausted"));
+                (status as u64, 0, 0)
+            }
+        }
+    }
     fn context(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(value.destination_index)
             || value.data != 80
@@ -1279,6 +1389,12 @@ fn initialize(
         );
         ptr::addr_of_mut!((*pointer).allocator_service_borrows).write(0);
         ptr::addr_of_mut!((*pointer).allocator_nested_denials).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_preparations).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_rejections).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_sequence).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_observation)
+            .write(loader_mapping_observation::default());
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).mapping_readback), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
@@ -1522,6 +1638,10 @@ fn enter_lifetime() -> bool {
         || !state.file_proof_complete
         || state.allocator_service_borrows != 2
         || state.allocator_nested_denials != 1
+        || state.mapping_preparations != u64::from(scenario == 0)
+        || state.mapping_rejections != if scenario == 0 { 9 } else { 0 }
+        || state.mapping_sequence != if scenario == 0 { state.raw_calls } else { 0 }
+        || state.mapping_readback.iter().any(|byte| *byte != 0)
         || state.delivery_index
             != if matches!(scenario, 1 | 2) {
                 0
@@ -1851,6 +1971,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         }
         23 if state.selected == 2 && state.started[2] => {
             reply = state.read_file_source(value);
+            frame
+        }
+        25 if state.selected == 2 && state.started[2] => {
+            reply = state.probe_source_mapping(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -2309,6 +2433,29 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     );
     emit_hex(&mut serial, &state.service_report);
     let _ = writeln!(serial, r#""}}"#);
+    let mapping = state.mapping_observation;
+    let population = mapping.population;
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.mapping_cancel","level":"info","scenario":{},"sequence":{},"preparations":{},"rejections":{},"base":{},"byte_length":{},"virtual_pages":{},"source_bytes":{},"source_fnv64":{},"destination_fnv64":{},"zero_bytes":{},"populated_pages":{},"absent_pages":{},"table_frames":{},"caller_tree_fnv64":{},"cleanup_retries":{},"unpublished":true,"cancelled":{},"accounting_restored":true,"caller_preserved":true,"scratch_cleared":true}}"#,
+        scenario,
+        state.mapping_sequence,
+        state.mapping_preparations,
+        state.mapping_rejections,
+        mapping.virtual_address,
+        mapping.byte_length,
+        mapping.virtual_pages,
+        population.source_bytes,
+        population.source_fnv64,
+        population.destination_fnv64,
+        population.zero_bytes,
+        population.populated_pages,
+        population.absent_pages,
+        population.table_frames,
+        mapping.table_fingerprint,
+        mapping.cleanup_retries,
+        state.mapping_preparations == 1,
+    );
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,
@@ -2381,7 +2528,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         );
     }
 }
-fn fail(reason: &'static str) -> ! {
+pub(super) fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let _ = writeln!(
         serial_port::com1(),

@@ -9,6 +9,7 @@ use anomalous_veil_protocol::file_service::{
     source_error,
 };
 use anomalous_veil_protocol::stage_operation;
+use anomalous_veil_protocol::{loader_mapping_policy, source_mapping};
 
 const context_operation: u64 = 24;
 const context_size: usize = 80;
@@ -377,6 +378,53 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
     true
 }
 
+fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
+    let arguments = request.arguments();
+    for (index, value, status) in [
+        (0, request.sequence() - 1, native_status::invalid),
+        (1, request.grant() ^ 1, native_status::denied),
+        (5, request.permissions() | 2, native_status::invalid),
+        (2, request.base() + 1, native_status::invalid),
+        (3, u64::MAX, native_status::invalid),
+        (
+            3,
+            source_mapping::page_limit * source_mapping::page_size + 1,
+            native_status::invalid,
+        ),
+        (
+            4,
+            request.populated_byte_length() ^ 1,
+            native_status::invalid,
+        ),
+        (2, 0x6000_0000, native_status::invalid),
+    ] {
+        let mut invalid = arguments;
+        invalid[index] = value;
+        let reply = call(source_mapping::source_mapping_operation, invalid);
+        assert_eq!(
+            (reply.status, reply.value, reply.auxiliary),
+            (status as u64, 0, 0)
+        );
+    }
+    let prepared = call(source_mapping::source_mapping_operation, arguments);
+    assert_eq!(
+        (prepared.status, prepared.value, prepared.auxiliary),
+        (
+            native_status::ok as u64,
+            request.data_pages(),
+            request.virtual_pages()
+        )
+    );
+    // The controller consumes this proof once, even though it cancels and
+    // publishes nothing. A duplicate must preserve the first observation and
+    // must not acquire another allocation. This remains a native result only.
+    let replayed = call(source_mapping::source_mapping_operation, arguments);
+    assert_eq!(
+        (replayed.status, replayed.value, replayed.auxiliary),
+        (native_status::invalid as u64, 0, 0)
+    );
+}
+
 pub(super) fn run(
     mut current: invocation,
     path: &mut [u8; loader_policy::pathname_read_budget],
@@ -674,14 +722,28 @@ pub(super) fn run(
                 handle = Some(selected);
             }
             _ => {
-                write_report(report(
-                    &service,
-                    owner,
-                    handle,
-                    mode,
-                    sequence,
-                    acknowledged,
-                ));
+                let before = report(&service, owner, handle, mode, sequence, acknowledged);
+                write_report(before);
+                if mode == 0
+                    && let Some(mapping) = handle.and_then(|selected| {
+                        loader_mapping_policy::first_file_mapping(
+                            current,
+                            source.binding,
+                            &service,
+                            owner,
+                            selected,
+                            snapshot,
+                        )
+                    })
+                {
+                    mapping_preparation_probes(mapping);
+                    assert!(caller_context::query(sequence) == context);
+                    assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
+                    assert_eq!(
+                        report(&service, owner, handle, mode, sequence, acknowledged),
+                        before
+                    );
+                }
                 retire(sequence);
             }
         }

@@ -10,6 +10,7 @@ const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
 const delivery_event: &str = "kernel.linux_loader_entry_test.file_delivery";
 const service_event: &str = "kernel.linux_loader_entry_test.file_service";
+const mapping_event: &str = "kernel.linux_loader_entry_test.mapping_cancel";
 const containment_event: &str = "kernel.linux_loader_entry_test.containment";
 
 fn check(condition: bool, reason: &str) -> Result<(), String> {
@@ -302,6 +303,8 @@ pub(super) fn verify(
         }
         let service = next(&records, &mut cursor, service_event, scenario)?;
         verify_service(&service, &flow, scenario)?;
+        let mapping = next(&records, &mut cursor, mapping_event, scenario)?;
+        verify_mapping_cancel(&mapping, &flow, file, scenario)?;
         let containment = next(&records, &mut cursor, containment_event, scenario)?;
         verify_containment(&containment, &flow, scenario, faults)?;
         let passed = next(&records, &mut cursor, events[18], scenario)?;
@@ -560,6 +563,16 @@ fn verify_flow(
                             !copied.is_empty(),
                             "terminal path classification lacks bytes",
                         )?;
+                    }
+                    check(
+                        copied.is_empty(),
+                        "first mmap unexpectedly copied a pathname",
+                    )?;
+                    require_number(&boundary, events[9], "sequence", 11)?;
+                    require_number(&boundary, events[9], "number", 9)?;
+                    for (index, expected) in [0, 2_231_696, 1, 0x802, 3, 0].into_iter().enumerate()
+                    {
+                        require_number(&boundary, events[9], &format!("arg{index}"), expected)?;
                     }
                 } else {
                     check(
@@ -830,6 +843,97 @@ fn verify_service(record: &structured_record, flow: &flow, scenario: u64) -> Res
     )
 }
 
+fn verify_mapping_cancel(
+    record: &structured_record,
+    flow: &flow,
+    file: &[u8],
+    scenario: u64,
+) -> Result<(), String> {
+    let numeric_fields = [
+        "sequence",
+        "preparations",
+        "rejections",
+        "base",
+        "byte_length",
+        "virtual_pages",
+        "source_bytes",
+        "source_fnv64",
+        "destination_fnv64",
+        "zero_bytes",
+        "populated_pages",
+        "absent_pages",
+        "table_frames",
+        "caller_tree_fnv64",
+        "cleanup_retries",
+    ];
+    let boolean_fields = [
+        "unpublished",
+        "cancelled",
+        "accounting_restored",
+        "caller_preserved",
+        "scratch_cleared",
+    ];
+    let fields = numeric_fields
+        .into_iter()
+        .chain(boolean_fields)
+        .collect::<Vec<_>>();
+    require_control_header(record, mapping_event, &fields)?;
+    for field in boolean_fields {
+        require_bool(
+            record,
+            mapping_event,
+            field,
+            field != "cancelled" || scenario == 0,
+        )?;
+    }
+    if scenario != 0 {
+        for field in numeric_fields {
+            require_number(record, mapping_event, field, 0)?;
+        }
+        return Ok(());
+    }
+    let boundary = flow
+        .boundaries
+        .last()
+        .ok_or("mapping lacks terminal boundary")?;
+    let sequence = required_number(boundary, events[9], "sequence")?;
+    let byte_length = required_number(boundary, events[9], "arg1")?;
+    let rounded = byte_length
+        .checked_add(4095)
+        .map(|length| length & !4095)
+        .filter(|length| *length != 0 && *length <= 2048 * 4096)
+        .ok_or("mapping request exceeds checked page budget")?;
+    let source_bytes = (file.len() as u64).min(rounded);
+    let populated_pages = source_bytes.div_ceil(4096);
+    let virtual_pages = rounded / 4096;
+    let source_fnv64 = linux_loader_entry_artifact::fnv64(&file[..source_bytes as usize]);
+    // At this independently fixed, 1-GiB-aligned proof base, the detached tree
+    // has one root, one PDPT and one PD plus one leaf table per populated 2MiB.
+    // Absent virtual tail pages must not allocate backing or extra leaf tables.
+    for (field, expected) in [
+        ("sequence", sequence),
+        ("preparations", 1),
+        ("rejections", 9),
+        ("base", 0x1_0000_0000),
+        ("byte_length", byte_length),
+        ("virtual_pages", virtual_pages),
+        ("source_bytes", source_bytes),
+        ("source_fnv64", source_fnv64),
+        ("destination_fnv64", source_fnv64),
+        ("zero_bytes", populated_pages * 4096 - source_bytes),
+        ("populated_pages", populated_pages),
+        ("absent_pages", virtual_pages - populated_pages),
+        ("table_frames", 3 + populated_pages.div_ceil(512)),
+        ("cleanup_retries", 0),
+    ] {
+        require_number(record, mapping_event, field, expected)?;
+    }
+    check(
+        required_number(record, mapping_event, "caller_tree_fnv64")? != 0,
+        "mapping caller_tree_fnv64 witness is empty",
+    )
+}
+
 fn verify_containment(
     record: &structured_record,
     flow: &flow,
@@ -904,7 +1008,8 @@ fn verify_passed(
         .iter()
         .filter(|delivery| !delivery.metadata)
         .count() as u64;
-    let queries = raw - 3 - u64::from(unknown_scenario(scenario)) + source_reads;
+    let queries =
+        raw - 3 - u64::from(unknown_scenario(scenario)) + source_reads + u64::from(scenario == 0);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(scenario != 0);
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -913,7 +1018,9 @@ fn verify_passed(
     // metadata publication has no source access. Its first operation also probes
     // a bad destination and an unstaged completion before admitting a journal;
     // these two rejected gates do not belong to its later 8/4 journal counts.
-    // The full source stream is separate.
+    // The full source stream is separate. The normal terminal adds ten native
+    // mapping gates and one context recheck already counted above; none replies
+    // to the pending Linux invocation.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -928,7 +1035,8 @@ fn verify_passed(
         + queries
         + 13 * deliveries
         + source_reads
-        + metadata_probes;
+        + metadata_probes
+        + 10 * u64::from(scenario == 0);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -1296,15 +1404,14 @@ mod tests {
                 );
             }
             if scenario == 0 {
-                // Only this fixture chooses a terminal number. The physical
-                // oracle must inspect the actual next request after the second
-                // positional read and reject supported calls as terminals.
+                // Only syscall9 with the observed full mmap shape may qualify.
+                // The parameter retains alternate syscalls for negative tests.
                 operation(
                     &mut records,
                     scenario,
                     11,
                     terminal_number,
-                    [3, stack_end - 1024, 0, 0, 17, 19],
+                    [0, 2_231_696, 1, 0x802, 3, 0],
                     (-38i64) as u64,
                     false,
                     None,
@@ -1423,6 +1530,39 @@ mod tests {
             .collect::<Vec<_>>();
             string(&mut service, "report_hex", &hex(&report));
             records.push(service);
+            let mut mapping = record(mapping_event, scenario);
+            // These fixture values do not call the production mapping decoder
+            // or oracle. The 8193-byte patterned file occupies three pages;
+            // the observed mmap requests 545 pages and leaves a 542-page tail.
+            for (field, value) in [
+                ("sequence", 11),
+                ("preparations", 1),
+                ("rejections", 9),
+                ("base", 0x1_0000_0000),
+                ("byte_length", 2_231_696),
+                ("virtual_pages", 545),
+                ("source_bytes", 8193),
+                ("source_fnv64", file_hash),
+                ("destination_fnv64", file_hash),
+                ("zero_bytes", 4095),
+                ("populated_pages", 3),
+                ("absent_pages", 542),
+                ("table_frames", 4),
+                ("caller_tree_fnv64", 0x1234_5678_90ab_cdef),
+                ("cleanup_retries", 0),
+            ] {
+                number(&mut mapping, field, if scenario == 0 { value } else { 0 });
+            }
+            flag(&mut mapping, "cancelled", scenario == 0);
+            for field in [
+                "unpublished",
+                "accounting_restored",
+                "caller_preserved",
+                "scratch_cleared",
+            ] {
+                flag(&mut mapping, field, true);
+            }
+            records.push(mapping);
             let mut containment = record(containment_event, scenario);
             for (key, value) in [
                 ("fault_vector", if scenario == 0 { 0 } else { 6 }),
@@ -1448,13 +1588,13 @@ mod tests {
                 ("caller_returns", raw - 1),
                 (
                     "native_calls",
-                    [124, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
+                    [135, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
                 ),
                 ("retired_tasks", 3),
                 ("copy_attempts", copied + 18),
                 ("copy_successes", copied),
                 ("copy_rejections", 18),
-                ("context_queries", [11, 5, 5, 7, 7, 8, 8][scenario as usize]),
+                ("context_queries", [12, 5, 5, 7, 7, 8, 8][scenario as usize]),
                 ("allocator_service_borrows", 2),
                 ("allocator_nested_denials", 1),
             ] {
@@ -1545,13 +1685,236 @@ mod tests {
     }
 
     #[test]
-    fn derives_positional_lengths_offsets_and_terminal_syscalls_independently() {
-        for (offset, count) in [(0, 1), (64, 840), (8192, 512), (7000, u64::MAX)] {
-            for terminal in [9, 10, 1024] {
-                let (records, plan, source) =
-                    fixture_with_pread(832, false, true, offset, count, terminal);
-                verify_fixture(&records, &plan, &source).unwrap();
+    fn requires_typed_mapping_cancellation_evidence_in_every_lifetime() {
+        let (records, plan, source) = fixture(17, false, true);
+        verify_fixture(&records, &plan, &source).unwrap();
+        for scenario in 0..7 {
+            let index = records
+                .iter()
+                .position(|record| {
+                    event(record).unwrap() == mapping_event
+                        && required_number(record, mapping_event, "scenario").unwrap() == scenario
+                })
+                .unwrap();
+            for (field, expected) in &records[index] {
+                let mutations = match expected {
+                    json_scalar::number(value) => {
+                        let value = value.parse::<u64>().unwrap();
+                        let incorrect = if field == "caller_tree_fnv64" && scenario == 0 {
+                            0
+                        } else {
+                            value ^ 1
+                        };
+                        vec![
+                            None,
+                            Some(json_scalar::number(incorrect.to_string())),
+                            Some(json_scalar::string(value.to_string())),
+                            Some(json_scalar::boolean(value != 0)),
+                            Some(json_scalar::null),
+                        ]
+                    }
+                    json_scalar::boolean(value) => vec![
+                        None,
+                        Some(json_scalar::boolean(!value)),
+                        Some(json_scalar::number(u64::from(*value).to_string())),
+                        Some(json_scalar::string(value.to_string())),
+                        Some(json_scalar::null),
+                    ],
+                    _ => continue,
+                };
+                for value in mutations {
+                    let mut changed = records.clone();
+                    if let Some(value) = value {
+                        changed[index].insert(field.clone(), value);
+                    } else {
+                        changed[index].remove(field);
+                    }
+                    assert!(
+                        verify_fixture(&changed, &plan, &source).is_err(),
+                        "scenario{scenario}:{field}"
+                    );
+                }
             }
+        }
+    }
+
+    #[test]
+    fn rejects_mapping_geometry_hash_replay_and_cleanup_substitutions() {
+        let (records, plan, source) = fixture(17, false, true);
+        let index = records
+            .iter()
+            .position(|record| event(record).unwrap() == mapping_event)
+            .unwrap();
+        for (field, value) in [
+            ("preparations", 0),
+            ("preparations", 2),
+            ("rejections", 0),
+            ("rejections", 8),
+            ("rejections", 10),
+            ("sequence", 10),
+            ("base", 0x6000_0000),
+            ("byte_length", 545 * 4096),
+            ("virtual_pages", 3),
+            ("source_bytes", 8192),
+            ("source_fnv64", 0),
+            ("destination_fnv64", 0),
+            ("zero_bytes", 0),
+            ("populated_pages", 545),
+            ("absent_pages", 0),
+            ("table_frames", 5),
+            ("caller_tree_fnv64", 0),
+            ("cleanup_retries", 1),
+        ] {
+            let mut changed = records.clone();
+            number(&mut changed[index], field, value);
+            let reason = verify_fixture(&changed, &plan, &source)
+                .err()
+                .expect("substituted mapping evidence qualified");
+            assert!(reason.contains(field), "{field}:{value}:{reason}");
+        }
+        let mut changed = records.clone();
+        let hash = required_number(&changed[index], mapping_event, "source_fnv64").unwrap() ^ 1;
+        number(&mut changed[index], "source_fnv64", hash);
+        number(&mut changed[index], "destination_fnv64", hash);
+        assert!(verify_fixture(&changed, &plan, &source).is_err());
+        // A self-consistent but shorter mapping cannot replace the complete
+        // reservation requested by the still-unanswered Linux invocation.
+        let mut changed = records.clone();
+        for (field, value) in [
+            ("byte_length", 8193),
+            ("virtual_pages", 3),
+            ("absent_pages", 0),
+        ] {
+            number(&mut changed[index], field, value);
+        }
+        assert!(verify_fixture(&changed, &plan, &source).is_err());
+    }
+
+    #[test]
+    fn first_mapping_requires_exact_pending_shape_and_never_a_linux_return() {
+        let (records, plan, source) = fixture(17, false, true);
+        let index = records
+            .iter()
+            .position(|record| {
+                event(record).unwrap() == events[9]
+                    && required_number(record, events[9], "scenario").unwrap() == 0
+                    && required_number(record, events[9], "sequence").unwrap() == 11
+            })
+            .unwrap();
+        let arguments = [0, 2_231_696, 1, 0x802, 3, 0];
+        for (argument, value) in [
+            (0, 0x1_0000_0000),
+            (1, 0),
+            (1, 2_231_697),
+            (1, u64::MAX),
+            (2, 3),
+            (2, (1 << 32) | 1),
+            (3, 2),
+            (3, 0x812),
+            (4, 4),
+            (4, (1 << 32) | 3),
+            (5, 4096),
+        ] {
+            let mut altered = arguments;
+            altered[argument] = value;
+            let mut operation_records = Vec::new();
+            operation(
+                &mut operation_records,
+                0,
+                11,
+                9,
+                altered,
+                (-38i64) as u64,
+                false,
+                None,
+            );
+            let mut changed = records.clone();
+            changed[index..index + 2].clone_from_slice(&operation_records);
+            assert!(
+                verify_fixture(&changed, &plan, &source).is_err(),
+                "arg{argument}"
+            );
+        }
+        for syscall in [10, 1024] {
+            let (changed, plan, source) = fixture_with_pread(17, false, true, 64, 840, syscall);
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        }
+        let mut operation_records = Vec::new();
+        operation(
+            &mut operation_records,
+            0,
+            11,
+            9,
+            arguments,
+            0x1_0000_0000,
+            true,
+            None,
+        );
+        let mut changed = records;
+        changed[index..index + 2].clone_from_slice(&operation_records);
+        let reason = verify_fixture(&changed, &plan, &source)
+            .err()
+            .expect("native mapping completion became a Linux mmap result");
+        assert!(
+            reason.contains("unqualified syscall was returned"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn mapping_hash_covers_only_the_populated_prefix_of_a_longer_source() {
+        let (records, _, _) = fixture(17, false, true);
+        let mut mapping = records
+            .iter()
+            .find(|record| event(record).unwrap() == mapping_event)
+            .unwrap()
+            .clone();
+        mapping.remove("scenario");
+        let terminal = records
+            .iter()
+            .find(|record| {
+                event(record).unwrap() == events[9]
+                    && required_number(record, events[9], "scenario").unwrap() == 0
+                    && required_number(record, events[9], "sequence").unwrap() == 11
+            })
+            .unwrap()
+            .clone();
+        let flow = flow {
+            boundaries: vec![terminal],
+            open_sequence: 0,
+            read_length: 0,
+            deliveries: Vec::new(),
+            copy_bytes: 0,
+            scoped_misses: 0,
+        };
+        let rounded = 545 * 4096;
+        let mut file = vec![0x5a; rounded + 1];
+        file[rounded] = 0xa5;
+        let prefix_hash = linux_loader_entry_artifact::fnv64(&file[..rounded]);
+        for (field, value) in [
+            ("source_bytes", rounded as u64),
+            ("source_fnv64", prefix_hash),
+            ("destination_fnv64", prefix_hash),
+            ("zero_bytes", 0),
+            ("populated_pages", 545),
+            ("absent_pages", 0),
+            ("table_frames", 5),
+        ] {
+            number(&mut mapping, field, value);
+        }
+        verify_mapping_cancel(&mapping, &flow, &file, 0).unwrap();
+        let whole_hash = linux_loader_entry_artifact::fnv64(&file);
+        assert_ne!(whole_hash, prefix_hash);
+        number(&mut mapping, "source_fnv64", whole_hash);
+        number(&mut mapping, "destination_fnv64", whole_hash);
+        assert!(verify_mapping_cancel(&mapping, &flow, &file, 0).is_err());
+    }
+
+    #[test]
+    fn derives_positional_lengths_and_offsets_before_exact_first_mmap() {
+        for (offset, count) in [(0, 1), (64, 840), (8192, 512), (7000, u64::MAX)] {
+            let (records, plan, source) = fixture_with_pread(832, false, true, offset, count, 9);
+            verify_fixture(&records, &plan, &source).unwrap();
         }
     }
 

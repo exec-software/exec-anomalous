@@ -462,6 +462,8 @@ mod rite_test;
 #[cfg_attr(feature = "workspace_dev", allow(dead_code))]
 mod rite_transport;
 mod runtime_mapping;
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+mod runtime_source_mapping;
 #[cfg(any(
     feature = "scheduler_test",
     feature = "supervision_test",

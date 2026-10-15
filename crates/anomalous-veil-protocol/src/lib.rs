@@ -19,6 +19,16 @@ pub mod file_service;
 #[cfg(feature = "source-read")]
 pub mod source_read;
 
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_mapping_policy;
+
 pub const request_size: usize = 80;
 pub const packet_capacity: usize = 4096;
 pub const request_operation: u64 = 16;

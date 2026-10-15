@@ -37,6 +37,29 @@ use crate::scheduler::scheduler_table;
 use crate::scheduler::{scheduler_context, scheduler_error};
 use crate::task::{synthetic_origin_metadata, task_table};
 
+#[cfg(feature = "linux_loader_entry_test")]
+mod loader_mapping_probe;
+
+#[cfg(feature = "linux_loader_entry_test")]
+pub(super) struct loader_mapping_context<'a> {
+    pub tasks: &'a task_table,
+    pub circles: &'a circle_table,
+    pub scheduler: &'a scheduler_table,
+    pub authorization: &'a scheduler_call_authorization,
+    pub binding: anomalous_veil_protocol::source_read::source_binding,
+}
+
+#[cfg(feature = "linux_loader_entry_test")]
+#[derive(Clone, Copy, Default)]
+pub(super) struct loader_mapping_observation {
+    pub population: super::runtime_source_mapping::population_observation,
+    pub virtual_address: u64,
+    pub byte_length: u64,
+    pub virtual_pages: u64,
+    pub table_fingerprint: u64,
+    pub cleanup_retries: u64,
+}
+
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
 pub(super) const user_code_base: u64 = 0x400000;
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
