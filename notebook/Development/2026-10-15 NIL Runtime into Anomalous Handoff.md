@@ -155,17 +155,63 @@ attractive if a C++ freestanding path is actually available.
 
 ## Open questions for the runtime owner
 
+**Answered 2026-10-15.** Full reasoning in
+`2026-10-15 NIL Runtime into Anomalous — Runtime Owner Reply.md`; the decision
+that question 6 turns on is recorded in
+`docs/adr/0093-carry-a-semantic-manifest-in-the-program-image.md`. Summaries
+below, with the reply as the authority.
+
 1. Do we build the interpreter as a bigger **native task profile**, or introduce
    a new "powered vessel" profile? (This is the main ABI-shape decision.)
+   → **A new profile.** The bounded 32 KiB task's value is that it is provable;
+   widening it to fit an interpreter destroys what it exists for. Add a second
+   profile beside it and leave the first untouched.
 2. Edition delivery: embed the NIL in the image, or read it through a file
    service? (Affects image size and the file-service contract.)
+   → **File service.** Embedding makes every program a fresh image, which is the
+   one thing this route was chosen to avoid, and 469 KiB does not fit anyway.
 3. Startup: extend `ANRT`, or add a new descriptor for program images with
    `argv` + exit status?
+   → **A new descriptor.** `ANRT` is 128 bytes with tight invariants already in
+   the field; extending it changes every existing validator for one consumer.
 4. Services: which land first — console write, bounded file/text read, time?
    Multiplexed on one handle or several?
+   → **Console write, then bounded file read, then time** — the order that walks
+   `hello.nil` to `scanner-cli.nil`. **Separate handles** first; multiplexing
+   needs a framing protocol that is itself new surface to qualify.
 5. Rust `no_std` reimplementation vs. C++ freestanding build (option A vs B).
+   → **A (Rust), and the toolchain is not the reason.** `vm.cpp` is 6,330 lines
+   using `<filesystem>`, `<fstream>`, `<iostream>`, `<thread>` and `<locale>`,
+   with 207 `throw` sites; B is a rewrite either way, so it should be a rewrite
+   in the language the kernel is already proved in. The divergence risk gets a
+   concrete gate: a second VM ships when it passes the `matrix.execution`
+   corpus — 32 fixtures with exact output, three comparing emitted NIL schemas
+   against hand-written Ny twins — unmodified.
 6. Must a NIL edition be authenticated/verified before it runs, and who holds
    that authority?
+   → **Yes.** ADR 0093: the edition carries a manifest of authored intent and a
+   reachable authority surface *derived from the artifact rather than declared*,
+   and the loader runs the intersection of that with the interpreter's ceiling,
+   refusing outside it before execution rather than at the call.
+
+### One correction of emphasis
+
+The five corrections above are the sizing half and they all hold. The half that
+is not sizing is that **the image says nothing about itself**: the semantic model
+is entirely at the invocation boundary, while the image side carries fixed
+geometry, a role, a scenario, two handles and 31 bytes of document, and the ELF
+adapter states it conveys "no implied authority".
+
+The interpreter is what makes that urgent rather than eventual. **An interpreter
+is a generic image** — the same bytes run every program — so nothing learned by
+inspecting it describes the workload. That is why question 6 turned out to be
+the load-bearing one rather than the last one.
+
+Two facts verified against the current compiler make it tractable: a Matrix
+`context "..."` annotation already reaches the artifact as `@ai_context(...)`,
+and a NIL edition already names every intrinsic its linked code can reach — a
+file-reading page yields `file`, `path`, `console` in 277,615 bytes where an
+arithmetic page yields no intrinsics at all in 846.
 
 ## Environment facts (verified in this checkout)
 
