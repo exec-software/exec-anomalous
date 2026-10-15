@@ -277,6 +277,23 @@ mapping or Linux reply. The
 [Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records this separate mechanism and its integration requirements.
 
+[ADR 0091](../adr/0091-release-allocator-borrows-before-userspace.md) now
+qualifies allocator access from the authenticated service path. Preparation's
+allocator borrow ends before guest entry; every one of seven lifetimes records
+two ordinary service borrows and one refused nested borrow. Fresh kernel emitted
+reviews, the strict oracle and an independent crosscheck pass identical reviewed
+artifacts under TCG/KVM at 96/320 MiB, preserving caller state and fault cleanup.
+All thirty required/affected regressions and six provisioning refusals pass.
+The final audit retains all failed attempts and records no new observed OOM
+kills; soft-limit reclaim occurred without a hard-cap event. VirtualBox's CPU
+capability refusal and verified poweroff remain separate. The qualified code
+checkpoint is `6e30506`, excluding Claude's later ADR 0094 shared-core work.
+The [Allocator Service Lifetime Log](../../notebook/Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
+records exact source, artifact and receipt identities. Linux still makes ten
+returns before the unanswered first libc `mmap`. Next qualify authenticated
+retained mapping preparation and cancellation while that caller is suspended,
+then integrate root, copy, circle, publication and withdrawal ownership.
+
 Other file operations, dynamic mapping/protection, dependency loading and
 TLS/libc startup remain needed for a real `true` exit and the larger
 Antimatter/Electron environment. This increment does not execute the main `true`

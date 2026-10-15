@@ -315,10 +315,24 @@ observed syscall boundary. The
 [Runtime Mapping Transactions Log](../Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records that work separately from the preceding guest qualification.
 
-Next connect the retained transaction to the suspended caller and native reply.
-Preserve the full requested extent and correct partial-page/beyond-EOF behavior;
-resolve the live allocator borrow before allocating from a service gate and
-qualify combined root, copy, circle, publication and cleanup ownership.
+[ADR 0091](../../docs/adr/0091-release-allocator-borrows-before-userspace.md)
+now qualifies releasing the bootstrap allocator borrow before guest entry and
+ordinary reacquisition from an authenticated native service. Fresh emitted
+reviews and TCG/KVM at 96/320 MiB pass all seven lifetimes: two service borrows,
+one nested refusal, preserved caller state and restored resources. All thirty
+required/affected regressions and six provisioning refusals pass. The final
+audit preserves failed attempts and records no new observed OOM kills; the
+regression build triggered soft-limit reclaim without a hard-cap event.
+VirtualBox retains its separate CPU capability refusal and verified poweroff.
+This qualification uses isolated code checkpoint `6e30506`; Claude's later
+ADR 0094 shared-core work is outside it. The
+[Allocator Service Lifetime Log](../Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
+records the exact evidence and unchanged first-libc-mapping boundary.
+
+Next prepare and cancel the retained mapping transaction for the authenticated,
+suspended caller before publishing a mapping or returning a native reply.
+Preserve the full requested extent and correct partial-page/beyond-EOF behavior,
+then qualify combined root, copy, circle, publication and cleanup ownership.
 Dynamic protection/remapping, further file operations, dependency loading and
 TLS/libc startup remain open before a real `true` exit.
 No heap growth, general guest filesystem, main `true` execution or Linux exit is

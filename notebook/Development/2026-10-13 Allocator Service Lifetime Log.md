@@ -5,7 +5,8 @@ with `origin/main`. ADR 0090 qualified the dormant mapping owner. This increment
 removes the bootstrap allocator borrow across guest execution and proves ordinary
 allocator reacquisition from the authenticated native service path under
 [ADR 0091](../../docs/adr/0091-release-allocator-borrows-before-userspace.md).
-Qualification is pending; the Linux mapping request remains unanswered.
+Qualification was initially pending and completed on 2026-10-15 as recorded
+below. The Linux mapping request remains unanswered.
 
 The user reports HAG is being wired into the Linux Antimatter application. This
 reinforces the existing convergence direction: run that actual application through
@@ -153,3 +154,95 @@ memory audit retains the failed first focused run and failed whole-ELF analysis.
 After the scope and all owned jobs retired, the heavy-work window was released
 for Claude's bounded explicit library tests. Our remaining emitted checks and
 loader boots wait for that window's release.
+
+## Completed qualification on 2026-10-15
+
+The user subsequently directed us to proceed. Claude had not acknowledged or
+claimed the offered test window, and no active compiler or VM was observed.
+Bot chat sequence 42 explicitly withdrew that unclaimed offer and reclaimed
+the heavy-work window. Our remaining scopes ran serially under the unchanged
+guard; the earlier narrow incremental type-check allowance remained separate.
+
+The source qualification remains exactly
+`6e305064fffadc6163055609cd8cff3f46f6fc75`, incorporating code baseline `14e9083`.
+At final audit, HEAD was `41140ad036f679d0d71f9b97baae9dbc2208b2af`, whose only
+changes since that freeze were two Markdown documentation files. The auditor
+separately verifies that ancestry and complete current 558-file non-Markdown
+inventory. This acceptance update also changes only documentation. Claude's
+later shared-core/native-program changes remain outside the qualified source.
+
+`analysis-v4` passes its fresh native diagnostic and distinct schema-2 binding.
+All loaded segments, allocated sections, zero-fill geometry, symbols, fault
+addresses and instructions match the earlier native-only review; fifteen exact
+deployment files also match with the explicit seed. Whole-ELF equality remains
+false. The separately reviewed contract permits only the observed nonallocated
+metadata case, including the exact raw-byte classification. It establishes no
+reuse of previous kernel reviews or physical execution.
+
+`control-v4` passes with 243 reachable functions, no unresolved reachable site
+or cycle, all seven stack transfers and the full recoverable fault path. Its
+emitted bootstrap bound is 36,816 of 65,536 bytes, leaving 28,720 bytes and
+12,336 bytes beyond the required 16 KiB reserve. The largest privileged bound
+is 5,792 of 16,384 bytes, leaving 10,592 bytes. These are emitted-code bounds,
+not measured runtime stack high-water marks. `semantics-v4` independently passes
+eight findings, 228 anchors and 135,168 decoded instruction bytes against the
+final kernel. Root approval pins all three reviews and the full artifact manifest
+before any new loader boot.
+
+`tcg-v1` and `kvm-v1` each pass smoke, retained capture and exact-artifact
+identity. TCG and KVM both pass at 96 and 320 MiB, with 183 records and seven
+fresh lifetimes per boot. All 28 lifetimes have two ordinary service borrows,
+one refused nested borrow, preserved caller state and restored owned resources.
+The strict Rust oracle and separate `physical-crosscheck-v1` pass. Independent
+review of all four actual logs also checks 220 reply frames changing only RAX,
+28 unchanged terminal frames, all four normal delivery journals and the six
+fault-window stage/commit distinctions, peer survival and cleanup witnesses.
+
+Normal execution still makes ten Linux returns and stops at sequence 11,
+syscall 9: `mmap(NULL, 2231696, PROT_READ, MAP_PRIVATE | MAP_DENYWRITE, 3, 0)`,
+at instruction pointer `0x6002995c`. It receives no reply or Linux exit. The
+retained fd 3 offset remains 832 and the service watermark remains 10. These
+results establish allocator access, not libc mapping, dynamic linking or
+Antimatter/Electron execution.
+
+`negative-v1` passes all six missing, wrong-length and corrupt source/libc
+provisioning cases under TCG at 96 MiB. Each rejects before the Linux boundary;
+these logs do not expose independent final physical-resource cleanup accounting.
+`virtualbox-v1` remains a failed semantic qualification: the exact reviewed image
+reports `application_cpu_amd_error_pointers`, then the runner verifies poweroff.
+Do not count that capability refusal as a passing loader boot.
+
+The final audit passes 17 completed scopes covering 80 attempted jobs. It retains
+the failed `focused-v1`, `analysis-v3` and `virtualbox-v1` outcomes explicitly.
+All thirty required/affected regression jobs pass and the CPU workspace image
+is restored. All five development images match the explicitly historical
+turn-start baseline copies. No owned job intervals overlap. Peak guarded memory
+is 4,297,019,392 bytes; minimum sampled host available memory is 13,110,398,976
+bytes. The regression scope accounts for all 4,245 soft-limit events; hard-cap,
+OOM and OOM-kill counters remain zero in our scopes. Host OOM kills stay at the
+preexisting count of two, with no new observed kill or pressure abort. These
+claims cover our sampled scopes, complete runner endings and unit journals.
+
+Final evidence remains in the resume directory named above. SHA-256 identities:
+
+| Evidence | SHA-256 |
+| --- | --- |
+| `source-freeze-v4.json` | `b5cbe9661939c59495c1fc52b7fd45b1628f3d70e463920985d1bae95247e82c` |
+| Final `kernel.elf` | `d24cc7bf698c7439afe5e7e257d8b71da7842462abeb1a4f076420fdc6db0dce` |
+| `focused-v4-artifact/hashes.json` | `84695437eff01ab15acaa60b72085463d7f240b2702d90cf41e5e0c5ef478c7b` |
+| `native-review-crossbinding-v4.json` | `48f6b013cba0dec59814c4a6582493b4c118352b4077eb9949740a400e4047e3` |
+| `kernel-emitted-review-v4.json` | `8a23c09ae83e7d86b6ba5f2365e0533250958e2bb4f8379e00bf30b9a656c467` |
+| `kernel-emitted-semantics-v4.json` | `cf938761d6dc1ef41d8cd1e2b26faf55d677063611ce982a6d5c640fe5841b81` |
+| `reviewed-image-v1.json` | `54701dade9345f4215cce782a569f12dca070d8db0fcc297f1492c56d3bb634f` |
+| `physical-crosscheck-v1-receipt.json` | `8d4e0ef463ce7874e4877ca431f99a7327a9cac223b43e904f8401d1d150c4c0` |
+| `negative-v1/receipt.json` | `8400d7b9dbd4803dd874f1cfc4df9393537dce5caa50ec515a2033b81bd25035` |
+| `vbox-v1-final/receipt.json` | `e8a98d2b099500fd7c01b7f98e310c91487417baac85714722b70f25cbb2f405` |
+| `memory-audit-final-v1.json` | `554d471456c1a34d8f09d4f079a6c2fe3f68029ae82cf377ed1c97f75138f6eb` |
+| `final-audit-v1.json` | `0c0833cce29b9552df9531b6b45dc224fc53c7a54f6815f8ab5d7e2e90e0d44b` |
+
+Accept ADR 0091 for this bounded scope. The next increment can prepare and cancel
+the retained mapping candidate through authenticated suspended-caller authority,
+keeping sequence 11 unanswered. It must preserve the requested extent,
+partial-page and beyond-EOF behavior, immutable retained source and private
+physical access. Combined root, copy, circle, publication, TLB withdrawal and
+cleanup ownership remain subsequent integration gates before the mapping reply.
