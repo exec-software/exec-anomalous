@@ -57,6 +57,41 @@ pub mod service {
     pub const known: u64 = console_write | file_read | clock_read;
 }
 
+/// A handle a launch actually granted, which cannot be written down any other
+/// way.
+///
+/// Returning a bare `u64` would make the launch-time check advisory: code
+/// inside the task could name any number it liked and the type system would
+/// not object. On every mainstream system a console handle is an integer in a
+/// table, and guessing, inheriting or reusing one is a well-worn way in.
+///
+/// So the number leaves this module only inside a value that nothing outside
+/// can construct. Holding one *is* the proof that the launch granted it. The
+/// kernel's live binding remains authoritative -- this cannot make a forged
+/// handle work -- but it makes a forged handle something you cannot casually
+/// express, and the grant travels with the handle rather than beside it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct granted_handle {
+    value: u64,
+    family: u64,
+}
+
+impl granted_handle {
+    /// The raw value, for the one place that must speak to the kernel.
+    ///
+    /// Deliberately the only way out, and deliberately not `From`/`Into`: a
+    /// conversion that reads as incidental is one that spreads.
+    pub const fn raw(&self) -> u64 {
+        self.value
+    }
+
+    /// Which family this handle was granted for, so a caller cannot pass a
+    /// console handle to a file service and have it look well-typed.
+    pub const fn family(&self) -> u64 {
+        self.family
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum program_startup_error {
     arena,
@@ -155,8 +190,17 @@ impl program_descriptor {
     pub const fn edition_length(&self) -> u64 {
         self.edition_length
     }
-    pub const fn console_handle(&self) -> u64 {
-        self.console_handle
+    /// The console, when this launch granted one.
+    ///
+    /// `None` is not an error: a program that only computes is a legitimate
+    /// launch, and asking it to carry a console it may not use would be the
+    /// ambient authority this contract exists to avoid.
+    pub const fn console(&self) -> Option<granted_handle> {
+        if self.granted_services & service::console_write != 0 && self.console_handle != 0 {
+            Some(granted_handle { value: self.console_handle, family: service::console_write })
+        } else {
+            None
+        }
     }
     pub const fn granted_services(&self) -> u64 {
         self.granted_services
@@ -276,6 +320,20 @@ mod tests {
             program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 9, service::known | 1 << 63, b""),
             Err(program_startup_error::services)
         );
+    }
+
+    #[test]
+    fn a_granted_handle_is_the_only_way_to_name_one() {
+        let descriptor = valid();
+        let console = descriptor.console().expect("console_write was granted");
+        assert_eq!(console.raw(), 9);
+        assert_eq!(console.family(), service::console_write);
+
+        // Granting nothing yields nothing to call with, rather than a number
+        // the task could use anyway.
+        let bare = program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 0, 0, b"")
+            .expect("a program that only computes is a legitimate launch");
+        assert!(bare.console().is_none());
     }
 
     #[test]

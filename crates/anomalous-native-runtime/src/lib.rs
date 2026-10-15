@@ -15,6 +15,6 @@ mod startup;
 pub use allocation::{arena, arena_error};
 pub use program_startup::{
     maximum_arena_bytes, maximum_edition_bytes, minimum_arena_bytes, program_descriptor,
-    program_startup_error, program_startup_size, service,
+    granted_handle, program_startup_error, program_startup_size, service,
 };
 pub use startup::{arena_byte_count, startup_descriptor, startup_error, startup_size};
