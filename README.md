@@ -922,6 +922,7 @@ cargo xtask --help
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
 | [oculus](oculus) | Planned Matrix desktop system: session shell, window management, composition |
+| [archon](archon) | Planned Matrix scanning and security-assessment subsystem: findings, rules, analyzers |
 | [runtime](runtime) | Generated, Git-ignored shared Ny runtime (compiler, interpreter, standard library) |
 | [scripts/refresh-ny-runtime.sh](scripts/refresh-ny-runtime.sh) | Build and activate the shared Ny runtime |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
@@ -1037,6 +1038,17 @@ selected by the `.mat` (or `.matrix`) extension. **Oculus** is the planned
 desktop system — session shell, window manager, compositor, workspace model,
 input routing, and appearance — written in Matrix under [oculus](oculus). It is
 a scaffold today; its unit-by-unit plan is [oculus/roadmap.md](oculus/roadmap.md).
+
+**Archon** is the planned scanning and security-assessment subsystem, written
+in Matrix under [archon](archon). It is intended to become a core operating-
+system facility that people and agents use to find security-relevant issues on
+any surface — code, configuration, permissions, dependencies, or runtime state
+— through one machine-readable finding model. It runs standalone today: the
+`archon` command takes paths, picks a rule set by target kind (generic rules
+plus a first Matrix-specific set), and prints findings and a machine-readable
+report line. Its unit-by-unit plan is [archon/roadmap.md](archon/roadmap.md).
+Archon introduces a new platform-level abstraction, so operating-system
+integration is gated on an accepted decision record and does not begin here.
 
 ## Design and code style
 

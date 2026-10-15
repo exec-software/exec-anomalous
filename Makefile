@@ -293,6 +293,13 @@ workspace-virtualbox: workspace-image
 oculus-smoke:
 	$(MAKE) -C oculus smoke
 
+.PHONY: archon-smoke archon-check
+archon-smoke:
+	$(MAKE) -C archon smoke
+
+archon-check:
+	$(MAKE) -C archon check
+
 check:
 	cargo fmt --all -- --check
 	python3 scripts/native-interactive-proof-test.py
