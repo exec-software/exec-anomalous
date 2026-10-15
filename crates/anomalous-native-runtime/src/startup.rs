@@ -1,7 +1,7 @@
 pub const startup_size: usize = 128;
 pub const arena_byte_count: u64 = 32768;
 const text_capacity: usize = 31;
-const user_end: u64 = 0x0000_8000_0000_0000;
+pub(crate) const user_end: u64 = 0x0000_8000_0000_0000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum startup_error {
