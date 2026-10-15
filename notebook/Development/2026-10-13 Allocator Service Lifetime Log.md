@@ -44,5 +44,56 @@ ordinary acquisition, nested refusal before callback execution, and subsequent
 reacquisition while preserving authenticated caller state. The native response
 and Linux syscall behavior remain unchanged.
 
-Focused tests, fresh emitted review, four physical boots, provisioning refusals,
-VirtualBox capability observation and required/affected regressions are pending.
+The original focused scope passed eight jobs: formatting, a 490-file source
+freeze, 378 xtask tests, 626 kernel tests, both strict lint checks, a fresh image
+and its retained capture. The following analysis scope captured the kernel
+inventory and bound unchanged native bytes to the preceding native-only review.
+Neither scope executed a guest. Fresh kernel emitted acceptance, physical boots,
+provisioning refusals, VirtualBox observation and the regression matrix were not
+completed before interruption. Commit `86af265` subsequently retained this
+implementation with qualification still pending.
+
+## Resume on 2026-10-15
+
+Resume from `5a0c9b1` in the isolated checkout
+`/home/nathan/Documents/Codex/2026-10-03/let/work/anomalous-elf-qualification`.
+Claude is developing the native NIL program launch and console-service route
+under ADRs 0092 and 0093. Coordination uses Antimatter's `anomalous` Bot chat
+channel through its external inbox. The work is separate from this Linux-loader
+profile; it does not widen the earlier native runtime fixture. Heavy builds and
+VM runs are serialized across the two efforts.
+
+The allocator runtime and transcript oracle are unchanged from `86af265`, but
+the shared ELF adapter, native runtime and other sources have advanced. The old
+source freeze cannot qualify this new checkpoint. Fresh evidence belongs in
+`/home/nathan/Documents/Codex/2026-10-03/let/work/allocator-service-lifetime-resume`.
+The unchanged guard is loaded through a narrow adapter that verifies its hash
+and changes only the checkout root. Its memory policy and limits remain the
+same; Cargo outputs stay inside the isolated checkout. Historical baseline
+image copies remain explicitly identified as historical comparison inputs.
+
+New qualification is in progress. No live mapping publication or additional
+Linux return is claimed.
+
+The first resumed focused scope passed formatting, its fresh 558-file freeze,
+378 xtask tests and 626 kernel tests, then stopped on
+`clippy::manual_range_contains` in the newer native program startup contract.
+No image or guest execution followed that failure. Retain `focused-v1` as a
+failed attempt. Its peak was 893,575,168 bytes; host OOM kills stayed at the
+preexisting count of two and all cgroup OOM/max/high counters remained zero.
+At that point, the equivalent inclusive-range check was repaired in this isolated
+checkout, with the finding shared through Bot chat. A new source freeze and
+focused scope were required after the repair.
+
+`focused-v2` passed all eight jobs on the temporary range-check repair, including
+378 host tests, 626 kernel tests, strict lint and image capture. Its peak was
+1,809,817,600 bytes, with no new OOM or pressure abort. It did not boot a guest.
+Claude meanwhile committed both the equivalent range repair and an unused test
+import fix as `14e9083b369c2a909c70fc3ffa61079ac06dc22c`. The local duplicate
+was removed and the isolated checkout fast-forwarded to that commit. Retain
+v2 as its own successful snapshot, not qualification of the subsequently updated
+source. Fresh v3 qualification will bind the committed fixes.
+
+After the completed v2 scope, the heavy-work window was explicitly released to
+Claude. Further heavy runs require acknowledgement before either agent starts;
+ordinary source editing and lightweight evidence preparation remain independent.
