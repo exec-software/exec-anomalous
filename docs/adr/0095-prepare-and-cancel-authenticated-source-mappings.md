@@ -1,6 +1,6 @@
 # ADR 0095: Prepare and cancel authenticated source mappings
 
-- Status: Proposed; implementation qualification pending
+- Status: Accepted; authenticated unpublished preparation/cancellation qualified
 - Date: 2026-10-15
 - Builds on: ADRs 0079, 0089, 0090 and 0091
 
@@ -79,3 +79,35 @@ OOM guard, retain failed attempts, and record VirtualBox separately.
 This operation does not qualify mapping publication, combined caller/root/copy/
 circle ownership, TLB withdrawal, descriptor closure across a persistent mapping,
 dynamic linking, Linux exit or Antimatter execution. Those remain later steps.
+
+## Qualification on 2026-10-15
+
+Accepted for code `3e3239cd629d9aafd007a6d077e31c843993387b` and its complete
+563-file non-Markdown source inventory. Fresh kernel and native emitted reviews
+cover the changed allocation, population, cancellation and return paths; no
+preceding native-image equivalence approval substitutes for this review.
+
+Four passing TCG/KVM boots at 96/320 MiB preserve all seven file-service
+lifetimes. At the normal suspended boundary, one preparation and nine refusals
+include a rejected replay. The private candidate at 4 GiB has 535 populated
+pages, a 545-page virtual extent, five table frames, 752 zero-padding bytes and
+ten absent tail pages. Cancellation restores accounting and preserves the
+caller; the six fault lifetimes perform no mapping work. The older two allocator
+borrows and one nested denial remain separate observations.
+
+The strict oracle and independent physical crosscheck agree, all thirty
+required/affected regression jobs pass, and all six provisioning refusals pass.
+The original KVM guest timeout and regression outer deadline remain failed
+attempts. VirtualBox separately refuses the CPU capability gate and is verified
+powered off; it has no loader-execution pass. The
+[Live Mapping Preparation Log](../../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records the exact reviews, artifacts, attempts and final memory audit.
+Four development baseline images remain byte-identical; the editor image has
+four independently verified loaded panic-line changes and two derived checksum
+changes. Its whole-image equality is not claimed.
+
+Sequence 11 remains unanswered after ten Linux returns. The next gate is
+persistent ownership and coherent publication across the caller plan, selected
+root, circle resources and user-copy validation, followed by withdrawal and
+translation invalidation before release. Only that later gate can authorize a
+Linux mapping reply and observation of the next interpreter request.

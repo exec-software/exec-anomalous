@@ -289,10 +289,35 @@ kills; soft-limit reclaim occurred without a hard-cap event. VirtualBox's CPU
 capability refusal and verified poweroff remain separate. The qualified code
 checkpoint is `6e30506`, excluding Claude's later ADR 0094 shared-core work.
 The [Allocator Service Lifetime Log](../../notebook/Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
-records exact source, artifact and receipt identities. Linux still makes ten
-returns before the unanswered first libc `mmap`. Next qualify authenticated
-retained mapping preparation and cancellation while that caller is suspended,
-then integrate root, copy, circle, publication and withdrawal ownership.
+records exact source, artifact and receipt identities for that checkpoint.
+
+Accepted [ADR 0095](../adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+connects authenticated service allocation to a real retained source and the
+caller's actual mapping plan. Native operation 25 prepares, inspects and cancels
+an isolated unpublished tree: 535 populated pages, 545 reserved virtual pages,
+five table frames, 752 zero-padding bytes and ten absent tail pages. Source
+readback, permissions, absent pages, accounting and caller preservation are
+checked before cancellation returns the native page counts. One normal
+preparation and nine refusals include the rejected replay; the six earlier
+fault lifetimes perform no mapping work. The separate allocator 2/1 probe is
+preserved and does not count all allocation callbacks.
+
+Fresh kernel and native emitted reviews precede four passing TCG/KVM boots at
+96/320 MiB; the strict oracle and independent physical crosscheck agree. All
+thirty required/affected regression jobs and six provisioning refusals pass.
+The first KVM attempt's guest timeout and the first regression attempt's outer
+deadline during kernel lint remain failed attempts. VirtualBox separately refuses
+its CPU capability gate and is verified powered off. The
+[Live Mapping Preparation Log](../../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records exact identities, remaining evidence limits and the final memory audit.
+
+Linux still makes ten returns before the unanswered first libc `mmap` at
+sequence 11. Next qualify persistent mapping ownership and a coherent commit
+across the caller's plan, selected root, circle attachments and user-copy
+validation, with explicit withdrawal and translation invalidation before
+cleanup. A Linux mapping reply follows that commit; foreign syscall and ELF
+policy remain in userspace. The unchanged interpreter's following requests
+then determine the next service increments.
 
 Other file operations, dynamic mapping/protection, dependency loading and
 TLS/libc startup remain needed for a real `true` exit and the larger

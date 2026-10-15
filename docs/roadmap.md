@@ -15,11 +15,18 @@ Antimatter bundle. Native proofs remain the ownership/service baseline; Windows
 and macOS follow Linux. A fixed ABI fixture does not meet the application
 milestone. The numbered milestones farther below retain historical names.
 
-[ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) implements the first
-host-only image and startup planning slice. It handles actual multi-segment PIE
-artifacts and produces an independently decoded Linux initial stack. Next come
-owned multi-region mapping and executable intervals, per-task TLS, and Linux
-loader services. Neither `true` nor Antimatter runs in the guest yet.
+[ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established the
+host-only image and startup plan. Subsequent owned mapping, source, per-task TLS
+and userspace file-service proofs now execute the unchanged Linux interpreter
+through ten Linux returns to its first libc `mmap`. Accepted
+[ADR 0095](adr/0095-prepare-and-cancel-authenticated-source-mappings.md) qualifies
+private source-backed preparation and cancellation at that suspended boundary;
+it publishes no caller mapping and returns no Linux mapping result. Next commit
+persistent mapping ownership consistently across roots, circles and user-copy
+validation, then qualify the mapping reply and observe the next interpreter
+request. The main `true` entry, a Linux exit and Antimatter execution remain open.
+The [Live Mapping Preparation Log](../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records this checkpoint's evidence and retained failures.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching
@@ -285,9 +292,12 @@ boundaries and the source evidence. The next gates are:
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
-3. Run an unchanged small Linux executable with its matching interpreter and
-   libc, then qualify the process, file, synchronization, signal and display
-   services needed by the selected Electron build. Preserve the native baseline.
+3. Preserve the qualified authenticated mapping prepare/cancel boundary, then
+   qualify combined mapping ownership, publication, withdrawal and exact Linux
+   replies. Follow the unchanged interpreter through the remaining mapping,
+   protection, file and TLS/libc startup services to a real small-program exit.
+   Then qualify the process, file, synchronization, signal and display services
+   needed by the selected Electron build. Preserve the native baseline.
 4. Launch the existing Linux Antimatter bundle and compare its actual interface,
    input and open/edit/save/relaunch behavior with the same host build. Windows
    and macOS, Reliquary framing, inference and HAG acceleration follow separately.

@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-13
+date: 2026-10-15
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -329,10 +329,31 @@ ADR 0094 shared-core work is outside it. The
 [Allocator Service Lifetime Log](../Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
 records the exact evidence and unchanged first-libc-mapping boundary.
 
-Next prepare and cancel the retained mapping transaction for the authenticated,
-suspended caller before publishing a mapping or returning a native reply.
-Preserve the full requested extent and correct partial-page/beyond-EOF behavior,
-then qualify combined root, copy, circle, publication and cleanup ownership.
+Accepted [ADR 0095](../../docs/adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+qualifies authenticated source-mapping preparation and cancellation while the
+Linux caller remains suspended. Native operation 25 prepares an isolated,
+unpublished tree at 4 GiB: 535 populated pages within a 545-page virtual extent,
+five table frames, 752 zero-padding bytes and ten absent tail pages. The normal
+lifetime records one preparation and nine refusals, including the rejected
+replay, with complete cancellation, restored accounting and preserved caller
+state. The six file-service fault lifetimes perform no mapping work. The older
+two allocator borrows and one nested denial remain separate observations.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression jobs pass. The first KVM attempt's guest timeout
+and the first regression attempt's outer deadline during kernel lint remain
+failed evidence. VirtualBox retains its CPU capability refusal and verified
+poweroff, without a loader-execution pass. The
+[Live Mapping Preparation Log](../Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records the exact code, artifacts, reviews, attempts and memory audit.
+
+The first libc `mmap` at sequence 11 remains unanswered after ten Linux returns.
+Next retain a mapping beyond the native call and qualify a coherent publication
+commit across the caller's mapping plan, selected root, circle resources and
+user-copy validation. Withdrawal and translation invalidation must precede
+resource release. Only after this ownership commit may the userspace veil
+return a mapping address to Linux and observe the interpreter's next request.
 Dynamic protection/remapping, further file operations, dependency loading and
 TLS/libc startup remain open before a real `true` exit.
 No heap growth, general guest filesystem, main `true` execution or Linux exit is
