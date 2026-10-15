@@ -8,7 +8,7 @@ fn main() {
         "cargo:rustc-link-arg-bin=anomalous-native-runtime-client=-T{}",
         script.display()
     );
-    println!("cargo:rustc-link-arg-bin=anomalous-native-runtime-client=-Wl,--build-id=none");
+    println!("cargo:rustc-link-arg-bin=anomalous-native-runtime-client=--build-id=none");
     println!("cargo:rustc-link-arg-bin=anomalous-native-runtime-client=-z");
     println!("cargo:rustc-link-arg-bin=anomalous-native-runtime-client=max-page-size=0x1000");
 }
