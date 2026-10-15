@@ -445,6 +445,7 @@ check:
 	ANOMALOUS_ELF_DEPLOYMENT="$(CURDIR)/build/elf-application/deployment.elf" cargo clippy --package anomalous-elf-loader --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-runtime-client --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-native-program-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

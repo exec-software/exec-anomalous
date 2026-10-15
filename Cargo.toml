@@ -26,6 +26,7 @@ members = [
     "vessels/anomalous-supervised-renderer",
     "vessels/anomalous-workspace-service",
     "vessels/anomalous-native-client",
+    "vessels/anomalous-native-program-client",
     "vessels/anomalous-native-runtime-client",
     "vessels/anomalous-native-document-client",
     "vessels/anomalous-native-relaunch-client",

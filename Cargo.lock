@@ -132,6 +132,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "anomalous-native-program-client"
+version = "0.1.0"
+dependencies = [
+ "anomalous-native-runtime",
+]
+
+[[package]]
 name = "anomalous-native-relaunch-client"
 version = "0.1.0"
 dependencies = [
