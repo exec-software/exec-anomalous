@@ -92,8 +92,21 @@ impl granted_handle {
     }
 }
 
+/// The header before the argument block: eight words and eight reserved
+/// bytes. With the length byte that follows, the argument capacity is exactly
+/// what remains of the published size.
+const header_size: usize = 64;
+const arguments_offset: usize = header_size + 1;
+const magic: [u8; 4] = *b"ANPG";
+/// Format version, then the published size little-endian. A reader checks the
+/// size it was compiled against rather than trusting a length it was handed.
+const version: [u8; 4] = [1, 0, 0, 1];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum program_startup_error {
+    /// The bytes are not a program launch: wrong size, magic, version, or a
+    /// reserved or unused byte that is not zero.
+    encoding,
     arena,
     edition,
     console,
@@ -197,7 +210,10 @@ impl program_descriptor {
     /// ambient authority this contract exists to avoid.
     pub const fn console(&self) -> Option<granted_handle> {
         if self.granted_services & service::console_write != 0 && self.console_handle != 0 {
-            Some(granted_handle { value: self.console_handle, family: service::console_write })
+            Some(granted_handle {
+                value: self.console_handle,
+                family: service::console_write,
+            })
         } else {
             None
         }
@@ -207,6 +223,72 @@ impl program_descriptor {
     }
     pub fn arguments(&self) -> &[u8] {
         &self.arguments[..self.arguments_length]
+    }
+
+    /// Read a launch a kernel wrote.
+    ///
+    /// Every bound is re-checked by handing the decoded words to `try_new`:
+    /// the wire form settles the layout and nothing else, so a descriptor that
+    /// arrives over the boundary cannot be weaker than one built in process.
+    /// `ANRT` is left alone -- a program-bearing launch is a different
+    /// contract, not a wider version of the native application's, and sharing
+    /// a magic would let a reader accept the wrong one.
+    ///
+    /// The reserved bytes must be zero. They are the room a later field will
+    /// occupy, and admitting a non-zero reserved byte now is what makes adding
+    /// that field a silent change in meaning rather than a refusal.
+    pub fn decode(bytes: &[u8]) -> Result<Self, program_startup_error> {
+        if bytes.len() != program_startup_size
+            || bytes[..4] != magic
+            || bytes[4..8] != version
+            || bytes[56..header_size].iter().any(|byte| *byte != 0)
+            || bytes[header_size] as usize > argument_capacity
+        {
+            return Err(program_startup_error::encoding);
+        }
+        let length = usize::from(bytes[header_size]);
+        // The unused tail of the argument block is zero, so one launch cannot
+        // carry bytes a reader never looks at.
+        if bytes[arguments_offset + length..]
+            .iter()
+            .any(|byte| *byte != 0)
+        {
+            return Err(program_startup_error::encoding);
+        }
+        let word =
+            |offset: usize| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+        Self::try_new(
+            word(8),
+            word(16),
+            word(24),
+            word(32),
+            word(40),
+            word(48),
+            &bytes[arguments_offset..arguments_offset + length],
+        )
+    }
+
+    /// Write a launch for a task to read. Canonical: the same descriptor
+    /// always produces the same bytes, so a launch can be compared.
+    #[must_use]
+    pub fn encode(&self) -> [u8; program_startup_size] {
+        let mut bytes = [0; program_startup_size];
+        bytes[..4].copy_from_slice(&magic);
+        bytes[4..8].copy_from_slice(&version);
+        for (offset, value) in [
+            (8, self.arena_base),
+            (16, self.arena_length),
+            (24, self.edition_handle),
+            (32, self.edition_length),
+            (40, self.console_handle),
+            (48, self.granted_services),
+        ] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[header_size] = self.arguments_length as u8;
+        bytes[arguments_offset..arguments_offset + self.arguments_length]
+            .copy_from_slice(self.arguments());
+        bytes
     }
 
     /// Whether this launch admits a family at all.
@@ -256,7 +338,12 @@ mod tests {
                 "{length} is inside the range"
             );
         }
-        for length in [0, 4096, minimum_arena_bytes - 4096, maximum_arena_bytes + 4096] {
+        for length in [
+            0,
+            4096,
+            minimum_arena_bytes - 4096,
+            maximum_arena_bytes + 4096,
+        ] {
             assert_eq!(
                 program_descriptor::try_new(base, length, 7, 334, 9, service::console_write, b""),
                 Err(program_startup_error::arena),
@@ -265,11 +352,27 @@ mod tests {
         }
         // Still page-aligned at both ends.
         assert_eq!(
-            program_descriptor::try_new(base + 1, minimum_arena_bytes, 7, 334, 9, service::console_write, b""),
+            program_descriptor::try_new(
+                base + 1,
+                minimum_arena_bytes,
+                7,
+                334,
+                9,
+                service::console_write,
+                b""
+            ),
             Err(program_startup_error::arena)
         );
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes + 1, 7, 334, 9, service::console_write, b""),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes + 1,
+                7,
+                334,
+                9,
+                service::console_write,
+                b""
+            ),
             Err(program_startup_error::arena)
         );
     }
@@ -278,7 +381,15 @@ mod tests {
     fn an_edition_must_exist_and_be_bounded() {
         for (handle, length) in [(0, 334), (7, 0), (7, maximum_edition_bytes + 1)] {
             assert_eq!(
-                program_descriptor::try_new(base, minimum_arena_bytes, handle, length, 9, service::console_write, b""),
+                program_descriptor::try_new(
+                    base,
+                    minimum_arena_bytes,
+                    handle,
+                    length,
+                    9,
+                    service::console_write,
+                    b""
+                ),
                 Err(program_startup_error::edition)
             );
         }
@@ -294,20 +405,34 @@ mod tests {
         // A grant with no handle is a promise that cannot be kept, and the task
         // would only discover it at its first write, already running.
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 0, service::console_write, b""),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                0,
+                service::console_write,
+                b""
+            ),
             Err(program_startup_error::console)
         );
         // Granting nothing at all is a legitimate launch: a program that only
         // computes needs no services.
-        assert!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 0, 0, b"").is_ok()
-        );
+        assert!(program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 0, 0, b"").is_ok());
     }
 
     #[test]
     fn the_edition_and_the_console_are_not_the_same_handle() {
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 7, service::console_write, b""),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                7,
+                service::console_write,
+                b""
+            ),
             Err(program_startup_error::console)
         );
     }
@@ -317,7 +442,15 @@ mod tests {
         // A descriptor written against a newer vocabulary must fail loudly on
         // an older runtime, not quietly lose the grant it was counting on.
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 9, service::known | 1 << 63, b""),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                9,
+                service::known | 1 << 63,
+                b""
+            ),
             Err(program_startup_error::services)
         );
     }
@@ -339,8 +472,13 @@ mod tests {
     #[test]
     fn the_ceiling_is_what_an_edition_is_measured_against() {
         let descriptor = program_descriptor::try_new(
-            base, minimum_arena_bytes, 7, 334, 9,
-            service::console_write | service::clock_read, b"",
+            base,
+            minimum_arena_bytes,
+            7,
+            334,
+            9,
+            service::console_write | service::clock_read,
+            b"",
         )
         .expect("two families granted");
         assert!(descriptor.grants(service::console_write));
@@ -357,16 +495,189 @@ mod tests {
     #[test]
     fn arguments_are_bounded_printable_text() {
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 9, service::console_write, &[b'a'; argument_capacity + 1]),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                9,
+                service::console_write,
+                &[b'a'; argument_capacity + 1]
+            ),
             Err(program_startup_error::arguments)
         );
         // A NUL separates arguments; anything else outside printable ASCII is
         // refused, because a launch value reaches logs and screens.
         assert_eq!(
-            program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 9, service::console_write, b"ok\x07bell"),
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                9,
+                service::console_write,
+                b"ok\x07bell"
+            ),
             Err(program_startup_error::arguments)
         );
-        assert!(program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 9, service::console_write, b"").is_ok());
+        assert!(
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                334,
+                9,
+                service::console_write,
+                b""
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_launch_round_trips_through_its_wire_form() {
+        let descriptor = valid();
+        let bytes = descriptor.encode();
+        assert_eq!(bytes.len(), program_startup_size);
+        assert_eq!(&bytes[..4], b"ANPG", "a program launch is not an ANRT one");
+        let read = program_descriptor::decode(&bytes).expect("canonical bytes decode");
+        assert_eq!(read, descriptor);
+        assert_eq!(read.encode(), bytes, "encoding is canonical");
+        // The grant survives the boundary, which is the whole point: a ceiling
+        // that cannot be delivered is not a ceiling.
+        assert!(read.grants(service::console_write));
+        assert!(read.console().is_some());
+        assert_eq!(read.arguments(), b"scanner-cli\0--quiet");
+    }
+
+    #[test]
+    fn a_launch_with_no_console_round_trips_as_one() {
+        let quiet = program_descriptor::try_new(base, minimum_arena_bytes, 7, 334, 0, 0, b"")
+            .expect("a program that only computes is a legitimate launch");
+        let read = program_descriptor::decode(&quiet.encode()).expect("decodes");
+        assert_eq!(read, quiet);
+        assert!(read.console().is_none());
+        assert!(read.arguments().is_empty());
+    }
+
+    #[test]
+    fn every_truncation_and_reserved_encoding_is_rejected() {
+        let bytes = valid().encode();
+        // A short read is not a launch. Nothing shorter may be accepted by
+        // reading only the part that arrived.
+        for length in 0..program_startup_size {
+            assert_eq!(
+                program_descriptor::decode(&bytes[..length]),
+                Err(program_startup_error::encoding),
+                "a {length}-byte launch must be refused"
+            );
+        }
+        let mut longer = [0u8; program_startup_size + 1];
+        longer[..program_startup_size].copy_from_slice(&bytes);
+        assert_eq!(
+            program_descriptor::decode(&longer),
+            Err(program_startup_error::encoding)
+        );
+
+        for offset in 0..8 {
+            let mut wrong = bytes;
+            wrong[offset] ^= 0xff;
+            assert_eq!(
+                program_descriptor::decode(&wrong),
+                Err(program_startup_error::encoding),
+                "a changed magic or version byte at {offset} must be refused"
+            );
+        }
+
+        // Reserved bytes are the room a later field will take. Admitting a
+        // non-zero one now would make adding that field a silent change in
+        // meaning instead of a refusal.
+        for offset in 56..64 {
+            let mut used = bytes;
+            used[offset] = 1;
+            assert_eq!(
+                program_descriptor::decode(&used),
+                Err(program_startup_error::encoding),
+                "a reserved byte in use at {offset} must be refused"
+            );
+        }
+
+        // The unused tail of the argument block carries nothing, so one launch
+        // cannot smuggle bytes a reader never looks at.
+        let mut smuggled = bytes;
+        smuggled[program_startup_size - 1] = b'x';
+        assert_eq!(
+            program_descriptor::decode(&smuggled),
+            Err(program_startup_error::encoding)
+        );
+
+        let mut overlong = bytes;
+        overlong[64] = argument_capacity as u8 + 1;
+        assert_eq!(
+            program_descriptor::decode(&overlong),
+            Err(program_startup_error::encoding)
+        );
+    }
+
+    #[test]
+    fn the_wire_form_cannot_state_what_try_new_refuses() {
+        // decode delegates every bound to try_new, so a descriptor that
+        // arrives over the boundary is exactly as checked as one built here.
+        let mut unpaired = valid().encode();
+        unpaired[40..48].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(
+            program_descriptor::decode(&unpaired),
+            Err(program_startup_error::console),
+            "a console grant without its handle must not survive decoding"
+        );
+
+        let mut unknown = valid().encode();
+        unknown[48..56].copy_from_slice(&(service::known + 1).to_le_bytes());
+        assert_eq!(
+            program_descriptor::decode(&unknown),
+            Err(program_startup_error::services),
+            "a newer vocabulary must fail loudly on an older runtime"
+        );
+
+        let mut unaligned = valid().encode();
+        unaligned[8..16].copy_from_slice(&(base + 1).to_le_bytes());
+        assert_eq!(
+            program_descriptor::decode(&unaligned),
+            Err(program_startup_error::arena)
+        );
+
+        let mut aliased = valid().encode();
+        aliased[40..48].copy_from_slice(&7u64.to_le_bytes());
+        assert_eq!(
+            program_descriptor::decode(&aliased),
+            Err(program_startup_error::console),
+            "the edition and the console must stay separate handles"
+        );
+
+        let mut controlled = valid().encode();
+        controlled[arguments_offset] = 0x1b;
+        assert_eq!(
+            program_descriptor::decode(&controlled),
+            Err(program_startup_error::arguments)
+        );
+    }
+
+    #[test]
+    fn the_argument_block_is_exactly_what_the_size_leaves() {
+        assert_eq!(arguments_offset + argument_capacity, program_startup_size);
+        let full = [b'a'; argument_capacity];
+        let descriptor = program_descriptor::try_new(
+            base,
+            minimum_arena_bytes,
+            7,
+            334,
+            9,
+            service::console_write,
+            &full,
+        )
+        .expect("a full argument block is admissible");
+        let read = program_descriptor::decode(&descriptor.encode()).expect("decodes");
+        assert_eq!(read.arguments(), &full[..]);
     }
 
     #[test]
