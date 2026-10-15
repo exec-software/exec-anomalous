@@ -97,3 +97,59 @@ source. Fresh v3 qualification will bind the committed fixes.
 After the completed v2 scope, the heavy-work window was explicitly released to
 Claude. Further heavy runs require acknowledgement before either agent starts;
 ordinary source editing and lightweight evidence preparation remain independent.
+
+Claude released that window after his vessel build and native runtime smokes.
+Resume qualification on the isolated documentation checkpoint `6e30506`, whose
+code includes `14e9083`; later main-branch changes are not inputs to this proof.
+The ADR 0094 review supports a separate controller-selected arena profile,
+preserving independent legacy geometry checks, guard reservations, permissions,
+budgets and retryable cleanup. Claude can implement that initial-launch profile
+independently; adopting it later requires fresh affected checks. This evidence
+does not qualify his future shared-core changes.
+
+`focused-v3` passed the eight focused jobs. The following analysis captured the
+fresh kernel inventory, then refused native-review reuse because the current
+whole native ELF hash differed. Keep `analysis-v3` as failed. The isolated
+checkout also generated a new retained startup random value on its first build,
+changing the startup stack and source/plan hashes even though the native code
+payload, initialized data, policy, main executable, interpreter and libc hashes
+matched. Qualification must explicitly pin the earlier test seed and inspect
+the native ELF differences before any reuse of prior emitted-code evidence.
+No guest execution followed this mismatch.
+
+The separate `native-diagnostic-v3` scope classified the complete ELF file
+delta. Loaded segments, allocated sections including zero-fill geometry, symbols
+and regenerated instructions are identical. The section-table offset moves by
+32 bytes; only `.debug_info` and `.debug_str` content changes, with the latter
+growing by 34 bytes. Subsequent nonallocated sections retain their exact content
+at shifted offsets. Every changed raw-file interval is accounted for, including
+displaced zero padding. Whole-ELF equality remains false; the failed comparison
+is not relabeled as a pass.
+
+`focused-v4` explicitly pins the earlier 16-byte fixture seed as well as libc.
+All eight focused jobs pass on `6e30506`, with a new 558-file freeze, 378 xtask
+tests, 626 kernel tests, strict lint and retained image. All fifteen deployment
+files other than the native ELF and its disassembly are now byte-identical to
+the preceding open-file metadata fixture. A separate, independently reviewed
+native binding must establish this exact load/deployment equivalence under its
+own schema; it cannot reuse an earlier kernel review or physical result.
+Fresh kernel inventory capture passes. The thirty required/affected regression
+jobs are in progress, still under the unchanged guard.
+
+Claude may run one bounded incremental type check or single-package Clippy
+check while this heavy-work window is held, with his explicit memory and time
+limits. That allowance excludes tests, image/link builds, `-Zbuild-std` and
+guests. Our own guarded jobs remain serial. His ADR 0094 shared-core patch is
+being reviewed in the separate primary checkout and is not part of this source
+freeze. Review identified a host-test module-gating issue and stale constructor
+fixtures before any integration claim.
+
+`qualification-v1` subsequently passed all thirty required/affected jobs,
+including the complete `make check`, the boot/runtime regression matrix and
+final CPU-workspace image restoration. Its peak was 4,297,019,392 bytes; 4,245
+soft-limit events occurred, with no hard-cap event, OOM or pressure abort. Host
+OOM kills remained at the preexisting count of two. The complete-scope interim
+memory audit retains the failed first focused run and failed whole-ELF analysis.
+After the scope and all owned jobs retired, the heavy-work window was released
+for Claude's bounded explicit library tests. Our remaining emitted checks and
+loader boots wait for that window's release.

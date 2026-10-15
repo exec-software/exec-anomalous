@@ -57,3 +57,21 @@ return, mapping publication or Antimatter/HAG execution is introduced here.
 All required and affected regressions remain serial under the unchanged OOM
 guard. Live mapping preparation/publication and the combined root, copy and
 circle ownership contract remain the next integration work.
+
+## Qualification progress on 2026-10-15
+
+The implementation retained in `86af265` is being qualified on isolated
+checkpoint `6e30506` (code baseline `14e9083`). A fresh 558-file source freeze,
+378 xtask tests, 626 focused kernel tests, strict lint, image capture and all
+thirty required/affected regression jobs pass. The complete regression scope
+records no new OOM or pressure abort; its 4 GiB soft limit triggered reclaim
+without reaching the 6 GiB hard limit. Earlier failed attempts remain retained.
+
+Fresh kernel emitted verification and physical allocator-reacquisition results
+are still required before acceptance. The native fixture has identical loaded
+bytes and fifteen identical deployment files after explicitly retaining its
+startup seed, but moving the checkout changed nonallocated ELF metadata. A
+separate exact-metadata binding is required; whole-ELF equality is not claimed.
+Claude's later ADR 0094 shared-core work is outside this pinned qualification.
+The [Allocator Service Lifetime Log](../../notebook/Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
+records the attempts, coordination and evidence locations.
