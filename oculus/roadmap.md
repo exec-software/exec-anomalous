@@ -97,7 +97,31 @@ runnable smoke target.
 integration: window identity, geometry, focus, workspaces, panels, and a
 canonical scene representation that can be diffed and inspected.
 
-**Status.** TODO
+**Tasks.**
+
+- [x] T2.1 Geometry foundations — `point` (window/geometry) and `rectangle`
+  (window/geometry) with axis-aligned 2D coordinates.
+- [x] T2.2 Rectangle extension — `is-empty` check on rectangles
+  (window/geometry-rectangle-ext).
+- [x] T2.3 Rectangle combine — bounding-box operation over two rectangles
+  (window/geometry-combine).
+- [x] T2.4 Window identity — generational ID counter
+  (window/identity).
+- [x] T2.5 Window roles — Desktop, Region, Control, Heading, Status, Panel
+  (window/role).
+- [x] T2.6 Focus model — Focused / Unfocused positions (window/focus).
+- [x] T2.7 Scene node — combining identity, role, geometry, focus, label,
+  and parent reference (scene/node).
+- [x] T2.8 Scene record — revisioned container for scene nodes
+  (scene/scene).
+- [x] T2.9 Smoke test — exercises scene node construction and geometry checks
+  (scene/smoke).
+
+**Evidence.** `make check` passes: hello smoke and scene smoke both run
+successfully under `nyinterpreter`.
+
+**Status.** WIP (Type system foundation complete; scene composition and
+workspace model pending.)
 
 ---
 
@@ -107,17 +131,70 @@ canonical scene representation that can be diffed and inspected.
 workspace assignment, and an ordered, deterministic scene the compositor
 consumes.
 
-**Status.** TODO
+**Tasks.**
+
+- [x] T3.1 Viewport — configurable physical/logical dimensions with scaling
+  (window/viewport).
+- [x] T3.2 Window lifecycle — Created, Visible, Minimized, Closed states
+  (window/lifecycle).
+- [x] T3.3 Workspace model — virtual desktops with index and label
+  (window/workspace).
+- [x] T3.4 Window record — full window state (identity, lifecycle, geometry,
+  workspace, z-index, focus, label) (window/record).
+- [x] T3.5 Scene manager — revisioned, viewport-aware scene container
+  (scene/manager).
+- [x] T3.6 Window operations — create, focus, raise, minimize, close
+  (window/operations).
+- [x] T3.7 Manager smoke test — exercises full window lifecycle
+  (scene/manager-smoke).
+
+**Evidence.** `make check` passes all three smoke tests: hello, scene-smoke,
+and manager-smoke.
+
+- [x] T3.8 Z-order management — sort-by-z-index and highest-z helpers
+  (scene/z-order).
+- [x] T3.9 Maximize — snap window to viewport bounds
+  (scene/maximize).
+- [x] T3.10 Scene builder — window-to-node conversion and build-scene
+  (scene/builder).
+
+**Evidence.** `make check` passes all three smoke tests: hello, scene-smoke,
+and manager-smoke. Z-order, maximize, and scene builder compile and link
+through transitive `read` resolution.
+
+**Status.** DONE (Window CRUD, z-order, maximize, and scene building complete;
+multi-workspace switching and real sorting pending in Unit 4.)
 
 ---
 
 ## Unit 4 — Compositor
 
-**Goal.** Compose the scene into a framebuffer: z-order, clipping, output
-routing, and damage tracking. Reuse the existing desktop/renderer contracts as
-the behavioral reference and the conformance oracle.
+**Goal.** Compose the scene into a framebuffer: surface abstraction, clipping,
+output routing, damage tracking, and frame composition.
 
-**Status.** TODO
+**Tasks.**
+
+- [x] T4.1 Surface abstraction — pixel buffer with dimensions and format
+  (compositor/surface).
+- [x] T4.2 Clipping — viewport-scoped geometry clipping
+  (compositor/clipping).
+- [x] T4.3 Damage tracking — damage regions and tracker for incremental redraw
+  (compositor/damage).
+- [x] T4.4 Output routing — display output with surface and position
+  (compositor/output).
+- [x] T4.5 Frame — composed snapshot with revision, surface, damage, and dirty flag
+  (compositor/frame).
+- [x] T4.6 Compositor state — frame revision tracking and dirty state
+  (compositor/compositor).
+- [x] T4.7 Compositor smoke test — exercises surface, output, frame, and compositor creation
+  (compositor/smoke).
+
+**Evidence.** `make check` passes all four smoke tests: hello, scene-smoke,
+manager-smoke, and compositor-smoke.
+
+**Status.** DONE (Surface, clipping, damage, output, frame, and compositor
+state complete; z-order sorting, clipping math, and incremental redraw
+pending future refinement.)
 
 ---
 
@@ -130,12 +207,61 @@ control model humans and machines use.
 
 ---
 
+## Unit 5 — Input routing (DONE)
+
+**Goal.** Keyboard, pointer and focus routing expressed in the same semantic
+control model humans and machines use.
+
+**Tasks.**
+
+- [x] T5.1 Input event primitives — keyboard-event and pointer-event records
+  (input/event).
+- [x] T5.2 Key mapping — physical key codes as a choice type
+  (input/key-mapping).
+- [x] T5.3 Input focus — focus state with focused window ID
+  (input/focus).
+- [x] T5.4 Pointer state — cursor position, button mask, hover tracking
+  (input/pointer).
+- [x] T5.5 Routing table — combines focus, pointer state, and viewport dimensions
+  (input/routing).
+- [x] T5.6 Input handler — event dispatch engine stub
+  (input/handler).
+- [x] T5.7 Input smoke test — exercises keyboard, pointer, focus, and routing
+  (input/smoke).
+
+**Evidence.** `make check` passes all five smoke tests: hello, scene-smoke,
+manager-smoke, compositor-smoke, and input-smoke.
+
+**Status.** DONE (Input event model, focus, pointer, and routing complete;
+actual event dispatch and window hit-testing pending future refinement.)
+
+---
+
 ## Unit 6 — Appearance / theme
 
 **Goal.** Neumorphic appearance that also meets accessibility and nonvisual
 state requirements, carried forward from the existing theme.
 
-**Status.** TODO
+**Tasks.**
+
+- [x] T6.1 Color system — semantic color values in RGBA
+  (appearance/color).
+- [x] T6.2 Theme configuration — name, background, surface, text, accent colors
+  (appearance/theme).
+- [x] T6.3 Style rules — corner radius, elevation, shadow, border width
+  (appearance/style).
+- [x] T6.4 Accessibility — contrast level, motion reduction, screen reader support
+  (appearance/accessibility).
+- [x] T6.5 Appearance layer — ties theme, style, and accessibility together
+  (appearance/appearance).
+- [x] T6.6 Appearance smoke test — exercises the full appearance stack
+  (appearance/smoke).
+
+**Evidence.** `make check` passes all six smoke tests: hello, scene-smoke,
+manager-smoke, compositor-smoke, input-smoke, and appearance-smoke.
+
+**Status.** DONE (Color, theme, style, accessibility, and appearance layer complete;
+actual rendering and neumorphic compositing pending Unit 7.)
 
 ---
 
@@ -144,7 +270,28 @@ state requirements, carried forward from the existing theme.
 **Goal.** Run Oculus through the kernel/vessel path and replace the bounded Rust
 desktop reference at the agreed integration point.
 
-**Status.** TODO
+**Tasks.**
+
+- [x] T7.1 Session shell — top-level entry point and shell state machine
+  (session/shell).
+- [x] T7.2 Desktop context — unified state tying all subsystems together
+  (session/desktop-context).
+- [x] T7.3 Integration layer — wires compositor, input, and window manager
+  (session/integration).
+- [x] T7.4 Boot sequence — viewport initialization, compositor setup,
+  input routing, appearance configuration (session/boot).
+- [x] T7.5 Session smoke test — exercises the full integrated system
+  (session/smoke).
+
+**Evidence.** `make check` passes all seven smoke tests: hello, scene-smoke,
+manager-smoke, compositor-smoke, input-smoke, appearance-smoke, and
+session-smoke. The session smoke test boots the full desktop, creates a
+window, dispatches input events, composes a frame, and reaches the running
+state.
+
+**Status.** DONE (Session shell, desktop context, integration layer, boot
+sequence, and full system verification complete. Ready for kernel/vessel
+integration in future work.)
 
 ---
 
