@@ -729,15 +729,48 @@ mod tests {
         // be refused before it can admit an image. Otherwise the failure looks
         // like the image's fault, and an overlapping or unaligned profile
         // would quietly let two regions share memory.
-        let overlapping = deployment_profile { rw_base: anel_v1.rx_base, ..anel_v1 };
-        let touching = deployment_profile { rw_base: anel_v1.rx_base + anel_v1.rx_limit - page_size, ..anel_v1 };
-        let unaligned = deployment_profile { rx_base: anel_v1.rx_base + 1, ..anel_v1 };
-        let unaligned_limit = deployment_profile { rx_limit: anel_v1.rx_limit + 1, ..anel_v1 };
-        let empty = deployment_profile { rx_limit: 0, ..anel_v1 };
-        let tiny = deployment_profile { image_limit: 8, ..anel_v1 };
-        let inverted = deployment_profile { rx_base: anel_v1.rw_base, rw_base: anel_v1.rx_base, ..anel_v1 };
-        for bad in [overlapping, touching, unaligned, unaligned_limit, empty, tiny, inverted] {
-            assert!(!bad.is_coherent(), "{bad:?} is not a profile anything should be measured against");
+        let overlapping = deployment_profile {
+            rw_base: anel_v1.rx_base,
+            ..anel_v1
+        };
+        let touching = deployment_profile {
+            rw_base: anel_v1.rx_base + anel_v1.rx_limit - page_size,
+            ..anel_v1
+        };
+        let unaligned = deployment_profile {
+            rx_base: anel_v1.rx_base + 1,
+            ..anel_v1
+        };
+        let unaligned_limit = deployment_profile {
+            rx_limit: anel_v1.rx_limit + 1,
+            ..anel_v1
+        };
+        let empty = deployment_profile {
+            rx_limit: 0,
+            ..anel_v1
+        };
+        let tiny = deployment_profile {
+            image_limit: 8,
+            ..anel_v1
+        };
+        let inverted = deployment_profile {
+            rx_base: anel_v1.rw_base,
+            rw_base: anel_v1.rx_base,
+            ..anel_v1
+        };
+        for bad in [
+            overlapping,
+            touching,
+            unaligned,
+            unaligned_limit,
+            empty,
+            tiny,
+            inverted,
+        ] {
+            assert!(
+                !bad.is_coherent(),
+                "{bad:?} is not a profile anything should be measured against"
+            );
             let image = fixture_at(4096, 64, 8192, 128, 128);
             assert_eq!(parse_for(&image, bad), Err(elf_error::load_geometry));
         }
@@ -758,12 +791,28 @@ mod tests {
         };
         assert!(wide.is_coherent());
 
-        let big = fixture_at(4096, 9 * page_size as usize, 4096 + 9 * page_size as usize, 128, 128);
-        assert_eq!(parse(&big), Err(elf_error::load_geometry), "the qualified profile still refuses it");
+        let big = fixture_at(
+            4096,
+            9 * page_size as usize,
+            4096 + 9 * page_size as usize,
+            128,
+            128,
+        );
+        assert_eq!(
+            parse(&big),
+            Err(elf_error::load_geometry),
+            "the qualified profile still refuses it"
+        );
         assert!(parse_for(&big, wide).is_ok(), "the wider profile admits it");
 
         // And the wider profile is still a bound, not an opening.
-        let bigger = fixture_at(4096, 65 * page_size as usize, 4096 + 65 * page_size as usize, 128, 128);
+        let bigger = fixture_at(
+            4096,
+            65 * page_size as usize,
+            4096 + 65 * page_size as usize,
+            128,
+            128,
+        );
         assert_eq!(parse_for(&bigger, wide), Err(elf_error::load_geometry));
     }
 
@@ -774,8 +823,20 @@ mod tests {
         // something nobody qualified.
         for (rx_offset, rx_size, rw_offset, rw_size, rw_memory) in [
             (4096usize, 64usize, 8192usize, 128usize, 128usize),
-            (4096, 8 * page_size as usize, 4096 + 8 * page_size as usize, 128, 2 * page_size as usize),
-            (4096, 9 * page_size as usize, 4096 + 9 * page_size as usize, 128, 128),
+            (
+                4096,
+                8 * page_size as usize,
+                4096 + 8 * page_size as usize,
+                128,
+                2 * page_size as usize,
+            ),
+            (
+                4096,
+                9 * page_size as usize,
+                4096 + 9 * page_size as usize,
+                128,
+                128,
+            ),
             (4096, 64, 8192, 64, 64),
         ] {
             let image = fixture_at(rx_offset, rx_size, rw_offset, rw_size, rw_memory);

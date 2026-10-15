@@ -69,7 +69,11 @@ impl<transport: console_transport> console_writer<transport> {
         if handle.family() != service::console_write {
             return Err(console_error::family);
         }
-        Ok(Self { handle, transport, sequence: 1 })
+        Ok(Self {
+            handle,
+            transport,
+            sequence: 1,
+        })
     }
 
     /// Writes already issued, so a caller can report progress without the
@@ -145,7 +149,12 @@ mod tests {
     }
 
     impl console_transport for recorder {
-        fn write(&mut self, channel: u64, bytes: &[u8], sequence: u64) -> Result<usize, console_error> {
+        fn write(
+            &mut self,
+            channel: u64,
+            bytes: &[u8],
+            sequence: u64,
+        ) -> Result<usize, console_error> {
             if self.fail {
                 return Err(console_error::transport);
             }
@@ -156,7 +165,13 @@ mod tests {
 
     fn console() -> granted_handle {
         program_descriptor::try_new(
-            0x1000_0000, minimum_arena_bytes, 7, 334, 9, service::console_write, b"",
+            0x1000_0000,
+            minimum_arena_bytes,
+            7,
+            334,
+            9,
+            service::console_write,
+            b"",
         )
         .expect("a launch that grants a console")
         .console()
@@ -166,14 +181,22 @@ mod tests {
     #[test]
     fn text_reaches_the_transport_whole_and_in_order() {
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
-        writer.write(b"hello from an edition\n").expect("ordinary text");
+        writer
+            .write(b"hello from an edition\n")
+            .expect("ordinary text");
         writer.write(b"and a second line\n").expect("ordinary text");
         assert_eq!(writer.written(), 2);
         let recorder = writer.transport;
         assert_eq!(recorder.writes.len(), 2);
-        assert_eq!(recorder.writes[0].0, 9, "the granted channel, not any other");
+        assert_eq!(
+            recorder.writes[0].0, 9,
+            "the granted channel, not any other"
+        );
         assert_eq!(recorder.writes[0].2, 1);
-        assert_eq!(recorder.writes[1].2, 2, "sequence advances once per accepted write");
+        assert_eq!(
+            recorder.writes[1].2, 2,
+            "sequence advances once per accepted write"
+        );
     }
 
     #[test]
@@ -183,7 +206,10 @@ mod tests {
         // those sequences begins.
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
         assert_eq!(writer.write(b"\x1b[2J"), Err(console_error::control));
-        assert_eq!(writer.write(b"before\x1b]0;new title\x07after"), Err(console_error::control));
+        assert_eq!(
+            writer.write(b"before\x1b]0;new title\x07after"),
+            Err(console_error::control)
+        );
         // Refused whole: nothing reached the transport, so no half sentence.
         assert_eq!(writer.written(), 0);
         assert!(writer.transport.writes.is_empty());
@@ -197,7 +223,10 @@ mod tests {
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
         // Encoded as UTF-8, it is well-formed text and the character check
         // catches it.
-        assert_eq!(writer.write("\u{009b}2J".as_bytes()), Err(console_error::control));
+        assert_eq!(
+            writer.write("\u{009b}2J".as_bytes()),
+            Err(console_error::control)
+        );
         // As a raw byte it is not valid UTF-8 at all, so it never reaches the
         // character check. Refused either way; the reason differs because the
         // fault does.
@@ -211,7 +240,9 @@ mod tests {
     #[test]
     fn lines_and_columns_are_still_text() {
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
-        writer.write(b"name\tvalue\nnext\trow\n").expect("tab and newline are text");
+        writer
+            .write(b"name\tvalue\nnext\trow\n")
+            .expect("tab and newline are text");
         assert_eq!(writer.written(), 1);
     }
 
@@ -219,15 +250,22 @@ mod tests {
     fn text_must_be_valid_utf8() {
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
         assert_eq!(writer.write(b"\xff\xfe"), Err(console_error::encoding));
-        writer.write("héllo — ok".as_bytes()).expect("multi-byte text is text");
+        writer
+            .write("héllo — ok".as_bytes())
+            .expect("multi-byte text is text");
     }
 
     #[test]
     fn a_write_is_bounded_and_an_empty_one_is_distinguishable() {
         let mut writer = console_writer::new(console(), recorder::default()).expect("granted");
         assert_eq!(writer.write(b""), Err(console_error::empty));
-        assert_eq!(writer.write(&[b'x'; maximum_write_bytes + 1]), Err(console_error::length));
-        writer.write(&[b'x'; maximum_write_bytes]).expect("exactly the bound is admitted");
+        assert_eq!(
+            writer.write(&[b'x'; maximum_write_bytes + 1]),
+            Err(console_error::length)
+        );
+        writer
+            .write(&[b'x'; maximum_write_bytes])
+            .expect("exactly the bound is admitted");
     }
 
     #[test]
@@ -235,23 +273,44 @@ mod tests {
         // A file handle is a real handle. Using it here should fail rather than
         // put a program's output somewhere it was never meant to go.
         let file_like = program_descriptor::try_new(
-            0x1000_0000, minimum_arena_bytes, 7, 334, 0, service::file_read, b"",
+            0x1000_0000,
+            minimum_arena_bytes,
+            7,
+            334,
+            0,
+            service::file_read,
+            b"",
         )
         .expect("a launch granting only file reading");
-        assert!(file_like.console().is_none(), "no console was granted, so none is offered");
+        assert!(
+            file_like.console().is_none(),
+            "no console was granted, so none is offered"
+        );
     }
 
     #[test]
     fn a_partial_or_failed_transport_does_not_count_as_written() {
         let mut short = console_writer::new(
-            console(), recorder { short_by: 1, ..Default::default() },
+            console(),
+            recorder {
+                short_by: 1,
+                ..Default::default()
+            },
         )
         .expect("granted");
         assert_eq!(short.write(b"hello"), Err(console_error::transport));
-        assert_eq!(short.written(), 0, "a tail silently lost is the failure this prevents");
+        assert_eq!(
+            short.written(),
+            0,
+            "a tail silently lost is the failure this prevents"
+        );
 
         let mut failing = console_writer::new(
-            console(), recorder { fail: true, ..Default::default() },
+            console(),
+            recorder {
+                fail: true,
+                ..Default::default()
+            },
         )
         .expect("granted");
         assert_eq!(failing.write(b"hello"), Err(console_error::transport));
