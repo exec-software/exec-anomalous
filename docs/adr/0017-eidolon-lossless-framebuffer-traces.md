@@ -90,7 +90,7 @@ The live status and blockers are recorded in
 No unchecked cast, placeholder intrinsic, `--no-typecheck`, or no-op assembly
 path counts as codec evidence.
 
-Eidolon consumes the exact project-local SDK proposed by ADR 0016. SDK refresh
+Eidolon consumes the exact project-wide SDK defined by ADR 0016. SDK refresh
 must not partially replace an active toolchain.
 
 ### Capture, privacy, and system integration

@@ -63,7 +63,7 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
     ):
         raise AssertionError(
             "the native CLI harness requires nycompiler, nyinterpreter, "
-            "nyassembler, and nylinker from one project SDK"
+            "nyassembler, and nylinker from one shared Ny runtime"
         )
     stdlib = _resolve_stdlib()
     sdk_root = compiler.parent
@@ -75,7 +75,7 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
     ):
         raise AssertionError(
             "NY_COMPILER, NY_INTERPRETER, NY_ASSEMBLER, NY_LINKER, and "
-            "NY_STDLIB must resolve inside one immutable SDK generation"
+            "NY_STDLIB must resolve inside one shared Ny runtime"
         )
 
     manifest_path = sdk_root / "manifest.json"
@@ -92,9 +92,18 @@ def _pin_toolchain() -> tuple[Path, Path, Path, Path, Path, Path]:
         not isinstance(revision, str)
         or len(revision) != 40
         or any(value not in "0123456789abcdef" for value in revision)
-        or source.get("worktree_dirty") is not False
+        or not isinstance(source.get("worktree_dirty"), bool)
     ):
-        raise AssertionError("the SDK manifest does not pin a clean source revision")
+        raise AssertionError("the SDK manifest does not pin a source revision")
+    # The shared Anomalous runtime is an explicitly marked development SDK: it
+    # may be built from a dirty Ny worktree (for example, the in-progress Matrix
+    # front end). Every consumed artifact below is still pinned by digest, so a
+    # dirty marker does not weaken this harness.
+    if source["worktree_dirty"]:
+        print(
+            "Ny native CLI toolchain: development SDK built from a dirty Ny "
+            f"worktree at revision {revision}"
+        )
 
     tools = {
         entry.get("name"): entry

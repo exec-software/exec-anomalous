@@ -112,29 +112,39 @@ pre-existing output entry. Selecting one output per invocation is intentional:
 Ny does not yet expose the directory transaction needed to promise all-or-none
 publication of many PPM files.
 
-## Project-local Ny SDK
+## Shared Ny runtime
 
-Refresh the SDK from the sibling `exec-ny` checkout:
+Eidolon compiles and runs Ny through Anomalous's single, project-wide runtime at
+the repository root, `runtime/`. The same runtime is shared by every
+sub-project, including `oculus/`, so Matrix and Ny sources build against one
+compiler and one standard library.
+
+Refresh it from the sibling `exec-lang-ny` checkout:
 
 ```sh
 make sdk
 ```
 
-The validated checkpoint uses clean Ny revision
-`f0c69dc337b0cdd09397ded4307d92737b8e8b40` and immutable SDK generation
-`a2e68c24330296811aa0c88ff7a91ff5e985d1dc9b180cf0483f07084e182adf`, with
-LLVM enabled and every packaged tool and standard-library source pinned by the
-manifest.
+`make sdk` runs `../scripts/refresh-ny-runtime.sh`. The builder stages an
+immutable generation under `.runtime/store/versions/`, activates it through the
+builder's managed symlink at `.runtime/sdk`, then copies the resolved generation
+into a real `runtime/` directory so no sub-project depends on a symlink into
+another checkout. `runtime/` and `.runtime/` are both ignored by Git.
 
-Override that checkout with `NY_REPO_DIR=/absolute/path/to/exec-ny make sdk`.
-The builder stages an immutable generation under `eidolon/.sdk/versions/` and
-atomically activates `eidolon/sdk` as a symlink only after the full SDK passes
-validation. Both generated paths are ignored by Git.
+The current runtime is an explicitly marked **development** SDK: it is built
+with `NY_ALLOW_DIRTY_SOURCE=ON` so it can track uncommitted Ny work such as the
+Matrix front end. Its `manifest.json` records the source revision, dirty state,
+and per-file digests; treat it as development evidence, not a language release
+declaration.
 
-The activated SDK contract is exact:
+Override the checkout with
+`NY_REPO_DIR=/absolute/path/to/exec-lang-ny make sdk`, and set
+`NY_RUN_TESTS=OFF` to skip the Ny test suite for a faster development rebuild.
+
+The activated runtime contract is exact:
 
 ```text
-sdk/
+runtime/
 ├── nycompiler
 ├── nyinterpreter
 ├── nyassembler
@@ -150,9 +160,9 @@ sdk/
 └── LICENSE
 ```
 
-There is no `bin/` directory and no retired runtime compatibility alias. SDK
-creation is strict: if any standard-library source fails checked compilation,
-no incomplete generation becomes active.
+There is no `bin/` directory and no retired runtime compatibility alias. Runtime
+creation is strict: if any standard-library source fails checked compilation, no
+incomplete generation becomes active.
 
 ## Milestones
 

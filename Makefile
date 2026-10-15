@@ -289,6 +289,10 @@ workspace-editor-smoke:
 workspace-virtualbox: workspace-image
 	ANOMALOUS_VM_MODE=workspace ./scripts/run-virtualbox.sh
 
+.PHONY: oculus-smoke
+oculus-smoke:
+	$(MAKE) -C oculus smoke
+
 check:
 	cargo fmt --all -- --check
 	python3 scripts/native-interactive-proof-test.py

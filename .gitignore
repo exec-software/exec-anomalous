@@ -6,9 +6,10 @@
 .DS_Store
 .idea/
 .vscode/
-/eidolon/.sdk/
-/eidolon/sdk
+/runtime/
+/.runtime/
 /eidolon/build/
 /eidolon/.pytest_cache/
+/oculus/build/
 __pycache__/
 *.py[cod]

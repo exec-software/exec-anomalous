@@ -43,9 +43,9 @@ def _resolve_tool(environment_name: str, executable_name: str) -> Path | None:
         return candidate
 
     candidates = (
-        eidolon_root / "sdk" / executable_name,
+        eidolon_root.parent / "runtime" / executable_name,
         eidolon_root.parent.parent
-        / "exec-ny"
+        / "exec-lang-ny"
         / "build"
         / "cmake"
         / "bin"
@@ -62,7 +62,7 @@ def _resolve_stdlib() -> Path:
     candidate = (
         Path(configured).expanduser()
         if configured is not None
-        else eidolon_root / "sdk" / "nystd"
+        else eidolon_root.parent / "runtime" / "nystd"
     )
     try:
         resolved = candidate.resolve(strict=True)

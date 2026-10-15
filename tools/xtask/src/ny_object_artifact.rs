@@ -2,19 +2,19 @@
 //! This host inspector is not an executable loader or a general Ny runtime.
 use super::*;
 
-const generation: &str = "456a9a1113d74f6f1c0bcf310cdcd9dc34ead774a584a22770ad7542c4cd676e";
+const generation: &str = "c541621251d8502d7d7c547d24f10322bc894e5943dc21a1abaaed59c71fd385";
 const pinned_tools: [(&str, &str); 3] = [
     (
         "nycompiler",
-        "1b4f8c023993e24b6270a64d754aa19ab5a73b88f4e53603173e3794ad8f5e7a",
+        "1550ac380dbb50a4c7b36e9f69ca9f63bf71cb888bbe7b7da59b2d18174c3f3f",
     ),
     (
         "nyassembler",
-        "64278ebe01015532a360f8528192ba8beaf2f07f6158b9c88bdd197f57c65852",
+        "3be1dfc1d6929fb4924fc86b31062c91908c4533f743be5d0c253291baa3378a",
     ),
     (
         "nyinterpreter",
-        "335c2b20abec819a9c62640ef25e126de26b86bb17b494b988fb9a53df89d44d",
+        "031d1ceb15098959cd1c8b1ec499f0413454f200751e08b871901e2e7140dc84",
     ),
 ];
 const image_base: u64 = 0x400000;
@@ -343,12 +343,11 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
 }
 
 fn checked_sdk(root: &Path) -> Result<PathBuf, String> {
-    let sdk = fs::canonicalize(root.join("eidolon/sdk"))
-        .map_err(|_| "Ny SDK missing; restore the pinned SDK before this opt-in proof")?;
-    let expected = fs::canonicalize(root.join(format!("eidolon/.sdk/versions/{generation}")))
-        .map_err(|_| "Ny qualified SDK generation missing")?;
-    if sdk != expected || sha256(root, &sdk.join("manifest.json"))? != generation {
-        return Err("Ny SDK generation/manifest differs from the qualified pin".into());
+    let sdk = fs::canonicalize(root.join("runtime")).map_err(|_| {
+        "Ny runtime missing; refresh it with scripts/refresh-ny-runtime.sh before this opt-in proof"
+    })?;
+    if sha256(root, &sdk.join("manifest.json"))? != generation {
+        return Err("Ny runtime generation/manifest differs from the qualified pin".into());
     }
     for (name, expected) in pinned_tools {
         let path = sdk.join(name);

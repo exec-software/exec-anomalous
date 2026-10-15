@@ -620,12 +620,13 @@ make run         # interactive QEMU boot
 make virtualbox  # create/update and launch the development VM
 ~~~
 
-The Ny object commands are opt-in and require `eidolon/sdk` to resolve to the
-exact immutable generation pinned by ADR 0049. They fail explicitly if that
-SDK or any pinned tool is missing or changed. Default `make check` needs no Ny
-SDK: it includes the pure artifact/transcript tests and kernel feature checks,
-while image construction and native Ny proofs run through the explicit commands
-above. No SDK-dependent image check is silently skipped.
+The Ny object commands are opt-in and require the shared Anomalous runtime at
+`runtime/` to resolve to the exact immutable generation pinned by ADR 0049. They
+fail explicitly if that runtime or any pinned tool is missing or changed.
+Default `make check` needs no Ny runtime: it includes the pure
+artifact/transcript tests and kernel feature checks, while image construction
+and native Ny proofs run through the explicit commands above. No runtime-dependent
+image check is silently skipped.
 
 The native application proof uses Rust and the experimental native contract.
 `node scripts/native-application-reference.cjs /path/to/exec-antimatter` checks
@@ -920,6 +921,9 @@ cargo xtask --help
 | [vessels/anomalous-workspace-service](vessels/anomalous-workspace-service) | Persistent owner, keyboard/pointer settings policy, bounded rejection recovery, and composition |
 | [tools/xtask](tools/xtask) | Reproducible image and VM-test orchestration |
 | [eidolon](eidolon) | Experimental lossless framebuffer-trace codec and Ny proving project |
+| [oculus](oculus) | Planned Matrix desktop system: session shell, window management, composition |
+| [runtime](runtime) | Generated, Git-ignored shared Ny runtime (compiler, interpreter, standard library) |
+| [scripts/refresh-ny-runtime.sh](scripts/refresh-ny-runtime.sh) | Build and activate the shared Ny runtime |
 | [docs/architecture](docs/architecture) | System, boot, and package architecture |
 | [docs/adr](docs/adr) | Architectural decision records |
 | [docs/nomenclature.md](docs/nomenclature.md) | Precise occult engineering vocabulary |
@@ -1014,13 +1018,25 @@ Ny is the official language direction under
 [ADR 0045](docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md);
 component migration remains evidence-gated. The Ny implementation is
 deliberately gated on fixed-width bytes, real byte I/O, pointers, structured
-errors, interpreted/native agreement, and a complete project-local SDK. See
+errors, interpreted/native agreement, and a complete project runtime. See
 [ADR 0016](docs/adr/0016-adopt-ny-as-anomalous-implementation-language.md),
 [ADR 0017](docs/adr/0017-eidolon-lossless-framebuffer-traces.md), and the
 [Ny feature ledger](eidolon/docs/ny-feature-ledger.md). Existing verified Rust
 boot and kernel code remains authoritative until qualified replacements meet
 the migration gates. The language designation does not qualify Ny for a
 privileged boundary or establish an Anomalous application runtime.
+
+Anomalous keeps one project-wide, generated Ny runtime under `runtime/`, shared
+by every sub-project. Refresh it from the sibling Ny checkout with
+`scripts/refresh-ny-runtime.sh` (or `make -C eidolon sdk`); the runtime and its
+private `.runtime/` generation store are Git-ignored. The current runtime is an
+explicitly marked **development** SDK that carries the Matrix front end.
+
+**Matrix** is a second surface language over the same NIL semantic core,
+selected by the `.mat` (or `.matrix`) extension. **Oculus** is the planned
+desktop system — session shell, window manager, compositor, workspace model,
+input routing, and appearance — written in Matrix under [oculus](oculus). It is
+a scaffold today; its unit-by-unit plan is [oculus/roadmap.md](oculus/roadmap.md).
 
 ## Design and code style
 

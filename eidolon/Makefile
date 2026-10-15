@@ -1,16 +1,19 @@
 .PHONY: check check-ny check-ny-native clean decode encode inspect ny-cli ny-native-cli sdk test test-reference
 
 python ?= python3
-NY_COMPILER ?= sdk/nycompiler
-NY_INTERPRETER ?= sdk/nyinterpreter
-NY_ASSEMBLER ?= sdk/nyassembler
-NY_LINKER ?= sdk/nylinker
-NY_STDLIB ?= sdk/nystd
-NY_RUNTIME ?= sdk/nylib/native/libnyruntime.a
+# The shared, project-wide Anomalous Ny runtime lives at the repository root.
+# Refresh it with `make sdk` (or scripts/refresh-ny-runtime.sh) from the root.
+NY_RUNTIME_DIR ?= ../runtime
+NY_COMPILER ?= $(NY_RUNTIME_DIR)/nycompiler
+NY_INTERPRETER ?= $(NY_RUNTIME_DIR)/nyinterpreter
+NY_ASSEMBLER ?= $(NY_RUNTIME_DIR)/nyassembler
+NY_LINKER ?= $(NY_RUNTIME_DIR)/nylinker
+NY_STDLIB ?= $(NY_RUNTIME_DIR)/nystd
+NY_RUNTIME ?= $(NY_RUNTIME_DIR)/nylib/native/libnyruntime.a
 
 check: test check-ny
 	PYTHONPYCACHEPREFIX=build/pycache $(python) -m py_compile reference/*.py tests/*.py
-	bash -n tools/refresh_ny_sdk.sh
+	bash -n ../scripts/refresh-ny-runtime.sh
 
 test:
 	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest discover -s tests -v
@@ -19,7 +22,7 @@ test-reference:
 	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest -v tests.test_codec
 
 sdk:
-	./tools/refresh_ny_sdk.sh
+	../scripts/refresh-ny-runtime.sh
 
 check-ny:
 	test -x "$(NY_COMPILER)"

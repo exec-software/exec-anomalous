@@ -90,18 +90,19 @@ human projections. Private source, paths, pixels, inputs, and embedded context
 are absent by default. A human and a machine client see the same build or
 execution outcome even when their presentation differs.
 
-### Project-local SDK contract
+### Project-wide SDK contract
 
-Anomalous consumes a complete, generated Ny SDK inside the component that needs
-it. Eidolon stores immutable generations under
-`eidolon/.sdk/versions/<manifest-digest>/` and atomically activates
-`eidolon/sdk` as a symlink. Generated SDK payloads are not committed to Git.
+Anomalous consumes one complete, generated Ny SDK, shared by every component
+that needs it. Anomalous stores immutable generations under
+`.runtime/store/versions/<manifest-digest>/` and activates the shared runtime as
+a real `runtime/` directory that `eidolon/`, `oculus/`, and future sub-projects
+consume directly. Generated SDK payloads are not committed to Git.
 
-Every activated SDK has this root layout, with a platform executable suffix
+Every activated runtime has this root layout, with a platform executable suffix
 only where the host requires one:
 
 ```text
-sdk/
+runtime/
 ├── nycompiler
 ├── nyinterpreter
 ├── nyassembler
@@ -132,8 +133,9 @@ compile/interpreter smoke test all pass in staging before activation changes.
 An unchecked standard-library artifact or `--no-typecheck` fallback is not an
 SDK. A failed refresh leaves the prior complete generation active.
 
-`eidolon/tools/refresh_ny_sdk.sh` invokes the sibling Ny repository's SDK
-builder with exact project-local destinations and revalidates this contract.
+`scripts/refresh-ny-runtime.sh` invokes the sibling Ny repository's SDK builder
+with the shared Anomalous destinations and revalidates this contract before it
+copies the resolved generation into `runtime/`.
 
 ### Adoption gates
 
