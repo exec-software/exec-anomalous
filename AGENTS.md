@@ -53,6 +53,16 @@ make normal-exclusion
 Boot changes should additionally be exercised in VirtualBox when the environment
 supports it. Never commit generated files from `build/` or `target/`.
 
+`cargo build --workspace` does not build the freestanding vessels and its
+failure is not a defect to fix. It builds them for the host, where the linker
+is `cc` and a bare `--build-id=none` is rejected because `cc` forwards linker
+arguments only through `-Wl,`. A vessel's real target is `x86_64-unknown-none`,
+where `rust-lld` is invoked directly and takes the bare spelling, so the build
+script is correct as written. Adding the `-Wl,` prefix to satisfy the workspace
+build breaks the vessel instead, which has already happened once. Build a
+vessel through its `cargo xtask` target, or with
+`cargo build -p <crate> --target x86_64-unknown-none`.
+
 New privilege boundaries, platform abstractions, stable formats, or reversals
 of accepted direction require an ADR. Make failures structured, attributable,
 and recoverable; do not hide important effects in either a GUI-only or an
