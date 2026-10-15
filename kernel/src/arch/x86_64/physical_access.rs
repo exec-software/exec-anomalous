@@ -159,7 +159,8 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     pub(super) unsafe fn install(&mut self) -> Result<(), access_error> {
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (cfg!(feature = "owned_workspace_test") && task_count == 1))
+            || (cfg!(feature = "owned_workspace_test") && task_count == 1)
+            || (cfg!(feature = "native_program_test") && task_count == 1))
             || self.window.is_some()
         {
             return Err(access_error::invalid_state);
@@ -284,7 +285,8 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     fn registration_slot(&self, root: u64) -> Result<usize, access_error> {
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (cfg!(feature = "owned_workspace_test") && task_count == 1))
+            || (cfg!(feature = "owned_workspace_test") && task_count == 1)
+            || (cfg!(feature = "native_program_test") && task_count == 1))
             || root == 0
             || !root.is_multiple_of(page_size)
             || root >= paging::identity_map_limit

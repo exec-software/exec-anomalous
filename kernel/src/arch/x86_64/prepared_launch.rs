@@ -62,6 +62,15 @@ pub(super) struct prepared_launch {
         feature = "mixed_workspace_test"
     ))]
     arena_base: Option<u64>,
+    /// The geometry this launch was admitted under, retained so the copy,
+    /// cancel and cleanup paths revalidate the same profile the controller
+    /// chose rather than a size someone passed in (ADR 0094).
+    #[cfg(any(
+        test,
+        feature = "native_runtime_test",
+        feature = "mixed_workspace_test"
+    ))]
+    arena_kind: Option<super::arena_profile::arena_profile>,
     circle: Option<circle_id>,
     task: Option<task_identity>,
     address_space_attached: bool,
@@ -100,6 +109,12 @@ impl prepared_launch {
                 feature = "mixed_workspace_test"
             ))]
             arena_base: None,
+            #[cfg(any(
+                test,
+                feature = "native_runtime_test",
+                feature = "mixed_workspace_test"
+            ))]
+            arena_kind: None,
             circle: None,
             task: None,
             address_space_attached: false,
@@ -121,9 +136,11 @@ impl prepared_launch {
         mapping: staged_mapping,
         admission: user_entry_plan,
         arena_base: u64,
+        profile: super::arena_profile::arena_profile,
     ) -> Self {
-        let mut launch = Self::new_with_code_pages(mapping, admission, 8);
+        let mut launch = Self::new_with_code_pages(mapping, admission, profile.code_pages());
         launch.arena_base = Some(arena_base);
+        launch.arena_kind = Some(profile);
         launch
     }
 
@@ -201,6 +218,29 @@ impl prepared_launch {
         3
     }
 
+    /// Arena pages this launch was admitted for.
+    ///
+    /// Eight where no arena profile is compiled in, which is the native
+    /// application's count and the only one such a build can produce.
+    fn arena_pages(&self) -> u64 {
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
+        {
+            self.arena_kind.map_or(8, |profile| profile.arena_pages())
+        }
+        #[cfg(not(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        )))]
+        {
+            8
+        }
+    }
+
     /// Geometry is informative, not a transferable access grant. Only a fully
     /// prepared or committed owner can report an admitted native arena.
     #[cfg(any(
@@ -216,7 +256,12 @@ impl prepared_launch {
         if self.mixed_workspace_profile {
             return Some((0x810000, 9 * page_size));
         }
-        self.arena_base.map(|base| (base, 8 * page_size))
+        // The length comes from the retained profile rather than a literal,
+        // so a 64 KiB program arena is not reported as a 32 KiB one.
+        match (self.arena_base, self.arena_kind) {
+            (Some(base), Some(profile)) => Some((base, profile.arena_bytes())),
+            _ => None,
+        }
     }
 
     pub(super) fn mapping(&self) -> &staged_mapping {
@@ -543,9 +588,14 @@ impl prepared_launch {
         if let Some(base) = self.arena_base {
             let arena = plan.regions().nth(2).ok_or(launch_error::invalid_profile)?;
             let stack_base = super::mapping_plan::user_address_limit - 4 * page_size;
+            // Revalidated against the profile the controller selected, never
+            // against anything the task could have written.
+            let profile = self.arena_kind.ok_or(launch_error::invalid_profile)?;
+            let arena_pages = profile.arena_pages();
             if mixed_workspace
-                || !matches!(base, 0x804000 | 0x814000)
-                || self.expected_code_pages != 8
+                || !profile.admits_base(base)
+                || !profile.is_coherent(base)
+                || self.expected_code_pages != profile.code_pages()
                 || arena.extent().start() != base
                 || plan
                     .regions()
@@ -557,7 +607,7 @@ impl prepared_launch {
                     .any(|reservation| reservation.start() == 0 && reservation.page_count() == 512)
                 || ![
                     base - page_size,
-                    base + 8 * page_size,
+                    base + arena_pages * page_size,
                     stack_base - page_size,
                     stack_base + 2 * page_size,
                 ]
@@ -580,7 +630,7 @@ impl prepared_launch {
             } else if index == 0 {
                 self.expected_code_pages
             } else if self.mapping_count() == 4 && index == 2 {
-                8
+                self.arena_pages()
             } else {
                 2
             };
@@ -1571,7 +1621,12 @@ mod tests {
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, initial_stack).unwrap();
         match variant {
             10 => prepared_launch::new_with_code_pages(mapping, admission, 32),
-            11 => prepared_launch::new_with_native_arena(mapping, admission, 0x804000),
+            11 => prepared_launch::new_with_native_arena(
+                mapping,
+                admission,
+                0x804000,
+                super::super::arena_profile::arena_profile::native_application,
+            ),
             13 => {
                 let mut owner = prepared_launch::new_mixed_workspace(mapping, admission);
                 owner.workspace_profile = true;
@@ -1840,7 +1895,12 @@ mod tests {
         let mapping = arena_mapping(base, rw, true);
         let admission =
             user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
-        prepared_launch::new_with_native_arena(mapping, admission, base)
+        prepared_launch::new_with_native_arena(
+            mapping,
+            admission,
+            base,
+            super::super::arena_profile::arena_profile::native_application,
+        )
     }
 
     #[test]
@@ -1964,6 +2024,7 @@ mod tests {
                     } else {
                         0x804000
                     },
+                    super::super::arena_profile::arena_profile::native_application,
                 )
             };
             if variant == 6 {

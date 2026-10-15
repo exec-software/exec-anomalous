@@ -33,6 +33,8 @@ application_profile_test = ["owned_dispatcher_test"]
 ny_object_test = ["application_profile_test"]
 native_application_test = ["application_profile_test"]
 native_runtime_test = ["native_application_test", "dep:anomalous-native-runtime"]
+# A program-bearing task: a single task with a 64 KiB arena (ADR 0094).
+native_program_test = ["native_runtime_test"]
 native_durable_test = ["native_document_test"]
 native_repeated_editor_test = ["native_durable_test"]
 native_durable_failure_test = ["native_durable_test"]

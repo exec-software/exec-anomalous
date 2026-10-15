@@ -5,10 +5,15 @@
 use core::fmt::Write;
 use core::{arch::asm, mem, ptr};
 
+// The arena module carries the same gate these paths do, so the imports
+// need no separate condition and nothing is left dangling in a default or
+// non-arena strict lint build.
+use super::arena_profile::user_stack_base;
+#[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
+use super::arena_profile::{arena_mapping_plan, arena_profile};
+pub(super) use super::arena_profile::{user_code_base, user_data_base, user_stack_top};
 use super::descriptors;
-use super::mapping_plan::{
-    mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
-};
+use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
 use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::paging::{self, page_permissions, page_size};
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
@@ -38,13 +43,6 @@ use crate::scheduler::{scheduler_context, scheduler_error};
 use crate::task::{synthetic_origin_metadata, task_table};
 
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
-pub(super) const user_code_base: u64 = 0x400000;
-#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
-pub(super) const user_data_base: u64 = 0x800000;
-#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
-pub(super) const user_stack_top: u64 = user_address_limit - 2 * page_size;
-#[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
-const user_stack_base: u64 = user_stack_top - 2 * page_size;
 const transition_pages: usize = 4;
 
 unsafe extern "C" {
@@ -272,7 +270,43 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 payloads,
                 data,
                 (8, [user_stack_top; task_count]),
-                Some(arena_bases),
+                Some((arena_bases, arena_profile::native_application)),
+            )
+        }
+    }
+
+    /// Prepare the single task of a program-bearing launch (ADR 0094).
+    ///
+    /// A separate entry point rather than a widened `prepare_native_arenas`.
+    /// The native application's two-task shape and its two fixed bases are a
+    /// contract its callers rely on; a program launch is a different geometry
+    /// rather than a relaxation of that one, so admitting it here cannot widen
+    /// what the native path accepts.
+    #[cfg(feature = "native_program_test")]
+    pub(super) unsafe fn prepare_program_arena(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payload: (u64, u64),
+        arena_base: u64,
+    ) -> Result<(), &'static str> {
+        if task_count != 1 || !arena_profile::program.admits_base(arena_base) {
+            return Err("owned_program_profile");
+        }
+        // SAFETY: Same contract as the native arena path -- the caller
+        // excludes IRQ/NMI and retains every alias dependent. The profile is
+        // selected here, by the controller, and never by launch bytes.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                [payload; task_count],
+                [(0, 0); task_count],
+                (
+                    arena_profile::program.code_pages(),
+                    [user_stack_top; task_count],
+                ),
+                Some(([arena_base; task_count], arena_profile::program)),
             )
         }
     }
@@ -286,10 +320,25 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         payloads: [(u64, u64); task_count],
         data: [(u64, u64); task_count],
         entry_profile: (u64, [u64; task_count]),
-        #[cfg(feature = "native_runtime_test")] arena_bases: Option<[u64; task_count]>,
+        #[cfg(feature = "native_runtime_test")] arena: Option<([u64; task_count], arena_profile)>,
     ) -> Result<(), &'static str> {
         let (code_pages, initial_stacks) = entry_profile;
-        if !(matches!(task_count, 2 | 3) || (cfg!(feature = "shared_veil_test") && task_count == 5))
+        // A program-bearing launch is a single task, and honestly so: ADR 0094
+        // widens this gate rather than padding the launch with a peer that
+        // exists only to satisfy a legacy count.
+        //
+        // The exception is bound to the controller-selected program profile,
+        // not merely to the feature being compiled in. Gating on the feature
+        // alone would also admit a single task through `prepare` and
+        // `prepare_segments`, which pass no arena at all -- widening two
+        // legacy paths as a side effect of enabling a third.
+        #[cfg(feature = "native_program_test")]
+        let single_task_program = matches!(arena, Some((_, arena_profile::program)));
+        #[cfg(not(feature = "native_program_test"))]
+        let single_task_program = false;
+        if !(matches!(task_count, 2 | 3)
+            || (cfg!(feature = "shared_veil_test") && task_count == 5)
+            || (cfg!(feature = "native_program_test") && task_count == 1 && single_task_program))
             || !matches!(code_pages, 1 | 8)
         {
             return Err("owned_code_profile");
@@ -310,8 +359,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
         for (index, (source, length)) in payloads.into_iter().enumerate() {
             #[cfg(feature = "native_runtime_test")]
-            let mapping = if let Some(bases) = arena_bases {
-                make_native_arena_stage(&self.access, self.bootstrap_stack, bases[index])?
+            let mapping = if let Some((bases, profile)) = arena {
+                make_native_arena_stage(&self.access, self.bootstrap_stack, bases[index], profile)?
             } else {
                 make_stage(&self.access, self.bootstrap_stack, code_pages)?
             };
@@ -348,8 +397,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             )
             .map_err(|_| "owned_entry_plan")?;
             #[cfg(feature = "native_runtime_test")]
-            let launch = if let Some(bases) = arena_bases {
-                prepared_launch::new_with_native_arena(mapping, admission, bases[index])
+            let launch = if let Some((bases, profile)) = arena {
+                prepared_launch::new_with_native_arena(mapping, admission, bases[index], profile)
             } else {
                 prepared_launch::new_with_code_pages(mapping, admission, code_pages)
             };
@@ -1853,12 +1902,20 @@ impl owned_execution_group<2> {
         {
             return Err("native_editor_data_extent");
         }
-        let mapping = make_native_arena_stage(&self.access, self.bootstrap_stack, arena_base)?;
+        let mapping = make_native_arena_stage(
+            &self.access,
+            self.bootstrap_stack,
+            arena_base,
+            arena_profile::native_application,
+        )?;
         let admission =
             user_entry_plan::new(mapping.plan(), 0, length, user_code_base, 3, user_stack_top)
                 .map_err(|_| "native_editor_entry_plan")?;
         self.launches[0] = Some(prepared_launch::new_with_native_arena(
-            mapping, admission, arena_base,
+            mapping,
+            admission,
+            arena_base,
+            arena_profile::native_application,
         ));
         let launch = self.launches[0]
             .as_mut()
@@ -2073,52 +2130,18 @@ fn make_stage<const task_count: usize>(
     )
 }
 
-#[cfg(any(feature = "native_runtime_test", feature = "mixed_workspace_test"))]
+#[cfg(any(
+    test,
+    feature = "native_runtime_test",
+    feature = "mixed_workspace_test"
+))]
 fn make_native_arena_stage<const task_count: usize>(
     access: &bootstrap_physical_access_group<task_count>,
     stack: physical_range,
     arena_base: u64,
+    profile: arena_profile,
 ) -> Result<staged_mapping, &'static str> {
-    if !matches!(arena_base, 0x804000 | 0x814000) {
-        return Err("owned_arena_profile");
-    }
-    let requests = [
-        (user_code_base, 8, false, true),
-        (user_data_base, 2, true, false),
-        (arena_base, 8, true, false),
-        (user_stack_base, 2, true, false),
-    ]
-    .map(
-        |(virtual_address, page_count, writable, executable)| mapping_request {
-            virtual_address,
-            page_count,
-            permissions: page_permissions {
-                user: true,
-                writable,
-                executable,
-            },
-        },
-    );
-    let reserved = [
-        (0, 512),
-        (arena_base - page_size, 1),
-        (arena_base + 8 * page_size, 1),
-        (user_stack_base - page_size, 1),
-        (user_stack_top, 1),
-    ]
-    .map(|(virtual_address, page_count)| reserved_request {
-        virtual_address,
-        page_count,
-    });
-    let plan = mapping_plan::new(
-        &requests,
-        &reserved,
-        mapping_budget {
-            data_pages: 20,
-            table_frames: 8,
-        },
-    )
-    .map_err(|_| "owned_arena_plan")?;
+    let plan = arena_mapping_plan(arena_base, profile)?;
     make_resident_stage(
         access,
         stack,
@@ -2362,6 +2385,7 @@ impl owned_execution_group<3> {
                 &self.access,
                 self.bootstrap_stack,
                 if index == 1 { 0x804000 } else { 0x814000 },
+                arena_profile::native_application,
             )?
         };
         let admission = user_entry_plan::new(
@@ -2380,6 +2404,7 @@ impl owned_execution_group<3> {
                 mapping,
                 admission,
                 if index == 1 { 0x804000 } else { 0x814000 },
+                arena_profile::native_application,
             )
         });
         // SAFETY: Inactive retained mapping; all source bytes were checked in

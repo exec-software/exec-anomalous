@@ -52,6 +52,19 @@ mod application_cpu;
 #[cfg(any(test, feature = "application_profile_test"))]
 #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
 mod application_fault;
+// The same gate its consumers carry: `owned_execution` is itself excluded
+// from default and several test builds, and `prepared_launch`'s retained
+// arena kind uses exactly this condition. `test` keeps the pure golden tests
+// reachable under `cargo test --lib` with no features.
+// Available wherever `owned_execution` is, which is what consumes it, plus
+// `test` so the pure golden tests are reachable under `cargo test --lib`.
+// `owned_execution` itself is `not(test)`, so the two never overlap.
+#[cfg(any(
+    test,
+    feature = "owned_dispatcher_test",
+    feature = "owned_workspace_test"
+))]
+mod arena_profile;
 #[cfg(all(
     feature = "circle_test",
     not(feature = "input_wait_test"),
