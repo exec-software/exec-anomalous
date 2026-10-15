@@ -144,8 +144,7 @@ impl program_descriptor {
     ) -> Result<Self, program_startup_error> {
         if arena_base == 0
             || !arena_base.is_multiple_of(4096)
-            || arena_length < minimum_arena_bytes
-            || arena_length > maximum_arena_bytes
+            || !(minimum_arena_bytes..=maximum_arena_bytes).contains(&arena_length)
             || !arena_length.is_multiple_of(4096)
             || arena_base
                 .checked_add(arena_length)

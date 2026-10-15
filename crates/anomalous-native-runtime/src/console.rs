@@ -139,7 +139,7 @@ mod tests {
     use super::*;
     use crate::program_descriptor;
     use crate::program_startup::{minimum_arena_bytes, service};
-    use std::{vec, vec::Vec};
+    use std::vec::Vec;
 
     #[derive(Default)]
     struct recorder {
