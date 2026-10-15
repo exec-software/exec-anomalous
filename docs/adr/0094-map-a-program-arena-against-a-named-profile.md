@@ -1,6 +1,6 @@
 # ADR 0094: Map a program arena against a named profile
 
-- Status: Proposed; review and qualification pending
+- Status: Proposed; reviewed 2026-10-15, revised, qualification pending
 - Date: 2026-10-15
 - Builds on: ADRs 0049, 0090, 0092 and 0093
 - Scope: How the kernel's owned-mapping core decides what arena a task may be
@@ -29,6 +29,14 @@ addresses, `prepare_profile` admits `code_pages` of 1 or 8, the arena's length
 is the native application's fixed `arena_byte_count` of 32 KiB rather than a
 parameter, and the entire `arena_bases` argument exists only under
 `#[cfg(feature = "native_runtime_test")]`.
+
+What `ANPG` does and does not establish is worth stating plainly, because
+the two are easy to conflate. It carries an edition reference and a
+`granted_services` ceiling across the launch boundary. It does **not** derive
+or enforce ADR 0093's semantic manifest: nothing yet recomputes an authority
+surface from an artifact and refuses an image that disagrees with it. This
+record is about making such a task mappable, which is upstream of that work
+and does not substitute for it.
 
 A program-bearing launch does not fit that, and not by accident.
 `minimum_arena_bytes` is 64 KiB because an interpreter sizes its own heap,
@@ -60,18 +68,51 @@ extents are considered, so an incoherent profile is reported as the profile's
 fault rather than as the task's -- the discipline ADR 0093's deployment
 profile already established for the ELF image boundary.
 
-**3. Existing geometry is one named profile and does not change.** The current
-two bases, 32 KiB arena and eight code pages become the native application's
-profile, holding the numbers it already has. A test asserts that the existing
-entry point admits exactly what it admitted before, by comparing it against
-that named profile rather than by restating the numbers.
+**3. Existing geometry is one named profile, its values stay fixed constants,
+and it is held by independent golden tests.** The current two bases, 32 KiB
+arena and eight code pages become the native application's profile, and
+`0x804000`/`0x814000` remain fixed constants inside it rather than becoming
+ordinary validated values.
 
-**4. A program launch is a distinct profile, not a widened one.** It carries a
+The control is **not** a comparison between the existing entry point and that
+profile. Review caught this: if the wrapper and the expectation both resolve
+to the same profile, the test proves delegation and nothing else, and the two
+can drift together while it still passes. The relevant precedent --
+`parse == parse_for(anel_v1)` at the ELF boundary -- is insufficient here for
+that reason.
+
+So the profile is pinned by golden values restated independently of it:
+admitted and rejected bases, the 32 KiB arena length, eight RX pages, four
+mappings and five reservations, page permissions, and exact resource counts.
+Every previously accepted combination is preserved, not one representative
+example -- a single passing case would not notice a profile that narrowed.
+
+**4. Validation covers the whole geometry, not just the arena.** Guard and
+null reservations, checked arithmetic and page rounding, RW/NX against the
+image's RX and the W^X property, and the data and table frame budgets
+including supervisor residency. A geometry that satisfies the arena bound and
+violates any of these is refused.
+
+**5. The profile kind is selected by the controller, never by the launch.**
+The kind is chosen before preparation, retained with the prepared owner, and
+**revalidated in the copy, cancel and cleanup paths** rather than trusted once.
+This is the security property the record exists to protect: an `ANPG`
+descriptor sits in the task's own writable memory, so a program that rewrites
+its descriptor must not be able to select a profile or widen an authority.
+Launch data describes a launch; it never chooses the terms of one. ADR 0049's
+precedent holds -- what the kernel admits is what the kernel inspected.
+
+**6. A program launch is a distinct profile, not a widened one.** It carries a
 single task, a 256-byte `ANPG` launch region, and an arena bounded by
 `minimum_arena_bytes` and `maximum_arena_bytes`. It is gated by its own
 feature, so a kernel image built without it cannot map a program task at all.
 
-**5. This record does not set the interpreter's arena size.** Consistent with
+A single-task launch also reaches `physical_access::registration_slot`, which
+today permits one task only under `owned_workspace_test`. That path takes an
+explicit program-feature gate and its own regression coverage rather than
+inheriting another profile's allowance.
+
+**7. This record does not set the interpreter's arena size.** Consistent with
 ADR 0093, the shape is decided here and the number comes when there is an
 edition to measure. The profile bounds it; the build chooses it.
 
@@ -89,9 +130,19 @@ edition to measure. The profile bounds it; the build chooses it.
   and becomes safe by being checked. That is a better property, but it moves
   the guarantee from inspection to validation, so the validation is the thing
   to review.
-- Because a profile is refused as a whole, a launch cannot be partially
-  admitted: a geometry that does not cohere maps nothing rather than mapping
-  what happened to pass.
+- Profile validation is pure and runs **before allocation**, inside the
+  synchronous preparation callback that ADR 0091 requires to return before
+  guest entry. So it composes with the phase separation rather than competing
+  with it: no destructor cleanup, no borrowed-allocator escape and no guest
+  dispatch happens inside that callback.
+- An incoherent geometry therefore maps nothing -- it is refused before
+  anything is allocated. This is **not** a claim that a launch can never be
+  partially admitted, which an earlier draft of this record wrongly implied.
+  Allocation and population failures occur after validation has passed, and
+  those deliberately retain partial leases so the failure is an explicit,
+  retryable cancellation rather than an implicit unwind. Refusing a profile and
+  failing to acquire memory are different outcomes and keep different
+  guarantees; only the first is all-or-nothing.
 
 ## Alternatives
 
@@ -118,13 +169,17 @@ edition to measure. The profile bounds it; the build chooses it.
 
 ## Follow-ups
 
-- The program vessel, its kernel profile, and its smoke.
+- The program vessel is in place (`vessels/anomalous-native-program-client`);
+  its kernel profile and smoke follow the mapping change.
 - `console_transport` over an application channel, once a granted console
   handle exists on the far side of a real launch.
 - The interpreter's arena and image sizes, with its build profile (ADR 0092).
-- Whether the native application's two arena bases should remain literals in
-  its own profile or become ordinary validated values once the named-profile
-  path has qualified.
+- ADR 0093's manifest derivation and loader enforcement, which this record
+  makes reachable and does not provide.
+- The authenticated source and suspended-caller APIs (`read_loader_source`,
+  `validate_suspended_caller`, `runtime_mapping`) and the Linux nine-region
+  profile stay unchanged here; a later mapping-candidate slice sits beside
+  them.
 
 Written for the NIL-on-Anomalous runtime work. ADR 0092 selects the execution
 route, ADR 0093 states what the executed thing must say about itself, and this
