@@ -215,9 +215,12 @@ through the semantic control plane rather than static files.
 rites through the shared semantic control plane, so human and machine clients
 receive the same model and audit.
 
-**Status.** BLOCKED — requires an accepted decision record (Archon is a new
-platform-level abstraction) and the privileged/vessel path, neither of which
-exists yet. The concrete gap is recorded in
+**Status.** BLOCKED — [ADR 0092](../docs/adr/0092-run-nil-on-anomalous-with-a-native-interpreter.md)
+selects the direction: run NIL on Anomalous by natively compiling the NIL
+interpreter (the C++ `ny::VM`) to the Anomalous ABI, and interpret editions.
+Implementation is gated on qualifying that bounded native build and its service/
+authority boundary; per-program AOT native compilation is deferred with a note
+in that record. The concrete gap is recorded in
 `notebook/Development/2026-10-15 Archon on Anomalous Build Path Note.md`: the
 kernel has no NIL interpreter, `nycompiler` has no Anomalous output mode, and
 the `--native` ELF it emits is neither the ELF adapter's sectionless deployment

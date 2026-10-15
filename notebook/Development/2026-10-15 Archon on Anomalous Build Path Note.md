@@ -6,6 +6,10 @@ This records what exists today, not a decision. Any of the options below is a
 new platform-level abstraction or stable format, so implementing one requires an
 accepted ADR before code depends on it.
 
+See also `2026-10-15 NIL Runtime into Anomalous Handoff.md`, the implementer-
+facing summary (exact ABI numbers, likely ABI corrections, and open questions)
+for the runtime owner.
+
 ## What the toolchain emits today
 
 `runtime/nycompiler` (an unmodified Ny `nycompiler 1.0.0-rc.1`) can produce:
@@ -67,14 +71,20 @@ and run natively on the host, so the backend works for a subset.
 
 ## Consequence for the roadmap
 
-- Archon stays host-side (interpreter) for now; that is genuinely useful and is
+- **Decided (ADR 0092).** The NIL interpreter is the near-term execution route
+  for NIL/Matrix programs on Anomalous. It will be built as a bounded native
+  Anomalous task that targets the Anomalous ABI, so a NIL edition is interpreted
+  rather than compiled per program. Per-program AOT native compilation is
+  deferred with a note in that record.
+- The interpreter route needs a bounded, freestanding build of the C++
+  `ny::VM` (no hosted dynamic linker, allocator, TLS or unwinder), fixed
+  low-address geometry, and its operating-system needs (console, bounded file/
+  text reads, time) exposed as explicit services through the semantic control
+  plane. Each of those is its own qualification.
+- Archon's own work is unaffected by the hosting choice: the same finding model,
+  rule catalog and CLI carry over. Only how the entry page is hosted moves.
+- Archon stays host-side (interpreter) until that route is qualified; that is
   what Units 1–9 build on.
-- "Test Archon on the kernel in the VM" (Unit 11) needs, at minimum, one
-  accepted decision plus real work: an interpreter vessel, or a native path that
-  (a) emits the ANEL/adapter subset and (b) supports the intrinsics Archon uses
-  (argv, file reads, console output).
-- Whichever is chosen, the same finding model and rule catalog carry over
-  unchanged — the only thing that moves is how the entry page is hosted.
 
 ## Open questions
 
