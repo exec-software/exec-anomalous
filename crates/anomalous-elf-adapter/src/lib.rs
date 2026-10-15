@@ -18,13 +18,69 @@ pub mod linux_image;
 pub mod linux_startup;
 
 pub const encoded_plan_size: usize = 96;
-const image_limit: u64 = 65536;
 const header_end: u64 = 64 + 2 * 56;
 const page_size: u64 = 4096;
-const rx_base: u64 = 0x400000;
-const rw_base: u64 = 0x800000;
-const rx_limit: u64 = 8 * page_size;
-const rw_limit: u64 = 2 * page_size;
+
+/// The bounds a deployment image is measured against.
+///
+/// These were module constants, which was right while there was one kind of
+/// image. ADR 0092 introduces a second: an interpreter is a far larger program
+/// than a native application and carries an edition besides, so it cannot fit
+/// geometry chosen for a 32 KiB task.
+///
+/// The answer is a named profile rather than wider constants. Widening the
+/// qualified one would re-measure every image already admitted under it
+/// against bounds nobody qualified, and the value of that profile is precisely
+/// that it is small enough to have been reasoned about. A second profile
+/// leaves the first untouched.
+///
+/// A profile is not a way to opt out of bounds. Every field is still a bound,
+/// `fits` still refuses anything outside it, and a profile whose limits are
+/// not page-aligned or whose regions overlap is rejected before it can admit
+/// anything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct deployment_profile {
+    pub image_limit: u64,
+    pub rx_base: u64,
+    pub rw_base: u64,
+    pub rx_limit: u64,
+    pub rw_limit: u64,
+}
+
+/// The qualified profile: a first-party native application, unchanged.
+///
+/// Every existing image is admitted by exactly the bounds it always was.
+pub const anel_v1: deployment_profile = deployment_profile {
+    image_limit: 65536,
+    rx_base: 0x400000,
+    rw_base: 0x800000,
+    rx_limit: 8 * page_size,
+    rw_limit: 2 * page_size,
+};
+
+impl deployment_profile {
+    /// Is this profile itself coherent?
+    ///
+    /// Asked before a profile is used to admit anything, because a profile is
+    /// the thing doing the bounding: one whose regions overlap or whose limits
+    /// are unaligned would admit images nobody could reason about, and the
+    /// failure would look like the image's fault.
+    pub const fn is_coherent(&self) -> bool {
+        self.image_limit >= header_end
+            && self.rx_base.is_multiple_of(page_size)
+            && self.rw_base.is_multiple_of(page_size)
+            && self.rx_limit > 0
+            && self.rw_limit > 0
+            && self.rx_limit.is_multiple_of(page_size)
+            && self.rw_limit.is_multiple_of(page_size)
+            && self.rx_base < self.rw_base
+            && match self.rx_base.checked_add(self.rx_limit) {
+                Some(rx_end) => rx_end <= self.rw_base,
+                None => false,
+            }
+            && self.rw_base.checked_add(self.rw_limit).is_some()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum elf_error {
@@ -120,7 +176,19 @@ impl load_plan {
     /// not parse ELF, inspect segment contents/gaps, or authenticate the source.
     /// The consumer must bind the complete plan to its independently retained
     /// source and enforce native authority, population, and lifetime rules.
+    /// Decode a plan admitted by the qualified profile.
+    ///
+    /// Unchanged behaviour for every caller: `anel_v1` is the geometry this
+    /// has always enforced.
     pub fn decode(bytes: &[u8]) -> Result<Self, elf_error> {
+        Self::decode_for(bytes, anel_v1)
+    }
+
+    /// Decode a plan admitted by a named profile.
+    pub fn decode_for(bytes: &[u8], profile: deployment_profile) -> Result<Self, elf_error> {
+        if !profile.is_coherent() {
+            return Err(elf_error::load_geometry);
+        }
         if bytes.len() != encoded_plan_size
             || bytes.get(..4) != Some(b"ANEL")
             || read_u16(bytes, 4)? != 1
@@ -135,23 +203,26 @@ impl load_plan {
             rw: read_segment(bytes, 48)?,
             image_length: read_u64(bytes, 80)?,
         };
-        plan.validate()?;
+        plan.validate(profile)?;
         Ok(plan)
     }
 
-    fn validate(self) -> Result<(), elf_error> {
-        if self.image_length < header_end || self.image_length > image_limit {
+    fn validate(self, profile: deployment_profile) -> Result<(), elf_error> {
+        if !profile.is_coherent() {
+            return Err(elf_error::load_geometry);
+        }
+        if self.image_length < header_end || self.image_length > profile.image_limit {
             return Err(elf_error::image_size);
         }
-        if self.entry != rx_base
-            || self.rx.virtual_address != rx_base
+        if self.entry != profile.rx_base
+            || self.rx.virtual_address != profile.rx_base
             || self.rx.file_size == 0
             || self.rx.file_size != self.rx.memory_size
-            || self.rx.memory_size > rx_limit
-            || self.rw.virtual_address != rw_base
+            || self.rx.memory_size > profile.rx_limit
+            || self.rw.virtual_address != profile.rw_base
             || self.rw.file_size < 128
             || self.rw.file_size > self.rw.memory_size
-            || self.rw.memory_size > rw_limit
+            || self.rw.memory_size > profile.rw_limit
         {
             return Err(elf_error::load_geometry);
         }
@@ -181,8 +252,26 @@ impl load_plan {
 /// Exactly two ascending PT_LOADs are supported; all gaps outside the ELF/PHT
 /// and file-backed segments must be zero, and no trailing bytes are admitted.
 /// p_paddr is deliberately ignored: it does not select physical memory.
+/// Parse an image admitted by the qualified profile.
+///
+/// Unchanged behaviour for every caller.
 pub fn parse(bytes: &[u8]) -> Result<load_plan, elf_error> {
-    if bytes.len() as u64 > image_limit {
+    parse_for(bytes, anel_v1)
+}
+
+/// Parse an image admitted by a named profile.
+///
+/// The profile bounds the image; it does not relax what an image must look
+/// like. Sectionless, fixed entry, zero padding, no implied authority: all of
+/// that is the same whatever the profile says about size.
+pub fn parse_for(bytes: &[u8], profile: deployment_profile) -> Result<load_plan, elf_error> {
+    // The profile is judged before the image is. An incoherent profile cannot
+    // bound anything, and reporting the image's size first would name the
+    // wrong fault -- the image is fine; the thing measuring it is not.
+    if !profile.is_coherent() {
+        return Err(elf_error::load_geometry);
+    }
+    if bytes.len() as u64 > profile.image_limit {
         return Err(elf_error::image_size);
     }
     if bytes.len() < header_end as usize {
@@ -232,7 +321,7 @@ pub fn parse(bytes: &[u8]) -> Result<load_plan, elf_error> {
         rw: segments[1],
         image_length: bytes.len() as u64,
     };
-    plan.validate()?;
+    plan.validate(profile)?;
     // All four offsets are now bounded by image_length == bytes.len(), and
     // every addition was checked. No file-provided address is dereferenced.
     let rx_start = plan.rx.file_offset as usize;
@@ -632,5 +721,65 @@ mod tests {
             );
         }
         assert_eq!(load_plan::decode(&wire), Ok(plan));
+    }
+
+    #[test]
+    fn a_profile_that_bounds_nothing_coherently_admits_nothing() {
+        // A profile is the thing doing the bounding, so an incoherent one must
+        // be refused before it can admit an image. Otherwise the failure looks
+        // like the image's fault, and an overlapping or unaligned profile
+        // would quietly let two regions share memory.
+        let overlapping = deployment_profile { rw_base: anel_v1.rx_base, ..anel_v1 };
+        let touching = deployment_profile { rw_base: anel_v1.rx_base + anel_v1.rx_limit - page_size, ..anel_v1 };
+        let unaligned = deployment_profile { rx_base: anel_v1.rx_base + 1, ..anel_v1 };
+        let unaligned_limit = deployment_profile { rx_limit: anel_v1.rx_limit + 1, ..anel_v1 };
+        let empty = deployment_profile { rx_limit: 0, ..anel_v1 };
+        let tiny = deployment_profile { image_limit: 8, ..anel_v1 };
+        let inverted = deployment_profile { rx_base: anel_v1.rw_base, rw_base: anel_v1.rx_base, ..anel_v1 };
+        for bad in [overlapping, touching, unaligned, unaligned_limit, empty, tiny, inverted] {
+            assert!(!bad.is_coherent(), "{bad:?} is not a profile anything should be measured against");
+            let image = fixture_at(4096, 64, 8192, 128, 128);
+            assert_eq!(parse_for(&image, bad), Err(elf_error::load_geometry));
+        }
+        assert!(anel_v1.is_coherent());
+    }
+
+    #[test]
+    fn a_wider_profile_admits_what_the_qualified_one_refuses_and_no_more() {
+        // The qualified profile is 8 RX pages. An image needing nine is refused
+        // by it and admitted by a profile that says so -- which is the whole
+        // point: the bound moves because someone named a new one, not because
+        // the old one grew.
+        let wide = deployment_profile {
+            image_limit: 1 << 20,
+            rx_limit: 64 * page_size,
+            rw_limit: 16 * page_size,
+            ..anel_v1
+        };
+        assert!(wide.is_coherent());
+
+        let big = fixture_at(4096, 9 * page_size as usize, 4096 + 9 * page_size as usize, 128, 128);
+        assert_eq!(parse(&big), Err(elf_error::load_geometry), "the qualified profile still refuses it");
+        assert!(parse_for(&big, wide).is_ok(), "the wider profile admits it");
+
+        // And the wider profile is still a bound, not an opening.
+        let bigger = fixture_at(4096, 65 * page_size as usize, 4096 + 65 * page_size as usize, 128, 128);
+        assert_eq!(parse_for(&bigger, wide), Err(elf_error::load_geometry));
+    }
+
+    #[test]
+    fn the_qualified_profile_is_what_parse_has_always_enforced() {
+        // parse() and parse_for(anel_v1) must be the same function, or every
+        // image admitted before this change is being measured against
+        // something nobody qualified.
+        for (rx_offset, rx_size, rw_offset, rw_size, rw_memory) in [
+            (4096usize, 64usize, 8192usize, 128usize, 128usize),
+            (4096, 8 * page_size as usize, 4096 + 8 * page_size as usize, 128, 2 * page_size as usize),
+            (4096, 9 * page_size as usize, 4096 + 9 * page_size as usize, 128, 128),
+            (4096, 64, 8192, 64, 64),
+        ] {
+            let image = fixture_at(rx_offset, rx_size, rw_offset, rw_size, rw_memory);
+            assert_eq!(parse(&image), parse_for(&image, anel_v1));
+        }
     }
 }
