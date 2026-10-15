@@ -1,6 +1,6 @@
 # ADR 0093: Carry a semantic manifest in the program image
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-10-15
 - Scope: What an Anomalous program image states about itself before it runs,
   and how the loader uses that statement to bound the program's authority.
