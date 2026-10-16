@@ -247,6 +247,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             )
         )
     ))]
+    // Unused in a program build, which prepares one task against the program
+    // profile instead. Kept rather than gated: the two entry points differ by
+    // their profile and task count, and this one stays the native proof's.
+    #[cfg_attr(feature = "native_program_test", allow(dead_code))]
     pub(super) unsafe fn prepare_native_arenas(
         &mut self,
         allocator: &mut frame_allocator<'_>,

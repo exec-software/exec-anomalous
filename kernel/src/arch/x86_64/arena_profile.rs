@@ -58,6 +58,11 @@ pub(super) const program_arena_bases: [u64; 2] = [0x804000, 0x818000];
 /// prepared owner, so a task's own writable launch bytes cannot select a
 /// profile or widen an authority: launch data describes a launch, it never
 /// chooses the terms of one.
+// A program build selects only the program kind, but the native application's
+// kind must still exist: it is the geometry the golden tests below pin, and
+// deleting it under a feature would delete the comparison that keeps the two
+// profiles from drifting into each other.
+#[cfg_attr(feature = "native_program_test", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum arena_profile {
     /// A bounded native application: eight RX code pages and a fixed 32 KiB

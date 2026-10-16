@@ -160,8 +160,8 @@ fn admits_cpu(vendor: [u8; 12], feature_edx: u32, extended_max: u32, extended_eb
 pub(super) type cpu_session = cpu_session_group<2>;
 
 /// One retained eager legacy CPU image per task. Admission is feature-private:
-/// two/three normally, shared-veil five, and eager-workspace one. The legacy
-/// alias preserves its layout.
+/// two/three normally, shared-veil five, and eager-workspace or program-bearing
+/// one. The legacy alias preserves its layout.
 #[must_use = "retain the CPU owner and call finish before releasing its resident storage"]
 pub(super) struct cpu_session_group<const task_count: usize> {
     kernel: fp_image,
@@ -206,7 +206,8 @@ impl<const task_count: usize> cpu_session_group<task_count> {
 
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (cfg!(feature = "owned_workspace_cpu_test") && task_count == 1))
+            || (cfg!(feature = "owned_workspace_cpu_test") && task_count == 1)
+            || (cfg!(feature = "native_program_test") && task_count == 1))
             || self.active
             || self.user_owner.is_some()
             || !interrupts_are_clear()

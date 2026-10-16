@@ -554,6 +554,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_application_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_runtime_test,workspace_dev -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_program_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_program_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_durable_failure_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_repeated_editor_test -- -D warnings

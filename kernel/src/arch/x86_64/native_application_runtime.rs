@@ -3,6 +3,15 @@
 //! in the independently executing userspace client and service. Presentation is
 //! deliberately deferred until the bootstrap root is restored.
 
+// A program-bearing launch replaces this module's profile wholesale: its own
+// two-task runtime, its display stage and its framebuffer baseline are not the
+// proof that runs, while its gate, timer and fault delegation still are. That
+// leaves this module's unreachable half genuinely unused rather than wrongly
+// gated, and saying so once here is better than gating twenty items in a file
+// three other profiles share. The program profile re-denies both lints for
+// itself, so nothing is hidden in the code that does run.
+#![cfg_attr(feature = "native_program_test", allow(dead_code, unused_imports))]
+
 use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
@@ -145,8 +154,16 @@ mod veil_profile;
     ),
     path = "native_document_profile.rs"
 )]
+// A program-bearing launch replaces the whole profile rather than widening
+// this one. It is a single task with its own geometry, so ADR 0094 attaches it
+// at the one place a profile is chosen and every delegation below is unchanged.
+#[cfg_attr(feature = "native_program_test", path = "native_program_profile.rs")]
 #[cfg_attr(
-    not(any(feature = "native_document_test", feature = "native_relaunch_test")),
+    not(any(
+        feature = "native_document_test",
+        feature = "native_relaunch_test",
+        feature = "native_program_test"
+    )),
     path = "native_runtime_profile.rs"
 )]
 mod native_runtime_profile;
