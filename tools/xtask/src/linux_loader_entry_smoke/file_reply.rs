@@ -11,6 +11,7 @@ const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
 const delivery_event: &str = "kernel.linux_loader_entry_test.file_delivery";
 const service_event: &str = "kernel.linux_loader_entry_test.file_service";
 const mapping_event: &str = "kernel.linux_loader_entry_test.mapping_cancel";
+const mapping_lifetime_event: &str = "kernel.linux_loader_entry_test.mapping_lifetime";
 const containment_event: &str = "kernel.linux_loader_entry_test.containment";
 
 fn check(condition: bool, reason: &str) -> Result<(), String> {
@@ -305,6 +306,8 @@ pub(super) fn verify(
         verify_service(&service, &flow, scenario)?;
         let mapping = next(&records, &mut cursor, mapping_event, scenario)?;
         verify_mapping_cancel(&mapping, &flow, file, scenario)?;
+        let mapping_lifetime = next(&records, &mut cursor, mapping_lifetime_event, scenario)?;
+        verify_mapping_lifetime(&mapping_lifetime, &flow, file, scenario)?;
         let containment = next(&records, &mut cursor, containment_event, scenario)?;
         verify_containment(&containment, &flow, scenario, faults)?;
         let passed = next(&records, &mut cursor, events[18], scenario)?;
@@ -934,6 +937,103 @@ fn verify_mapping_cancel(
     )
 }
 
+fn verify_mapping_lifetime(
+    record: &structured_record,
+    flow: &flow,
+    file: &[u8],
+    scenario: u64,
+) -> Result<(), String> {
+    let numeric_fields = [
+        "sequence",
+        "generation",
+        "retentions",
+        "publishes",
+        "inspections",
+        "releases",
+        "rejections",
+        "base",
+        "byte_length",
+        "virtual_pages",
+        "populated_pages",
+        "table_frames",
+        "source_bytes",
+        "source_fnv64",
+        "destination_fnv64",
+        "zero_bytes",
+        "absent_pages",
+    ];
+    let phase_fields = ["published", "withdrawn", "released"];
+    let preservation_fields = [
+        "original_copy_preserved",
+        "writes_refused",
+        "tail_refused",
+        "neighbors_refused",
+        "accounting_restored",
+        "circle_restored",
+        "caller_preserved",
+        "scratch_cleared",
+    ];
+    let fields = numeric_fields
+        .into_iter()
+        .chain(phase_fields)
+        .chain(preservation_fields)
+        .collect::<Vec<_>>();
+    require_control_header(record, mapping_lifetime_event, &fields)?;
+    for field in phase_fields {
+        require_bool(record, mapping_lifetime_event, field, scenario == 0)?;
+    }
+    for field in preservation_fields {
+        require_bool(record, mapping_lifetime_event, field, true)?;
+    }
+    if scenario != 0 {
+        for field in numeric_fields {
+            require_number(record, mapping_lifetime_event, field, 0)?;
+        }
+        return Ok(());
+    }
+    let boundary = flow
+        .boundaries
+        .last()
+        .ok_or("mapping lifetime lacks terminal boundary")?;
+    let sequence = required_number(boundary, events[9], "sequence")?;
+    let byte_length = required_number(boundary, events[9], "arg1")?;
+    let rounded = byte_length
+        .checked_add(4095)
+        .map(|length| length & !4095)
+        .filter(|length| *length != 0 && *length <= 2048 * 4096)
+        .ok_or("mapping lifetime request exceeds checked page budget")?;
+    let source_bytes = (file.len() as u64).min(rounded);
+    let populated_pages = source_bytes.div_ceil(4096);
+    let virtual_pages = rounded / 4096;
+    let source_fnv64 = linux_loader_entry_artifact::fnv64(&file[..source_bytes as usize]);
+    // Derive the retained mapping's geometry and contents from the still-pending
+    // Linux request and the actual fixture, independently of cancellation and
+    // lifetime counters. Publication must neither fill the absent tail nor
+    // replace any of the caller's original copy regions.
+    for (field, expected) in [
+        ("sequence", sequence),
+        ("generation", 1),
+        ("retentions", 1),
+        ("publishes", 1),
+        ("inspections", 1),
+        ("releases", 1),
+        ("rejections", 9),
+        ("base", 0x1_0000_0000),
+        ("byte_length", byte_length),
+        ("virtual_pages", virtual_pages),
+        ("populated_pages", populated_pages),
+        ("table_frames", 3 + populated_pages.div_ceil(512)),
+        ("source_bytes", source_bytes),
+        ("source_fnv64", source_fnv64),
+        ("destination_fnv64", source_fnv64),
+        ("zero_bytes", populated_pages * 4096 - source_bytes),
+        ("absent_pages", virtual_pages - populated_pages),
+    ] {
+        require_number(record, mapping_lifetime_event, field, expected)?;
+    }
+    Ok(())
+}
+
 fn verify_containment(
     record: &structured_record,
     flow: &flow,
@@ -1008,8 +1108,9 @@ fn verify_passed(
         .iter()
         .filter(|delivery| !delivery.metadata)
         .count() as u64;
-    let queries =
-        raw - 3 - u64::from(unknown_scenario(scenario)) + source_reads + u64::from(scenario == 0);
+    let queries = raw - 3 - u64::from(unknown_scenario(scenario))
+        + source_reads
+        + 3 * u64::from(scenario == 0);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(scenario != 0);
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1019,8 +1120,8 @@ fn verify_passed(
     // a bad destination and an unstaged completion before admitting a journal;
     // these two rejected gates do not belong to its later 8/4 journal counts.
     // The full source stream is separate. The normal terminal adds ten native
-    // mapping gates and one context recheck already counted above; none replies
-    // to the pending Linux invocation.
+    // cancellation gates, thirteen retained-mapping gates and three context
+    // rechecks already counted above; none replies to the pending Linux invocation.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1036,7 +1137,7 @@ fn verify_passed(
         + 13 * deliveries
         + source_reads
         + metadata_probes
-        + 10 * u64::from(scenario == 0);
+        + 23 * u64::from(scenario == 0);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -1563,6 +1664,50 @@ mod tests {
                 flag(&mut mapping, field, true);
             }
             records.push(mapping);
+            let mut mapping_lifetime = record(mapping_lifetime_event, scenario);
+            // Independent literal geometry for the same 8193-byte fixture;
+            // the retained tree must preserve the complete 545-page reservation.
+            for (field, value) in [
+                ("sequence", 11),
+                ("generation", 1),
+                ("retentions", 1),
+                ("publishes", 1),
+                ("inspections", 1),
+                ("releases", 1),
+                ("rejections", 9),
+                ("base", 0x1_0000_0000),
+                ("byte_length", 2_231_696),
+                ("virtual_pages", 545),
+                ("populated_pages", 3),
+                ("table_frames", 4),
+                ("source_bytes", 8193),
+                ("source_fnv64", file_hash),
+                ("destination_fnv64", file_hash),
+                ("zero_bytes", 4095),
+                ("absent_pages", 542),
+            ] {
+                number(
+                    &mut mapping_lifetime,
+                    field,
+                    if scenario == 0 { value } else { 0 },
+                );
+            }
+            for field in ["published", "withdrawn", "released"] {
+                flag(&mut mapping_lifetime, field, scenario == 0);
+            }
+            for field in [
+                "original_copy_preserved",
+                "writes_refused",
+                "tail_refused",
+                "neighbors_refused",
+                "accounting_restored",
+                "circle_restored",
+                "caller_preserved",
+                "scratch_cleared",
+            ] {
+                flag(&mut mapping_lifetime, field, true);
+            }
+            records.push(mapping_lifetime);
             let mut containment = record(containment_event, scenario);
             for (key, value) in [
                 ("fault_vector", if scenario == 0 { 0 } else { 6 }),
@@ -1588,13 +1733,13 @@ mod tests {
                 ("caller_returns", raw - 1),
                 (
                     "native_calls",
-                    [135, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
+                    [150, 66, 67, 84, 85, 102, 103][scenario as usize] + copied,
                 ),
                 ("retired_tasks", 3),
                 ("copy_attempts", copied + 18),
                 ("copy_successes", copied),
                 ("copy_rejections", 18),
-                ("context_queries", [12, 5, 5, 7, 7, 8, 8][scenario as usize]),
+                ("context_queries", [14, 5, 5, 7, 7, 8, 8][scenario as usize]),
                 ("allocator_service_borrows", 2),
                 ("allocator_nested_denials", 1),
             ] {
@@ -1734,6 +1879,149 @@ mod tests {
                         "scenario{scenario}:{field}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn requires_typed_mapping_lifetime_evidence_in_every_lifetime() {
+        let (records, plan, source) = fixture(17, false, true);
+        verify_fixture(&records, &plan, &source).unwrap();
+        for scenario in 0..7 {
+            let index = records
+                .iter()
+                .position(|record| {
+                    event(record).unwrap() == mapping_lifetime_event
+                        && required_number(record, mapping_lifetime_event, "scenario").unwrap()
+                            == scenario
+                })
+                .unwrap();
+            for (field, expected) in &records[index] {
+                let mutations = match expected {
+                    json_scalar::number(value) => {
+                        let value = value.parse::<u64>().unwrap();
+                        vec![
+                            None,
+                            Some(json_scalar::number((value ^ 1).to_string())),
+                            Some(json_scalar::string(value.to_string())),
+                            Some(json_scalar::boolean(value != 0)),
+                            Some(json_scalar::null),
+                        ]
+                    }
+                    json_scalar::boolean(value) => vec![
+                        None,
+                        Some(json_scalar::boolean(!value)),
+                        Some(json_scalar::number(u64::from(*value).to_string())),
+                        Some(json_scalar::string(value.to_string())),
+                        Some(json_scalar::null),
+                    ],
+                    _ => continue,
+                };
+                for value in mutations {
+                    let mut changed = records.clone();
+                    if let Some(value) = value {
+                        changed[index].insert(field.clone(), value);
+                    } else {
+                        changed[index].remove(field);
+                    }
+                    assert!(
+                        verify_fixture(&changed, &plan, &source).is_err(),
+                        "scenario{scenario}:{field}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_mapping_lifetime_replay_and_self_consistent_substitutions() {
+        let (records, plan, source) = fixture(17, false, true);
+        let index = records
+            .iter()
+            .position(|record| event(record).unwrap() == mapping_lifetime_event)
+            .unwrap();
+        for (field, value) in [
+            ("sequence", 12),
+            ("generation", 2),
+            ("retentions", 2),
+            ("publishes", 2),
+            ("inspections", 2),
+            ("releases", 2),
+            ("rejections", 10),
+            ("base", 0x6000_0000),
+            ("byte_length", 545 * 4096),
+            ("table_frames", 5),
+        ] {
+            let mut changed = records.clone();
+            number(&mut changed[index], field, value);
+            let reason = verify_fixture(&changed, &plan, &source)
+                .err()
+                .expect("substituted mapping lifetime evidence qualified");
+            assert!(reason.contains(field), "{field}:{value}:{reason}");
+        }
+        let mut changed = records.clone();
+        let hash =
+            required_number(&changed[index], mapping_lifetime_event, "source_fnv64").unwrap() ^ 1;
+        number(&mut changed[index], "source_fnv64", hash);
+        number(&mut changed[index], "destination_fnv64", hash);
+        assert!(verify_fixture(&changed, &plan, &source).is_err());
+        // Matching source/destination hashes do not authenticate a shortened
+        // source, and internally consistent page counts do not authenticate a
+        // shortened reservation or a newly populated tail.
+        for substitution in [
+            vec![
+                ("source_bytes", 8192),
+                (
+                    "source_fnv64",
+                    linux_loader_entry_artifact::fnv64(&test_file_source[..8192]),
+                ),
+                (
+                    "destination_fnv64",
+                    linux_loader_entry_artifact::fnv64(&test_file_source[..8192]),
+                ),
+                ("populated_pages", 2),
+                ("zero_bytes", 0),
+                ("absent_pages", 543),
+            ],
+            vec![
+                ("byte_length", 8193),
+                ("virtual_pages", 3),
+                ("absent_pages", 0),
+            ],
+            vec![
+                ("populated_pages", 545),
+                ("zero_bytes", 545 * 4096 - 8193),
+                ("absent_pages", 0),
+                ("table_frames", 5),
+            ],
+        ] {
+            let mut changed = records.clone();
+            for (field, value) in substitution {
+                number(&mut changed[index], field, value);
+            }
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+        }
+    }
+
+    #[test]
+    fn mapping_lifetime_requires_one_record_between_cancellation_and_containment() {
+        let (records, plan, source) = fixture(17, false, true);
+        for (index, record) in records.iter().enumerate() {
+            if event(record).unwrap() != mapping_lifetime_event {
+                continue;
+            }
+            assert_eq!(event(&records[index - 1]).unwrap(), mapping_event);
+            assert_eq!(event(&records[index + 1]).unwrap(), containment_event);
+            let mut changed = records.clone();
+            changed.remove(index);
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+            let mut changed = records.clone();
+            changed.insert(index, record.clone());
+            assert!(verify_fixture(&changed, &plan, &source).is_err());
+            for neighbor in [index - 1, index + 1] {
+                let mut changed = records.clone();
+                changed.swap(index, neighbor);
+                assert!(verify_fixture(&changed, &plan, &source).is_err());
             }
         }
     }

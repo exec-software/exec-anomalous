@@ -23,6 +23,9 @@ use crate::memory::physical::{
     frame_allocator, frame_error, frame_lease, frame_purpose, physical_range,
 };
 
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+pub(super) mod pdpt_graft;
+
 /// Independently live privileged access for retained page-table owners.
 /// Construction and mutation require an inactive root; bounded live-copy
 /// preflight additionally permits read-only access to retained active tables.
@@ -113,6 +116,10 @@ pub(super) struct checked_copy_spans<'a> {
     ranges: [physical_range; copy_span_capacity],
     count: usize,
     _owner: &'a staged_mapping,
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    _additional_owner: Option<&'a staged_mapping>,
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    _graft: Option<&'a pdpt_graft::pdpt_graft>,
 }
 
 #[cfg(any(
@@ -259,6 +266,10 @@ impl staged_mapping {
             ranges: [physical_range::new(0, 0); copy_span_capacity],
             count: 0,
             _owner: self,
+            #[cfg(any(test, feature = "linux_loader_entry_test"))]
+            _additional_owner: None,
+            #[cfg(any(test, feature = "linux_loader_entry_test"))]
+            _graft: None,
         };
         for span in plan.spans() {
             let region = self
@@ -553,6 +564,26 @@ impl staged_mapping {
             }
         }
         Ok(())
+    }
+
+    /// Read-only validation of every owned entry before an external candidate
+    /// can be reclaimed. Failure never authorizes cleanup or caller resume.
+    ///
+    /// # Safety
+    /// Actual allocator and independently live access remain retained. This
+    /// original owner is inactive, all external grafts are detached, and no
+    /// concurrent caller, hardware walker or owner mutation can intervene.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) unsafe fn verify_inactive(
+        &self,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<(), mapping_error> {
+        if !self.is_ready() {
+            return Err(mapping_error::not_ready);
+        }
+        // SAFETY: Caller establishes the inactive ownership/access contract.
+        unsafe { self.verify(allocator, memory) }
     }
 
     unsafe fn verify(

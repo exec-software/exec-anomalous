@@ -3,7 +3,7 @@
 //! Detached runtime mapping ownership, without a live address-space adapter.
 //!
 //! Complete virtual ownership and initialized physical backing are different
-//! extents. This owner retains both, but neither its geometry nor a borrowed
+//! extents. This owner retains both, but neither its geometry nor a retained
 //! backing value authenticates an operation or authorizes physical access.
 //! Publication and withdrawal require a separate, explicitly unsafe adapter.
 
@@ -221,26 +221,28 @@ pub(super) enum runtime_error {
     publication_unknown,
 }
 
-/// Retains actual private table/data leases and a borrow of a backing owner.
+/// Retains actual private table/data leases and a backing value by ownership.
 ///
-/// The backing borrow prevents ordinary movement or destruction of that value
-/// while retained here. A generic backing may contain interior mutability or an
-/// identifier; the borrow alone proves neither immutable bytes nor authority.
-/// Every adapter must independently retain and authenticate the actual source.
+/// An owned source can move with this owner without borrowing itself. Callbacks
+/// borrow it only for their synchronous operation; they cannot retain a reader
+/// into it. A reference is also a valid backing value and retains its ordinary
+/// borrow lifetime. A generic backing may contain interior mutability or just
+/// an identifier; ownership alone proves neither immutable bytes nor authority.
+/// Every adapter must independently authenticate and retain the actual source.
 ///
 /// There is no Drop cleanup. Retain this owner after every failure or unwind
 /// until explicit cleanup succeeds. Published or uncertain owners also retain
 /// every lease until complete external withdrawal is explicitly confirmed.
 #[must_use = "retain the runtime mapping and backing until verified cleanup succeeds"]
-pub(super) struct runtime_mapping<'a, backing_type: ?Sized> {
+pub(super) struct runtime_mapping<backing_type> {
     geometry: runtime_geometry,
     mapping: staged_mapping,
-    backing: &'a backing_type,
+    backing: backing_type,
     phase: runtime_phase,
 }
 
-impl<'a, backing_type: ?Sized> runtime_mapping<'a, backing_type> {
-    pub(super) fn new(plan: runtime_plan, backing: &'a backing_type) -> Self {
+impl<backing_type> runtime_mapping<backing_type> {
+    pub(super) fn new(plan: runtime_plan, backing: backing_type) -> Self {
         Self {
             geometry: plan.geometry,
             mapping: staged_mapping::new(plan.mapping),
@@ -262,7 +264,23 @@ impl<'a, backing_type: ?Sized> runtime_mapping<'a, backing_type> {
     }
 
     pub(super) fn backing(&self) -> &backing_type {
-        self.backing
+        &self.backing
+    }
+
+    /// Recover the backing only after verified mapping cleanup has completed.
+    /// Refusal returns the entire unchanged owner, including every outstanding
+    /// lease and publication obligation. The caller must retain that owner.
+    /// This does not clean up the backing; its own explicit lifecycle remains
+    /// the caller's responsibility after recovery.
+    #[allow(clippy::result_large_err)] // A failed recovery must retain ownership without allocation.
+    pub(super) fn into_backing(self) -> Result<backing_type, Self> {
+        if self.phase != runtime_phase::released
+            || self.mapping.is_ready()
+            || self.mapping.retained_leases() != 0
+        {
+            return Err(self);
+        }
+        Ok(self.backing)
     }
 
     /// Build private tables and initialize/read back all intended backing bytes.
@@ -295,7 +313,7 @@ impl<'a, backing_type: ?Sized> runtime_mapping<'a, backing_type> {
         // SAFETY: The caller supplies exclusive leases and independent access;
         // the owner stays retained before every fallible build operation.
         unsafe { self.mapping.build(allocator, memory) }.map_err(runtime_error::mapping)?;
-        if !populate(&self.mapping, self.backing, memory) {
+        if !populate(&self.mapping, &self.backing, memory) {
             return Err(runtime_error::population_failed);
         }
         // SAFETY: The callback preserves inactive exclusive ownership. Verify
@@ -333,7 +351,7 @@ impl<'a, backing_type: ?Sized> runtime_mapping<'a, backing_type> {
         // Set this before invoking external code: unwinding cannot make an
         // escaped reference look like an unpublished, freely cleanable owner.
         self.phase = runtime_phase::uncertain;
-        match publish(&self.mapping, self.backing, self.geometry) {
+        match publish(&self.mapping, &self.backing, self.geometry) {
             publication_result::rejected => {
                 self.phase = runtime_phase::ready;
                 Err(runtime_error::publication_rejected)

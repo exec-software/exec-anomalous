@@ -22,6 +22,9 @@ pub mod source_read;
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping;
 
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping_lifetime;
+
 #[cfg(all(
     feature = "linux-loader-policy",
     feature = "read-only-files",

@@ -171,6 +171,10 @@ impl delivery_observation {
             && self.after.iter().all(|byte| *byte == 0)
     }
 }
+#[path = "linux_loader_entry_runtime/mapping_lifetime.rs"]
+mod mapping_lifetime;
+use mapping_lifetime::lifetime_observation;
+
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -180,7 +184,8 @@ struct runtime {
     cpu: application_cpu::cpu_session_group<3>,
     tls: task_tls::session_group<3>,
     source: source_controller,
-    file_source: source_controller,
+    file_source: Option<source_controller>,
+    mapping_lifetime: lifetime_observation,
     file_binding: source_binding,
     file_copy: file_copy_observation,
     file_proof_complete: bool,
@@ -467,10 +472,10 @@ impl runtime {
         {
             return (3, 0, 0);
         }
-        let reader = self
-            .file_source
-            .reader()
-            .unwrap_or_else(|e| fail(e.as_str()));
+        let Some(source) = self.file_source.as_ref() else {
+            return (4, 0, 0);
+        };
+        let reader = source.reader().unwrap_or_else(|e| fail(e.as_str()));
         // SAFETY: Sole BSP, IF/NMI excluded. This sealed independent source
         // remains retained; the execution owner's alias is already live. The
         // initialized supervisor BSS scratch is disjoint from every source and
@@ -818,10 +823,14 @@ impl runtime {
         );
         let result = match request {
             Err(status) => Err(status),
-            Ok(_) if self.mapping_preparations != 0 => Err(native_status::invalid),
+            Ok(_) if self.mapping_preparations != 0 || self.execution.has_loader_mapping() => {
+                Err(native_status::invalid)
+            }
             Ok(request) => {
                 let reader = self
                     .file_source
+                    .as_ref()
+                    .unwrap_or_else(|| fail("loader_source_moved"))
                     .reader()
                     .unwrap_or_else(|e| fail(e.as_str()));
                 memory::with_frame_allocator(|allocator| {
@@ -1210,6 +1219,9 @@ impl runtime {
             }
             self.terminal_frames = [frame_words(before); 2];
         }
+        if self.execution.has_loader_mapping() {
+            fail("loader_reply_mapping_retained");
+        }
         let old_sequence = self.sequence;
         let length = if self.deliveries[self.delivery_index].staged {
             self.deliveries[self.delivery_index].length
@@ -1337,9 +1349,10 @@ fn initialize(
     )
     .unwrap_or_else(|_| fail("loader_file_binding"));
     // SAFETY: Exclusive BSS; every field is initialized before a runtime
-    // reference exists. CPU/source/launch owners never move after activation.
+    // reference exists. Address-sensitive CPU/launch owners stay fixed after
+    // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_multi_region());
+        ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_loader_runtime());
         ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
         ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
@@ -1349,7 +1362,7 @@ fn initialize(
             source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
                 .unwrap_or_else(|e| fail(e.as_str())),
         );
-        ptr::addr_of_mut!((*pointer).file_source).write(
+        ptr::addr_of_mut!((*pointer).file_source).write(Some(
             source_controller::new_configured(
                 file_binding.grant(),
                 file_binding.length(),
@@ -1358,7 +1371,8 @@ fn initialize(
                 file_source_limit,
             )
             .unwrap_or_else(|e| fail(e.as_str())),
-        );
+        ));
+        ptr::addr_of_mut!((*pointer).mapping_lifetime).write(lifetime_observation::default());
         ptr::addr_of_mut!((*pointer).file_binding).write(file_binding);
         ptr::addr_of_mut!((*pointer).file_copy).write(file_copy_observation {
             attempts: 0,
@@ -1432,7 +1446,9 @@ fn initialize(
         let cpu = &mut *ptr::addr_of_mut!((*pointer).cpu);
         cpu.prepare_linux().unwrap_or_else(|e| fail(e));
         let source = &mut *ptr::addr_of_mut!((*pointer).source);
-        let file_source = &mut *ptr::addr_of_mut!((*pointer).file_source);
+        let file_source = (&mut *ptr::addr_of_mut!((*pointer).file_source))
+            .as_mut()
+            .unwrap();
         if let Err(error) = source.import(allocator) {
             source
                 .finish(allocator)
@@ -1642,6 +1658,8 @@ fn enter_lifetime() -> bool {
         || state.mapping_rejections != if scenario == 0 { 9 } else { 0 }
         || state.mapping_sequence != if scenario == 0 { state.raw_calls } else { 0 }
         || state.mapping_readback.iter().any(|byte| *byte != 0)
+        || !state.mapping_lifetime.qualified(scenario)
+        || state.execution.has_loader_mapping()
         || state.delivery_index
             != if matches!(scenario, 1 | 2) {
                 0
@@ -1697,6 +1715,17 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
+    // SAFETY: Bootstrap continuation proves all tasks and translations are
+    // quiescent before runtime leases or the execution alias may be released.
+    if state.execution.has_loader_mapping() {
+        unsafe {
+            state.execution.release_loader_mapping_storage(
+                allocator,
+                &mut state.circles,
+                &mut state.file_source,
+            )
+        };
+    }
     for id in state.identities {
         if !state
             .tasks
@@ -1716,7 +1745,14 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|e| fail(e));
-    unsafe { state.file_source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
+    unsafe {
+        state
+            .file_source
+            .as_mut()
+            .unwrap_or_else(|| fail("loader_source_missing"))
+            .finish(allocator)
+    }
+    .unwrap_or_else(|e| fail(e.as_str()));
     unsafe { state.source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     let scheduler = state
         .scheduler
@@ -1724,7 +1760,10 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
         .unwrap_or_else(|_| fail("loader_final_scheduler"));
     if allocator.accounting() != initial
         || !state.source.is_released()
-        || !state.file_source.is_released()
+        || !state
+            .file_source
+            .as_ref()
+            .is_some_and(source_controller::is_released)
         || state.circles.accounting() != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -1975,6 +2014,10 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         }
         25 if state.selected == 2 && state.started[2] => {
             reply = state.probe_source_mapping(value);
+            frame
+        }
+        26..=29 if state.selected == 2 && state.started[2] => {
+            reply = state.mapping_lifetime_call(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -2456,6 +2499,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         mapping.cleanup_retries,
         state.mapping_preparations == 1,
     );
+    mapping_lifetime::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,

@@ -171,7 +171,7 @@ impl owned_execution_group<3> {
 /// Inert diagnostic fingerprint, not an authority token. Hash every entry bit:
 /// the suspended caller's owned table arena is inactive on the sole BSP, and
 /// shared alias descendants outside that arena are not included.
-fn table_fingerprint(
+pub(super) fn table_fingerprint(
     access: &mut bootstrap_physical_access_group<3>,
     tables: physical_range,
 ) -> Option<u64> {

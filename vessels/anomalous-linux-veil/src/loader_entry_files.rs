@@ -9,7 +9,7 @@ use anomalous_veil_protocol::file_service::{
     source_error,
 };
 use anomalous_veil_protocol::stage_operation;
-use anomalous_veil_protocol::{loader_mapping_policy, source_mapping};
+use anomalous_veil_protocol::{loader_mapping_policy, source_mapping, source_mapping_lifetime};
 
 const context_operation: u64 = 24;
 const context_size: usize = 80;
@@ -425,6 +425,73 @@ fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
     );
 }
 
+fn mapping_lifetime_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
+    let reply = call(operation, arguments);
+    assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
+}
+
+fn mapping_lifetime_probes(
+    request: source_mapping::source_mapping_request,
+    context: &caller_context,
+    binding: source_binding,
+) {
+    use source_mapping_lifetime::{
+        source_mapping_handle, source_mapping_inspect_operation, source_mapping_publish_operation,
+        source_mapping_release_operation, source_mapping_retain_operation,
+    };
+
+    let sequence = request.sequence();
+    assert_eq!(context.sequence(), sequence);
+    assert_eq!(request.populated_byte_length(), binding.length());
+    let invalid = (native_status::invalid as u64, 0, 0);
+    let page_counts = (0, request.data_pages(), request.virtual_pages());
+    let unallocated = source_mapping_handle::new(1, context.words[8])
+        .expect("invalid mapping service incarnation");
+    mapping_lifetime_reply(
+        source_mapping_publish_operation,
+        unallocated.arguments(sequence),
+        invalid,
+    );
+    let mut stale = request.arguments();
+    stale[0] = sequence - 1;
+    mapping_lifetime_reply(source_mapping_retain_operation, stale, invalid);
+
+    // These native replies leave the same foreign invocation suspended. The
+    // real owner stays in the kernel across both intervening context queries.
+    let retained = call(source_mapping_retain_operation, request.arguments());
+    assert_eq!(retained.status, native_status::ok as u64);
+    let handle = source_mapping_handle::new(retained.value, retained.auxiliary)
+        .expect("invalid retained mapping handle");
+    assert_eq!(handle.incarnation(), context.words[8]);
+    assert!(caller_context::query(sequence) == *context);
+    mapping_lifetime_reply(
+        source_mapping_retain_operation,
+        request.arguments(),
+        invalid,
+    );
+
+    let control = handle.arguments(sequence);
+    let mut wrong_generation = control;
+    wrong_generation[1] ^= 1;
+    mapping_lifetime_reply(source_mapping_publish_operation, wrong_generation, invalid);
+    mapping_lifetime_reply(source_mapping_publish_operation, control, page_counts);
+    assert!(caller_context::query(sequence) == *context);
+    mapping_lifetime_reply(source_mapping_publish_operation, control, invalid);
+
+    let mut wrong_incarnation = control;
+    wrong_incarnation[2] ^= 1;
+    mapping_lifetime_reply(source_mapping_inspect_operation, wrong_incarnation, invalid);
+    mapping_lifetime_reply(
+        source_mapping_inspect_operation,
+        control,
+        (0, binding.length(), binding.fnv64()),
+    );
+    mapping_lifetime_reply(source_mapping_release_operation, wrong_generation, invalid);
+    mapping_lifetime_reply(source_mapping_release_operation, control, page_counts);
+    mapping_lifetime_reply(source_mapping_inspect_operation, control, invalid);
+    mapping_lifetime_reply(source_mapping_release_operation, control, invalid);
+}
+
 pub(super) fn run(
     mut current: invocation,
     path: &mut [u8; loader_policy::pathname_read_budget],
@@ -738,6 +805,7 @@ pub(super) fn run(
                 {
                     mapping_preparation_probes(mapping);
                     assert!(caller_context::query(sequence) == context);
+                    mapping_lifetime_probes(mapping, &context, source.binding);
                     assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
                     assert_eq!(
                         report(&service, owner, handle, mode, sequence, acknowledged),
