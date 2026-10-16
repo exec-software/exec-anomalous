@@ -15,18 +15,26 @@ Antimatter bundle. Native proofs remain the ownership/service baseline; Windows
 and macOS follow Linux. A fixed ABI fixture does not meet the application
 milestone. The numbered milestones farther below retain historical names.
 
-[ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established the
-host-only image and startup plan. Subsequent owned mapping, source, per-task TLS
-and userspace file-service proofs now execute the unchanged Linux interpreter
-through ten Linux returns to its first libc `mmap`. Accepted
-[ADR 0095](adr/0095-prepare-and-cancel-authenticated-source-mappings.md) qualifies
-private source-backed preparation and cancellation at that suspended boundary;
-it publishes no caller mapping and returns no Linux mapping result. Next commit
-persistent mapping ownership consistently across roots, circles and user-copy
-validation, then qualify the mapping reply and observe the next interpreter
-request. The main `true` entry, a Linux exit and Antimatter execution remain open.
-The [Live Mapping Preparation Log](../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
-records this checkpoint's evidence and retained failures.
+[ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
+image and startup planning. The unchanged interpreter reaches its first libc
+`mmap` after ten Linux returns. [ADR 0095](adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+qualifies detached preparation/cancellation. Accepted
+[ADR 0096](adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md) qualifies
+retained source ownership, inactive caller-tree publication, composed-copy
+inspection, withdrawal and release across native calls. Fresh emitted reviews,
+four focused TCG/KVM boots, six provisioning refusals, independent physical
+verification and the full thirty-command matrix pass. VirtualBox retains its
+separate CPU capability refusal and verified poweroff.
+
+The caller remains suspended at sequence 11 after ten Linux returns. The
+read-only, non-executable candidate is never selected as a running caller
+mapping. This slice adds no post-publication guest fault injection and proves
+no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
+execution. Next qualify hardware-use ownership, safe caller activation and the
+exact authenticated userspace Linux mmap reply, then observe the next interpreter
+request. Foreign syscall and ELF policy remain in userspace.
+The [Mapping Publication Log](../notebook/Development/2026-10-15%20Mapping%20Publication%20Log.md)
+records current evidence and retained failures.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching

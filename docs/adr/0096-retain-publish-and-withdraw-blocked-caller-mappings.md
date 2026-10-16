@@ -1,6 +1,6 @@
 # ADR 0096: Retain, publish and withdraw blocked-caller mappings
 
-- Status: Proposed; implementation and qualification in progress
+- Status: Accepted for the bounded inactive-caller proof; hardware use remains unqualified
 - Date: 2026-10-15
 - Builds on: ADRs 0090, 0091 and 0095
 
@@ -53,6 +53,24 @@ at both memory sizes. Preserve the earlier seven file-service lifetimes and the
 unanswered sequence-11 Linux mapping request. Run repository and affected
 regressions, retain failed attempts, and report VirtualBox separately.
 
-This record does not accept the implementation yet. Hardware use of the new
-caller mapping, a Linux mmap return, dynamic linking, Linux exit and the existing
-Linux Antimatter build remain later qualification gates.
+Qualified at code checkpoint `924e62c061505902955a6999aaf93123bce7f5b8`.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression commands pass. The first formatting attempt remains
+failed evidence. VirtualBox separately refuses `application_cpu_amd_error_pointers`
+and is verified powered off; it has no loader-execution pass. The final audit
+records fifteen guarded scopes and sixty attempted jobs, no overlapping guarded
+job intervals and no observed OOM kill. Soft-limit reclaim occurred during
+`make check`, without a hard-cap event.
+The [Mapping Publication Log](../../notebook/Development/2026-10-15%20Mapping%20Publication%20Log.md)
+records exact identities, changed baseline images, retained failures and evidence
+limits. Acceptance applies to this bounded inactive publication/withdrawal proof.
+
+The caller remains suspended at sequence 11 after ten Linux returns. The
+read-only, non-executable candidate is never selected as a running caller
+mapping. This slice adds no post-publication guest fault injection and proves
+no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
+execution. Next qualify hardware-use ownership, safe caller activation and the
+exact authenticated userspace Linux mmap reply, then observe the next interpreter
+request. Foreign syscall and ELF policy remain in userspace.

@@ -348,17 +348,38 @@ poweroff, without a loader-execution pass. The
 [Live Mapping Preparation Log](../Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
 records the exact code, artifacts, reviews, attempts and memory audit.
 
-The first libc `mmap` at sequence 11 remains unanswered after ten Linux returns.
-Next retain a mapping beyond the native call and qualify a coherent publication
-commit across the caller's mapping plan, selected root, circle resources and
-user-copy validation. Withdrawal and translation invalidation must precede
-resource release. Only after this ownership commit may the userspace veil
-return a mapping address to Linux and observe the interpreter's next request.
-Dynamic protection/remapping, further file operations, dependency loading and
-TLS/libc startup remain open before a real `true` exit.
-No heap growth, general guest filesystem, main `true` execution or Linux exit is
-claimed. The existing Linux Antimatter/Electron build is not running inside
-Anomalous yet; no native frontend rewrite is required.
+Accepted [ADR 0096](../../docs/adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+retains the actual source owner across native calls, publishes one empty caller
+PDPT slot at 4 GiB, inspects through composed user-copy, then withdraws and
+releases it. Ownership survives publication and uncertain outcomes; original-tree
+verification and translation invalidation precede lease release and source
+recovery. Operations 26–29 add thirteen calls: four successes and nine refusals.
+Operation 25 retains its preparation/cancellation contract.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression commands pass. The first formatting attempt remains
+failed evidence. VirtualBox separately refuses `application_cpu_amd_error_pointers`
+and is verified powered off; it has no loader-execution pass. The final audit
+records fifteen guarded scopes and sixty attempted jobs, no overlapping guarded
+job intervals and no observed OOM kill. Soft-limit reclaim occurred during
+`make check`, without a hard-cap event.
+The normal image is byte-identical to its prior baseline. Four development images
+have explicitly reviewed source-location and Threshold hash differences; their
+current hashes and coverage limits are recorded in the
+[Mapping Publication Log](../Development/2026-10-15%20Mapping%20Publication%20Log.md).
+
+The caller remains suspended at sequence 11 after ten Linux returns. The
+read-only, non-executable candidate is never selected as a running caller
+mapping. This slice adds no post-publication guest fault injection and proves
+no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
+execution. Next qualify hardware-use ownership, safe caller activation and the
+exact authenticated userspace Linux mmap reply, then observe the next interpreter
+request. Foreign syscall and ELF policy remain in userspace.
+Further mappings/protection changes, dependency loading, TLS/libc startup and the
+Electron process/file/display environment remain open. The existing Linux
+Antimatter build is not running inside Anomalous; no native frontend rewrite is
+required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

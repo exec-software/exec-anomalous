@@ -311,19 +311,36 @@ its CPU capability gate and is verified powered off. The
 [Live Mapping Preparation Log](../../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
 records exact identities, remaining evidence limits and the final memory audit.
 
-Linux still makes ten returns before the unanswered first libc `mmap` at
-sequence 11. Next qualify persistent mapping ownership and a coherent commit
-across the caller's plan, selected root, circle attachments and user-copy
-validation, with explicit withdrawal and translation invalidation before
-cleanup. A Linux mapping reply follows that commit; foreign syscall and ELF
-policy remain in userspace. The unchanged interpreter's following requests
-then determine the next service increments.
+Accepted [ADR 0096](../adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+qualifies retained source ownership, inactive caller-tree publication, composed
+user-copy inspection, and withdrawal with invalidation before cleanup. The
+published owner is retained across native gates; uncertain outcomes retain all
+resources and bar caller continuation. The selected ten/three circle policy
+comes from the actual retained owner, not a user handle or an observed count.
 
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression commands pass. The first formatting attempt remains
+failed evidence. VirtualBox separately refuses `application_cpu_amd_error_pointers`
+and is verified powered off; it has no loader-execution pass. The final audit
+records fifteen guarded scopes and sixty attempted jobs, no overlapping guarded
+job intervals and no observed OOM kill. Soft-limit reclaim occurred during
+`make check`, without a hard-cap event.
+The [Mapping Publication Log](../../notebook/Development/2026-10-15%20Mapping%20Publication%20Log.md)
+records the source, emitted review, physical evidence and current baseline image
+comparison, including its runtime coverage limits.
+
+The caller remains suspended at sequence 11 after ten Linux returns. The
+read-only, non-executable candidate is never selected as a running caller
+mapping. This slice adds no post-publication guest fault injection and proves
+no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
+execution. Next qualify hardware-use ownership, safe caller activation and the
+exact authenticated userspace Linux mmap reply, then observe the next interpreter
+request. Foreign syscall and ELF policy remain in userspace.
 Other file operations, dynamic mapping/protection, dependency loading and
 TLS/libc startup remain needed for a real `true` exit and the larger
-Antimatter/Electron environment. This increment does not execute the main `true`
-entry, map libc into Linux, or launch Antimatter. Proof-local work budgets
-introduce no global path ceiling. The dated audit below records earlier scopes.
+Antimatter/Electron environment. Proof-local work budgets introduce no global
+path ceiling. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 
