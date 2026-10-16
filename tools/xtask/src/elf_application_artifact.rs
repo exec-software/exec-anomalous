@@ -290,6 +290,25 @@ pub(super) fn inspect_native_runtime_vessel(
     )
 }
 
+/// A program-bearing client. Same inspection profile as the native runtime
+/// client -- an uninitialized zeroed RW image with a reserved descriptor
+/// region -- differing only in its symbol prefix and the length of that
+/// region, which its own artifact module checks.
+pub(super) fn inspect_native_program_vessel(
+    root: &Path,
+    path: &Path,
+) -> Result<inspected_image, String> {
+    inspect_vessel_profile(
+        root,
+        path,
+        "anomalous_native_program_client",
+        false,
+        false,
+        true,
+        false,
+    )
+}
+
 pub(super) fn inspect_native_document_vessel(
     root: &Path,
     path: &Path,
