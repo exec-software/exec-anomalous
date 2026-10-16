@@ -738,7 +738,7 @@ mod tests {
         mapping_budget, mapping_plan, mapping_request, reserved_request, user_address_limit,
     };
     use crate::arch::x86_64::paging::{self, entries_per_table, page_permissions};
-    use crate::arch::x86_64::resident_plan::{resident_plan, resident_request};
+    use crate::arch::x86_64::resident_plan::{resident_error, resident_plan, resident_request};
     use crate::boot_omen::memory_region;
     use crate::circle::circle_capacity;
     use crate::memory::physical::{frame_accounting, frame_purpose, physical_range};
@@ -1891,6 +1891,86 @@ mod tests {
         staged_mapping::new_resident(plan, residency).unwrap()
     }
 
+    /// The program geometry of ADR 0094: one RX code page and a 64 KiB arena.
+    ///
+    /// Written out rather than derived from `arena_profile`, for the same
+    /// reason the golden plan tests are: a fixture that asks the profile what
+    /// to expect cannot notice the profile changing.
+    fn program_arena_mapping(base: u64, arena_permissions: page_permissions) -> staged_mapping {
+        let requests = [
+            (code_base, 1, rx),
+            (0x800000, 2, rw),
+            (base, 16, arena_permissions),
+            (stack_base, 2, rw),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        );
+        let guards = [
+            (0, 512),
+            (stack_base - page_size, 1),
+            (stack_top, 1),
+            (base - page_size, 1),
+            (base + 16 * page_size, 1),
+        ]
+        .map(|(virtual_address, page_count)| reserved_request {
+            virtual_address,
+            page_count,
+        });
+        let plan = mapping_plan::new(
+            &requests,
+            &guards,
+            mapping_budget {
+                data_pages: 21,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = program_residency(&plan, 9).expect("nine resident tables suffice");
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    /// The resident profile for a program launch, at a stated table budget.
+    ///
+    /// Separated so a test can bracket the budget: `resident_plan` sets
+    /// `table_count` to the user plan's table count plus one, so the exact
+    /// requirement is pinned by showing which budgets admit and which refuse,
+    /// without needing an accessor for a private field.
+    fn program_residency(
+        plan: &mapping_plan,
+        table_budget: usize,
+    ) -> Result<resident_plan, resident_error> {
+        resident_plan::new(
+            plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            table_budget,
+        )
+    }
+
+    fn program_owner(base: u64) -> prepared_launch {
+        let mapping = program_arena_mapping(base, rw);
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
+        prepared_launch::new_with_native_arena(
+            mapping,
+            admission,
+            base,
+            super::super::arena_profile::arena_profile::program,
+        )
+    }
+
     fn arena_owner(base: u64) -> prepared_launch {
         let mapping = arena_mapping(base, rw, true);
         let admission =
@@ -2045,6 +2125,98 @@ mod tests {
             assert_eq!(allocator.accounting(), initial);
             assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
             assert_eq!(circles.accounting(), circle_table::new().accounting());
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn a_program_launch_reports_its_own_geometry_and_stays_cancellable() {
+        for base in super::super::arena_profile::program_arena_bases {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = program_owner(base);
+            // SAFETY: Modeled inactive memory. The closure only reports that
+            // population was reached; what it would copy is the vessel's bytes,
+            // which this fixture is not the place to assert.
+            let prepared =
+                unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| true) };
+            assert!(prepared.is_ok(), "a program geometry must be admitted");
+            // A 64 KiB arena, reported from the retained profile rather than a
+            // literal. The length is the whole point: the same owner under the
+            // native profile would report 32 KiB.
+            assert_eq!(owner.arena_extent(), Some((base, 64 * 1024)));
+            assert_eq!(owner.mapping_count(), 4);
+            assert_eq!(owner.expected_code_pages, 1);
+            // SAFETY: Cancellation must reclaim everything prepare acquired.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn a_program_arena_requires_exactly_nine_resident_tables() {
+        // `resident_plan` takes the user plan's table count plus one. The user
+        // plan needs eight for this geometry, so nine admits and eight is
+        // refused. Bracketing pins the exact requirement without reading a
+        // private field, and it fails if either count moves.
+        let mapping =
+            program_arena_mapping(super::super::arena_profile::program_arena_bases[0], rw);
+        let plan = mapping.plan();
+        assert_eq!(plan.tables().len(), 8);
+        assert!(program_residency(plan, 9).is_ok());
+        assert!(matches!(
+            program_residency(plan, 8),
+            Err(resident_error::table_budget_exhausted)
+        ));
+    }
+
+    #[test]
+    fn a_program_profile_refuses_a_writable_executable_or_unguarded_arena() {
+        // The same refusals the native profile gets, against the program
+        // geometry: a non-writable arena, an executable one, and a base the
+        // profile does not admit.
+        for variant in 0..3 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let permissions = match variant {
+                0 => page_permissions {
+                    writable: false,
+                    ..rw
+                },
+                1 => rx,
+                _ => rw,
+            };
+            let base = super::super::arena_profile::program_arena_bases[0];
+            let mapping = program_arena_mapping(base, permissions);
+            let admission =
+                user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
+            let mut owner = prepared_launch::new_with_native_arena(
+                mapping,
+                admission,
+                if variant == 2 { 0x814000 } else { base },
+                super::super::arena_profile::arena_profile::program,
+            );
+            // SAFETY: An inert invalid profile must reject before any access.
+            assert!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid program arena populated")
+                    })
+                }
+                .is_err(),
+                "variant {variant} must be refused"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
             unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
             assert_released(&owner, &allocator, initial, &tasks, &circles);
         }
