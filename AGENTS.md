@@ -63,6 +63,14 @@ build breaks the vessel instead, which has already happened once. Build a
 vessel through its `cargo xtask` target, or with
 `cargo build -p <crate> --target x86_64-unknown-none`.
 
+`kernel` sets `[lib] test = false`, so neither `cargo check --tests` nor
+`cargo check --all-targets` builds its lib test target: a green run of either
+has compiled none of the `#[cfg(test)]` modules, and all of them live in the
+lib. Only naming the target forces it, with `cargo test -p kernel --lib`
+(`--no-run` to stop at the compile). This has twice made new host fixtures
+look verified when they had never been compiled, once hiding a four-argument
+call passed three arguments. A check is not coverage on this crate.
+
 New privilege boundaries, platform abstractions, stable formats, or reversals
 of accepted direction require an ADR. Make failures structured, attributable,
 and recoverable; do not hide important effects in either a GUI-only or an
