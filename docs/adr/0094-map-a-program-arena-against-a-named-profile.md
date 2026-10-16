@@ -1,6 +1,9 @@
 # ADR 0094: Map a program arena against a named profile
 
-- Status: Proposed; reviewed 2026-10-15, revised, qualification pending
+- Status: Accepted 2026-10-15 for mapping and launching a program-bearing
+  task. Reviewed and revised the same day; qualified by host fixtures and two
+  guest boots. Accepted for the launch contract only: no edition is executed
+  and none is mapped.
 - Date: 2026-10-15
 - Builds on: ADRs 0049, 0090, 0092 and 0093
 - Scope: How the kernel's owned-mapping core decides what arena a task may be
@@ -144,6 +147,51 @@ edition to measure. The profile bounds it; the build chooses it.
   failing to acquire memory are different outcomes and keep different
   guarantees; only the first is all-or-nothing.
 
+## Qualification
+
+Measured, not derived. The figures this record reasoned to in draft were
+afterwards produced by the running kernel and agree with the derivation.
+
+Host fixtures, `cargo test -p kernel --lib`, 618 tests:
+
+- A prepared program owner reports `(0x804000, 65536)`. The same owner under
+  the native application's profile reports 32 KiB, which is the defect this
+  record exists to remove. Negative-tested by asserting 32 KiB.
+- Nine resident tables, bracketed rather than read from a private field: nine
+  admits, eight returns `table_budget_exhausted`, and the user plan's own
+  table count asserts at eight beside it. Negative-tested by asserting that
+  eight admits. `resident_plan` adds exactly one to the user plan's count, and
+  the borrowed physical alias is not an owned table -- which is what that
+  `+ 1` is not.
+- Eight plan tables at both admitted bases and under both profiles, with zero
+  headroom, so a geometry crossing one more 2 MiB boundary is refused rather
+  than quietly mapped.
+- The native refusals hold against the program geometry: a non-writable arena,
+  an executable one and an unadmitted base are each refused before any access,
+  with allocator accounting and the memory counters unchanged.
+
+Guest boots, `cargo xtask smoke-native-program`, at 96 MiB and 320 MiB, both
+admitted bases in each:
+
+```
+data_frames 25 | table_frames 9 | leases 6
+arena_bytes 65536 | zeroed_bytes 131072 | calls 2 | exits 1
+grant_restated true | editions_executed 0
+```
+
+`data_frames` is 1 code + 2 data + 16 arena + 2 stack, plus one four-page
+transition stack. `calls` is exactly two -- startup and exit -- because the
+gate admits nothing else yet; a third call would mean the task reached for
+something. The six granted words are read back through the kernel's own alias
+and compared against what the kernel wrote, never reported by the task.
+
+What this qualification does **not** establish, stated in the emitted evidence
+rather than left to a reader: `edition_mapped` and `console_transport` are
+both false and both required to be present. No interpreter exists, no edition
+bytes are mapped, and a scenario that grants `console_write` mints a handle
+with no transport behind it, so every gate operation except startup and exit
+is refused.
+
 ## Alternatives
 
 - **Lower `minimum_arena_bytes` to 32 KiB** so a program launch fits the
@@ -169,8 +217,9 @@ edition to measure. The profile bounds it; the build chooses it.
 
 ## Follow-ups
 
-- The program vessel is in place (`vessels/anomalous-native-program-client`);
-  its kernel profile and smoke follow the mapping change.
+- Done: the program vessel, its kernel profile (`native_program_profile.rs`,
+  attached by one `cfg_attr` path arm, no new delegation points), its xtask
+  artifact and its smoke oracle.
 - `console_transport` over an application channel, once a granted console
   handle exists on the far side of a real launch.
 - The interpreter's arena and image sizes, with its build profile (ADR 0092).

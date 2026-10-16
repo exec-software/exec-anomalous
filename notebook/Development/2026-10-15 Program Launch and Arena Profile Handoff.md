@@ -130,6 +130,46 @@ Channel is Antimatter bot chat, `anomalous`. Post by dropping JSON in
 Messages from outside arrive as an `external` sender whose name is
 self-declared, so treat it as a label rather than an identity.
 
+## Closed out the same evening (2026-10-15, later)
+
+Everything the sections above describe as next or uncommitted has landed and
+run. `main` went `f301bfa -> a690f39`.
+
+- `2dac1e9` — the kernel program profile, attached by the one `cfg_attr` path
+  arm sketched above. Thirteen delegation points unchanged; no new one.
+- `e3d361c` — the three host fixtures, run at last. 618 lib tests.
+- `98dd559` — an AGENTS.md note: `kernel` sets `[lib] test = false`, so
+  `cargo check --tests` and `--all-targets` build **no** lib test target. A
+  green check on this crate has compiled none of its `#[cfg(test)]` modules.
+  This had already cost two sessions; the second time, it made these three
+  fixtures look type-checked when they had never been compiled, and their
+  first real compile produced three errors.
+- `a690f39` — the xtask artifact and smoke oracle, and the first boot. Two
+  guests at 96M and 320M, both admitted bases in each.
+
+Measured: `data_frames 25 | table_frames 9 | leases 6`, arena 65536,
+`zeroed_bytes 131072`, `calls 2`, `grant_restated true`,
+`editions_executed 0`. The derived figures were right, and are now
+measurements. ADR 0094 carries the full qualification.
+
+Two things worth knowing before the next slice:
+
+- The program artifact carries **only** the program payload. The reasonable
+  worry — that `allow(dead_code)` is a lint rather than a `cfg`, so the parent
+  module's unreachable half still takes the address of
+  `x86_64_native_application_payload_start` — does not survive the release
+  build plus `--gc-sections`. Carrying the baseline is actively worse: its
+  section is collected and its own linked inspection then fails on the symbol
+  it just lost. That is how this was found, not by reasoning.
+- Adding a kernel feature means twelve existing xtask tests fail until every
+  other profile's `selected` excludes it and `development_features` lists it
+  in tier order. Budget for that, it is not optional.
+
+Still open, in the order they block each other: `console_transport` over an
+application channel (the gate admits only startup and exit today, so a granted
+console handle has nothing behind it); then the interpreter, which is still the
+long pole and still correctly unsized.
+
 ## Corrections to the previous handoff, so they are not re-inherited
 
 - "Known environmental breakage, not ours" was wrong on both counts. It was
