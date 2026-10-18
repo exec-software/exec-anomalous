@@ -28,7 +28,7 @@ const events: [&str; 19] = [
 ];
 // Seven complete source-import/service lifetimes also run under KVM.
 const timeout: Duration = Duration::from_secs(180);
-// Local proof budgets, including seven clean service lifetimes and bounded
+// Local proof budgets, including eight clean service lifetimes and bounded
 // actual caller/stage byte witnesses. They are not global path or file limits.
 pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
@@ -142,7 +142,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file open/read/pread64/fstat and staged/unknown publication containment verified at 96/320 MiB; the real next unsupported boundary is retained, with no libc startup or true completion claim"
+        "Unchanged interpreter file open/read/pread64/fstat, sequence11 mmap return, fresh request observation and post-resume containment verified at 96/320 MiB; no policy is executed for the observed next request, with no libc startup or true completion claim"
     );
     Ok(())
 }

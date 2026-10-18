@@ -586,13 +586,67 @@ impl staged_mapping {
         unsafe { self.verify(allocator, memory) }
     }
 
+    /// Verify the complete inactive tree and fingerprint its exact expected
+    /// entries. Only independently permitted hardware A/D additions disappear
+    /// from this diagnostic; validation, not hash equality, proves ownership.
+    ///
+    /// # Safety
+    /// The verify_inactive contract holds, including complete external graft
+    /// withdrawal and exclusion of every hardware/software consumer.
+    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    pub(super) unsafe fn verified_inactive_fingerprint(
+        &self,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, mapping_error> {
+        // SAFETY: The caller retains the same inactive ownership/access scope.
+        unsafe { self.verify_inactive(allocator, memory) }?;
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for table_index in 0..self.table_count() {
+            for entry_index in 0..entries_per_table {
+                let expected = self.expected_entry(table_index, entry_index)?;
+                for byte in expected.to_le_bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        Ok(hash)
+    }
+
     unsafe fn verify(
         &self,
         allocator: &frame_allocator<'_>,
         memory: &mut impl mapping_memory,
     ) -> Result<(), mapping_error> {
         self.require_inactive(memory)?;
+        self.verify_ownership(allocator)?;
+        for table_index in 0..self.table_count() {
+            let table = self.table_address(table_index)?;
+            for entry_index in 0..entries_per_table {
+                let expected = self.expected_entry(table_index, entry_index)?;
+                // SAFETY: Table ownership/extent/binding were checked above;
+                // the loop bounds each entry, and the root is inactive.
+                let actual = unsafe { memory.read_entry(table, entry_index) }
+                    .ok_or(mapping_error::read_failed)?;
+                let permitted = self.permitted_runtime_bits(table_index, expected);
+                if actual & !permitted != expected {
+                    return Err(mapping_error::entry_mismatch);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Shared with the graft's complete composed-tree validator. Ownership is
+    // established independently of observed entries or the selected root.
+    fn verify_ownership(&self, allocator: &frame_allocator<'_>) -> Result<(), mapping_error> {
         self.check_bindings(allocator)?;
+        self.verify_lease_geometry()
+    }
+
+    // An activation owner can repeat this without borrowing the allocator only
+    // while its exclusion interval preserves previously verified bindings.
+    fn verify_lease_geometry(&self) -> Result<(), mapping_error> {
         let tables = self.tables.as_ref().ok_or(mapping_error::invalid_lease)?;
         checked_range(&tables.lease, frame_purpose::page_table, self.table_count())?;
         if !tables.bound || self.tables_cleared {
@@ -613,20 +667,6 @@ impl staged_mapping {
         }
         if self.data.iter().flatten().count() != self.plan.regions().count() {
             return Err(mapping_error::invalid_lease);
-        }
-        for table_index in 0..self.table_count() {
-            let table = self.table_address(table_index)?;
-            for entry_index in 0..entries_per_table {
-                let expected = self.expected_entry(table_index, entry_index)?;
-                // SAFETY: Table ownership/extent/binding were checked above;
-                // the loop bounds each entry, and the root is inactive.
-                let actual = unsafe { memory.read_entry(table, entry_index) }
-                    .ok_or(mapping_error::read_failed)?;
-                let permitted = self.permitted_runtime_bits(table_index, expected);
-                if actual & !permitted != expected {
-                    return Err(mapping_error::entry_mismatch);
-                }
-            }
         }
         Ok(())
     }

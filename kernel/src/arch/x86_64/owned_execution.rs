@@ -727,6 +727,22 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         } else {
             validate_binding
         };
+        #[cfg(feature = "linux_loader_entry_test")]
+        let validate_binding = if let Some(slot) = self
+            .loader_mapping
+            .as_ref()
+            .filter(|slot| slot.belongs_to(identity))
+        {
+            if !launch.has_multi_region_profile()
+                || !slot.attached_to(identity, index, self.root(index).unwrap_or(0))
+                || !slot.resume_committed()
+            {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            super::user_copy::validate_loader_mapping_copy_binding
+        } else {
+            validate_binding
+        };
         validate_binding(
             identity,
             launch.admission().bounds(),
@@ -746,6 +762,40 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         Ok(index)
     }
 
+    /// Both retained owners determine composition; current task/circle counts
+    /// cannot opt a caller into the published runtime subtree.
+    #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
+    unsafe fn preflight_current_mapping<'a>(
+        launch: &'a prepared_launch,
+        #[cfg(feature = "linux_loader_entry_test")] retained: Option<
+            &'a loader_mapping_lifetime::retained_mapping,
+        >,
+        access: &mut bootstrap_physical_access_group<task_count>,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<super::owned_mapping::checked_copy_spans<'a>, user_copy_error> {
+        let base = launch.mapping();
+        #[cfg(feature = "linux_loader_entry_test")]
+        if let Some(slot) = retained.filter(|slot| {
+            launch
+                .task()
+                .is_some_and(|identity| slot.belongs_to(identity))
+        }) {
+            if !slot.circle_attached || !slot.resume_committed() {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            let graft = slot.graft().ok_or(user_copy_error::owner_unavailable)?;
+            // SAFETY: Exact current-task/root admission preceded this call;
+            // both owners and the committed graft remain borrowed by the spans.
+            return unsafe {
+                graft.preflight_user_copy(base, slot.mapping(), access, direction, address, length)
+            };
+        }
+        // SAFETY: Exact current owner and its complete original tree remain live.
+        unsafe { base.preflight_user_copy(access, direction, address, length) }
+    }
+
     /// Copy an exact current task's bounded user range into trusted kernel RAM.
     /// Every returned error precedes the first destination byte. The retained
     /// sole-BSP activation interval excludes concurrent users and owner changes.
@@ -760,14 +810,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         destination: &mut [u8],
     ) -> Result<(), user_copy_error> {
         let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
-        let mapping = self.launches[index]
+        let launch = self.launches[index]
             .as_ref()
-            .ok_or(user_copy_error::owner_unavailable)?
-            .mapping();
+            .ok_or(user_copy_error::owner_unavailable)?;
         // SAFETY: Exact live task/root/stack ownership was checked above. All
         // leases and the independent alias remain retained under this borrow.
         let spans = unsafe {
-            mapping.preflight_user_copy(
+            Self::preflight_current_mapping(
+                launch,
+                #[cfg(feature = "linux_loader_entry_test")]
+                self.loader_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::from_user,
                 user_address,
@@ -804,13 +856,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         length: usize,
     ) -> Result<(), user_copy_error> {
         let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
-        let mapping = self.launches[index]
+        let launch = self.launches[index]
             .as_ref()
-            .ok_or(user_copy_error::owner_unavailable)?
-            .mapping();
+            .ok_or(user_copy_error::owner_unavailable)?;
         // SAFETY: Exact current root, task, mappings and alias are retained.
         let spans = unsafe {
-            mapping.preflight_user_copy(
+            Self::preflight_current_mapping(
+                launch,
+                #[cfg(feature = "linux_loader_entry_test")]
+                self.loader_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::to_user,
                 user_address,
@@ -841,14 +895,16 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         source: &[u8],
     ) -> Result<(), user_copy_error> {
         let index = self.copy_task_index(tasks, circles, scheduler, identity)?;
-        let mapping = self.launches[index]
+        let launch = self.launches[index]
             .as_ref()
-            .ok_or(user_copy_error::owner_unavailable)?
-            .mapping();
+            .ok_or(user_copy_error::owner_unavailable)?;
         // SAFETY: The validated current task cannot execute concurrently, and
         // no allocator/table/root mutation can occur during the exclusive copy.
         let spans = unsafe {
-            mapping.preflight_user_copy(
+            Self::preflight_current_mapping(
+                launch,
+                #[cfg(feature = "linux_loader_entry_test")]
+                self.loader_mapping.as_ref(),
                 &mut self.access,
                 copy_direction::to_user,
                 user_address,
@@ -905,18 +961,21 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
         let validate_binding = validate_suspended_copy_binding;
         #[cfg(feature = "linux_loader_entry_test")]
-        let validate_binding =
-            if launch.has_multi_region_profile() {
-                if self.loader_mapping.as_ref().is_some_and(|slot| {
-                    slot.circle_attached && slot.belongs_to(authorization.caller())
-                }) {
-                    super::user_copy::validate_loader_mapping_suspended_copy_binding
-                } else {
-                    super::user_copy::validate_loader_suspended_copy_binding
-                }
+        let validate_binding = if launch.has_multi_region_profile() {
+            if self.loader_mapping.as_ref().is_some_and(|slot| {
+                slot.attached_to(
+                    authorization.caller(),
+                    caller,
+                    self.root(caller).unwrap_or(0),
+                )
+            }) {
+                super::user_copy::validate_loader_mapping_suspended_copy_binding
             } else {
-                validate_binding
-            };
+                super::user_copy::validate_loader_suspended_copy_binding
+            }
+        } else {
+            validate_binding
+        };
         validate_binding(
             (authorization.caller(), launch.admission().bounds()),
             (authorization.veil(), veil_launch.admission().bounds()),
@@ -1185,16 +1244,6 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// IRQ gate or bootstrap caller owns execution, with IF clear and NMI masked.
     /// All retained stacks share an identical supervisor alias in every root.
     pub(super) unsafe fn select(&mut self, index: usize) -> Result<(), &'static str> {
-        #[cfg(feature = "linux_loader_entry_test")]
-        if self.loader_mapping.as_ref().is_some_and(|slot| {
-            self.launches
-                .get(index)
-                .and_then(Option::as_ref)
-                .and_then(prepared_launch::task)
-                .is_some_and(|id| slot.belongs_to(id))
-        }) {
-            return Err("owned_runtime_caller_blocked");
-        }
         if index >= task_count
             || !self.selecting
             || self.finishing
@@ -1206,6 +1255,43 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
         let root = self.root(index)?;
         let top = self.transition_stack_top(index)?;
+        #[cfg(feature = "linux_loader_entry_test")]
+        if let Some(slot) = self.loader_mapping.as_ref().filter(|slot| {
+            slot.controls_selection(
+                index,
+                self.launches[index]
+                    .as_ref()
+                    .and_then(prepared_launch::task),
+                root,
+            )
+        }) {
+            let launch = self.launches[index]
+                .as_ref()
+                .ok_or("owned_runtime_caller_owner")?;
+            let identity = launch.task().ok_or("owned_runtime_caller_identity")?;
+            if !launch.is_committed()
+                || !launch.mapping().is_ready()
+                || !self.activated[index]
+                || !slot.attached_to(identity, index, root)
+                || !slot.resume_committed()
+            {
+                return Err("owned_runtime_caller_blocked");
+            }
+            let graft = slot.graft().ok_or("owned_runtime_caller_graft")?;
+            // SAFETY: The single-use creation reply committed after allocator-
+            // checked admission. All bindings remain retained in this aggregate;
+            // neither owner can be cleaned up while selectable. This bounded
+            // runtime selects the caller only from its independent veil root;
+            // timer returns keep their current frame without selecting again.
+            // A future scheduler that reselects the current caller needs its own
+            // active-root admission. Keep this full check strictly inactive.
+            if unsafe { graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access) }
+                .map_err(|_| "owned_runtime_caller_tree")?
+                != root
+            {
+                return Err("owned_runtime_caller_root");
+            }
+        }
         // SAFETY: Validated resident kernel/alias keeps the current handler stack
         // accessible across CR3. No interrupt can observe an intermediate RSP0.
         unsafe {

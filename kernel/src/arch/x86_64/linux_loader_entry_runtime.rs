@@ -1166,6 +1166,9 @@ impl runtime {
         if delivery.sequence == self.sequence && !delivery.committed {
             delivery.completion_rejections += 1;
         }
+        if self.mapping_preparations != 0 {
+            self.mapping_lifetime.reject_resume();
+        }
         unsafe {
             (*frame).accumulator = 4;
             (*frame).data = 0;
@@ -1209,6 +1212,47 @@ impl runtime {
         if frame_words(before) != self.reply_frames[index][0] {
             fail("loader_reply_pending_frame");
         }
+        // An admitted runtime mapping has one exact reply at its creation
+        // invocation. The later invocation may only retire this bounded proof;
+        // it cannot reuse the creation handle to grant another continuation.
+        let mapping_resume = if value.data == 0
+            && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
+        {
+            let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
+                tasks: &self.tasks,
+                scheduler: &self.scheduler,
+                authorization: self.pending.as_ref().unwrap(),
+                binding: self.file_binding,
+                sequence: self.sequence,
+                incarnation: self.incarnation,
+            };
+            let prepared = memory::with_frame_allocator(|allocator| {
+                // SAFETY: The sealed pending creation request, exact saved
+                // caller and independent current veil root remain unchanged.
+                // No allocator/access borrow crosses the userspace return.
+                unsafe {
+                    self.execution.prepare_loader_mapping_resume(
+                        allocator,
+                        context,
+                        &self.circles,
+                        value.source_index,
+                    )
+                }
+            })
+            .unwrap_or_else(|e| fail(e.reason()));
+            match prepared {
+                Ok(ticket) => Some(ticket),
+                Err(_) => return self.completion_rejected(frame),
+            }
+        } else {
+            if self.execution.has_loader_mapping()
+                && (!self.execution.loader_mapping_resumed()
+                    || self.mapping_sequence.checked_add(1) != Some(self.sequence))
+            {
+                return self.completion_rejected(frame);
+            }
+            None
+        };
         if value.data == 2 {
             if !self.file_proof_complete || self.scenario != 0 {
                 fail("loader_terminal_phase");
@@ -1218,9 +1262,6 @@ impl runtime {
                 fail("loader_native_buffer_retained");
             }
             self.terminal_frames = [frame_words(before); 2];
-        }
-        if self.execution.has_loader_mapping() {
-            fail("loader_reply_mapping_retained");
         }
         let old_sequence = self.sequence;
         let length = if self.deliveries[self.delivery_index].staged {
@@ -1276,6 +1317,12 @@ impl runtime {
             }
             if self.reply_frames[index][1] != frame_words(expected) {
                 fail("loader_reply_frame_effect");
+            }
+            if let Some(ticket) = mapping_resume {
+                self.execution
+                    .commit_loader_mapping_resume(ticket)
+                    .unwrap_or_else(|_| fail("loader_mapping_resume_commit"));
+                self.mapping_lifetime.committed_resume();
             }
             if length != 0 {
                 self.deliveries[self.delivery_index].committed = true;
@@ -1648,24 +1695,26 @@ fn enter_lifetime() -> bool {
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
     let scenario = state.scenario;
+    let mapping_scenario = matches!(scenario, 0 | 7);
     let qualified = !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
         || state.allocator_service_borrows != 2
         || state.allocator_nested_denials != 1
-        || state.mapping_preparations != u64::from(scenario == 0)
-        || state.mapping_rejections != if scenario == 0 { 9 } else { 0 }
-        || state.mapping_sequence != if scenario == 0 { state.raw_calls } else { 0 }
+        || state.mapping_preparations != u64::from(mapping_scenario)
+        || state.mapping_rejections != if mapping_scenario { 9 } else { 0 }
+        || state.mapping_sequence != if mapping_scenario { 11 } else { 0 }
         || state.mapping_readback.iter().any(|byte| *byte != 0)
         || !state.mapping_lifetime.qualified(scenario)
-        || state.execution.has_loader_mapping()
+        || state.execution.has_loader_mapping() != mapping_scenario
+        || state.execution.loader_mapping_resumed() != mapping_scenario
         || state.delivery_index
             != if matches!(scenario, 1 | 2) {
                 0
             } else if matches!(scenario, 3 | 4) {
                 1
-            } else if scenario != 0 {
+            } else if matches!(scenario, 5 | 6) {
                 2
             } else {
                 3
@@ -1718,13 +1767,14 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // SAFETY: Bootstrap continuation proves all tasks and translations are
     // quiescent before runtime leases or the execution alias may be released.
     if state.execution.has_loader_mapping() {
-        unsafe {
+        let observation = unsafe {
             state.execution.release_loader_mapping_storage(
                 allocator,
                 &mut state.circles,
                 &mut state.file_source,
             )
         };
+        state.mapping_lifetime.terminal_release(observation);
     }
     for id in state.identities {
         if !state
@@ -1926,6 +1976,14 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     state.next_sequence = next_sequence;
     state.request = request;
     state.raw_calls += 1;
+    if state.execution.has_loader_mapping() {
+        if !state.execution.loader_mapping_resumed()
+            || state.last_committed != state.mapping_sequence
+        {
+            fail("loader_mapping_next_authority");
+        }
+        state.mapping_lifetime.observe_next(sequence);
+    }
     let selected = state.select(2);
     leave_dispatch(state, selected)
 }
@@ -2075,6 +2133,9 @@ pub(super) fn fault(
     state.fault_ip = snapshot.instruction_pointer;
     state.fault_sequence = state.sequence;
     if state.selected == 2 && state.authenticated_request(state.sequence) {
+        let pending_sequence = state.sequence;
+        let pending_correlation = state.pending.as_ref().unwrap().correlation_words();
+        let pending_request = state.request;
         let caller = state.execution.frame(0).unwrap_or_else(|e| fail(e));
         let before = frame_words(unsafe { ptr::read(caller) });
         if before != state.reply_frames[state.raw_calls as usize - 1][0] {
@@ -2148,6 +2209,35 @@ pub(super) fn fault(
                         && report(8) == u64::MAX
                         && report(9) == 1
                 }
+                7 => {
+                    // This fault is expected only after the actual retained
+                    // mapping reply and a newly sealed invocation. A fault at
+                    // any earlier phase, from Linux, or at another instruction
+                    // still performs containment but cannot qualify this run.
+                    snapshot.instruction_pointer
+                        == address!(x86_64_linux_loader_entry_unknown_fault)
+                        && state.sequence == 12
+                        && state.raw_calls == 12
+                        && state.caller_returns == 11
+                        && state.last_committed == 11
+                        && state.mapping_sequence == 11
+                        && state.execution.has_loader_mapping()
+                        && state.execution.loader_mapping_resumed()
+                        && state.mapping_lifetime.qualified(7)
+                        && state.delivery_index == 3
+                        && state
+                            .deliveries
+                            .iter()
+                            .all(|delivery| delivery.committed && !delivery.staged)
+                        && report(2) == 12
+                        && report(3) == 11
+                        && report(4) == 10
+                        && report(5) == 1
+                        && report(6) == 3
+                        && report(7) == 1
+                        && report(8) == state.deliveries[0].length as u64
+                        && report(9) == 0
+                }
                 _ => false,
             };
         if state.deliveries[state.delivery_index].staged {
@@ -2169,8 +2259,20 @@ pub(super) fn fault(
                 state.expected_fault = false;
             }
         }
-        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4 | 6));
+        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4 | 6 | 7));
         state.expected_fault &= buffer_valid;
+        // All diagnostic reads and native-buffer cleanup must preserve the
+        // sealed request and the caller's complete saved frame until dependent
+        // containment consumes that same authority. No return frame is minted.
+        if state.scenario == 7
+            && (!state.authenticated_request(pending_sequence)
+                || state.sequence != pending_sequence
+                || state.pending.as_ref().unwrap().correlation_words() != pending_correlation
+                || state.request != pending_request
+                || frame_words(unsafe { ptr::read(caller) }) != before)
+        {
+            fail("loader_post_resume_fault_effect");
+        }
         state.archive_pending();
         state.stage_clear();
         state.clear_scratch();
@@ -2277,7 +2379,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..7 {
+    for scenario in 0..8 {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);

@@ -405,7 +405,7 @@ fn consume_file_source(sequence: u64) {
 
 #[unsafe(no_mangle)]
 extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
-    assert!(matches!(role, 1 | 2) && reserved <= 6);
+    assert!(matches!(role, 1 | 2) && reserved <= 7);
     let policy = startup(role);
     // SAFETY: This is the inspected initialized canary after the policy prefix.
     assert_eq!(

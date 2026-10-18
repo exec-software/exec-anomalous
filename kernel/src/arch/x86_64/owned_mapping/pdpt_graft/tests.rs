@@ -788,6 +788,9 @@ fn composed_copy_crosses_leaf_tables_and_rejects_corrupt_later_translation() {
             .publish(&caller, &candidate, &allocator, &mut memory)
             .unwrap();
         let boundary = window_base + 512 * page_size;
+        graft
+            .admit_hardware_use(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
         let address = boundary - 4;
         let expected_ranges = [
             physical_range::new(
@@ -832,6 +835,28 @@ fn composed_copy_crosses_leaf_tables_and_rejects_corrupt_later_translation() {
         assert_eq!(result.err(), Some(user_copy_error::translation_mismatch));
         assert!(memory.reads.contains(&first_leaf));
         assert_eq!(memory.reads.last(), Some(&later_leaf));
+        assert_eq!(
+            graft.verify_selection(&caller, &candidate, &mut memory),
+            Err(graft_error::mapping(mapping_error::entry_mismatch))
+        );
+        memory.active = caller.root_address().unwrap();
+        memory.reads.clear();
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    copy_direction::from_user,
+                    address,
+                    8
+                )
+                .err(),
+            Some(user_copy_error::translation_mismatch)
+        );
+        assert!(memory.reads.contains(&first_leaf));
+        assert_eq!(memory.reads.last(), Some(&later_leaf));
+        memory.active = current_root;
         memory.set(later_leaf, 0, original);
         let spans = graft
             .preflight_inactive_user_copy(
@@ -864,6 +889,570 @@ fn composed_copy_crosses_leaf_tables_and_rejects_corrupt_later_translation() {
             .confirm_invalidation(&caller, &candidate, &mut memory)
             .unwrap();
         release_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+    }
+    assert_eq!(allocator.accounting(), initial);
+}
+
+#[test]
+fn admitted_active_copy_preserves_both_owners_and_only_permitted_hardware_bits() {
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let initial = allocator.accounting();
+    let mut memory = model_memory::new();
+    let mut caller = owner(
+        window_base - page_size,
+        1,
+        page_permissions {
+            writable: true,
+            ..read_only
+        },
+        0,
+    );
+    let mut candidate = owner(window_base, 2, read_only, 1);
+    // SAFETY: Isolated model RAM and retained owners represent one excluded
+    // caller. Root changes below model selection without real hardware access.
+    unsafe {
+        build_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+        let before = caller
+            .verified_inactive_fingerprint(&allocator, &mut memory)
+            .unwrap();
+        let mut graft = pdpt_graft::prepare(
+            &caller,
+            &candidate,
+            window_base + 3 * page_size,
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        graft
+            .publish(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
+        let root = caller.root_address().unwrap();
+        memory.active = root;
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    copy_direction::from_user,
+                    window_base,
+                    1
+                )
+                .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        memory.active = other_root;
+        assert_eq!(
+            graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+            Ok(root)
+        );
+        assert!(graft.hardware_admitted());
+        assert!(!candidate.hardware_used);
+        assert_eq!(
+            graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+            Err(graft_error::invalid_state)
+        );
+        assert_eq!(
+            graft.verify_selection(&caller, &candidate, &mut memory),
+            Ok(root)
+        );
+        // Model hardware touching every original writable caller path, the
+        // installed external edge, and the reachable candidate subtree only.
+        for index in 0..caller.table_count() {
+            let table = caller.table_address(index).unwrap();
+            for slot in 0..entries_per_table {
+                let expected = caller.expected_entry(index, slot).unwrap();
+                if expected & present != 0 {
+                    memory.set(
+                        table,
+                        slot,
+                        expected | caller.permitted_runtime_bits(index, expected),
+                    );
+                }
+            }
+        }
+        memory.set(
+            graft.parent_table,
+            parent_slot,
+            graft.directory_entry | accessed,
+        );
+        for index in 0..candidate.table_count() {
+            let table = candidate.table_address(index).unwrap();
+            for slot in 0..entries_per_table {
+                let expected = candidate.expected_entry(index, slot).unwrap();
+                memory.set(
+                    table,
+                    slot,
+                    expected | graft.candidate_runtime_bits(&candidate, index, expected),
+                );
+            }
+        }
+        assert_eq!(
+            graft.verify_hardware_use(&caller, &candidate, &allocator, &mut memory),
+            Ok(root)
+        );
+        memory.active = root;
+        let spans = graft
+            .preflight_user_copy(
+                &caller,
+                &candidate,
+                &mut memory,
+                copy_direction::from_user,
+                window_base - 4,
+                8,
+            )
+            .unwrap();
+        assert_eq!(
+            spans.ranges(),
+            &[
+                physical_range::new(caller.data_range(0).unwrap().base + page_size - 4, 4),
+                physical_range::new(candidate.data_range(0).unwrap().base, 4),
+            ]
+        );
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    copy_direction::to_user,
+                    window_base,
+                    1
+                )
+                .err(),
+            Some(user_copy_error::permission_denied)
+        );
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    copy_direction::from_user,
+                    window_base + 2 * page_size - 4,
+                    8
+                )
+                .err(),
+            Some(user_copy_error::unmapped)
+        );
+        assert_eq!(
+            graft
+                .preflight_inactive_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    root,
+                    copy_direction::from_user,
+                    window_base,
+                    1
+                )
+                .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        assert_eq!(
+            graft.verify_selection(&caller, &candidate, &mut memory),
+            Err(graft_error::active_root)
+        );
+        memory.active = other_root;
+        assert!(
+            graft
+                .preflight_inactive_user_copy(
+                    &caller,
+                    &candidate,
+                    &mut memory,
+                    other_root,
+                    copy_direction::from_user,
+                    window_base,
+                    1
+                )
+                .is_ok()
+        );
+        graft.detach(&caller, &candidate, &mut memory).unwrap();
+        assert_eq!(
+            caller.verified_inactive_fingerprint(&allocator, &mut memory),
+            Ok(before)
+        );
+        let original_leaf = caller
+            .table_address(
+                table_index(&caller, table_level::leaf, (window_base - page_size) >> 21).unwrap(),
+            )
+            .unwrap();
+        let original_slot = paging::indexes(window_base - page_size).table;
+        let actual = memory.get(original_leaf, original_slot);
+        memory.set(original_leaf, original_slot, actual ^ writable);
+        assert_eq!(
+            caller.verified_inactive_fingerprint(&allocator, &mut memory),
+            Err(mapping_error::entry_mismatch)
+        );
+        memory.set(original_leaf, original_slot, actual);
+        graft
+            .confirm_invalidation(&caller, &candidate, &mut memory)
+            .unwrap();
+        assert_eq!(
+            graft.verify_selection(&caller, &candidate, &mut memory),
+            Err(graft_error::invalid_state)
+        );
+        release_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+    }
+    assert_eq!(allocator.accounting(), initial);
+}
+
+#[test]
+fn admission_rejects_early_accessed_and_never_admits_dirty_or_private_ancestry_changes() {
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let mut memory = model_memory::new();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    let mut candidate = owner(window_base, 1, read_only, 1);
+    // SAFETY: Every mutation stays in isolated retained model table storage.
+    unsafe {
+        build_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+        let mut graft = pdpt_graft::prepare(
+            &caller,
+            &candidate,
+            window_base + 2 * page_size,
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        assert_eq!(
+            graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+            Err(graft_error::invalid_state)
+        );
+        graft
+            .publish(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
+        let directory = candidate
+            .table_address(table_index(&candidate, table_level::directory, 4).unwrap())
+            .unwrap();
+        let leaf = candidate
+            .table_address(table_index(&candidate, table_level::leaf, window_base >> 21).unwrap())
+            .unwrap();
+        for (table, slot) in [(graft.parent_table, parent_slot), (directory, 0), (leaf, 0)] {
+            let expected = memory.get(table, slot);
+            memory.set(table, slot, expected | accessed);
+            assert_eq!(
+                graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+                Err(graft_error::mapping(mapping_error::entry_mismatch))
+            );
+            assert!(!graft.hardware_admitted());
+            memory.set(table, slot, expected);
+        }
+        let root = graft
+            .admit_hardware_use(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
+        let private_root = candidate.root_address().unwrap();
+        let private_parent = candidate
+            .table_address(table_index(&candidate, table_level::directory_pointer, 0).unwrap())
+            .unwrap();
+        const dirty: u64 = 1 << 6;
+        for (table, slot, extra) in [
+            (graft.parent_table, parent_slot, dirty),
+            (directory, 0, dirty),
+            (leaf, 0, dirty),
+            (private_root, 0, accessed),
+            (private_parent, parent_slot, accessed),
+            (leaf, 1, accessed),
+            (leaf, 0, writable),
+            (directory, 1, present),
+            (directory, 0, 1 << 40),
+        ] {
+            let expected = memory.get(table, slot);
+            memory.set(table, slot, expected | extra);
+            assert_eq!(
+                graft.verify_hardware_use(&caller, &candidate, &allocator, &mut memory),
+                Err(graft_error::mapping(mapping_error::entry_mismatch))
+            );
+            assert_eq!(
+                graft.verify_selection(&caller, &candidate, &mut memory),
+                Err(graft_error::mapping(mapping_error::entry_mismatch))
+            );
+            assert_eq!(graft.phase(), graft_phase::published);
+            assert!(candidate.retained_leases() > 0);
+            assert!(
+                memory
+                    .reads
+                    .iter()
+                    .all(|table| *table < frames as u64 * page_size)
+            );
+            memory.set(table, slot, expected);
+        }
+        assert_eq!(
+            graft.verify_selection(&caller, &candidate, &mut memory),
+            Ok(root)
+        );
+        graft.detach(&caller, &candidate, &mut memory).unwrap();
+        graft
+            .confirm_invalidation(&caller, &candidate, &mut memory)
+            .unwrap();
+        release_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+    }
+}
+
+#[test]
+fn hardware_admission_binds_both_owners_allocator_and_inactive_roots() {
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let mut other_ledger = vec![0; frames];
+    let foreign_allocator = self::allocator(&mut other_ledger);
+    let mut memory = model_memory::new();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    let mut candidate = owner(window_base, 1, read_only, 0);
+    let mut other_caller = owner(original_base, 1, read_only, 0);
+    let mut other_candidate = owner(window_base, 1, read_only, 0);
+    // SAFETY: Alternate owners have independently acquired leases in model RAM.
+    unsafe {
+        build_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+        build_pair(
+            &mut other_caller,
+            &mut other_candidate,
+            &mut allocator,
+            &mut memory,
+        );
+        let mut graft = pdpt_graft::prepare(
+            &caller,
+            &candidate,
+            window_base + page_size,
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        graft
+            .publish(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
+        let writes = memory.writes;
+        assert!(
+            graft
+                .admit_hardware_use(&caller, &candidate, &foreign_allocator, &mut memory)
+                .is_err()
+        );
+        assert_eq!(
+            graft.admit_hardware_use(&other_caller, &candidate, &allocator, &mut memory),
+            Err(graft_error::owner_mismatch)
+        );
+        assert_eq!(
+            graft.admit_hardware_use(&caller, &other_candidate, &allocator, &mut memory),
+            Err(graft_error::owner_mismatch)
+        );
+        for current in [
+            0,
+            caller.root_address().unwrap(),
+            candidate.root_address().unwrap(),
+        ] {
+            memory.active = current;
+            assert_eq!(
+                graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+                Err(graft_error::active_root)
+            );
+        }
+        assert!(!graft.hardware_admitted());
+        assert_eq!(memory.writes, writes);
+        memory.active = other_root;
+        // Full admission must reject an unrelated original leaf, even though
+        // the requested runtime page's own translation path remains correct.
+        let original_leaf = caller
+            .table_address(table_index(&caller, table_level::leaf, original_base >> 21).unwrap())
+            .unwrap();
+        memory.set(original_leaf, 511, (1 << 40) | present);
+        assert_eq!(
+            graft.admit_hardware_use(&caller, &candidate, &allocator, &mut memory),
+            Err(graft_error::mapping(mapping_error::entry_mismatch))
+        );
+        assert!(!graft.hardware_admitted());
+        memory.set(original_leaf, 511, 0);
+        let root = graft
+            .admit_hardware_use(&caller, &candidate, &allocator, &mut memory)
+            .unwrap();
+        for current in [0, other_root, candidate.root_address().unwrap()] {
+            memory.active = current;
+            assert_eq!(
+                graft
+                    .preflight_user_copy(
+                        &caller,
+                        &candidate,
+                        &mut memory,
+                        copy_direction::from_user,
+                        window_base,
+                        1
+                    )
+                    .err(),
+                Some(user_copy_error::owner_unavailable)
+            );
+        }
+        memory.active = root;
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &other_caller,
+                    &candidate,
+                    &mut memory,
+                    copy_direction::from_user,
+                    window_base,
+                    1
+                )
+                .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        assert_eq!(
+            graft
+                .preflight_user_copy(
+                    &caller,
+                    &other_candidate,
+                    &mut memory,
+                    copy_direction::from_user,
+                    window_base,
+                    1
+                )
+                .err(),
+            Some(user_copy_error::owner_unavailable)
+        );
+        memory.active = other_root;
+        graft.detach(&caller, &candidate, &mut memory).unwrap();
+        graft
+            .confirm_invalidation(&caller, &candidate, &mut memory)
+            .unwrap();
+        release_pair(
+            &mut other_caller,
+            &mut other_candidate,
+            &mut allocator,
+            &mut memory,
+        );
+        release_pair(&mut caller, &mut candidate, &mut allocator, &mut memory);
+    }
+}
+
+#[test]
+fn admitted_runtime_owner_cannot_release_before_quiescence_detach_and_invalidation() {
+    use crate::arch::x86_64::runtime_mapping::{
+        publication_result, runtime_budget, runtime_error, runtime_mapping, runtime_phase,
+        runtime_plan, runtime_request,
+    };
+
+    let mut ledger = vec![0; frames];
+    let mut allocator = allocator(&mut ledger);
+    let initial = allocator.accounting();
+    let mut memory = model_memory::new();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    let plan = runtime_plan::new(
+        caller.plan(),
+        runtime_request {
+            virtual_address: window_base,
+            byte_length: page_size,
+            populated_byte_length: page_size,
+            permissions: read_only,
+        },
+        runtime_budget {
+            virtual_pages: 1,
+            data_pages: 1,
+            table_frames: 4,
+        },
+    )
+    .unwrap();
+    let mut runtime = runtime_mapping::new(plan, 42u64);
+    // SAFETY: All data is zero-initialized isolated model RAM. This tests the
+    // runtime's ownership fence with a backing witness, not a real source reader.
+    unsafe {
+        caller.build(&mut allocator, &mut memory).unwrap();
+        caller.hardware_used = true;
+        runtime
+            .prepare(&mut allocator, &mut memory, |mapping, _, memory| {
+                let range = mapping.data_range(0).unwrap();
+                memory.words[(range.base / 8) as usize..(range.end().unwrap() / 8) as usize]
+                    .iter()
+                    .all(|word| *word == 0)
+            })
+            .unwrap();
+        let mut graft = pdpt_graft::prepare(
+            &caller,
+            runtime.mapping(),
+            window_base + page_size,
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        runtime
+            .publish(|mapping, _, _| {
+                graft
+                    .publish(&caller, mapping, &allocator, &mut memory)
+                    .unwrap();
+                publication_result::published
+            })
+            .unwrap();
+        let root = graft
+            .admit_hardware_use(&caller, runtime.mapping(), &allocator, &mut memory)
+            .unwrap();
+        let owned = allocator.accounting();
+        assert_eq!(
+            runtime.cleanup(&mut allocator, &mut memory),
+            Err(runtime_error::invalid_phase)
+        );
+        runtime = match runtime.into_backing() {
+            Err(retained) => retained,
+            Ok(_) => panic!("published source escaped"),
+        };
+        assert_eq!(runtime.phase(), runtime_phase::published);
+        memory.active = root;
+        memory.set(
+            graft.parent_table,
+            parent_slot,
+            graft.directory_entry | accessed,
+        );
+        assert_eq!(
+            graft.detach(&caller, runtime.mapping(), &mut memory),
+            Err(graft_error::active_root)
+        );
+        assert_eq!(graft.phase(), graft_phase::uncertain);
+        assert_eq!(
+            runtime.cleanup(&mut allocator, &mut memory),
+            Err(runtime_error::invalid_phase)
+        );
+        assert_eq!(allocator.accounting(), owned);
+        memory.active = other_root;
+        memory.fail_write_after_store = true;
+        assert_eq!(
+            graft.detach(&caller, runtime.mapping(), &mut memory),
+            Err(graft_error::withdrawal_unknown)
+        );
+        assert_eq!(memory.get(graft.parent_table, parent_slot), 0);
+        assert_eq!(
+            graft.confirm_invalidation(&caller, runtime.mapping(), &mut memory),
+            Err(graft_error::invalid_state)
+        );
+        assert_eq!(
+            runtime.cleanup(&mut allocator, &mut memory),
+            Err(runtime_error::invalid_phase)
+        );
+        graft
+            .detach(&caller, runtime.mapping(), &mut memory)
+            .unwrap();
+        caller.verify_inactive(&allocator, &mut memory).unwrap();
+        assert_eq!(
+            runtime.cleanup(&mut allocator, &mut memory),
+            Err(runtime_error::invalid_phase)
+        );
+        memory.fail_next_read = true;
+        assert_eq!(
+            graft.confirm_invalidation(&caller, runtime.mapping(), &mut memory),
+            Err(graft_error::withdrawal_unknown)
+        );
+        assert_eq!(
+            runtime.cleanup(&mut allocator, &mut memory),
+            Err(runtime_error::invalid_phase)
+        );
+        assert_eq!(allocator.accounting(), owned);
+        graft
+            .detach(&caller, runtime.mapping(), &mut memory)
+            .unwrap();
+        // This explicit model step represents invalidation while no saved
+        // continuation can resume. The unsafe runtime gate cannot infer it.
+        graft
+            .confirm_invalidation(&caller, runtime.mapping(), &mut memory)
+            .unwrap();
+        runtime.confirm_withdrawal().unwrap();
+        runtime.cleanup(&mut allocator, &mut memory).unwrap();
+        assert_eq!(runtime.into_backing().ok(), Some(42));
+        caller.cleanup(&mut allocator, &mut memory).unwrap();
     }
     assert_eq!(allocator.accounting(), initial);
 }

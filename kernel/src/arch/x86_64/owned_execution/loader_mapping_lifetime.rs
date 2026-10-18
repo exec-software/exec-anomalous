@@ -1,4 +1,5 @@
-//! One retained source owner and one inactive caller subtree. No Linux reply.
+//! One retained source owner and one caller subtree, admitted for hardware only
+//! by an exact creation-bound reply transaction.
 
 use super::*;
 use crate::arch::x86_64::dispatcher_runtime::fail;
@@ -24,6 +25,26 @@ pub(in crate::arch::x86_64) struct lifetime_context<'a> {
     pub incarnation: u64,
 }
 
+/// A single-use kernel ticket minted while the creation call is still sealed.
+/// It carries no userspace authority and cannot be constructed outside this module.
+#[must_use = "commit only after the exact prepared reply and frame are committed"]
+pub(in crate::arch::x86_64) struct loader_mapping_resume {
+    caller: task_identity,
+    root: u64,
+    sequence: u64,
+    incarnation: u64,
+    correlation: [u64; 4],
+    result: u64,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum resume_phase {
+    blocked,
+    admitted,
+    committed,
+    revoked,
+}
+
 pub(super) struct retained_mapping {
     owner: runtime_mapping<source_controller>,
     graft: Option<pdpt_graft>,
@@ -42,11 +63,39 @@ pub(super) struct retained_mapping {
     original_bytes: [u8; 16],
     pub(super) circle_attached: bool,
     inspected: bool,
+    resume: resume_phase,
+    verified_fingerprint: u64,
 }
 
 impl retained_mapping {
     pub(super) fn belongs_to(&self, caller: task_identity) -> bool {
         self.caller == caller
+    }
+
+    pub(super) fn attached_to(&self, caller: task_identity, index: usize, root: u64) -> bool {
+        self.circle_attached
+            && self.caller == caller
+            && self.caller_index == index
+            && self.caller_root == root
+            && self.owner.phase() == runtime_phase::published
+            && self.graft.is_some()
+    }
+
+    pub(super) fn controls_selection(
+        &self,
+        index: usize,
+        task: Option<task_identity>,
+        root: u64,
+    ) -> bool {
+        self.caller_index == index || task == Some(self.caller) || self.caller_root == root
+    }
+
+    pub(super) fn resume_committed(&self) -> bool {
+        self.resume == resume_phase::committed
+            && self
+                .graft
+                .as_ref()
+                .is_some_and(pdpt_graft::hardware_admitted)
     }
 
     pub(super) fn mapping(&self) -> &super::super::owned_mapping::staged_mapping {
@@ -61,6 +110,12 @@ impl retained_mapping {
 impl owned_execution_group<3> {
     pub(in crate::arch::x86_64) fn has_loader_mapping(&self) -> bool {
         self.loader_mapping.is_some()
+    }
+
+    pub(in crate::arch::x86_64) fn loader_mapping_resumed(&self) -> bool {
+        self.loader_mapping
+            .as_ref()
+            .is_some_and(retained_mapping::resume_committed)
     }
 
     fn lifetime_index(
@@ -163,6 +218,12 @@ impl owned_execution_group<3> {
         let tables = mapping.table_range().ok_or(native_status::denied)?;
         let before_tree = super::loader_mapping_probe::table_fingerprint(&mut self.access, tables)
             .ok_or(native_status::bad_copy)?;
+        // SAFETY: The complete inactive caller and allocator ownership remain
+        // live. Keep an A/D-normalized diagnostic in addition to the old raw
+        // fingerprint; exact tree verification always remains authoritative.
+        let verified_fingerprint =
+            unsafe { mapping.verified_inactive_fingerprint(allocator, &mut self.access) }
+                .map_err(|_| native_status::bad_copy)?;
         let mut original_bytes = [0; 16];
         self.copy_from_suspended_caller(
             context.tasks,
@@ -194,6 +255,8 @@ impl owned_execution_group<3> {
             original_bytes,
             circle_attached: false,
             inspected: false,
+            resume: resume_phase::blocked,
+            verified_fingerprint,
         });
         let slot = self.loader_mapping.as_mut().unwrap();
         let population = &mut slot.observation.population;
@@ -304,6 +367,83 @@ impl owned_execution_group<3> {
         Ok(slot.observation)
     }
 
+    /// Authenticate and admit the one mapping result while the creation
+    /// request is still sealed. This never selects the caller or candidate root.
+    ///
+    /// # Safety
+    /// Retain the exact pending scheduler call, saved frame, both mapping
+    /// owners, source and allocator bindings without dispatch or mutation until
+    /// the prepared reply and returned ticket commit or the caller is contained.
+    /// Sole BSP, IF clear/NMI masked; caller and candidate roots are inactive.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) unsafe fn prepare_loader_mapping_resume(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: lifetime_context<'_>,
+        circles: &circle_table,
+        result: u64,
+    ) -> Result<loader_mapping_resume, native_status> {
+        let (caller, _) = self.lifetime_index(&context, circles)?;
+        let slot = self.loader_mapping.as_mut().unwrap();
+        if slot.resume != resume_phase::blocked
+            || !slot.inspected
+            || !slot.circle_attached
+            || slot.owner.phase() != runtime_phase::published
+            || result != slot.owner.geometry().start()
+            || allocator.accounting() != slot.live
+        {
+            return Err(native_status::denied);
+        }
+        let base = self.launches[caller].as_ref().unwrap().mapping();
+        let graft = slot.graft.as_mut().ok_or(native_status::denied)?;
+        // SAFETY: The sealed creation call proves the caller is blocked; its
+        // exact owners, source, frame and independent current veil are retained.
+        let root = unsafe {
+            graft.admit_hardware_use(base, slot.owner.mapping(), allocator, &mut self.access)
+        }
+        .map_err(|_| native_status::denied)?;
+        if root != slot.caller_root {
+            fail("loader_resume_admitted_root");
+        }
+        slot.resume = resume_phase::admitted;
+        Ok(loader_mapping_resume {
+            caller: slot.caller,
+            root,
+            sequence: slot.sequence,
+            incarnation: slot.incarnation,
+            correlation: slot.correlation,
+            result,
+        })
+    }
+
+    /// Consume the ticket only after the prepared scheduler reply and exact
+    /// caller result frame have committed. A failure is terminal: the caller
+    /// must never be selected and all owners remain retained for containment.
+    pub(in crate::arch::x86_64) fn commit_loader_mapping_resume(
+        &mut self,
+        ticket: loader_mapping_resume,
+    ) -> Result<(), native_status> {
+        let slot = self.loader_mapping.as_mut().ok_or(native_status::denied)?;
+        if slot.resume != resume_phase::admitted
+            || !slot.circle_attached
+            || slot.owner.phase() != runtime_phase::published
+            || slot.caller != ticket.caller
+            || slot.caller_root != ticket.root
+            || slot.sequence != ticket.sequence
+            || slot.incarnation != ticket.incarnation
+            || slot.correlation != ticket.correlation
+            || slot.owner.geometry().start() != ticket.result
+            || !slot
+                .graft
+                .as_ref()
+                .is_some_and(pdpt_graft::hardware_admitted)
+        {
+            return Err(native_status::denied);
+        }
+        slot.resume = resume_phase::committed;
+        Ok(())
+    }
+
     /// # Safety
     /// Every caller consumer is blocked or terminal, current root is independent,
     /// no PCID/global translations/SMP, IF clear/NMI masked. On any ambiguous
@@ -326,7 +466,14 @@ impl owned_execution_group<3> {
         {
             fail("loader_release_authority");
         }
+        // Revocation precedes the first detach. Neither a stale ticket nor a
+        // saved continuation may re-select this caller while release proceeds.
+        slot.resume = resume_phase::revoked;
         let base = self.launches[slot.caller_index].as_ref().unwrap().mapping();
+        let hardware_admitted = slot
+            .graft
+            .as_ref()
+            .is_some_and(pdpt_graft::hardware_admitted);
         if let Some(graft) = slot.graft.as_mut() {
             // SAFETY: Caller cannot execute; exact external parent is removed
             // before the current-root reload flushes all non-global translations.
@@ -335,13 +482,18 @@ impl owned_execution_group<3> {
             // SAFETY: The complete original tree must be restored before any
             // candidate lease is freed. This exact owner/entry verification is
             // authoritative; the retained fingerprint is diagnostic only.
-            unsafe { base.verify_inactive(allocator, &mut self.access) }
-                .unwrap_or_else(|_| fail("loader_withdraw_full_tree"));
+            if unsafe { base.verified_inactive_fingerprint(allocator, &mut self.access) }
+                .unwrap_or_else(|_| fail("loader_withdraw_full_tree"))
+                != slot.verified_fingerprint
+            {
+                fail("loader_withdraw_normalized_tree");
+            }
             let tables = base
                 .table_range()
                 .unwrap_or_else(|| fail("loader_base_tables"));
-            if super::loader_mapping_probe::table_fingerprint(&mut self.access, tables)
-                != Some(slot.observation.table_fingerprint)
+            if !hardware_admitted
+                && super::loader_mapping_probe::table_fingerprint(&mut self.access, tables)
+                    != Some(slot.observation.table_fingerprint)
             {
                 fail("loader_withdraw_exact_tree");
             }
@@ -377,7 +529,14 @@ impl owned_execution_group<3> {
         let tables = base
             .table_range()
             .unwrap_or_else(|| fail("loader_base_tables"));
-        if slot.observation.table_fingerprint != 0
+        if unsafe { base.verified_inactive_fingerprint(allocator, &mut self.access) }
+            .unwrap_or_else(|_| fail("loader_released_full_tree"))
+            != slot.verified_fingerprint
+        {
+            fail("loader_released_normalized_tree");
+        }
+        if !hardware_admitted
+            && slot.observation.table_fingerprint != 0
             && super::loader_mapping_probe::table_fingerprint(&mut self.access, tables)
                 != Some(slot.observation.table_fingerprint)
         {

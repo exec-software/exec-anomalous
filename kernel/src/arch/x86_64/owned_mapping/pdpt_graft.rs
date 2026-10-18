@@ -1,8 +1,9 @@
-//! One retained, inactive caller graft at the 4 GiB directory-pointer slot.
+//! One retained caller graft at the 4 GiB directory-pointer slot.
 //!
-//! This does not authorize caller activation. Both owners must remain retained,
-//! and the caller remains blocked until the entry is withdrawn. Publication
-//! uncertainty and translation invalidation are distinct lifetime obligations.
+//! Publication alone cannot authorize caller activation. A separate complete
+//! composed-tree admission permits the retained subtree's hardware A bits,
+//! while the activation owner still proves residency and caller authority.
+//! Publication uncertainty and translation invalidation remain distinct gates.
 
 use super::*;
 use crate::arch::x86_64::user_copy::{copy_byte_limit, copy_direction, user_copy_error};
@@ -10,6 +11,7 @@ use crate::arch::x86_64::user_copy::{copy_byte_limit, copy_direction, user_copy_
 const window_base: u64 = 1 << 32;
 const window_end: u64 = window_base + (1 << 30);
 const parent_slot: usize = 4;
+const accessed: u64 = 1 << 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::arch::x86_64) enum graft_phase {
@@ -44,6 +46,7 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     virtual_end: u64,
     populated_end: u64,
     phase: graft_phase,
+    hardware_admitted: bool,
 }
 
 impl pdpt_graft {
@@ -102,6 +105,7 @@ impl pdpt_graft {
             virtual_end,
             populated_end,
             phase: graft_phase::prepared,
+            hardware_admitted: false,
         })
     }
 
@@ -115,6 +119,10 @@ impl pdpt_graft {
 
     pub(in crate::arch::x86_64) const fn installed_entry(&self) -> u64 {
         self.directory_entry
+    }
+
+    pub(in crate::arch::x86_64) const fn hardware_admitted(&self) -> bool {
+        self.hardware_admitted
     }
 
     /// Publish exactly one edge after repeating the complete preflight.
@@ -135,7 +143,8 @@ impl pdpt_graft {
         if self.phase != graft_phase::prepared {
             return Err(graft_error::invalid_state);
         }
-        self.validate_identity(caller, candidate, memory)?;
+        self.validate_identity(caller, candidate)?;
+        require_inactive(caller, candidate, memory)?;
         // SAFETY: Recheck both unchanged trees immediately before the store.
         unsafe { caller.verify(allocator, memory) }.map_err(graft_error::mapping)?;
         // SAFETY: Candidate ownership and source initialization remain retained.
@@ -156,13 +165,94 @@ impl pdpt_graft {
         Ok(())
     }
 
+    /// Admit hardware use of the exact published subtree, without selecting a
+    /// root. The private candidate PML4/PDPT are never selected and remain exact.
+    /// An admission is conservative: A bits are allowed after this succeeds even
+    /// if the activation owner subsequently cancels before running the caller.
+    ///
+    /// # Safety
+    /// Both complete owners, source, alias and circle attachment remain live.
+    /// The authenticated caller is blocked and both roots are inactive under
+    /// sole-BSP, IF-clear/NMI-masked exclusion. The activation owner separately
+    /// proves the caller's supervisor residency, CPU state and saved frame. It
+    /// prevents all cleanup until that caller and all saved continuations are
+    /// quiescent, the exact graft is detached and translations are invalidated.
+    pub(in crate::arch::x86_64) unsafe fn admit_hardware_use(
+        &mut self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, graft_error> {
+        if self.phase != graft_phase::published || self.hardware_admitted {
+            return Err(graft_error::invalid_state);
+        }
+        caller
+            .verify_ownership(allocator)
+            .map_err(graft_error::mapping)?;
+        candidate
+            .verify_ownership(allocator)
+            .map_err(graft_error::mapping)?;
+        // SAFETY: The caller retains both complete inactive trees and source.
+        let root = unsafe { self.verify_composed(caller, candidate, memory) }?;
+        self.hardware_admitted = true;
+        Ok(root)
+    }
+
+    /// Revalidate the complete admitted composition before another selection.
+    /// This preserves the same ownership and narrow hardware-bit policy.
+    ///
+    /// # Safety
+    /// The complete admission contract still holds. The caller and candidate
+    /// roots are inactive, and neither may be selected until this check succeeds.
+    pub(in crate::arch::x86_64) unsafe fn verify_hardware_use(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, graft_error> {
+        if self.phase != graft_phase::published || !self.hardware_admitted {
+            return Err(graft_error::invalid_state);
+        }
+        caller
+            .verify_ownership(allocator)
+            .map_err(graft_error::mapping)?;
+        candidate
+            .verify_ownership(allocator)
+            .map_err(graft_error::mapping)?;
+        // SAFETY: The activation owner retains the same inactive composition.
+        unsafe { self.verify_composed(caller, candidate, memory) }
+    }
+
+    /// Repeat complete tree and retained-lease checks without an allocator borrow.
+    ///
+    /// # Safety
+    /// The activation owner preserves every allocator binding from successful
+    /// admission through this sole-BSP exclusion interval. Both roots remain
+    /// inactive, with live source, aliases, owner identities and circle admission.
+    /// No allocator or owner mutation may intervene before root selection.
+    pub(in crate::arch::x86_64) unsafe fn verify_selection(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, graft_error> {
+        if self.phase != graft_phase::published || !self.hardware_admitted {
+            return Err(graft_error::invalid_state);
+        }
+        // SAFETY: The activation owner preserves the admitted allocator bindings.
+        unsafe { self.verify_composed(caller, candidate, memory) }
+    }
+
     /// Remove the exact external edge, with retry after uncertain progress.
     /// This alone does not permit cleanup; invalidation remains a separate gate.
     ///
     /// # Safety
     /// Both owners and their alias remain live, the caller and every possible
-    /// continuation are barred from execution, and the candidate has never been
-    /// selected by hardware. No owner, table or logical attachment can change.
+    /// continuation are barred from execution and both roots are inactive.
+    /// Admitted hardware use may have added A to this exact edge. No owner,
+    /// table or logical attachment can change before invalidation completes.
     pub(in crate::arch::x86_64) unsafe fn detach(
         &mut self,
         caller: &staged_mapping,
@@ -176,12 +266,20 @@ impl pdpt_graft {
             return Err(graft_error::invalid_state);
         }
         self.phase = graft_phase::uncertain;
-        self.validate_identity(caller, candidate, memory)?;
+        self.validate_identity(caller, candidate)?;
+        require_inactive(caller, candidate, memory)?;
         // SAFETY: Only the recorded caller-owned parent is inspected; no actual
         // PTE value can select a different address for subsequent access.
         match unsafe { memory.read_entry(self.parent_table, parent_slot) } {
-            Some(0) => {}
-            Some(entry) if entry == self.directory_entry => {
+            Some(0) => {
+                // SAFETY: An earlier uncertain attempt may have removed the
+                // edge, but retained candidate entries still require validation.
+                unsafe { self.verify_candidate(candidate, memory) }?;
+            }
+            Some(entry) if self.matches_external_entry(entry) => {
+                // SAFETY: Every candidate table remains owned and inactive;
+                // only the admitted subtree may contain hardware A additions.
+                unsafe { self.verify_candidate(candidate, memory) }?;
                 // SAFETY: All consumers are blocked and the entry is our exact
                 // retained reference. False may still have stored zero.
                 if !unsafe { memory.write_entry(self.parent_table, parent_slot, 0) } {
@@ -205,10 +303,10 @@ impl pdpt_graft {
     /// No external consumer or saved continuation may reach this candidate.
     /// The exact edge is detached, and required TLB invalidation has completed.
     /// In the present sole-BSP proof, no PCID or global translations exist and
-    /// caller-to-veil CR3 selection flushed prior non-global translations before
-    /// publication; the caller has remained blocked since. A future adapter
-    /// which resumes the caller needs a separately admitted hardware-use and
-    /// invalidation contract. Reloading only a different PCID would not suffice.
+    /// caller withdrawal has selected an independent root, then invalidated all
+    /// prior non-global translations after detach. The caller and every saved
+    /// continuation remain barred until cleanup ends. Reloading only a different
+    /// PCID would not suffice; this contract does not admit SMP shootdowns.
     pub(in crate::arch::x86_64) unsafe fn confirm_invalidation(
         &mut self,
         caller: &staged_mapping,
@@ -219,7 +317,8 @@ impl pdpt_graft {
             return Err(graft_error::invalid_state);
         }
         self.phase = graft_phase::uncertain;
-        self.validate_identity(caller, candidate, memory)?;
+        self.validate_identity(caller, candidate)?;
+        require_inactive(caller, candidate, memory)?;
         // SAFETY: No consumer can run between the final check and confirmation.
         if unsafe { memory.read_entry(self.parent_table, parent_slot) } != Some(0) {
             return Err(graft_error::withdrawal_unknown);
@@ -248,10 +347,62 @@ impl pdpt_graft {
         address: u64,
         length: usize,
     ) -> Result<checked_copy_spans<'a>, user_copy_error> {
-        if self.phase != graft_phase::published
-            || self.validate_identity(caller, candidate, memory).is_err()
-            || current_root == 0
+        if current_root == 0
             || memory.active_root() != current_root
+            || require_inactive(caller, candidate, memory).is_err()
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        // SAFETY: The authenticated veil owns the current root and excludes
+        // caller execution until all returned physical spans are consumed.
+        unsafe {
+            self.preflight_composed_user_copy(caller, candidate, memory, direction, address, length)
+        }
+    }
+
+    /// Compose both retained owners while the exact admitted caller is current.
+    /// Every touched translation is checked before any byte can be exposed.
+    ///
+    /// # Safety
+    /// The activation owner authenticates the exact current caller task, frame,
+    /// circle and privileged stack. Both owners, source and physical alias are
+    /// retained under sole-BSP IF-clear/NMI-masked exclusion until the spans are
+    /// consumed. No allocator, alias, table or attachment mutation may intervene.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::arch::x86_64) unsafe fn preflight_user_copy<'a>(
+        &'a self,
+        caller: &'a staged_mapping,
+        candidate: &'a staged_mapping,
+        memory: &mut impl mapping_memory,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<checked_copy_spans<'a>, user_copy_error> {
+        if !self.hardware_admitted
+            || caller.root_address() != Some(memory.active_root())
+            || candidate.root_address() == Some(memory.active_root())
+        {
+            return Err(user_copy_error::owner_unavailable);
+        }
+        // SAFETY: The current root is the authenticated retained caller, and
+        // the same excluded lifetime protects both owners and the graft.
+        unsafe {
+            self.preflight_composed_user_copy(caller, candidate, memory, direction, address, length)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn preflight_composed_user_copy<'a>(
+        &'a self,
+        caller: &'a staged_mapping,
+        candidate: &'a staged_mapping,
+        memory: &mut impl mapping_memory,
+        direction: copy_direction,
+        address: u64,
+        length: usize,
+    ) -> Result<checked_copy_spans<'a>, user_copy_error> {
+        if self.phase != graft_phase::published
+            || self.validate_identity(caller, candidate).is_err()
         {
             return Err(user_copy_error::owner_unavailable);
         }
@@ -271,8 +422,8 @@ impl pdpt_graft {
         }
         // SAFETY: The edge is in the retained caller table, not an actual-entry
         // supplied address. Check it even for copies of original caller pages.
-        if unsafe { memory.read_entry(self.parent_table, parent_slot) }
-            != Some(self.directory_entry)
+        if !unsafe { memory.read_entry(self.parent_table, parent_slot) }
+            .is_some_and(|entry| self.matches_external_entry(entry))
         {
             return Err(user_copy_error::translation_mismatch);
         }
@@ -295,17 +446,11 @@ impl pdpt_graft {
                     )
                 }?
             } else {
-                // SAFETY: The unchanged original owner validates its own paths;
-                // this graft has not replaced any of those expected entries.
-                let spans = unsafe {
-                    caller.preflight_inactive_user_copy(
-                        memory,
-                        current_root,
-                        direction,
-                        cursor,
-                        count,
-                    )
-                }?;
+                // SAFETY: The public entry point authenticated either the exact
+                // current caller or its suspended copy authority. The original
+                // owner validates its paths; none of them use the graft edge.
+                let spans =
+                    unsafe { caller.preflight_owned_user_copy(memory, direction, cursor, count) }?;
                 if spans.ranges().len() != 1 {
                     return Err(user_copy_error::translation_mismatch);
                 }
@@ -326,7 +471,6 @@ impl pdpt_graft {
         &self,
         caller: &staged_mapping,
         candidate: &staged_mapping,
-        memory: &impl mapping_memory,
     ) -> Result<(), graft_error> {
         if validate_geometry(caller, candidate, self.virtual_end)? != self.populated_end
             || caller.table_range() != Some(self.caller_tables)
@@ -335,7 +479,6 @@ impl pdpt_graft {
         {
             return Err(graft_error::owner_mismatch);
         }
-        require_inactive(caller, candidate, memory)?;
         let parent = table_index(caller, table_level::directory_pointer, 0)?;
         let directory = table_index(candidate, table_level::directory, 4)?;
         if caller.table_address(parent).map_err(graft_error::mapping)? != self.parent_table
@@ -355,6 +498,107 @@ impl pdpt_graft {
             return Err(graft_error::owner_mismatch);
         }
         Ok(())
+    }
+
+    fn external_runtime_bits(&self) -> u64 {
+        if self.hardware_admitted { accessed } else { 0 }
+    }
+
+    fn matches_external_entry(&self, actual: u64) -> bool {
+        actual & !self.external_runtime_bits() == self.directory_entry
+    }
+
+    fn candidate_runtime_bits(
+        &self,
+        candidate: &staged_mapping,
+        table_index: usize,
+        expected: u64,
+    ) -> u64 {
+        if self.hardware_admitted
+            && expected & present != 0
+            && candidate
+                .plan
+                .tables()
+                .get(table_index)
+                .is_some_and(|node| {
+                    matches!(node.level(), table_level::directory | table_level::leaf)
+                })
+        {
+            accessed
+        } else {
+            0
+        }
+    }
+
+    unsafe fn verify_candidate(
+        &self,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+    ) -> Result<(), graft_error> {
+        candidate
+            .verify_lease_geometry()
+            .map_err(graft_error::mapping)?;
+        for index in 0..candidate.table_count() {
+            let table = candidate
+                .table_address(index)
+                .map_err(graft_error::mapping)?;
+            for slot in 0..entries_per_table {
+                let expected = candidate
+                    .expected_entry(index, slot)
+                    .map_err(graft_error::mapping)?;
+                let permitted = self.candidate_runtime_bits(candidate, index, expected);
+                // SAFETY: The address comes from the retained candidate lease;
+                // no observed parent value selects a subsequent table address.
+                let actual = unsafe { memory.read_entry(table, slot) }
+                    .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+                if actual & !permitted != expected {
+                    return Err(graft_error::mapping(mapping_error::entry_mismatch));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    unsafe fn verify_composed(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, graft_error> {
+        self.validate_identity(caller, candidate)?;
+        require_inactive(caller, candidate, memory)?;
+        caller
+            .verify_lease_geometry()
+            .map_err(graft_error::mapping)?;
+        // SAFETY: Both complete owners are inactive and their retained geometry
+        // is checked separately from any actual table contents.
+        unsafe { self.verify_candidate(candidate, memory) }?;
+        for index in 0..caller.table_count() {
+            let table = caller.table_address(index).map_err(graft_error::mapping)?;
+            for slot in 0..entries_per_table {
+                let external = table == self.parent_table && slot == parent_slot;
+                let expected = if external {
+                    self.directory_entry
+                } else {
+                    caller
+                        .expected_entry(index, slot)
+                        .map_err(graft_error::mapping)?
+                };
+                let permitted = if external {
+                    self.external_runtime_bits()
+                } else {
+                    caller.permitted_runtime_bits(index, expected)
+                };
+                // SAFETY: Only retained caller-owned table pages are read; the
+                // one external edge is fixed by the authenticated graft receipt.
+                let actual = unsafe { memory.read_entry(table, slot) }
+                    .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+                if actual & !permitted != expected {
+                    return Err(graft_error::mapping(mapping_error::entry_mismatch));
+                }
+            }
+        }
+        caller.root_address().ok_or(graft_error::owner_mismatch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -416,7 +660,9 @@ impl pdpt_graft {
                     .map_err(|_| user_copy_error::owner_unavailable)?
             };
             let permitted = if depth == 1 {
-                0
+                self.external_runtime_bits()
+            } else if depth >= 2 {
+                self.candidate_runtime_bits(candidate, index, expected)
             } else {
                 owner.permitted_runtime_bits(index, expected)
             };

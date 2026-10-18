@@ -147,6 +147,22 @@ pub(super) fn validate_multi_region_copy_binding(
     validate_profile_copy_binding::<9>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+/// Exact current loader admission after its retained runtime mapping has
+/// committed a creation-bound reply. The activation owner selects this path
+/// only for the genuine retained caller; an observed ten-child count grants
+/// no access by itself.
+#[cfg(any(test, feature = "linux_loader_entry_test"))]
+pub(super) fn validate_loader_mapping_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<10>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
 /// The retained native-arena owner selects this exact four-mapping profile.
 /// A user descriptor or an observed circle count must never select it.
 #[cfg(any(
@@ -1423,6 +1439,139 @@ mod tests {
                 authority,
             ),
             Err(user_copy_error::circle_binding)
+        );
+    }
+
+    #[test]
+    fn retained_loader_copy_tracks_current_reply_and_fresh_next_call_authority() {
+        let (mut tasks, mut circles, mut scheduler, [caller, peer, veil], bounds) =
+            live_group_with_circles(circle_table::new_loader_runtime());
+        circles
+            .attach_children(caller.circle(), circle_child_kind::mapping, 7)
+            .unwrap();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_multi_region_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::circle_binding)
+        );
+        for retained in [peer, veil] {
+            assert_eq!(
+                validate_loader_mapping_copy_binding(
+                    retained, bounds, &tasks, &circles, &scheduler, caller,
+                ),
+                Err(user_copy_error::task_binding)
+            );
+        }
+        let changed = task_bounds::new(
+            code,
+            code + 64,
+            code,
+            stack,
+            stack + 2 * page_size,
+            stack + 2 * page_size,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, changed, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::task_binding)
+        );
+        circles
+            .attach_child(caller.circle(), circle_child_kind::endpoint)
+            .unwrap();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .detach_child(caller.circle(), circle_child_kind::endpoint)
+            .unwrap();
+        circles
+            .detach_child(caller.circle(), circle_child_kind::mapping)
+            .unwrap();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::circle_binding)
+        );
+        circles
+            .attach_child(caller.circle(), circle_child_kind::mapping)
+            .unwrap();
+        let (mut pending, mut waiting) = (None, None);
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        let creation = pending.as_ref().unwrap().correlation_words();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::task_binding)
+        );
+        assert_eq!(
+            validate_loader_mapping_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &tasks,
+                &circles,
+                &scheduler,
+                pending.as_ref().unwrap(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_copy_binding(veil, bounds, &tasks, &circles, &scheduler, veil),
+            Ok(())
+        );
+        assert_eq!(
+            validate_loader_mapping_copy_binding(veil, bounds, &tasks, &circles, &scheduler, veil),
+            Err(user_copy_error::circle_binding)
+        );
+        scheduler
+            .prepare_call_reply(&mut tasks, &mut pending, &mut waiting)
+            .unwrap()
+            .commit();
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Ok(())
+        );
+        scheduler
+            .prepare_call_handoff(&mut tasks, caller, veil, &mut waiting, &mut pending)
+            .unwrap()
+            .commit();
+        // The existing owner can support this newly sealed invocation, but a
+        // creation-bound lifetime handle cannot match its new correlation.
+        assert_ne!(pending.as_ref().unwrap().correlation_words(), creation);
+        assert_eq!(
+            validate_loader_mapping_suspended_copy_binding(
+                (caller, bounds),
+                (veil, bounds),
+                &tasks,
+                &circles,
+                &scheduler,
+                pending.as_ref().unwrap(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_loader_mapping_copy_binding(
+                caller, bounds, &tasks, &circles, &scheduler, caller
+            ),
+            Err(user_copy_error::task_binding)
         );
     }
 
