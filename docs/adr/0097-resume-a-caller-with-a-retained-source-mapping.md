@@ -1,6 +1,6 @@
 # ADR 0097: Resume a caller with a retained source mapping
 
-- Status: Proposed; source implementation under review, no new guest qualification
+- Status: Accepted; bounded retained-mapping resume and terminal cleanup qualified
 - Date: 2026-10-18
 - Builds on: ADRs 0090, 0091 and 0096
 
@@ -45,27 +45,44 @@ and mapping only after all consumers are quiescent, both original and runtime
 trees are accounted for, and the extra circle attachment is removed. The
 existing sole-BSP, IF-clear/NMI-masked, no-PCID/no-global contract remains.
 
-## Qualification required
+## Qualification
 
-Run owner and copy tests covering exact and malformed admission, hardware-bit
-changes at every level, active-root refusal during withdrawal, uncertain stores,
-invalidation and source-retention fences. Exercise native premature, altered,
-stale-sequence and replay probes, including creation handles presented during
-the fresh invocation and premature retirement before inspection. Preserve all
-six prior file-service fault lifetimes and add a veil UD2 after the actual
-mapping return and fresh invocation. Its dependent caller and veil must retire
-before the peer completes and the retained mapping and source are reclaimed.
+Code checkpoint `aa4b409` passes owner/copy tests, fresh kernel and native emitted
+review, and TCG/KVM at 96/320 MiB. All four transcripts contain eight lifetimes
+and 234 records. Independent verification and 22 malformed-transcript cases
+check complete frames, copies, mapping geometry, service state and call counts.
+Six provisioning refusals and all thirty repository/affected make commands pass.
 
-Review the freshly emitted kernel and native code, stack bounds and owner
-transfers before executing the changed proof. Require serial guarded TCG/KVM
-boots at 96/320 MiB, complete transcript validation, all repository and affected
-regressions, and separately reported VirtualBox capability results. Keep failed
-attempts and resource-pressure observations. This record remains proposed until
-those results are recorded.
+The exact first libc mmap reply returns `0x100000000`. Normal retirement and the
+new exact veil UD2 both follow actual interpreter resumption and fresh sequence
+12 capture. Premature, altered, stale-sequence and replay completions are refused;
+creation handles cannot control the retained mapping from that new invocation.
+The six previous file-service fault lifetimes remain covered. The resumed fault
+contains the dependent pair before peer completion and terminal mapping/source
+cleanup, preserving the pending caller and its complete frame.
+
+Sequence 12 is another Linux `mmap`, requesting address `0x100028000`, length
+`0x198000`, protection `5` (`READ | EXEC`), flags `0x812`
+(`PRIVATE | FIXED | DENYWRITE`), descriptor `3` and offset `0x28000`. The proof
+captures this request without applying its policy or returning it to the caller.
+Linux syscall interpretation remains in userspace.
+
+VirtualBox separately refuses `application_cpu_amd_error_pointers` and is verified
+powered off; this is not a loader-execution pass. Three changed development
+baseline images have substantial kernel differences and are not classified as
+metadata-only. Both exact additional workspace runtime checks pass, and the
+explicit baseline review accepts bounded regression coverage without claiming
+binary or stack equivalence. The final audit accepts the current evidence across
+22 retired guarded scopes and 75 attempted jobs, retaining all six failed scopes.
+Observed OOM deltas are zero within each recorded boot/scope; the intervening
+reboot limits any wider claim. The
+[Mapping Resume Log](../../notebook/Development/2026-10-18%20Mapping%20Resume%20Log.md)
+records current artifacts, review limits, retained failed attempts, baseline
+comparisons and separate boot-local memory evidence.
 
 Returning one read-only libc mapping does not establish dynamic linking, main
-`true` entry, Linux exit, executable remapping or Antimatter execution. The next
-request must be observed before selecting another Linux policy.
+`true` entry, Linux exit, executable remapping or Antimatter execution. The
+observed sequence 12 request determines the next bounded Linux policy slice.
 
 Reaching the fresh request proves actual root selection and resumed interpreter
 execution. It does not by itself prove that a candidate leaf acquired Accessed;

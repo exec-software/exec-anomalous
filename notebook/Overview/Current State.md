@@ -369,13 +369,30 @@ have explicitly reviewed source-location and Threshold hash differences; their
 current hashes and coverage limits are recorded in the
 [Mapping Publication Log](../Development/2026-10-15%20Mapping%20Publication%20Log.md).
 
-The caller remains suspended at sequence 11 after ten Linux returns. The
-read-only, non-executable candidate is never selected as a running caller
-mapping. This slice adds no post-publication guest fault injection and proves
-no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
-execution. Next qualify hardware-use ownership, safe caller activation and the
-exact authenticated userspace Linux mmap reply, then observe the next interpreter
-request. Foreign syscall and ELF policy remain in userspace.
+Accepted [ADR 0097](../../docs/adr/0097-resume-a-caller-with-a-retained-source-mapping.md)
+qualifies the exact first libc mmap return and
+resumed interpreter execution with retained source and mapping ownership. Four
+TCG/KVM boots at 96/320 MiB cover eight lifetimes, including an exact veil fault
+after the fresh request. Independent transcript verification, 22 malformed-trace
+checks, six provisioning refusals and all thirty required/affected make commands
+pass. Both exact additional workspace runtime checks and the final audit pass.
+The audit retains 22 guarded scopes and 75 attempted jobs, including six failed
+scopes, with no overlap or observed per-scope OOM delta. Soft-limit reclaim
+occurred during `make check` without a hard-cap event; the two recorded host
+boots do not establish absence of intervening host OOMs.
+
+The caller is suspended at sequence 12 after eleven Linux returns. Its observed
+request is `mmap(0x100028000, 0x198000, 5, 0x812, 3, 0x28000)`, requesting a
+fixed private read/execute mapping over part of the retained libc range. No
+policy is applied to that request. The normal and workspace-development images
+remain byte-identical; three other development images have broad kernel changes.
+Explicit source and exact runtime review accept bounded regression coverage,
+without a metadata-only, binary-equivalence or inherited stack-bound claim.
+The [Mapping Resume Log](../Development/2026-10-18%20Mapping%20Resume%20Log.md)
+records current artifacts, authorship limits, retained failures, the separate
+VirtualBox CPU capability refusal and two boot-local resource baselines.
+Foreign syscall and ELF policy remain in userspace. Reaching the new request
+proves resumption but does not prove a candidate leaf acquired Accessed.
 Further mappings/protection changes, dependency loading, TLS/libc startup and the
 Electron process/file/display environment remain open. The existing Linux
 Antimatter build is not running inside Anomalous; no native frontend rewrite is

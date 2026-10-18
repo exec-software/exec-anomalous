@@ -16,25 +16,28 @@ and macOS follow Linux. A fixed ABI fixture does not meet the application
 milestone. The numbered milestones farther below retain historical names.
 
 [ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
-image and startup planning. The unchanged interpreter reaches its first libc
-`mmap` after ten Linux returns. [ADR 0095](adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
-qualifies detached preparation/cancellation. Accepted
-[ADR 0096](adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md) qualifies
-retained source ownership, inactive caller-tree publication, composed-copy
-inspection, withdrawal and release across native calls. Fresh emitted reviews,
-four focused TCG/KVM boots, six provisioning refusals, independent physical
-verification and the full thirty-command matrix pass. VirtualBox retains its
-separate CPU capability refusal and verified poweroff.
+image and startup planning; accepted
+[ADR 0095](adr/0095-prepare-and-cancel-authenticated-source-mappings.md) and
+[ADR 0096](adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+qualified detached preparation and retained inactive publication. Accepted
+[ADR 0097](adr/0097-resume-a-caller-with-a-retained-source-mapping.md) qualifies
+the first read-only libc mapping return at 4 GiB,
+actual interpreter resumption and capture of its next pending request. Fresh
+emitted reviews, four TCG/KVM boots with eight lifetimes, independent transcript
+verification, 22 malformed-trace checks, six provisioning refusals and the
+thirty-command regression matrix pass. Both exact additional workspace runtime
+checks and the final audit pass. The
+[Mapping Resume Log](../notebook/Development/2026-10-18%20Mapping%20Resume%20Log.md)
+records evidence, substantial development-image differences and retained failures.
 
-The caller remains suspended at sequence 11 after ten Linux returns. The
-read-only, non-executable candidate is never selected as a running caller
-mapping. This slice adds no post-publication guest fault injection and proves
-no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
-execution. Next qualify hardware-use ownership, safe caller activation and the
-exact authenticated userspace Linux mmap reply, then observe the next interpreter
-request. Foreign syscall and ELF policy remain in userspace.
-The [Mapping Publication Log](../notebook/Development/2026-10-15%20Mapping%20Publication%20Log.md)
-records current evidence and retained failures.
+The caller is suspended at sequence 12 after eleven Linux returns. The next
+request is `mmap(0x100028000, 0x198000, 5, 0x812, 3, 0x28000)`, requesting a
+fixed private read/execute mapping. Select the next bounded userspace Linux
+policy from that observation while preserving retained ownership and fault
+cleanup. Further mapping/protection, dynamic linking, main `true` entry, Linux
+exit and Electron/Antimatter execution remain open. Candidate-leaf Accessed
+evidence is separate from proof that the interpreter resumed. Foreign syscall
+and ELF policy remain in userspace; Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching
