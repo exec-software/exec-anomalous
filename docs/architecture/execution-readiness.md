@@ -277,11 +277,70 @@ mapping or Linux reply. The
 [Runtime Mapping Transactions Log](../../notebook/Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records this separate mechanism and its integration requirements.
 
+[ADR 0091](../adr/0091-release-allocator-borrows-before-userspace.md) now
+qualifies allocator access from the authenticated service path. Preparation's
+allocator borrow ends before guest entry; every one of seven lifetimes records
+two ordinary service borrows and one refused nested borrow. Fresh kernel emitted
+reviews, the strict oracle and an independent crosscheck pass identical reviewed
+artifacts under TCG/KVM at 96/320 MiB, preserving caller state and fault cleanup.
+All thirty required/affected regressions and six provisioning refusals pass.
+The final audit retains all failed attempts and records no new observed OOM
+kills; soft-limit reclaim occurred without a hard-cap event. VirtualBox's CPU
+capability refusal and verified poweroff remain separate. The qualified code
+checkpoint is `6e30506`, excluding Claude's later ADR 0094 shared-core work.
+The [Allocator Service Lifetime Log](../../notebook/Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
+records exact source, artifact and receipt identities for that checkpoint.
+
+Accepted [ADR 0095](../adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+connects authenticated service allocation to a real retained source and the
+caller's actual mapping plan. Native operation 25 prepares, inspects and cancels
+an isolated unpublished tree: 535 populated pages, 545 reserved virtual pages,
+five table frames, 752 zero-padding bytes and ten absent tail pages. Source
+readback, permissions, absent pages, accounting and caller preservation are
+checked before cancellation returns the native page counts. One normal
+preparation and nine refusals include the rejected replay; the six earlier
+fault lifetimes perform no mapping work. The separate allocator 2/1 probe is
+preserved and does not count all allocation callbacks.
+
+Fresh kernel and native emitted reviews precede four passing TCG/KVM boots at
+96/320 MiB; the strict oracle and independent physical crosscheck agree. All
+thirty required/affected regression jobs and six provisioning refusals pass.
+The first KVM attempt's guest timeout and the first regression attempt's outer
+deadline during kernel lint remain failed attempts. VirtualBox separately refuses
+its CPU capability gate and is verified powered off. The
+[Live Mapping Preparation Log](../../notebook/Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records exact identities, remaining evidence limits and the final memory audit.
+
+Accepted [ADR 0096](../adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+qualifies retained source ownership, inactive caller-tree publication, composed
+user-copy inspection, and withdrawal with invalidation before cleanup. The
+published owner is retained across native gates; uncertain outcomes retain all
+resources and bar caller continuation. The selected ten/three circle policy
+comes from the actual retained owner, not a user handle or an observed count.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression commands pass. The first formatting attempt remains
+failed evidence. VirtualBox separately refuses `application_cpu_amd_error_pointers`
+and is verified powered off; it has no loader-execution pass. The final audit
+records fifteen guarded scopes and sixty attempted jobs, no overlapping guarded
+job intervals and no observed OOM kill. Soft-limit reclaim occurred during
+`make check`, without a hard-cap event.
+The [Mapping Publication Log](../../notebook/Development/2026-10-15%20Mapping%20Publication%20Log.md)
+records the source, emitted review, physical evidence and current baseline image
+comparison, including its runtime coverage limits.
+
+The caller remains suspended at sequence 11 after ten Linux returns. The
+read-only, non-executable candidate is never selected as a running caller
+mapping. This slice adds no post-publication guest fault injection and proves
+no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter
+execution. Next qualify hardware-use ownership, safe caller activation and the
+exact authenticated userspace Linux mmap reply, then observe the next interpreter
+request. Foreign syscall and ELF policy remain in userspace.
 Other file operations, dynamic mapping/protection, dependency loading and
 TLS/libc startup remain needed for a real `true` exit and the larger
-Antimatter/Electron environment. This increment does not execute the main `true`
-entry, map libc into Linux, or launch Antimatter. Proof-local work budgets
-introduce no global path ceiling. The dated audit below records earlier scopes.
+Antimatter/Electron environment. Proof-local work budgets introduce no global
+path ceiling. The dated audit below records earlier scopes.
 
 Date: 2026-10-04 (bounded native replacement and ELF comparison qualified)
 

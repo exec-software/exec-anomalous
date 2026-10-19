@@ -376,7 +376,7 @@ fn assert_owned(
 
 fn with_small_case(
     test: impl FnOnce(
-        &mut runtime_mapping<'_, sealed_source_reader<'_>>,
+        &mut runtime_mapping<sealed_source_reader<'_>>,
         &mut frame_allocator<'_>,
         &mut model_memory,
         frame_accounting,
@@ -397,7 +397,7 @@ fn with_small_case(
     let source_before = memory.snapshot(source_range);
     let baseline = allocator.accounting();
     let reader = source.reader().unwrap();
-    let mut owner = runtime_mapping::new(small_plan(), &reader);
+    let mut owner = runtime_mapping::new(small_plan(), reader);
     memory.calls = access_counts::default();
     memory.read_extents.clear();
     test(&mut owner, &mut allocator, &mut memory, baseline);
@@ -413,7 +413,7 @@ fn with_small_case(
 }
 
 fn reject_reprepare_and_publish(
-    owner: &mut runtime_mapping<'_, sealed_source_reader<'_>>,
+    owner: &mut runtime_mapping<sealed_source_reader<'_>>,
     allocator: &mut frame_allocator<'_>,
     memory: &mut model_memory,
 ) {
@@ -588,9 +588,14 @@ fn full_real_source_population_walks_535_pages_and_keeps_ten_absent() {
         runtime_plan::new(prior.plan(), request(2_231_696, reader.length()), budget()).unwrap();
     let mut owner = runtime_mapping::new(plan, &reader);
     let before_reads = memory.read_extents.len();
-    unsafe { owner.prepare(&mut allocator, &mut memory, populate) }.unwrap();
+    unsafe {
+        owner.prepare(&mut allocator, &mut memory, |mapping, reader, memory| {
+            populate(mapping, reader, memory)
+        })
+    }
+    .unwrap();
     assert_eq!(owner.phase(), runtime_phase::ready);
-    assert!(core::ptr::eq(owner.backing(), &reader));
+    assert!(core::ptr::eq(*owner.backing(), &reader));
     assert_eq!(owner.backing().grant(), 73);
     assert_eq!(owner.backing().length(), 2_190_608);
     assert_owned(owner.mapping(), &allocator, baseline);
@@ -656,7 +661,7 @@ fn independent_walk_handles_each_parent_boundary_without_mapping_tail_pages() {
         let mut request = request(3 * 4096, 4097);
         request.virtual_address = boundary - 4096;
         let plan = runtime_plan::new(&existing(), request, budget()).unwrap();
-        let mut owner = runtime_mapping::new(plan, &reader);
+        let mut owner = runtime_mapping::new(plan, reader);
         unsafe { owner.prepare(&mut allocator, &mut memory, populate) }.unwrap();
         let data = owner.mapping().data_range(0).unwrap();
         assert_eq!(
@@ -985,4 +990,176 @@ fn every_cleanup_clear_failure_preserves_remaining_handles_and_never_reopens_pub
             });
         }
     }
+}
+
+fn reject_backing_recovery<backing_type>(
+    owner: runtime_mapping<backing_type>,
+) -> runtime_mapping<backing_type> {
+    let phase = owner.phase();
+    let geometry = owner.geometry();
+    let leases = owner.mapping().retained_leases();
+    match owner.into_backing() {
+        Ok(_) => panic!("backing escaped before complete cleanup"),
+        Err(retained) => {
+            assert_eq!(retained.phase(), phase);
+            assert_eq!(retained.geometry(), geometry);
+            assert_eq!(retained.mapping().retained_leases(), leases);
+            retained
+        }
+    }
+}
+
+// The returned owner has no lifetime tied to this call, its allocator borrow,
+// the population callback, or a sealed reader. Source leases move with it.
+fn prepare_owned_source_mapping(
+    allocator: &mut frame_allocator<'_>,
+    memory: &mut model_memory,
+) -> runtime_mapping<owned_source> {
+    let source = sealed_source(allocator, memory, 4097);
+    let mut owner = runtime_mapping::new(small_plan(), source);
+    unsafe {
+        owner.prepare(allocator, memory, |mapping, source, memory| {
+            let reader = source.reader().unwrap();
+            populate(mapping, &reader, memory)
+        })
+    }
+    .unwrap();
+    owner
+}
+
+#[test]
+fn owned_backing_survives_call_and_storage_moves_until_withdrawal_and_cleanup() {
+    for outcome in [publication_result::published, publication_result::unknown] {
+        let mut ledger = [0; 64 / 4];
+        let mut allocator = allocator(&mut ledger, 64);
+        let initial = allocator.accounting();
+        let mut memory = model_memory::new(64);
+        let mut retained = Some(prepare_owned_source_mapping(&mut allocator, &mut memory));
+        let mut owner = retained.take().unwrap();
+        let source_range = owner.backing().retained_range().unwrap();
+        let source_before = memory.snapshot(source_range);
+        let mapping_before = mapping_snapshot(owner.mapping(), &memory);
+        let before = (allocator.accounting(), memory.calls);
+        owner = reject_backing_recovery(owner);
+        assert_eq!((allocator.accounting(), memory.calls), before);
+        assert_eq!(owner.backing().reader().unwrap().grant(), 73);
+        assert_eq!(
+            unsafe {
+                owner.publish(|_, source, geometry| {
+                    assert_eq!(source.reader().unwrap().length(), 4097);
+                    assert_eq!(geometry.populated_byte_length(), 4097);
+                    outcome
+                })
+            },
+            match outcome {
+                publication_result::published => Ok(()),
+                publication_result::unknown => Err(runtime_error::publication_unknown),
+                publication_result::rejected => unreachable!(),
+            }
+        );
+        assert_eq!(
+            unsafe { owner.cleanup(&mut allocator, &mut memory) },
+            Err(runtime_error::invalid_phase)
+        );
+        retained = Some(reject_backing_recovery(owner));
+        owner = retained.take().unwrap();
+        assert_eq!((allocator.accounting(), memory.calls), before);
+        assert_unchanged(&mapping_before, &memory);
+        assert_eq!(memory.snapshot(source_range), source_before);
+
+        // The host publication adapter installed no external references. Only
+        // this explicit confirmation permits cleanup; confirmation alone must
+        // still retain the source until every mapping lease has been released.
+        unsafe { owner.confirm_withdrawal() }.unwrap();
+        owner = reject_backing_recovery(owner);
+        assert_eq!((allocator.accounting(), memory.calls), before);
+        unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+        let mut source = match owner.into_backing() {
+            Ok(source) => source,
+            Err(_) => panic!("released mapping retained the backing"),
+        };
+        assert_eq!(
+            allocator.accounting().active_leases,
+            initial.active_leases + 1
+        );
+        assert_eq!(memory.snapshot(source_range), source_before);
+        let mut last = [0; 2];
+        unsafe { source.reader().unwrap().read(4095, &mut last, &mut memory) }.unwrap();
+        assert_eq!(last, [source_byte(4095), source_byte(4096)]);
+        unsafe { source.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(allocator.accounting(), initial);
+    }
+}
+
+#[test]
+fn failed_preparation_and_partial_cleanup_do_not_release_owned_backing() {
+    let mut ledger = [0; 64 / 4];
+    let mut allocator = allocator(&mut ledger, 64);
+    let initial = allocator.accounting();
+    let mut memory = model_memory::new(64);
+    let source = sealed_source(&mut allocator, &mut memory, 4097);
+    let source_range = source.retained_range().unwrap();
+    let source_before = memory.snapshot(source_range);
+    let mut owner = runtime_mapping::new(small_plan(), source);
+    memory.calls = access_counts::default();
+    memory.fail.data_reads = 1;
+    assert_eq!(
+        unsafe {
+            owner.prepare(&mut allocator, &mut memory, |mapping, source, memory| {
+                populate(mapping, &source.reader().unwrap(), memory)
+            })
+        },
+        Err(runtime_error::population_failed)
+    );
+    assert_eq!(owner.phase(), runtime_phase::preparing);
+    assert_eq!(owner.mapping().retained_leases(), 2);
+    let before = (allocator.accounting(), memory.calls);
+    owner = reject_backing_recovery(owner);
+    assert_eq!((allocator.accounting(), memory.calls), before);
+    memory.reset_faults();
+    memory.fail.clears = memory.calls.clears + 2;
+    assert_eq!(
+        unsafe { owner.cleanup(&mut allocator, &mut memory) },
+        Err(runtime_error::mapping(mapping_error::frame(
+            frame_error::clearing_failed
+        )))
+    );
+    assert_eq!(owner.phase(), runtime_phase::cleaning);
+    assert_eq!(owner.mapping().retained_leases(), 2);
+    let before = (allocator.accounting(), memory.calls);
+    owner = reject_backing_recovery(owner);
+    assert_eq!((allocator.accounting(), memory.calls), before);
+    assert_eq!(memory.snapshot(source_range), source_before);
+    assert_eq!(owner.backing().reader().unwrap().grant(), 73);
+    memory.reset_faults();
+    unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+    let mut source = match owner.into_backing() {
+        Ok(source) => source,
+        Err(_) => panic!("released mapping retained the backing"),
+    };
+    assert_eq!(memory.snapshot(source_range), source_before);
+    unsafe { source.cleanup(&mut allocator, &mut memory) }.unwrap();
+    assert_eq!(allocator.accounting(), initial);
+}
+
+#[test]
+fn borrowed_unsized_backing_requires_explicit_cleanup_even_without_leases() {
+    let mut ledger = [0; 64 / 4];
+    let mut allocator = allocator(&mut ledger, 64);
+    let initial = allocator.accounting();
+    let mut memory = model_memory::new(64);
+    let bytes = [0xa5; 9];
+    let owner = runtime_mapping::new(small_plan(), bytes.as_slice());
+    let mut owner = reject_backing_recovery(owner);
+    assert_eq!(owner.phase(), runtime_phase::empty);
+    assert_eq!(owner.mapping().retained_leases(), 0);
+    assert_eq!(allocator.accounting(), initial);
+    unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+    let recovered = match owner.into_backing() {
+        Ok(backing) => backing,
+        Err(_) => panic!("released empty mapping retained the backing"),
+    };
+    assert!(core::ptr::eq(recovered, bytes.as_slice()));
+    assert_eq!(allocator.accounting(), initial);
+    assert_eq!(memory.calls, access_counts::default());
 }

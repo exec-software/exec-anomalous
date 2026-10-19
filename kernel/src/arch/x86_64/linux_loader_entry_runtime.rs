@@ -4,7 +4,10 @@ use super::application_cpu::{self, x86_64_application_enter, x86_64_application_
 use super::linux_loader_plan::native_plan;
 use super::linux_loader_reply::{caller_read, caller_read_capacity, frame_words, returned_frame};
 use super::linux_loader_source::source_controller;
-use super::owned_execution::{owned_execution_group, tls_bases_are_zero, user_stack_top};
+use super::owned_execution::{
+    loader_mapping_context, loader_mapping_observation, owned_execution_group, tls_bases_are_zero,
+    user_stack_top,
+};
 use super::scheduler_test::{scheduler_frame, user_return_fields_are_valid_within_stack};
 use super::{descriptors, exceptions, interrupts, linux_syscall, paging, task_tls};
 use crate::circle::circle_table;
@@ -21,6 +24,7 @@ use crate::scheduler::{
 use crate::task::{task_state, task_table};
 use crate::time::monotonic_instant;
 use anomalous_veil_protocol::source_read::{source_binding, source_request};
+use anomalous_veil_protocol::{native_status, source_mapping::source_mapping_request};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
@@ -167,6 +171,10 @@ impl delivery_observation {
             && self.after.iter().all(|byte| *byte == 0)
     }
 }
+#[path = "linux_loader_entry_runtime/mapping_lifetime.rs"]
+mod mapping_lifetime;
+use mapping_lifetime::lifetime_observation;
+
 struct runtime {
     circles: circle_table,
     tasks: task_table,
@@ -176,7 +184,8 @@ struct runtime {
     cpu: application_cpu::cpu_session_group<3>,
     tls: task_tls::session_group<3>,
     source: source_controller,
-    file_source: source_controller,
+    file_source: Option<source_controller>,
+    mapping_lifetime: lifetime_observation,
     file_binding: source_binding,
     file_copy: file_copy_observation,
     file_proof_complete: bool,
@@ -187,6 +196,11 @@ struct runtime {
     allocator_live_accounting: frame_accounting,
     allocator_service_borrows: u64,
     allocator_nested_denials: u64,
+    mapping_preparations: u64,
+    mapping_rejections: u64,
+    mapping_sequence: u64,
+    mapping_observation: loader_mapping_observation,
+    mapping_readback: [u8; 4096],
     // Four bounded copyouts per proof lifetime; never moved through the stack.
     deliveries: [delivery_observation; 4],
     delivery_index: usize,
@@ -458,10 +472,10 @@ impl runtime {
         {
             return (3, 0, 0);
         }
-        let reader = self
-            .file_source
-            .reader()
-            .unwrap_or_else(|e| fail(e.as_str()));
+        let Some(source) = self.file_source.as_ref() else {
+            return (4, 0, 0);
+        };
+        let reader = source.reader().unwrap_or_else(|e| fail(e.as_str()));
         // SAFETY: Sole BSP, IF/NMI excluded. This sealed independent source
         // remains retained; the execution owner's alias is already live. The
         // initialized supervisor BSS scratch is disjoint from every source and
@@ -771,6 +785,111 @@ impl runtime {
             fail("loader_allocator_probe_effect");
         }
     }
+    #[inline(never)]
+    fn probe_source_mapping(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        if !self.authenticated_request(self.sequence)
+            || self.waiting.is_some()
+            || interrupts::interrupts_enabled()
+            || !self.file_proof_complete
+            || !self.scratch_is_clear()
+            || self.mapping_readback.iter().any(|byte| *byte != 0)
+        {
+            fail("loader_mapping_probe_phase");
+        }
+        let frame = self.execution.frame(0).unwrap_or_else(|e| fail(e));
+        if !self.execution.frame_owned(0, frame) {
+            fail("loader_mapping_probe_frame");
+        }
+        // SAFETY: The sealed caller remains blocked on this retained complete
+        // supervisor frame throughout the synchronous IF/NMI-excluded probe.
+        let before = frame_words(unsafe { ptr::read(frame) });
+        if self.reply_frames[self.raw_calls as usize - 1][0] != before {
+            fail("loader_mapping_probe_pending_frame");
+        }
+        let sequence = self.sequence;
+        let pending = self.pending.as_ref().unwrap().correlation_words();
+        let invocation = self.request;
+        let request = source_mapping_request::decode(
+            sequence,
+            self.file_binding,
+            [
+                value.destination_index,
+                value.source_index,
+                value.data,
+                value.register_10,
+                value.register_8,
+                value.register_9,
+            ],
+        );
+        let result = match request {
+            Err(status) => Err(status),
+            Ok(_) if self.mapping_preparations != 0 || self.execution.has_loader_mapping() => {
+                Err(native_status::invalid)
+            }
+            Ok(request) => {
+                let reader = self
+                    .file_source
+                    .as_ref()
+                    .unwrap_or_else(|| fail("loader_source_moved"))
+                    .reader()
+                    .unwrap_or_else(|e| fail(e.as_str()));
+                memory::with_frame_allocator(|allocator| {
+                    if allocator.accounting() != self.allocator_live_accounting {
+                        fail("loader_mapping_probe_initial_accounting");
+                    }
+                    // SAFETY: Genuine reader and exact sealed caller stay
+                    // borrowed. The existing execution alias and disjoint BSS
+                    // buffers remain live; no guest transfer occurs here.
+                    unsafe {
+                        self.execution.probe_loader_mapping(
+                            allocator,
+                            loader_mapping_context {
+                                tasks: &self.tasks,
+                                circles: &self.circles,
+                                scheduler: &self.scheduler,
+                                authorization: self.pending.as_ref().unwrap(),
+                                binding: self.file_binding,
+                            },
+                            request,
+                            &reader,
+                            (&mut self.copy_scratch, &mut self.mapping_readback),
+                        )
+                    }
+                })
+                .unwrap_or_else(|e| fail(e.reason()))
+            }
+        };
+        if !self.authenticated_request(sequence)
+            || self.sequence != sequence
+            || self.pending.as_ref().unwrap().correlation_words() != pending
+            || self.request != invocation
+            || self.waiting.is_some()
+            || frame_words(unsafe { ptr::read(frame) }) != before
+            || !self.scratch_is_clear()
+            || self.mapping_readback.iter().any(|byte| *byte != 0)
+        {
+            fail("loader_mapping_probe_effect");
+        }
+        match result {
+            Ok(observation) => {
+                self.mapping_preparations = 1;
+                self.mapping_sequence = sequence;
+                self.mapping_observation = observation;
+                (
+                    0,
+                    observation.population.populated_pages,
+                    observation.virtual_pages,
+                )
+            }
+            Err(status) => {
+                self.mapping_rejections = self
+                    .mapping_rejections
+                    .checked_add(1)
+                    .unwrap_or_else(|| fail("loader_mapping_rejections_exhausted"));
+                (status as u64, 0, 0)
+            }
+        }
+    }
     fn context(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         if !self.authenticated_request(value.destination_index)
             || value.data != 80
@@ -1047,6 +1166,9 @@ impl runtime {
         if delivery.sequence == self.sequence && !delivery.committed {
             delivery.completion_rejections += 1;
         }
+        if self.mapping_preparations != 0 {
+            self.mapping_lifetime.reject_resume();
+        }
         unsafe {
             (*frame).accumulator = 4;
             (*frame).data = 0;
@@ -1090,6 +1212,47 @@ impl runtime {
         if frame_words(before) != self.reply_frames[index][0] {
             fail("loader_reply_pending_frame");
         }
+        // An admitted runtime mapping has one exact reply at its creation
+        // invocation. The later invocation may only retire this bounded proof;
+        // it cannot reuse the creation handle to grant another continuation.
+        let mapping_resume = if value.data == 0
+            && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
+        {
+            let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
+                tasks: &self.tasks,
+                scheduler: &self.scheduler,
+                authorization: self.pending.as_ref().unwrap(),
+                binding: self.file_binding,
+                sequence: self.sequence,
+                incarnation: self.incarnation,
+            };
+            let prepared = memory::with_frame_allocator(|allocator| {
+                // SAFETY: The sealed pending creation request, exact saved
+                // caller and independent current veil root remain unchanged.
+                // No allocator/access borrow crosses the userspace return.
+                unsafe {
+                    self.execution.prepare_loader_mapping_resume(
+                        allocator,
+                        context,
+                        &self.circles,
+                        value.source_index,
+                    )
+                }
+            })
+            .unwrap_or_else(|e| fail(e.reason()));
+            match prepared {
+                Ok(ticket) => Some(ticket),
+                Err(_) => return self.completion_rejected(frame),
+            }
+        } else {
+            if self.execution.has_loader_mapping()
+                && (!self.execution.loader_mapping_resumed()
+                    || self.mapping_sequence.checked_add(1) != Some(self.sequence))
+            {
+                return self.completion_rejected(frame);
+            }
+            None
+        };
         if value.data == 2 {
             if !self.file_proof_complete || self.scenario != 0 {
                 fail("loader_terminal_phase");
@@ -1154,6 +1317,12 @@ impl runtime {
             }
             if self.reply_frames[index][1] != frame_words(expected) {
                 fail("loader_reply_frame_effect");
+            }
+            if let Some(ticket) = mapping_resume {
+                self.execution
+                    .commit_loader_mapping_resume(ticket)
+                    .unwrap_or_else(|_| fail("loader_mapping_resume_commit"));
+                self.mapping_lifetime.committed_resume();
             }
             if length != 0 {
                 self.deliveries[self.delivery_index].committed = true;
@@ -1227,9 +1396,10 @@ fn initialize(
     )
     .unwrap_or_else(|_| fail("loader_file_binding"));
     // SAFETY: Exclusive BSS; every field is initialized before a runtime
-    // reference exists. CPU/source/launch owners never move after activation.
+    // reference exists. Address-sensitive CPU/launch owners stay fixed after
+    // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_multi_region());
+        ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_loader_runtime());
         ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
         ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
@@ -1239,7 +1409,7 @@ fn initialize(
             source_controller::new(0x4c450001, plan.source_length, plan.source_fnv64)
                 .unwrap_or_else(|e| fail(e.as_str())),
         );
-        ptr::addr_of_mut!((*pointer).file_source).write(
+        ptr::addr_of_mut!((*pointer).file_source).write(Some(
             source_controller::new_configured(
                 file_binding.grant(),
                 file_binding.length(),
@@ -1248,7 +1418,8 @@ fn initialize(
                 file_source_limit,
             )
             .unwrap_or_else(|e| fail(e.as_str())),
-        );
+        ));
+        ptr::addr_of_mut!((*pointer).mapping_lifetime).write(lifetime_observation::default());
         ptr::addr_of_mut!((*pointer).file_binding).write(file_binding);
         ptr::addr_of_mut!((*pointer).file_copy).write(file_copy_observation {
             attempts: 0,
@@ -1279,6 +1450,12 @@ fn initialize(
         );
         ptr::addr_of_mut!((*pointer).allocator_service_borrows).write(0);
         ptr::addr_of_mut!((*pointer).allocator_nested_denials).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_preparations).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_rejections).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_sequence).write(0);
+        ptr::addr_of_mut!((*pointer).mapping_observation)
+            .write(loader_mapping_observation::default());
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).mapping_readback), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).deliveries), 0, 1);
         ptr::addr_of_mut!((*pointer).delivery_index).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).stage_bytes), 0, 1);
@@ -1316,7 +1493,9 @@ fn initialize(
         let cpu = &mut *ptr::addr_of_mut!((*pointer).cpu);
         cpu.prepare_linux().unwrap_or_else(|e| fail(e));
         let source = &mut *ptr::addr_of_mut!((*pointer).source);
-        let file_source = &mut *ptr::addr_of_mut!((*pointer).file_source);
+        let file_source = (&mut *ptr::addr_of_mut!((*pointer).file_source))
+            .as_mut()
+            .unwrap();
         if let Err(error) = source.import(allocator) {
             source
                 .finish(allocator)
@@ -1516,18 +1695,26 @@ fn enter_lifetime() -> bool {
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
     let scenario = state.scenario;
+    let mapping_scenario = matches!(scenario, 0 | 7);
     let qualified = !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
         || !state.file_proof_complete
         || state.allocator_service_borrows != 2
         || state.allocator_nested_denials != 1
+        || state.mapping_preparations != u64::from(mapping_scenario)
+        || state.mapping_rejections != if mapping_scenario { 9 } else { 0 }
+        || state.mapping_sequence != if mapping_scenario { 11 } else { 0 }
+        || state.mapping_readback.iter().any(|byte| *byte != 0)
+        || !state.mapping_lifetime.qualified(scenario)
+        || state.execution.has_loader_mapping() != mapping_scenario
+        || state.execution.loader_mapping_resumed() != mapping_scenario
         || state.delivery_index
             != if matches!(scenario, 1 | 2) {
                 0
             } else if matches!(scenario, 3 | 4) {
                 1
-            } else if scenario != 0 {
+            } else if matches!(scenario, 5 | 6) {
                 2
             } else {
                 3
@@ -1577,6 +1764,18 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
+    // SAFETY: Bootstrap continuation proves all tasks and translations are
+    // quiescent before runtime leases or the execution alias may be released.
+    if state.execution.has_loader_mapping() {
+        let observation = unsafe {
+            state.execution.release_loader_mapping_storage(
+                allocator,
+                &mut state.circles,
+                &mut state.file_source,
+            )
+        };
+        state.mapping_lifetime.terminal_release(observation);
+    }
     for id in state.identities {
         if !state
             .tasks
@@ -1596,7 +1795,14 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
             .finish(allocator, &mut state.tasks, &mut state.circles)
     }
     .unwrap_or_else(|e| fail(e));
-    unsafe { state.file_source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
+    unsafe {
+        state
+            .file_source
+            .as_mut()
+            .unwrap_or_else(|| fail("loader_source_missing"))
+            .finish(allocator)
+    }
+    .unwrap_or_else(|e| fail(e.as_str()));
     unsafe { state.source.finish(allocator) }.unwrap_or_else(|e| fail(e.as_str()));
     let scheduler = state
         .scheduler
@@ -1604,7 +1810,10 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
         .unwrap_or_else(|_| fail("loader_final_scheduler"));
     if allocator.accounting() != initial
         || !state.source.is_released()
-        || !state.file_source.is_released()
+        || !state
+            .file_source
+            .as_ref()
+            .is_some_and(source_controller::is_released)
         || state.circles.accounting() != circle_table::new().accounting()
         || state.tasks.active_count() != 0
         || state.tasks.attached_context_count() != 0
@@ -1767,6 +1976,14 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     state.next_sequence = next_sequence;
     state.request = request;
     state.raw_calls += 1;
+    if state.execution.has_loader_mapping() {
+        if !state.execution.loader_mapping_resumed()
+            || state.last_committed != state.mapping_sequence
+        {
+            fail("loader_mapping_next_authority");
+        }
+        state.mapping_lifetime.observe_next(sequence);
+    }
     let selected = state.select(2);
     leave_dispatch(state, selected)
 }
@@ -1853,6 +2070,14 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             reply = state.read_file_source(value);
             frame
         }
+        25 if state.selected == 2 && state.started[2] => {
+            reply = state.probe_source_mapping(value);
+            frame
+        }
+        26..=29 if state.selected == 2 && state.started[2] => {
+            reply = state.mapping_lifetime_call(value);
+            frame
+        }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
             if [
                 value.destination_index,
@@ -1908,6 +2133,9 @@ pub(super) fn fault(
     state.fault_ip = snapshot.instruction_pointer;
     state.fault_sequence = state.sequence;
     if state.selected == 2 && state.authenticated_request(state.sequence) {
+        let pending_sequence = state.sequence;
+        let pending_correlation = state.pending.as_ref().unwrap().correlation_words();
+        let pending_request = state.request;
         let caller = state.execution.frame(0).unwrap_or_else(|e| fail(e));
         let before = frame_words(unsafe { ptr::read(caller) });
         if before != state.reply_frames[state.raw_calls as usize - 1][0] {
@@ -1981,6 +2209,35 @@ pub(super) fn fault(
                         && report(8) == u64::MAX
                         && report(9) == 1
                 }
+                7 => {
+                    // This fault is expected only after the actual retained
+                    // mapping reply and a newly sealed invocation. A fault at
+                    // any earlier phase, from Linux, or at another instruction
+                    // still performs containment but cannot qualify this run.
+                    snapshot.instruction_pointer
+                        == address!(x86_64_linux_loader_entry_unknown_fault)
+                        && state.sequence == 12
+                        && state.raw_calls == 12
+                        && state.caller_returns == 11
+                        && state.last_committed == 11
+                        && state.mapping_sequence == 11
+                        && state.execution.has_loader_mapping()
+                        && state.execution.loader_mapping_resumed()
+                        && state.mapping_lifetime.qualified(7)
+                        && state.delivery_index == 3
+                        && state
+                            .deliveries
+                            .iter()
+                            .all(|delivery| delivery.committed && !delivery.staged)
+                        && report(2) == 12
+                        && report(3) == 11
+                        && report(4) == 10
+                        && report(5) == 1
+                        && report(6) == 3
+                        && report(7) == 1
+                        && report(8) == state.deliveries[0].length as u64
+                        && report(9) == 0
+                }
                 _ => false,
             };
         if state.deliveries[state.delivery_index].staged {
@@ -2002,8 +2259,20 @@ pub(super) fn fault(
                 state.expected_fault = false;
             }
         }
-        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4 | 6));
+        let buffer_valid = state.clear_native_buffer(matches!(state.scenario, 2 | 4 | 6 | 7));
         state.expected_fault &= buffer_valid;
+        // All diagnostic reads and native-buffer cleanup must preserve the
+        // sealed request and the caller's complete saved frame until dependent
+        // containment consumes that same authority. No return frame is minted.
+        if state.scenario == 7
+            && (!state.authenticated_request(pending_sequence)
+                || state.sequence != pending_sequence
+                || state.pending.as_ref().unwrap().correlation_words() != pending_correlation
+                || state.request != pending_request
+                || frame_words(unsafe { ptr::read(caller) }) != before)
+        {
+            fail("loader_post_resume_fault_effect");
+        }
         state.archive_pending();
         state.stage_clear();
         state.clear_scratch();
@@ -2110,7 +2379,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..7 {
+    for scenario in 0..8 {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);
@@ -2309,6 +2578,30 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     );
     emit_hex(&mut serial, &state.service_report);
     let _ = writeln!(serial, r#""}}"#);
+    let mapping = state.mapping_observation;
+    let population = mapping.population;
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.mapping_cancel","level":"info","scenario":{},"sequence":{},"preparations":{},"rejections":{},"base":{},"byte_length":{},"virtual_pages":{},"source_bytes":{},"source_fnv64":{},"destination_fnv64":{},"zero_bytes":{},"populated_pages":{},"absent_pages":{},"table_frames":{},"caller_tree_fnv64":{},"cleanup_retries":{},"unpublished":true,"cancelled":{},"accounting_restored":true,"caller_preserved":true,"scratch_cleared":true}}"#,
+        scenario,
+        state.mapping_sequence,
+        state.mapping_preparations,
+        state.mapping_rejections,
+        mapping.virtual_address,
+        mapping.byte_length,
+        mapping.virtual_pages,
+        population.source_bytes,
+        population.source_fnv64,
+        population.destination_fnv64,
+        population.zero_bytes,
+        population.populated_pages,
+        population.absent_pages,
+        population.table_frames,
+        mapping.table_fingerprint,
+        mapping.cleanup_retries,
+        state.mapping_preparations == 1,
+    );
+    mapping_lifetime::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,
@@ -2381,7 +2674,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
         );
     }
 }
-fn fail(reason: &'static str) -> ! {
+pub(super) fn fail(reason: &'static str) -> ! {
     interrupts::disable_external_interrupts();
     let _ = writeln!(
         serial_port::com1(),

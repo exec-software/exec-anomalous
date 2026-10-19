@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-10-13
+date: 2026-10-15
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -315,15 +315,88 @@ observed syscall boundary. The
 [Runtime Mapping Transactions Log](../Development/2026-10-13%20Runtime%20Mapping%20Transactions%20Log.md)
 records that work separately from the preceding guest qualification.
 
-Next connect the retained transaction to the suspended caller and native reply.
-Preserve the full requested extent and correct partial-page/beyond-EOF behavior;
-resolve the live allocator borrow before allocating from a service gate and
-qualify combined root, copy, circle, publication and cleanup ownership.
-Dynamic protection/remapping, further file operations, dependency loading and
-TLS/libc startup remain open before a real `true` exit.
-No heap growth, general guest filesystem, main `true` execution or Linux exit is
-claimed. The existing Linux Antimatter/Electron build is not running inside
-Anomalous yet; no native frontend rewrite is required.
+[ADR 0091](../../docs/adr/0091-release-allocator-borrows-before-userspace.md)
+now qualifies releasing the bootstrap allocator borrow before guest entry and
+ordinary reacquisition from an authenticated native service. Fresh emitted
+reviews and TCG/KVM at 96/320 MiB pass all seven lifetimes: two service borrows,
+one nested refusal, preserved caller state and restored resources. All thirty
+required/affected regressions and six provisioning refusals pass. The final
+audit preserves failed attempts and records no new observed OOM kills; the
+regression build triggered soft-limit reclaim without a hard-cap event.
+VirtualBox retains its separate CPU capability refusal and verified poweroff.
+This qualification uses isolated code checkpoint `6e30506`; Claude's later
+ADR 0094 shared-core work is outside it. The
+[Allocator Service Lifetime Log](../Development/2026-10-13%20Allocator%20Service%20Lifetime%20Log.md)
+records the exact evidence and unchanged first-libc-mapping boundary.
+
+Accepted [ADR 0095](../../docs/adr/0095-prepare-and-cancel-authenticated-source-mappings.md)
+qualifies authenticated source-mapping preparation and cancellation while the
+Linux caller remains suspended. Native operation 25 prepares an isolated,
+unpublished tree at 4 GiB: 535 populated pages within a 545-page virtual extent,
+five table frames, 752 zero-padding bytes and ten absent tail pages. The normal
+lifetime records one preparation and nine refusals, including the rejected
+replay, with complete cancellation, restored accounting and preserved caller
+state. The six file-service fault lifetimes perform no mapping work. The older
+two allocator borrows and one nested denial remain separate observations.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression jobs pass. The first KVM attempt's guest timeout
+and the first regression attempt's outer deadline during kernel lint remain
+failed evidence. VirtualBox retains its CPU capability refusal and verified
+poweroff, without a loader-execution pass. The
+[Live Mapping Preparation Log](../Development/2026-10-15%20Live%20Mapping%20Preparation%20Log.md)
+records the exact code, artifacts, reviews, attempts and memory audit.
+
+Accepted [ADR 0096](../../docs/adr/0096-retain-publish-and-withdraw-blocked-caller-mappings.md)
+retains the actual source owner across native calls, publishes one empty caller
+PDPT slot at 4 GiB, inspects through composed user-copy, then withdraws and
+releases it. Ownership survives publication and uncertain outcomes; original-tree
+verification and translation invalidation precede lease release and source
+recovery. Operations 26–29 add thirteen calls: four successes and nine refusals.
+Operation 25 retains its preparation/cancellation contract.
+
+Fresh kernel and native emitted reviews, four TCG/KVM boots at 96/320 MiB,
+independent physical verification, six provisioning refusals and all thirty
+required/affected regression commands pass. The first formatting attempt remains
+failed evidence. VirtualBox separately refuses `application_cpu_amd_error_pointers`
+and is verified powered off; it has no loader-execution pass. The final audit
+records fifteen guarded scopes and sixty attempted jobs, no overlapping guarded
+job intervals and no observed OOM kill. Soft-limit reclaim occurred during
+`make check`, without a hard-cap event.
+The normal image is byte-identical to its prior baseline. Four development images
+have explicitly reviewed source-location and Threshold hash differences; their
+current hashes and coverage limits are recorded in the
+[Mapping Publication Log](../Development/2026-10-15%20Mapping%20Publication%20Log.md).
+
+Accepted [ADR 0097](../../docs/adr/0097-resume-a-caller-with-a-retained-source-mapping.md)
+qualifies the exact first libc mmap return and
+resumed interpreter execution with retained source and mapping ownership. Four
+TCG/KVM boots at 96/320 MiB cover eight lifetimes, including an exact veil fault
+after the fresh request. Independent transcript verification, 22 malformed-trace
+checks, six provisioning refusals and all thirty required/affected make commands
+pass. Both exact additional workspace runtime checks and the final audit pass.
+The audit retains 22 guarded scopes and 75 attempted jobs, including six failed
+scopes, with no overlap or observed per-scope OOM delta. Soft-limit reclaim
+occurred during `make check` without a hard-cap event; the two recorded host
+boots do not establish absence of intervening host OOMs.
+
+The caller is suspended at sequence 12 after eleven Linux returns. Its observed
+request is `mmap(0x100028000, 0x198000, 5, 0x812, 3, 0x28000)`, requesting a
+fixed private read/execute mapping over part of the retained libc range. No
+policy is applied to that request. The normal and workspace-development images
+remain byte-identical; three other development images have broad kernel changes.
+Explicit source and exact runtime review accept bounded regression coverage,
+without a metadata-only, binary-equivalence or inherited stack-bound claim.
+The [Mapping Resume Log](../Development/2026-10-18%20Mapping%20Resume%20Log.md)
+records current artifacts, authorship limits, retained failures, the separate
+VirtualBox CPU capability refusal and two boot-local resource baselines.
+Foreign syscall and ELF policy remain in userspace. Reaching the new request
+proves resumption but does not prove a candidate leaf acquired Accessed.
+Further mappings/protection changes, dependency loading, TLS/libc startup and the
+Electron process/file/display environment remain open. The existing Linux
+Antimatter build is not running inside Anomalous; no native frontend rewrite is
+required.
 
 The user named native Antimatter running and rendering **product Milestone 1**
 on 2026-10-04, allowing smaller applications to validate the path. The canonical

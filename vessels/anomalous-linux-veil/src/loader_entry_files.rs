@@ -9,6 +9,7 @@ use anomalous_veil_protocol::file_service::{
     source_error,
 };
 use anomalous_veil_protocol::stage_operation;
+use anomalous_veil_protocol::{loader_mapping_policy, source_mapping, source_mapping_lifetime};
 
 const context_operation: u64 = 24;
 const context_size: usize = 80;
@@ -186,12 +187,13 @@ fn expected_fault(words: [u64; 10]) -> ! {
     // SAFETY: Distinct expected UD2 is accepted only in a matching kernel
     // scenario with independently retained stage, pending and cleanup state.
     assert!(
-        (1..=6).contains(&words[1]),
+        (1..=7).contains(&words[1]),
         "invalid expected fault scenario"
     );
-    // Odd scenarios stop after staging, even scenarios fence an unknown
-    // publication. A binary branch retains direct emitted fault transfers.
-    if words[1] & 1 != 0 {
+    // Scenarios1/3/5 stop after staging;2/4/6 fence an unknown file publication.
+    // Scenario7 uses the second fault after an acknowledged mapping return.
+    // A binary branch retains direct emitted fault transfers.
+    if words[1] & 1 != 0 && words[1] != 7 {
         unsafe { anomalous_linux_file_stage_fault() }
     } else {
         unsafe { anomalous_linux_file_unknown_fault() }
@@ -375,6 +377,184 @@ fn encode_stat(metadata: file_metadata, bytes: &mut [u8]) -> bool {
     // uid/gid/rdev are the namespace's synthetic zero values. Linux stat has
     // no version field; the service still retains and publishes that identity.
     true
+}
+
+fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
+    let arguments = request.arguments();
+    for (index, value, status) in [
+        (0, request.sequence() - 1, native_status::invalid),
+        (1, request.grant() ^ 1, native_status::denied),
+        (5, request.permissions() | 2, native_status::invalid),
+        (2, request.base() + 1, native_status::invalid),
+        (3, u64::MAX, native_status::invalid),
+        (
+            3,
+            source_mapping::page_limit * source_mapping::page_size + 1,
+            native_status::invalid,
+        ),
+        (
+            4,
+            request.populated_byte_length() ^ 1,
+            native_status::invalid,
+        ),
+        (2, 0x6000_0000, native_status::invalid),
+    ] {
+        let mut invalid = arguments;
+        invalid[index] = value;
+        let reply = call(source_mapping::source_mapping_operation, invalid);
+        assert_eq!(
+            (reply.status, reply.value, reply.auxiliary),
+            (status as u64, 0, 0)
+        );
+    }
+    let prepared = call(source_mapping::source_mapping_operation, arguments);
+    assert_eq!(
+        (prepared.status, prepared.value, prepared.auxiliary),
+        (
+            native_status::ok as u64,
+            request.data_pages(),
+            request.virtual_pages()
+        )
+    );
+    // The controller consumes this proof once, even though it cancels and
+    // publishes nothing. A duplicate must preserve the first observation and
+    // must not acquire another allocation. This remains a native result only.
+    let replayed = call(source_mapping::source_mapping_operation, arguments);
+    assert_eq!(
+        (replayed.status, replayed.value, replayed.auxiliary),
+        (native_status::invalid as u64, 0, 0)
+    );
+}
+
+fn mapping_lifetime_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
+    let reply = call(operation, arguments);
+    assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
+}
+
+fn mapping_completion_refusal(sequence: u64, result: u64) {
+    mapping_lifetime_reply(
+        complete_operation,
+        [
+            sequence,
+            result,
+            completion_action::return_to_caller as u64,
+            0,
+            0,
+            0,
+        ],
+        (native_status::invalid as u64, 0, 0),
+    );
+}
+
+fn mapping_lifetime_probes(
+    request: source_mapping::source_mapping_request,
+    context: &caller_context,
+    binding: source_binding,
+) -> source_mapping_lifetime::source_mapping_handle {
+    use source_mapping_lifetime::{
+        source_mapping_handle, source_mapping_inspect_operation, source_mapping_publish_operation,
+        source_mapping_release_operation, source_mapping_retain_operation,
+    };
+
+    let sequence = request.sequence();
+    assert_eq!(context.sequence(), sequence);
+    assert_eq!(request.populated_byte_length(), binding.length());
+    let invalid = (native_status::invalid as u64, 0, 0);
+    let page_counts = (0, request.data_pages(), request.virtual_pages());
+    // The exact Linux result is still premature while no retained owner,
+    // publication or complete readback proof exists. Each refusal is inert.
+    mapping_completion_refusal(sequence, request.base());
+    let unallocated = source_mapping_handle::new(1, context.words[8])
+        .expect("invalid mapping service incarnation");
+    mapping_lifetime_reply(
+        source_mapping_publish_operation,
+        unallocated.arguments(sequence),
+        invalid,
+    );
+    let mut stale = request.arguments();
+    stale[0] = sequence - 1;
+    mapping_lifetime_reply(source_mapping_retain_operation, stale, invalid);
+
+    // These native replies leave the same foreign invocation suspended. The
+    // real owner stays in the kernel across both intervening context queries.
+    let retained = call(source_mapping_retain_operation, request.arguments());
+    assert_eq!(retained.status, native_status::ok as u64);
+    let handle = source_mapping_handle::new(retained.value, retained.auxiliary)
+        .expect("invalid retained mapping handle");
+    assert_eq!(handle.incarnation(), context.words[8]);
+    assert!(caller_context::query(sequence) == *context);
+    mapping_lifetime_reply(
+        source_mapping_retain_operation,
+        request.arguments(),
+        invalid,
+    );
+    mapping_completion_refusal(sequence, request.base());
+
+    let control = handle.arguments(sequence);
+    let mut wrong_generation = control;
+    wrong_generation[1] ^= 1;
+    mapping_lifetime_reply(source_mapping_publish_operation, wrong_generation, invalid);
+    mapping_lifetime_reply(source_mapping_publish_operation, control, page_counts);
+    assert!(caller_context::query(sequence) == *context);
+    mapping_completion_refusal(sequence, request.base());
+    // A retirement request must not tear down a published owner before the
+    // required inspection. Refuse it before any destructive terminal work.
+    mapping_lifetime_reply(
+        complete_operation,
+        [
+            sequence,
+            (-38i64) as u64,
+            completion_action::retire_caller as u64,
+            0,
+            0,
+            0,
+        ],
+        invalid,
+    );
+    mapping_lifetime_reply(source_mapping_publish_operation, control, invalid);
+
+    let mut wrong_incarnation = control;
+    wrong_incarnation[2] ^= 1;
+    mapping_lifetime_reply(source_mapping_inspect_operation, wrong_incarnation, invalid);
+    mapping_lifetime_reply(
+        source_mapping_inspect_operation,
+        control,
+        (0, binding.length(), binding.fnv64()),
+    );
+    mapping_lifetime_reply(source_mapping_release_operation, wrong_generation, invalid);
+    mapping_completion_refusal(sequence, request.base() + source_mapping::page_size);
+    mapping_completion_refusal(sequence - 1, request.base());
+    // Leave the owner and published edge retained across the actual caller
+    // activation. Terminal cleanup must withdraw and invalidate after use.
+    handle
+}
+
+fn resumed_mapping_refusal_probes(
+    mapping: source_mapping::source_mapping_request,
+    handle: source_mapping_lifetime::source_mapping_handle,
+    current_sequence: u64,
+) {
+    use source_mapping_lifetime::{
+        source_mapping_inspect_operation, source_mapping_release_operation,
+    };
+
+    assert_eq!(current_sequence, mapping.sequence() + 1);
+    // Reusing either the old sequence or the newly captured sequence cannot
+    // grant control of an owner that has crossed a hardware execution interval.
+    // The handle remains correlation data; no userspace call releases it here.
+    for sequence in [mapping.sequence(), current_sequence] {
+        for operation in [
+            source_mapping_inspect_operation,
+            source_mapping_release_operation,
+        ] {
+            mapping_lifetime_reply(
+                operation,
+                handle.arguments(sequence),
+                (native_status::invalid as u64, 0, 0),
+            );
+        }
+    }
+    mapping_completion_refusal(mapping.sequence(), mapping.base());
 }
 
 pub(super) fn run(
@@ -674,14 +854,56 @@ pub(super) fn run(
                 handle = Some(selected);
             }
             _ => {
-                write_report(report(
-                    &service,
-                    owner,
-                    handle,
-                    mode,
-                    sequence,
-                    acknowledged,
-                ));
+                let before = report(&service, owner, handle, mode, sequence, acknowledged);
+                write_report(before);
+                if matches!(mode, 0 | 7)
+                    && let Some(mapping) = handle.and_then(|selected| {
+                        loader_mapping_policy::first_file_mapping(
+                            current,
+                            source.binding,
+                            &service,
+                            owner,
+                            selected,
+                            snapshot,
+                        )
+                    })
+                {
+                    mapping_preparation_probes(mapping);
+                    assert!(caller_context::query(sequence) == context);
+                    let mapping_handle = mapping_lifetime_probes(mapping, &context, source.binding);
+                    assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
+                    assert_eq!(
+                        report(&service, owner, handle, mode, sequence, acknowledged),
+                        before
+                    );
+                    assert_eq!(
+                        complete(sequence, mapping.base(), 0, 0),
+                        publication_result::committed
+                    );
+                    acknowledged = sequence;
+                    current = request();
+                    context = caller_context::query(current.sequence());
+                    assert_eq!(context.identity(), initial.identity());
+                    assert_eq!(context.words[9], acknowledged);
+                    resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
+                    // Capture this new boundary for the kernel's observation;
+                    // do not execute any policy for its syscall or arguments.
+                    assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
+                    let after = report(
+                        &service,
+                        owner,
+                        handle,
+                        mode,
+                        current.sequence(),
+                        acknowledged,
+                    );
+                    assert_eq!(&after[4..], &before[4..]);
+                    if mode == 7 {
+                        expected_fault(after);
+                    }
+                    write_report(after);
+                    retire(current.sequence());
+                }
                 retire(sequence);
             }
         }
