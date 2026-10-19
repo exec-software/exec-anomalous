@@ -2439,3 +2439,7 @@ mod tests {
         }
     }
 }
+
+// A host-only specification model; no runtime permission adapter is admitted.
+#[cfg(all(test, feature = "linux_loader_entry_test"))]
+mod permission_replacement;

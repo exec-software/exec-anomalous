@@ -320,3 +320,13 @@ mod tests {
         assert_eq!(native_status::from_raw(u64::MAX), None);
     }
 }
+
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping_execute;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_execute_policy;
