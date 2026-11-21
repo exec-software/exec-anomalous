@@ -20,6 +20,20 @@ pub(in crate::arch::x86_64) enum graft_phase {
     published,
     detached,
     withdrawn,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_prepared,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_detached,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_changing,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_changed,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_published,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_ready,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +45,8 @@ pub(in crate::arch::x86_64) enum graft_error {
     mapping(mapping_error),
     publication_unknown,
     withdrawal_unknown,
+    #[cfg(feature = "linux_loader_entry_test")]
+    replacement_unknown,
 }
 
 /// An exact external-reference receipt, never a substitute for either owner.
@@ -47,6 +63,23 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     populated_end: u64,
     phase: graft_phase,
     hardware_admitted: bool,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute: Option<execute::execute_state>,
+}
+
+/// The single candidate-entry expectation used by inspection, copies and
+/// withdrawal. A pending alternative is terminal-only; it never permits use.
+struct candidate_expectation {
+    exact: u64,
+    terminal_alternative: Option<u64>,
+    runtime_bits: u64,
+}
+
+impl candidate_expectation {
+    fn matches(&self, actual: u64) -> bool {
+        let canonical = actual & !self.runtime_bits;
+        canonical == self.exact || self.terminal_alternative == Some(canonical)
+    }
 }
 
 impl pdpt_graft {
@@ -106,6 +139,8 @@ impl pdpt_graft {
             populated_end,
             phase: graft_phase::prepared,
             hardware_admitted: false,
+            #[cfg(feature = "linux_loader_entry_test")]
+            execute: None,
         })
     }
 
@@ -259,10 +294,7 @@ impl pdpt_graft {
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
     ) -> Result<(), graft_error> {
-        if !matches!(
-            self.phase,
-            graft_phase::published | graft_phase::uncertain | graft_phase::detached
-        ) {
+        if !self.can_begin_terminal() {
             return Err(graft_error::invalid_state);
         }
         self.phase = graft_phase::uncertain;
@@ -274,12 +306,12 @@ impl pdpt_graft {
             Some(0) => {
                 // SAFETY: An earlier uncertain attempt may have removed the
                 // edge, but retained candidate entries still require validation.
-                unsafe { self.verify_candidate(candidate, memory) }?;
+                unsafe { self.verify_candidate(candidate, memory, true) }?;
             }
             Some(entry) if self.matches_external_entry(entry) => {
                 // SAFETY: Every candidate table remains owned and inactive;
                 // only the admitted subtree may contain hardware A additions.
-                unsafe { self.verify_candidate(candidate, memory) }?;
+                unsafe { self.verify_candidate(candidate, memory, true) }?;
                 // SAFETY: All consumers are blocked and the entry is our exact
                 // retained reference. False may still have stored zero.
                 if !unsafe { memory.write_entry(self.parent_table, parent_slot, 0) } {
@@ -292,6 +324,9 @@ impl pdpt_graft {
             }
             _ => return Err(graft_error::withdrawal_unknown),
         }
+        // SAFETY: The original caller tree and the exact recorded candidate
+        // mixture must both be valid before terminal detachment is confirmed.
+        unsafe { self.verify_composition(caller, candidate, memory, false, true) }?;
         self.phase = graft_phase::detached;
         Ok(())
     }
@@ -323,8 +358,26 @@ impl pdpt_graft {
         if unsafe { memory.read_entry(self.parent_table, parent_slot) } != Some(0) {
             return Err(graft_error::withdrawal_unknown);
         }
+        // SAFETY: All consumers remain barred; inspect both retained trees
+        // again, including any one pending old/new leaf, before release advice.
+        unsafe { self.verify_composition(caller, candidate, memory, false, true) }?;
         self.phase = graft_phase::withdrawn;
         Ok(())
+    }
+
+    fn can_begin_terminal(&self) -> bool {
+        match self.phase {
+            graft_phase::published | graft_phase::uncertain | graft_phase::detached => true,
+            #[cfg(feature = "linux_loader_entry_test")]
+            graft_phase::execute_prepared
+            | graft_phase::execute_detached
+            | graft_phase::execute_changing
+            | graft_phase::execute_changed
+            | graft_phase::execute_published
+            | graft_phase::execute_ready
+            | graft_phase::execute_uncertain => true,
+            _ => false,
+        }
     }
 
     /// Compose ordinary caller regions and the owned runtime prefix. Each page
@@ -530,10 +583,39 @@ impl pdpt_graft {
         }
     }
 
+    fn candidate_expectation(
+        &self,
+        candidate: &staged_mapping,
+        index: usize,
+        slot: usize,
+        allow_pending: bool,
+    ) -> Result<candidate_expectation, graft_error> {
+        let original = candidate
+            .expected_entry(index, slot)
+            .map_err(graft_error::mapping)?;
+        #[cfg(feature = "linux_loader_entry_test")]
+        let (exact, terminal_alternative) = if let Some(state) = self.execute.as_ref() {
+            state.expected(index, slot, original, allow_pending)?
+        } else {
+            (original, None)
+        };
+        #[cfg(not(feature = "linux_loader_entry_test"))]
+        let (exact, terminal_alternative) = {
+            let _ = allow_pending;
+            (original, None)
+        };
+        Ok(candidate_expectation {
+            exact,
+            terminal_alternative,
+            runtime_bits: self.candidate_runtime_bits(candidate, index, exact),
+        })
+    }
+
     unsafe fn verify_candidate(
         &self,
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
+        allow_pending: bool,
     ) -> Result<(), graft_error> {
         candidate
             .verify_lease_geometry()
@@ -543,15 +625,12 @@ impl pdpt_graft {
                 .table_address(index)
                 .map_err(graft_error::mapping)?;
             for slot in 0..entries_per_table {
-                let expected = candidate
-                    .expected_entry(index, slot)
-                    .map_err(graft_error::mapping)?;
-                let permitted = self.candidate_runtime_bits(candidate, index, expected);
+                let expected = self.candidate_expectation(candidate, index, slot, allow_pending)?;
                 // SAFETY: The address comes from the retained candidate lease;
                 // no observed parent value selects a subsequent table address.
                 let actual = unsafe { memory.read_entry(table, slot) }
                     .ok_or(graft_error::mapping(mapping_error::read_failed))?;
-                if actual & !permitted != expected {
+                if !expected.matches(actual) {
                     return Err(graft_error::mapping(mapping_error::entry_mismatch));
                 }
             }
@@ -565,6 +644,18 @@ impl pdpt_graft {
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
     ) -> Result<u64, graft_error> {
+        // SAFETY: The caller preserves the complete retained composition.
+        unsafe { self.verify_composition(caller, candidate, memory, true, false) }
+    }
+
+    unsafe fn verify_composition(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+        published: bool,
+        allow_pending: bool,
+    ) -> Result<u64, graft_error> {
         self.validate_identity(caller, candidate)?;
         require_inactive(caller, candidate, memory)?;
         caller
@@ -572,11 +663,11 @@ impl pdpt_graft {
             .map_err(graft_error::mapping)?;
         // SAFETY: Both complete owners are inactive and their retained geometry
         // is checked separately from any actual table contents.
-        unsafe { self.verify_candidate(candidate, memory) }?;
+        unsafe { self.verify_candidate(candidate, memory, allow_pending) }?;
         for index in 0..caller.table_count() {
             let table = caller.table_address(index).map_err(graft_error::mapping)?;
             for slot in 0..entries_per_table {
-                let external = table == self.parent_table && slot == parent_slot;
+                let external = published && table == self.parent_table && slot == parent_slot;
                 let expected = if external {
                     self.directory_entry
                 } else {
@@ -638,6 +729,7 @@ impl pdpt_graft {
         }
         let indexes = paging::indexes(address);
         let mut path = [0; 4];
+        let mut expected_path = [0; 4];
         for (depth, (owner, level, prefix, slot)) in [
             (caller, table_level::root, 0, indexes.pml4),
             (caller, table_level::directory_pointer, 0, parent_slot),
@@ -654,6 +746,10 @@ impl pdpt_graft {
                 .map_err(|_| user_copy_error::owner_unavailable)?;
             let expected = if depth == 1 {
                 self.directory_entry
+            } else if depth >= 2 {
+                self.candidate_expectation(candidate, index, slot, false)
+                    .map_err(|_| user_copy_error::owner_unavailable)?
+                    .exact
             } else {
                 owner
                     .expected_entry(index, slot)
@@ -674,12 +770,13 @@ impl pdpt_graft {
                 return Err(user_copy_error::translation_mismatch);
             }
             path[depth] = actual;
+            expected_path[depth] = expected;
         }
         let permissions = paging::effective_permissions_from_path(&path);
         if !permissions.present
             || !permissions.user
             || permissions.writable
-            || permissions.executable
+            || permissions != paging::effective_permissions_from_path(&expected_path)
             || paging::entry_address(path[3]) != physical & !(page_size - 1)
         {
             return Err(user_copy_error::translation_mismatch);
@@ -746,6 +843,7 @@ fn validate_geometry(
             return Err(graft_error::owner_mismatch);
         }
     }
+    require_disjoint(caller, candidate)?;
     let region = candidate
         .plan
         .regions()
@@ -777,6 +875,34 @@ fn validate_geometry(
     }
     Ok(populated_end)
 }
+
+/// Different allocator lineages can contain equal physical addresses. Every
+/// caller/candidate table and data extent must be disjoint independently of
+/// their roots, virtual exclusions and per-owner lease geometry.
+fn require_disjoint(
+    caller: &staged_mapping,
+    candidate: &staged_mapping,
+) -> Result<(), graft_error> {
+    for left in caller.tables.iter().chain(caller.data.iter().flatten()) {
+        let left = left.lease.range().ok_or(graft_error::owner_mismatch)?;
+        let end = left.end().ok_or(graft_error::invalid_geometry)?;
+        for right in candidate
+            .tables
+            .iter()
+            .chain(candidate.data.iter().flatten())
+        {
+            let right = right.lease.range().ok_or(graft_error::owner_mismatch)?;
+            let right_end = right.end().ok_or(graft_error::invalid_geometry)?;
+            if left.base < right_end && right.base < end {
+                return Err(graft_error::invalid_geometry);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "linux_loader_entry_test")]
+mod execute;
 
 #[cfg(test)]
 mod tests;

@@ -24,9 +24,12 @@ use super::physical_access::bootstrap_physical_access;
 use crate::memory::physical::frame_allocator;
 
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
+#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
 pub(super) const source_byte_limit: u64 = 512 * 1024;
 const directory_capacity: u32 = 128;
+
 #[cfg(any(test, feature = "linux_loader_entry_test"))]
+#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
 const file_name: &[u8] = b"opt/anomalous-linux-source";
 const fnv_offset: u64 = 0xcbf29ce484222325;
 const fnv_prime: u64 = 0x100000001b3;
@@ -120,9 +123,11 @@ pub(super) struct source_controller {
 }
 
 impl source_controller {
-    /// Inert configuration only. Import, not these numeric fields, requires
-    /// explicit privileged provisioning authority.
+    /// Configure the default Linux source request.
+    ///
+    /// Import requires explicit privileged provisioning authority.
     #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) fn new(
         grant: u64,
         expected_length: u64,
@@ -258,6 +263,21 @@ impl source_controller {
             .as_ref()
             .ok_or(source_load_error::invalid_state)?
             .reader()
+            .map_err(source_load_error::source)
+    }
+
+    #[cfg(feature = "linux_loader_entry_test")]
+    pub(super) fn verify_retained_binding(
+        &self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), source_load_error> {
+        if !self.is_ready() {
+            return Err(source_load_error::invalid_state);
+        }
+        self.source
+            .as_ref()
+            .ok_or(source_load_error::invalid_state)?
+            .verify_sealed_binding(allocator)
             .map_err(source_load_error::source)
     }
 

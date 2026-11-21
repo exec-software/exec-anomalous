@@ -57,6 +57,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "shared_veil_test"
                     | "linux_tls_test"
                     | "linux_loader_entry_test"
+                    | "source_mapping_execute_test"
                     | "application_profile_test"
                     | "circle_test"
                     | "control_test"

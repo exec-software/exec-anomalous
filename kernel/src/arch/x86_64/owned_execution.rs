@@ -48,6 +48,7 @@ pub(super) mod loader_mapping_lifetime;
 mod loader_mapping_probe;
 
 #[cfg(feature = "linux_loader_entry_test")]
+#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
 pub(super) struct loader_mapping_context<'a> {
     pub tasks: &'a task_table,
     pub circles: &'a circle_table,
@@ -145,6 +146,39 @@ pub(super) struct owned_execution_group<const task_count: usize> {
         not(feature = "linux_application_test")
     ))]
     maintenance: Option<native_maintenance>,
+}
+
+/// A read-only borrowed view for return admission. It preserves the existing
+/// shared-reference caller-authentication API without fabricating mutable
+/// access to the physical alias or permitting page-table effects.
+#[cfg(feature = "linux_loader_entry_test")]
+struct return_mapping_view<'a, const task_count: usize> {
+    access: &'a bootstrap_physical_access_group<task_count>,
+}
+
+// SAFETY: Every read delegates to the independently checked live alias; the
+// unsafe caller proves ownership of the exact retained table/entry. Effect
+// methods always reject without touching memory. The view cannot switch roots.
+#[cfg(feature = "linux_loader_entry_test")]
+unsafe impl<const task_count: usize> mapping_memory for return_mapping_view<'_, task_count> {
+    unsafe fn clear_and_verify(&mut self, _: physical_range) -> bool {
+        false
+    }
+    unsafe fn write_entry(&mut self, _: u64, _: usize, _: u64) -> bool {
+        false
+    }
+    unsafe fn read_entry(&mut self, table: u64, index: usize) -> Option<u64> {
+        if !table.is_multiple_of(page_size) || index >= paging::entries_per_table {
+            return None;
+        }
+        let address = table.checked_add(index as u64 * 8)?;
+        // SAFETY: Graft preflight derives the address from a retained owner;
+        // read_word independently checks complete alias coverage and alignment.
+        unsafe { self.access.read_word(address) }
+    }
+    fn active_root(&self) -> u64 {
+        self.access.active_root()
+    }
 }
 
 impl<const task_count: usize> owned_execution_group<task_count> {
@@ -605,6 +639,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         Ok(())
     }
 
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn admission(&self, index: usize) -> Result<user_entry_plan, &'static str> {
         Ok(self
             .launches
@@ -1004,6 +1039,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// A privileged hardware fault is fatal, not a recoverable partial copy.
     #[cfg(feature = "application_profile_test")]
     #[cfg_attr(feature = "ny_object_test", allow(dead_code))]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) fn copy_to_user(
         &mut self,
         tasks: &task_table,
@@ -1122,14 +1158,94 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // context. Its exact frame lies in our retained supervisor stack alias,
         // which the current veil cannot access or change. IF/NMI are excluded.
         let saved = unsafe { ptr::read(frame) };
-        if !user_return_fields_are_valid_within_stack(saved, launch.admission().bounds())
-            || !launch
-                .admission()
-                .accepts_return(saved.instruction_pointer, saved.stack_pointer)
-        {
+        if !self.validate_return_frame(caller, saved) {
             return Err(user_copy_error::task_binding);
         }
         Ok((caller, current_root))
+    }
+
+    /// Validate a normal return against the exact original initialized payload
+    /// or an explicitly committed retained RX source interval. Task-wide code
+    /// bounds remain unchanged; stack, selector and flags checks stay mandatory.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn validate_return_frame(&self, index: usize, value: scheduler_frame) -> bool {
+        let Ok(root) = self.root(index) else {
+            return false;
+        };
+        let Some(launch) = self.launches.get(index).and_then(Option::as_ref) else {
+            return false;
+        };
+        let admission = launch.admission();
+        if user_return_fields_are_valid_within_stack(value, admission.bounds())
+            && admission.accepts_return(value.instruction_pointer, value.stack_pointer)
+        {
+            return true;
+        }
+        #[cfg(feature = "linux_loader_entry_test")]
+        {
+            let Some(identity) = launch.task() else {
+                return false;
+            };
+            let Some(slot) = self.loader_mapping.as_ref() else {
+                return false;
+            };
+            if !slot.attached_to(identity, index, root)
+                || !slot.resume_committed()
+                || !slot.accepts_execute_return(value.instruction_pointer)
+                || value.error_code != 0
+                || value.code_segment != u64::from(descriptors::user_code_selector)
+                || value.stack_segment != u64::from(descriptors::user_data_selector)
+                || value.flags & (1 << 1) == 0
+                || value.flags & (3 << 12) != 0
+                || value.flags & (1 << 10) != 0
+                || value.flags & (1 << 14) != 0
+                || !admission
+                    .bounds()
+                    .contains_stack_pointer(value.stack_pointer)
+                || !value.stack_pointer.is_multiple_of(8)
+            {
+                return false;
+            }
+            let Some(graft) = slot.graft() else {
+                return false;
+            };
+            let mut view = return_mapping_view {
+                access: &self.access,
+            };
+            let current = view.active_root();
+            // SAFETY: The actual aggregate retains both mappings, original
+            // admission, source and alias. Entry code owns this sole-BSP IF/NMI
+            // exclusion interval. Complete one-byte path preflight only reads
+            // owned table frames and returns no pointer or copy authority.
+            let result = unsafe {
+                if current == root {
+                    graft.preflight_user_copy(
+                        launch.mapping(),
+                        slot.mapping(),
+                        &mut view,
+                        copy_direction::from_user,
+                        value.instruction_pointer,
+                        1,
+                    )
+                } else {
+                    graft.preflight_inactive_user_copy(
+                        launch.mapping(),
+                        slot.mapping(),
+                        &mut view,
+                        current,
+                        copy_direction::from_user,
+                        value.instruction_pointer,
+                        1,
+                    )
+                }
+            };
+            result.is_ok()
+        }
+        #[cfg(not(feature = "linux_loader_entry_test"))]
+        {
+            let _ = root;
+            false
+        }
     }
 
     /// Authenticate a raw-call query without giving the veil a selectable task
@@ -1318,6 +1434,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// All returned failures precede the first caller byte modification.
     #[cfg(feature = "linux_loader_entry_test")]
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) fn copy_to_suspended_caller_observed(
         &mut self,
         tasks: &task_table,
@@ -3446,6 +3563,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// the authenticated request and any eventual userspace output, and lends
     /// initialized kernel scratch that cannot alias the retained source. No
     /// source slice, physical pointer or scratch reference may escape the call.
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) unsafe fn read_source(
         &mut self,
         reader: &super::owned_source::sealed_source_reader<'_>,
@@ -3478,6 +3596,7 @@ impl owned_execution_group<3> {
     /// # Safety
     /// The caller must meet `read_source`'s retained ownership, authenticated
     /// request, nonaliasing scratch and IF-clear/NMI-masked exclusion contract.
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) unsafe fn read_loader_source(
         &mut self,
         reader: &super::owned_source::sealed_source_reader<'_>,
@@ -3503,6 +3622,7 @@ impl owned_execution_group<3> {
         &mut self,
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
+        profile: super::prepared_launch::source_launch_profile,
         caller: super::owned_source_plan::owned_source_image<'_>,
         native_images: [((u64, u64), (u64, u64)); 2],
     ) -> Result<(), &'static str> {
@@ -3547,7 +3667,7 @@ impl owned_execution_group<3> {
         // Separate non-inlined role construction avoids reserving every plan's
         // large temporaries concurrently on the 64-KiB bootstrap stack.
         // SAFETY: Exclusive installed alias, sealed caller source still borrowed.
-        unsafe { self.prepare_loader_caller(allocator, circles, caller) }?;
+        unsafe { self.prepare_loader_caller(allocator, circles, profile, caller) }?;
         for (offset, image) in native_images.into_iter().enumerate() {
             // SAFETY: Index is exactly one or two; linked spans were checked.
             unsafe { self.prepare_loader_native(allocator, circles, offset + 1, image) }?;
@@ -3561,6 +3681,7 @@ impl owned_execution_group<3> {
         &mut self,
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
+        profile: super::prepared_launch::source_launch_profile,
         image: super::owned_source_plan::owned_source_image<'_>,
     ) -> Result<(), &'static str> {
         let (plan, admission, reader, sources, stack_region) = image.into_parts();
@@ -3572,10 +3693,11 @@ impl owned_execution_group<3> {
             return Err("loader_caller_stack");
         }
         let mapping = make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?;
-        self.launches[0] = Some(prepared_launch::new_multi_region(
+        self.launches[0] = Some(prepared_launch::new_source(
             mapping,
             admission,
             stack_region,
+            profile,
         ));
         let launch = self.launches[0].as_mut().ok_or("loader_caller_missing")?;
         // SAFETY: Store the owner before allocation. The sealed reader borrows
@@ -3616,7 +3738,10 @@ impl owned_execution_group<3> {
                 true
             })
         }
-        .map_err(|_| "loader_caller_prepare")?;
+        .map_err(|error| match error {
+            super::prepared_launch::launch_error::invalid_profile => "loader_caller_profile",
+            _ => "loader_caller_prepare",
+        })?;
         // SAFETY: The caller role is unpublished and retains its complete plan.
         unsafe { self.prepare_loader_transition(allocator, 0, admission) }
     }

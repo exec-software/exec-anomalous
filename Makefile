@@ -29,6 +29,16 @@ dispatcher-image:
 dispatcher-smoke:
 	cargo xtask dispatcher-smoke
 
+.PHONY: source-mapping-execute-inspect source-mapping-execute-image source-mapping-execute-smoke
+source-mapping-execute-inspect:
+	cargo xtask source-mapping-execute-inspect
+
+source-mapping-execute-image:
+	cargo xtask source-mapping-execute-image
+
+source-mapping-execute-smoke:
+	cargo xtask source-mapping-execute-smoke
+
 .PHONY: linux-loader-entry-inspect linux-loader-entry-image linux-loader-entry-smoke
 linux-loader-entry-inspect:
 	cargo xtask linux-loader-entry-inspect
@@ -362,6 +372,7 @@ check:
 	cargo test --package anomalous-veil-protocol --features linux-loader-policy
 	cargo test --package anomalous-veil-protocol --features read-only-files
 	cargo test --package anomalous-veil-protocol --features source-read
+	cargo test --package anomalous-veil-protocol --features linux-loader-policy,read-only-files,source-mapping
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
@@ -411,6 +422,9 @@ check:
 	cargo test --package kernel --lib --features linux_loader_entry_test,linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,application_profile_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,native_editor_workspace_test
+	cargo test --package kernel --lib --features source_mapping_execute_test
+	cargo test --package kernel --lib --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test
+	cargo test --package kernel --lib --features source_mapping_execute_test,fault_test
 	cargo test --package kernel --lib --features linux_tls_test,workspace_dev
 	cargo test --package kernel --lib --features linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_tls_test,application_profile_test
@@ -473,6 +487,7 @@ check:
 	cargo xtask build-shared-veil
 	cargo xtask build-linux-tls
 	cargo xtask build-linux-loader-entry
+	cargo xtask source-mapping-execute-image
 	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
@@ -637,6 +652,9 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,application_profile_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,native_editor_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,fault_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,application_profile_test -- -D warnings

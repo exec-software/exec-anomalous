@@ -63,6 +63,8 @@ mod owned_workspace;
 mod owned_workspace_cpu;
 mod program_manifest;
 mod shared_veil_smoke;
+mod source_execute_artifact;
+mod source_execute_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
@@ -842,6 +844,7 @@ const all_kernel_features: &[&str] = &[
     shared_veil_smoke::feature,
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
+    source_execute_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2594,6 +2597,31 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
         }
+        Some("source-mapping-execute-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            source_execute_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("source-mapping-execute-image") => {
+            reject_extra_arguments(arguments)?;
+            source_execute_smoke::build().map(|_| ())
+        }
+        Some("source-mapping-execute-smoke") => {
+            reject_extra_arguments(arguments)?;
+            source_execute_smoke::smoke()
+        }
+        Some("verify-source-mapping-execute-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-source-mapping-execute-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                source_execute_smoke::transcript_byte_limit,
+            )?;
+            source_execute_smoke::verify_transcript(&transcript)
+        }
         Some("linux-loader-entry-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3352,10 +3380,25 @@ fn build_semantic_presentation_image(
     build_image_with_context(&[semantic_surface_presentation_feature], Some(host))
 }
 
+fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
+    let mut expanded = features.to_vec();
+    // Cargo enables the retained-loader machinery for the controlled execute
+    // proof. Give payload selectors the same dependency view so lower proof
+    // payloads remain excluded even when only the new feature is requested.
+    if expanded.contains(&source_execute_smoke::feature)
+        && !expanded.contains(&linux_loader_entry_smoke::feature)
+    {
+        expanded.push(linux_loader_entry_smoke::feature);
+    }
+    expanded
+}
+
 fn build_image_with_context(
     kernel_features: &[&str],
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
 ) -> Result<built_image, String> {
+    let expanded_features = build_feature_dependencies(kernel_features);
+    let kernel_features = expanded_features.as_slice();
     let root = repository_root()?;
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
@@ -3401,7 +3444,14 @@ fn build_image_with_context(
     } else {
         None
     };
-    let linux_loader_entry_payload = if linux_loader_entry_smoke::selected(kernel_features) {
+    let source_execute_payload = if source_execute_smoke::selected(kernel_features) {
+        Some(source_execute_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let linux_loader_entry_payload = if source_execute_payload.is_none()
+        && linux_loader_entry_smoke::selected(kernel_features)
+    {
         Some(linux_loader_entry_artifact::package_image(&root, &build)?)
     } else {
         None
@@ -3518,9 +3568,14 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        linux_loader_entry_payload
+        source_execute_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                linux_loader_entry_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 native_editor_workspace_payload
                     .as_ref()
@@ -3615,6 +3670,7 @@ fn build_image_with_context(
             || shared_veil_smoke::selected(kernel_features)
             || linux_tls_smoke::selected(kernel_features)
             || linux_loader_entry_smoke::selected(kernel_features)
+            || source_execute_smoke::selected(kernel_features)
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
@@ -3627,6 +3683,9 @@ fn build_image_with_context(
             || native_relaunch_smoke::selected(kernel_features)
             || elf_relaunch_smoke::selected(kernel_features),
     )?;
+    if let Some(artifact) = source_execute_payload.as_ref() {
+        source_execute_artifact::inspect_image(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = linux_loader_entry_payload.as_ref() {
         linux_loader_entry_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -3778,7 +3837,9 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if linux_loader_entry_smoke::selected(kernel_features) {
+    let image = build.join(if source_execute_smoke::selected(kernel_features) {
+        "source-mapping-execute-test.img"
+    } else if linux_loader_entry_smoke::selected(kernel_features) {
         "linux-loader-entry-test.img"
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
@@ -6696,6 +6757,7 @@ fn inspect_normal_feature_exclusion(
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_loader_entry_artifact::verify_absent(&symbol_listing, &bytes)?;
+    source_execute_artifact::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -16121,6 +16183,10 @@ Usage:\n\
   cargo xtask build-native-runtime build the guarded native arena proof image\n\
   cargo xtask smoke-native-runtime prove startup, arena copies, faults and reclamation\n\
   cargo xtask verify-native-runtime-log <log> validate native startup and arena evidence\n\
+  cargo xtask source-mapping-execute-inspect package the controlled retained-source execute proof\n\
+  cargo xtask source-mapping-execute-image build the controlled retained-source execute image\n\
+  cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
+  cargo xtask verify-source-mapping-execute-transcript LOG verify controlled execute evidence\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -19777,6 +19843,140 @@ mod tests {
     }
 
     #[test]
+    fn source_execute_build_selection_matches_cargo_dependencies_and_proof_precedence() {
+        let execute = source_execute_smoke::feature;
+        let loader = linux_loader_entry_smoke::feature;
+        assert!(!source_execute_smoke::selected(
+            &build_feature_dependencies(&[])
+        ));
+        for requested in [vec![execute], vec![execute, loader], vec![loader, execute]] {
+            let features = build_feature_dependencies(&requested);
+            assert!(source_execute_smoke::selected(&features));
+            assert_eq!(features.iter().filter(|value| **value == loader).count(), 1);
+            assert_eq!(build_feature_dependencies(&features), features);
+        }
+        let lower = [
+            (
+                workspace_dev::feature,
+                workspace_dev::selected as fn(&[&str]) -> bool,
+            ),
+            (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (
+                owned_multi_region_smoke::feature,
+                owned_multi_region_smoke::selected,
+            ),
+            (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (mixed_workspace::feature, mixed_workspace::selected),
+            (
+                native_editor_workspace::feature,
+                native_editor_workspace::selected,
+            ),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (
+                native_runtime_smoke::feature,
+                native_runtime_smoke::selected,
+            ),
+            (
+                native_durable_smoke::feature,
+                native_durable_smoke::selected,
+            ),
+            (
+                native_durable_failure_smoke::feature,
+                native_durable_failure_smoke::selected,
+            ),
+            (
+                native_repeated_smoke::feature,
+                native_repeated_smoke::selected,
+            ),
+            (
+                native_interactive_smoke::feature,
+                native_interactive_smoke::selected,
+            ),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (elf_document_smoke::feature, elf_document_smoke::selected),
+            (
+                native_relaunch_smoke::feature,
+                native_relaunch_smoke::selected,
+            ),
+            (elf_relaunch_smoke::feature, elf_relaunch_smoke::selected),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+            (linux_tls_smoke::feature, linux_tls_smoke::selected),
+        ];
+        for (name, selected) in lower {
+            let features = build_feature_dependencies(&[execute, name]);
+            assert!(source_execute_smoke::selected(&features), "{name}");
+            assert!(!selected(&features), "{name}");
+        }
+        let combined = build_feature_dependencies(
+            &lower
+                .iter()
+                .map(|(name, _)| *name)
+                .chain([execute, loader])
+                .collect::<Vec<_>>(),
+        );
+        assert!(source_execute_smoke::selected(&combined));
+        for (name, selected) in lower {
+            assert!(!selected(&combined), "{name}");
+        }
+        for higher in [
+            "fault_test",
+            "circle_test",
+            "control_test",
+            "rite_test",
+            "memory_test",
+            "interrupt_test",
+            "supervision_test",
+            "shell_vessel_test",
+            "input_wait_test",
+            "display_vessel_test",
+            "supervised_renderer_test",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+            "desktop_dev",
+        ] {
+            let features = build_feature_dependencies(&[execute, loader, higher]);
+            assert!(!source_execute_smoke::selected(&features), "{higher}");
+            assert!(!linux_loader_entry_smoke::selected(&features), "{higher}");
+            let mut mixed = combined.clone();
+            mixed.push(higher);
+            assert!(!source_execute_smoke::selected(&mixed), "{higher}");
+        }
+        assert!(!source_execute_smoke::selected(all_kernel_features));
+        assert_eq!(build_feature_dependencies(&[loader]), [loader]);
+        assert!(linux_loader_entry_smoke::selected(&[loader]));
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -19839,6 +20039,7 @@ mod tests {
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
+            source_execute_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());

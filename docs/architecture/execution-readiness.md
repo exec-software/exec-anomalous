@@ -1,5 +1,23 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux executable mapping return (2026-11-21)
+
+[ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+reintegrates the retained-source execute adapter and its controlled physical
+proof. The userspace policy recognizes the current pinned libc's 393-page
+execute request. A separate native ticket authorizes the exact RAX-only
+reply after the kernel validates the complete composed mapping and its
+retained source.
+
+The unchanged loader receives its twelfth reply, `0x100028000`. It then
+requests `mmap(0x1001b1000, 0x4f000, 1, 0x812, 3, 0x1b1000)` from the
+same interpreter syscall site at `0x60025d2a`. The thirteenth request
+is recorded and the guest caller is retired. The controlled proof
+separately exercises RX instruction fetch, write protection, and both NX
+neighbours. The [Pinned Executable Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Executable%20Mapping%20Log.md)
+records the inputs and boundaries. Both profiles pass TCG and KVM at 96
+and 320 MiB. Main `true` entry and exit still await later loader replies.
+
 ## Boolean control and floating-point console output (2026-11-21)
 
 [ADR 0119](../adr/0119-add-boolean-control-and-float-console.md) adds
@@ -535,15 +553,15 @@ interpreter is preserved unlinked;
 its permissive parsing does not establish application readiness. The service is
 experimental and does not stabilize the native application ABI.
 
-The latest Linux regression preserves sequence-12
+The Linux regression for this native console checkpoint preserves sequence-12
 `mmap(0x100028000, 0x189000, 5, 0x812, 3, 0x28000)` at both RAM sizes, after
 eleven returns. This is an unanswered interpreter request, before main entry;
 the historical length was `0x198000` before the package re-pin.
 [ADR 0098](../adr/0098-model-source-backed-executable-replacement.md) adds a
-host-only permission model. Live retained replacement for the current request,
-hardware execution and protection evidence, and an authenticated reply are
-still required. The native ANEL ELF route and Linux image planning are
-implemented subsets, while dynamic linking, main executable entry and Linux
+host-only permission model. [ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+records the subsequent live adapter and authenticated reply. The native ANEL
+ELF route and Linux image planning are implemented subsets. Dynamic linking,
+main executable entry and Linux
 exit remain separate gates.
 
 ## Existing Linux execution evidence
