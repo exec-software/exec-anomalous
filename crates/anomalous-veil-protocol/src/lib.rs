@@ -330,3 +330,10 @@ pub mod source_mapping_execute;
     feature = "source-mapping"
 ))]
 pub mod loader_execute_policy;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_readonly_policy;

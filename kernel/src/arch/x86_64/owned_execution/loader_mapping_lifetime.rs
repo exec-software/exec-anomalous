@@ -57,6 +57,8 @@ pub(super) struct retained_mapping {
     binding: anomalous_veil_protocol::source_read::source_binding,
     creation: source_mapping_request,
     execute: Option<execute::loader_execute_state>,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    retained_reply: Option<retained_reply::loader_retained_reply_record>,
     caller_index: usize,
     caller_root: u64,
     before: frame_accounting,
@@ -254,6 +256,8 @@ impl owned_execution_group<3> {
             binding: context.binding,
             creation: request,
             execute: None,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            retained_reply: None,
             caller_index: caller,
             caller_root,
             before,
@@ -712,3 +716,7 @@ impl owned_execution_group<3> {
 // Both loader and controlled profiles use the same fresh-invocation owner.
 mod execute;
 pub(in crate::arch::x86_64) use execute::{execute_context, loader_execute_observation};
+#[cfg(not(feature = "source_mapping_execute_test"))]
+mod retained_reply;
+#[cfg(not(feature = "source_mapping_execute_test"))]
+pub(in crate::arch::x86_64) use retained_reply::loader_retained_reply_observation;

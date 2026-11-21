@@ -10,8 +10,8 @@ use anomalous_veil_protocol::file_service::{
 };
 use anomalous_veil_protocol::stage_operation;
 use anomalous_veil_protocol::{
-    loader_execute_policy, loader_mapping_policy, source_mapping, source_mapping_execute,
-    source_mapping_lifetime,
+    loader_execute_policy, loader_mapping_policy, loader_readonly_policy, source_mapping,
+    source_mapping_execute, source_mapping_lifetime,
 };
 
 const context_operation: u64 = 24;
@@ -652,6 +652,24 @@ fn execute_mapping(request: source_mapping_execute::source_mapping_execute_reque
     );
 }
 
+fn readonly_completion_probes(sequence: u64, creation: u64, execute: u64, result: u64) {
+    // Old creation and execute completions cannot stand in for the current
+    // pending invocation. This no-change reply carries no copyout stage and
+    // keeps the ordinary completion's reserved words clear.
+    mapping_completion_refusal(creation, result);
+    mapping_completion_refusal(execute, result);
+    for arguments in [
+        [sequence, result, 0, sequence, 0, 0],
+        [sequence, result, 0, 0, 1, 0],
+    ] {
+        mapping_lifetime_reply(
+            complete_operation,
+            arguments,
+            (native_status::invalid as u64, 0, 0),
+        );
+    }
+}
+
 pub(super) fn run(
     mut current: invocation,
     path: &mut [u8; loader_policy::pathname_read_budget],
@@ -951,7 +969,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7 | 8)
+                if matches!(mode, 0 | 7 | 8 | 9)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -981,8 +999,8 @@ pub(super) fn run(
                     assert_eq!(context.identity(), initial.identity());
                     assert_eq!(context.words[9], acknowledged);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
-                    // The original scenarios stop at this new boundary. Only
-                    // scenario8 selects the already observed Linux RX request.
+                    // The original scenarios stop at this new boundary.
+                    // Scenarios8/9 select the already observed Linux RX request.
                     assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
                     let after = report(
                         &service,
@@ -993,7 +1011,7 @@ pub(super) fn run(
                         acknowledged,
                     );
                     assert_eq!(&after[4..], &before[4..]);
-                    if mode == 8 {
+                    if matches!(mode, 8 | 9) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1047,8 +1065,76 @@ pub(super) fn run(
                             acknowledged,
                         );
                         assert_eq!(&next[4..], &before[4..]);
-                        // Capture the actual next request and retire it without
-                        // examining its syscall number, arguments or pathname.
+                        if mode == 9 {
+                            assert_eq!(acknowledged, execute.sequence());
+                            let result = loader_readonly_policy::readonly_file_mapping(
+                                current,
+                                retained,
+                                execute,
+                                &service,
+                                owner,
+                                handle.unwrap(),
+                                snapshot,
+                            )
+                            .expect("unrecognized retained read-only Linux mapping");
+                            write_report(next);
+                            readonly_completion_probes(
+                                current.sequence(),
+                                mapping.sequence(),
+                                execute.sequence(),
+                                result,
+                            );
+                            assert!(caller_context::query(current.sequence()) == context);
+                            assert_eq!(
+                                report(
+                                    &service,
+                                    owner,
+                                    handle,
+                                    mode,
+                                    current.sequence(),
+                                    acknowledged,
+                                ),
+                                next
+                            );
+                            check_source_buffer(0, 0);
+                            check_source_canaries(0);
+                            // Userspace selects the exact Linux result. The
+                            // ordinary native completion independently binds
+                            // fresh authority and revalidates the whole retained
+                            // composition; no range or new opcode is submitted.
+                            assert_eq!(
+                                complete(current.sequence(), result, 0, 0),
+                                publication_result::committed
+                            );
+                            acknowledged = current.sequence();
+                            current = request();
+                            assert_eq!(current.sequence(), acknowledged + 1);
+                            context = caller_context::query(current.sequence());
+                            assert_eq!(context.identity(), initial.identity());
+                            assert_eq!(context.words[9], acknowledged);
+                            // This is an actual stale replay under the next
+                            // pending invocation, not a second completion of
+                            // the already consumed scheduler capability.
+                            mapping_completion_refusal(acknowledged, result);
+                            assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
+                            let terminal = report(
+                                &service,
+                                owner,
+                                handle,
+                                mode,
+                                current.sequence(),
+                                acknowledged,
+                            );
+                            assert_eq!(&terminal[4..], &before[4..]);
+                            check_source_buffer(0, 0);
+                            check_source_canaries(0);
+                            // Capture the real boundary14 without interpreting
+                            // its syscall number, arguments or instruction source.
+                            write_report(terminal);
+                            retire(current.sequence());
+                        }
+                        // Scenario8 still captures boundary13 and retires it
+                        // without examining its syscall, arguments or pathname.
                         write_report(next);
                         retire(current.sequence());
                     }

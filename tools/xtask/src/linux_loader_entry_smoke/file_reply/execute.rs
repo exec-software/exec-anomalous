@@ -41,8 +41,8 @@ pub(super) fn verify_boundary(
     if (plan[72]..plan[73]).contains(&instruction) {
         return verify_boundary_hardware(record, plan, source);
     }
-    // This alternative is used only for scenario 8, sequence 13. Its execute
-    // event and sealed reply are mandatory later in the same exact transcript.
+    // This alternative is used only after the execute reply in scenarios 8/9.
+    // Its execute event and sealed reply are mandatory in the exact transcript.
     let returned = required_number(record, events[9], "instruction_pointer")?;
     let stack = required_number(record, events[9], "stack_pointer")?;
     let flags = required_number(record, events[9], "r11")?;
@@ -73,7 +73,7 @@ fn physical(address: u64) -> bool {
     address != 0 && address < memory_address_limit && address.is_multiple_of(memory_frame_size)
 }
 
-fn verify_paths(
+pub(super) fn verify_paths(
     ready: [u64; 12],
     terminal: [u64; 12],
     caller: u64,
@@ -182,8 +182,8 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         "execute epoch is empty",
     )?;
     check(
-        flow.raw_calls() == 13 && flow.replies.len() == 12,
-        "execute lifetime lacks twelve replies and one unreplied boundary",
+        matches!((flow.raw_calls(), flow.replies.len()), (13, 12) | (14, 13)),
+        "execute lifetime lacks its sealed reply and later unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
     verify_return(&flow.boundaries[11])?;

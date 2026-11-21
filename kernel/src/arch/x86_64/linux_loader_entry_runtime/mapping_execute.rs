@@ -14,7 +14,7 @@ use anomalous_veil_protocol::source_mapping_lifetime::source_mapping_handle;
 #[derive(Default)]
 pub(super) struct execute_observation {
     pub(super) ready: Option<loader_execute_observation>,
-    terminal: Option<loader_execute_observation>,
+    pub(super) terminal: Option<loader_execute_observation>,
     pub(super) committed: bool,
     next_sequence: u64,
     attempts: u64,
@@ -36,7 +36,7 @@ impl execute_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if scenario == 8 {
+        if matches!(scenario, 8 | 9) {
             self.committed
                 && self.next_sequence == 13
                 && self.attempts == 7
@@ -96,11 +96,11 @@ impl runtime {
             value.register_9,
         ];
         let result = (|| -> Result<(u64, u64), native_status> {
-            if self.scenario != 8
+            if !matches!(self.scenario, 8 | 9)
                 || self.sequence != 12
                 || self.mapping_execute.ready.is_some()
                 || self.mapping_execute.committed
-                || !self.mapping_lifetime.qualified(8)
+                || !self.mapping_lifetime.qualified(self.scenario)
                 || self.deliveries[self.delivery_index].staged
             {
                 return Err(native_status::invalid);
@@ -202,14 +202,14 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 8 {
+    if !matches!(state.scenario, 8 | 9) {
         return;
     }
     if state.fault_vector != 0 {
         let _ = write!(
             serial,
-            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.execute_fault","level":"error","scenario":8,"vector":{},"error_code":{},"cr2":{},"frame_hex":""#,
-            state.fault_vector, state.fault_frame[16], state.fault_cr2
+            r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.execute_fault","level":"error","scenario":{},"vector":{},"error_code":{},"cr2":{},"frame_hex":""#,
+            state.scenario, state.fault_vector, state.fault_frame[16], state.fault_cr2
         );
         emit_words(serial, &state.fault_frame);
         let _ = writeln!(serial, r#""}}"#);
@@ -223,7 +223,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         .mapping_execute
         .terminal
         .unwrap_or_else(|| fail("loader_execute_missing_terminal"));
-    if !state.mapping_execute.qualified(8)
+    if !state.mapping_execute.qualified(state.scenario)
         || terminal.creation_sequence != ready.creation_sequence
         || terminal.sequence != ready.sequence
         || terminal.creation_correlation != ready.creation_correlation
@@ -247,7 +247,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.execute","level":"info","scenario":8,"creation_sequence":{},"sequence":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"source_offset":{},"confirmed_pages":{},"invalidations":2,"committed":true,"verified_bytes":{},"source_fnv64":{},"destination_fnv64":{},"attempts":{},"rejections":{},"resume_rejections":{},"creation_correlation_hex":""#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.execute","level":"info","scenario":{},"creation_sequence":{},"sequence":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"source_offset":{},"confirmed_pages":{},"invalidations":2,"committed":true,"verified_bytes":{},"source_fnv64":{},"destination_fnv64":{},"attempts":{},"rejections":{},"resume_rejections":{},"creation_correlation_hex":""#,
+        state.scenario,
         terminal.creation_sequence,
         terminal.sequence,
         terminal.mutation_epoch,
