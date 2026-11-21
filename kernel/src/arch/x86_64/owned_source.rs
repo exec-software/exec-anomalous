@@ -346,6 +346,25 @@ impl owned_source {
         Ok(sealed_source_reader { owner: self })
     }
 
+    /// Revalidate the sealed source against the authentic allocator while its
+    /// lexical reader and all destination owners remain retained. Numeric grant
+    /// equality or a readable physical range cannot establish allocator lineage.
+    #[cfg(feature = "linux_loader_entry_test")]
+    pub(super) fn verify_sealed_binding(
+        &self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), source_error> {
+        self.reader()?;
+        let retained = self.storage.as_ref().ok_or(source_error::invalid_state)?;
+        if !allocator
+            .is_bound(&retained.lease)
+            .map_err(source_error::frame)?
+        {
+            return Err(source_error::invalid_binding);
+        }
+        Ok(())
+    }
+
     /// Withdraw access before the first fallible clear. A failed release keeps
     /// its unbound lease and cleanup progress, while append/seal/read stay shut.
     /// Repeated successful cleanup is harmless; this owner cannot be reopened.
@@ -1254,5 +1273,53 @@ mod tests {
                 Err(source_error::invalid_budget)
             ));
         }
+    }
+    #[cfg(feature = "linux_loader_entry_test")]
+    #[test]
+    fn sealed_binding_revalidation_requires_original_allocator_and_retained_sealed_lease() {
+        let mut ledger = [0; frames / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut foreign_ledger = [0; frames / 4];
+        let foreign = self::allocator(&mut foreign_ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut owner = source(3);
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        // SAFETY: Private model RAM and one genuine allocator; source bytes do
+        // not alias their destination and no consumer survives the test.
+        unsafe {
+            owner.allocate(&mut allocator, &mut memory).unwrap();
+            owner
+                .append(uploader(), grant, 0, b"rx!", &mut memory)
+                .unwrap();
+        }
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        owner.seal(uploader(), grant).unwrap();
+        assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        assert!(matches!(
+            owner.verify_sealed_binding(&foreign),
+            Err(source_error::frame(_))
+        ));
+        let retained = owner.storage.as_ref().unwrap();
+        allocator.unbind(&retained.lease).unwrap();
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_binding)
+        );
+        allocator.bind(&retained.lease).unwrap();
+        assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        // SAFETY: Reader borrows ended and the same real owner/allocator remain.
+        unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        assert_eq!(allocator.accounting(), initial);
     }
 }

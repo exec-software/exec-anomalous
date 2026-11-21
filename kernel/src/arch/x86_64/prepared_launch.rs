@@ -43,6 +43,17 @@ enum launch_phase {
 struct multi_region_profile {
     mapping_count: u16,
     stack_region: usize,
+    #[cfg(any(test, feature = "source_mapping_execute_test"))]
+    controlled_source: bool,
+}
+
+/// Trusted controller selection, never decoded from source or executable bytes.
+#[cfg(any(test, feature = "owned_source_test"))]
+#[derive(Clone, Copy)]
+pub(super) enum source_launch_profile {
+    multi_region,
+    #[cfg(any(test, feature = "source_mapping_execute_test"))]
+    controlled_execute,
 }
 
 /// No fallible Drop: retain this value and its allocator/access/lifecycle tables
@@ -181,8 +192,31 @@ impl prepared_launch {
         launch.multi_region = Some(multi_region_profile {
             mapping_count,
             stack_region,
+            #[cfg(any(test, feature = "source_mapping_execute_test"))]
+            controlled_source: false,
         });
         launch
+    }
+
+    /// Preserve nine-region ownership while explicitly selecting either the
+    /// existing disjoint-code proof or the exact controlled single-code caller.
+    #[cfg(any(test, feature = "owned_source_test"))]
+    pub(super) fn new_source(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        stack_region: usize,
+        profile: source_launch_profile,
+    ) -> Self {
+        let launch = Self::new_multi_region(mapping, admission, stack_region);
+        match profile {
+            source_launch_profile::multi_region => launch,
+            #[cfg(any(test, feature = "source_mapping_execute_test"))]
+            source_launch_profile::controlled_execute => {
+                let mut launch = launch;
+                launch.multi_region.as_mut().unwrap().controlled_source = true;
+                launch
+            }
+        }
     }
 
     #[cfg(feature = "owned_source_test")]
@@ -757,7 +791,17 @@ impl prepared_launch {
                     })
             })
             .count();
-        if intervals.intervals().len() < 2 || initialized_regions < 2 {
+        #[cfg(not(any(test, feature = "source_mapping_execute_test")))]
+        let require_multiple = true;
+        #[cfg(any(test, feature = "source_mapping_execute_test"))]
+        let require_multiple = !profile.controlled_source;
+        #[cfg(any(test, feature = "source_mapping_execute_test"))]
+        if profile.controlled_source
+            && !super::controlled_source_plan::matches(plan, self.admission, profile.stack_region)
+        {
+            return Err(launch_error::invalid_profile);
+        }
+        if require_multiple && (intervals.intervals().len() < 2 || initialized_regions < 2) {
             return Err(launch_error::invalid_profile);
         }
         let admission = user_entry_plan::with_executable_intervals(
@@ -893,6 +937,344 @@ mod tests {
 
         fn active_root(&self) -> u64 {
             self.active
+        }
+    }
+
+    // SAFETY: Source and destination owners share the same isolated modeled
+    // RAM/allocator. Every byte access is bounded; no host pointer is used.
+    unsafe impl super::super::owned_source::source_memory for fake_memory {
+        unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
+            // SAFETY: Same isolated complete-range clearing contract.
+            unsafe { mapping_memory::clear_and_verify(self, range) }
+        }
+
+        unsafe fn write(&mut self, range: physical_range, source: &[u8]) -> bool {
+            self.writes += 1;
+            let Some(end) = range.end().and_then(|end| usize::try_from(end).ok()) else {
+                return false;
+            };
+            let Ok(start) = usize::try_from(range.base) else {
+                return false;
+            };
+            if start >= end
+                || end > self.words.len() * 8
+                || end - start != source.len()
+                || self.fail_write == Some(self.writes)
+            {
+                return false;
+            }
+            for (offset, byte) in source.iter().enumerate() {
+                let address = start + offset;
+                let shift = (address % 8) * 8;
+                self.words[address / 8] =
+                    (self.words[address / 8] & !(0xff << shift)) | (u64::from(*byte) << shift);
+            }
+            true
+        }
+
+        unsafe fn read(&mut self, range: physical_range, destination: &mut [u8]) -> bool {
+            self.reads += 1;
+            let Some(end) = range.end().and_then(|end| usize::try_from(end).ok()) else {
+                return false;
+            };
+            let Ok(start) = usize::try_from(range.base) else {
+                return false;
+            };
+            if start >= end
+                || end > self.words.len() * 8
+                || end - start != destination.len()
+                || self.fail_read == Some(self.reads)
+            {
+                return false;
+            }
+            for (offset, byte) in destination.iter_mut().enumerate() {
+                let address = start + offset;
+                *byte = (self.words[address / 8] >> ((address % 8) * 8)) as u8;
+            }
+            true
+        }
+    }
+
+    fn controlled_mapping(plan: mapping_plan) -> staged_mapping {
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            32,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    #[test]
+    fn controlled_source_exact_plan_prepares_populates_commits_and_cleans_up() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source::{owned_source, source_budget, source_memory};
+        use super::super::owned_source_plan::owned_source_image;
+
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_loader_runtime();
+        let mut tasks = task_table::new();
+        let bytes: Vec<_> = (0..controlled::source_length)
+            .map(|index| (index as u8).wrapping_mul(17) ^ 0xa5)
+            .collect();
+        // SAFETY: The test is the sole provisioning controller of modeled RAM.
+        let mut source = unsafe {
+            owned_source::new_provisioned(
+                71,
+                controlled::source_length,
+                source_budget {
+                    max_bytes: controlled::source_length,
+                    max_pages: 3,
+                },
+            )
+        }
+        .unwrap();
+        // SAFETY: Source ownership and its nonaliasing input remain local.
+        unsafe {
+            source.allocate(&mut allocator, &mut memory).unwrap();
+            for (index, chunk) in bytes.chunks(page_size as usize).enumerate() {
+                source
+                    .append_provisioned(71, index as u64 * page_size, chunk, &mut memory)
+                    .unwrap();
+            }
+            source.seal_provisioned(71).unwrap();
+        }
+        let after_source = allocator.accounting();
+        let image = owned_source_image::new(controlled::input(), source.reader().unwrap()).unwrap();
+        let (plan, admission, reader, spans, stack_region) = image.into_parts();
+        let mut owner = prepared_launch::new_source(
+            controlled_mapping(plan),
+            admission,
+            stack_region,
+            source_launch_profile::controlled_execute,
+        );
+        let tables = owner.mapping().residency().unwrap().table_count();
+        // SAFETY: Real sealed-reader calls populate every declared source byte
+        // into disjoint owned model ranges. Every word, including zero-fill,
+        // is written and independently read back before prepare can publish.
+        unsafe {
+            owner.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    for (index, region) in mapping.plan().regions().enumerate() {
+                        let range = mapping.data_range(index).unwrap();
+                        for offset in (0..range.length).step_by(8) {
+                            let destination = region.extent().start() + offset;
+                            let mut word = [0; 8];
+                            for span in spans {
+                                let start = destination.max(span.destination);
+                                let end = (destination + 8).min(span.destination + span.length);
+                                if start < end {
+                                    reader
+                                        .read(
+                                            span.source_offset + start - span.destination,
+                                            &mut word[(start - destination) as usize
+                                                ..(end - destination) as usize],
+                                            memory,
+                                        )
+                                        .unwrap();
+                                }
+                            }
+                            let physical = physical_range::new(range.base + offset, 8);
+                            assert!(source_memory::write(memory, physical, &word));
+                            let mut readback = [0; 8];
+                            assert!(source_memory::read(memory, physical, &mut readback));
+                            assert_eq!(readback, word);
+                        }
+                    }
+                    true
+                },
+            )
+        }
+        .unwrap();
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(owner.mapping().retained_leases(), 10);
+        assert_eq!(circles.accounting().mappings, 9);
+        assert_eq!(
+            allocator.accounting().data_owned,
+            after_source.data_owned + 25
+        );
+        assert_eq!(allocator.accounting().table_owned, tables);
+        let ranges: Vec<_> = (0..9)
+            .map(|index| owner.mapping().data_range(index).unwrap())
+            .collect();
+        for (index, range) in ranges.iter().copied().enumerate() {
+            for (word_index, word) in memory.words[memory.range(range).unwrap()]
+                .iter()
+                .enumerate()
+            {
+                let expected = if index == 0 {
+                    u64::from_le_bytes(
+                        bytes[word_index * 8..word_index * 8 + 8]
+                            .try_into()
+                            .unwrap(),
+                    )
+                } else {
+                    0
+                };
+                assert_eq!(*word, expected, "region {index}, word {word_index}");
+            }
+        }
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        assert_eq!(tasks.snapshot(task).unwrap().bounds(), admission.bounds());
+        assert_eq!(owner.stack_region(), controlled::stack_region);
+        assert!(admission.accepts_return(controlled::caller_code, controlled::caller_stack_end));
+        assert!(
+            admission.accepts_return(controlled::caller_code + 4095, controlled::caller_stack_end)
+        );
+        assert!(
+            !admission.accepts_return(controlled::caller_code + 4096, controlled::caller_stack_end)
+        );
+        assert!(!admission.accepts_return(0x1000000, controlled::caller_stack_end));
+        // SAFETY: This test never activates roots or attaches task contexts.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, after_source, &tasks, &circles);
+        for range in ranges {
+            assert!(
+                memory.words[memory.range(range).unwrap()]
+                    .iter()
+                    .all(|word| *word == 0)
+            );
+        }
+        let mut preserved = [0; 4096];
+        // SAFETY: The source lease is still sealed and independent of cleanup.
+        unsafe { reader.read(0, &mut preserved, &mut memory) }.unwrap();
+        assert_eq!(preserved.as_slice(), &bytes[..4096]);
+        // SAFETY: The last reader use has ended; all destination owners withdrew.
+        unsafe { source.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(allocator.accounting(), initial);
+    }
+
+    #[test]
+    fn controlled_source_rejects_legacy_selection_and_inexact_geometry_before_allocation() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source_plan::owned_source_image;
+        use crate::task::{executable_interval, executable_interval_set};
+
+        for variant in 0..=9 {
+            let mut regions = controlled::regions;
+            let mut reservations = controlled::reservations;
+            let mut input = controlled::input();
+            match variant {
+                1 => regions[2].virtual_address += page_size,
+                2 => {
+                    regions[1].page_count = 3;
+                    input.budget.data_pages = 26;
+                }
+                3 => regions[2].permissions.writable = true,
+                4 => regions[2].permissions.executable = true,
+                5 => reservations[0].page_count += 1,
+                6 => {
+                    input.executable = executable_interval_set::new(&[executable_interval {
+                        start: controlled::caller_code,
+                        end: controlled::caller_code + page_size - 1,
+                    }])
+                    .unwrap();
+                }
+                7 => input.entry += 1,
+                8 => input.stack_pointer -= 16,
+                9 => {
+                    input.executable = executable_interval_set::new(&[
+                        executable_interval {
+                            start: controlled::caller_code,
+                            end: controlled::caller_code + 16,
+                        },
+                        executable_interval {
+                            start: controlled::caller_code + 32,
+                            end: controlled::caller_code + page_size,
+                        },
+                    ])
+                    .unwrap();
+                }
+                _ => {}
+            }
+            input.regions = &regions;
+            input.reservations = &reservations;
+            let mut owner =
+                super::super::owned_source::with_test_sealed_reader(&[0xa5; 12288], |reader| {
+                    let image = owned_source_image::new(input, reader).unwrap();
+                    let (plan, admission, _, _, stack_region) = image.into_parts();
+                    prepared_launch::new_source(
+                        controlled_mapping(plan),
+                        admission,
+                        stack_region,
+                        if variant == 0 {
+                            source_launch_profile::multi_region
+                        } else {
+                            source_launch_profile::controlled_execute
+                        },
+                    )
+                });
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_loader_runtime();
+            let mut tasks = task_table::new();
+            // SAFETY: Invalid profiles must reject before all model RAM access.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid controlled profile reached population")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            // SAFETY: Rejected preparation acquired no hardware consumers.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn controlled_source_rejects_uninitialized_intervals_before_launch_allocation() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source_plan::{image_error, owned_source_image};
+        use crate::task::{executable_interval, executable_interval_set};
+
+        for variant in 0..3 {
+            let mut spans = controlled::spans;
+            let mut input = controlled::input();
+            let expected = match variant {
+                0 => {
+                    spans[0].length -= 1;
+                    image_error::uninitialized_code
+                }
+                1 => {
+                    spans[0].source_offset = u64::MAX;
+                    image_error::source_extent
+                }
+                _ => {
+                    input.executable = executable_interval_set::new(&[executable_interval {
+                        start: controlled::caller_code,
+                        end: controlled::caller_code + page_size + 1,
+                    }])
+                    .unwrap();
+                    image_error::uninitialized_code
+                }
+            };
+            input.spans = &spans;
+            // This helper also verifies source cleanup/accounting. Rejection
+            // produces no image from which launch allocation could begin.
+            super::super::owned_source::with_test_sealed_reader(&[0xa5; 12288], |reader| {
+                assert_eq!(owned_source_image::new(input, reader).err(), Some(expected));
+            });
         }
     }
 

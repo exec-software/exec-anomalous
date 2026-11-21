@@ -56,14 +56,14 @@ mod application_fault;
 // from default and several test builds, and `prepared_launch`'s retained
 // arena kind uses exactly this condition. `test` keeps the pure golden tests
 // reachable under `cargo test --lib` with no features.
-// Available wherever `owned_execution` is, which is what consumes it, plus
-// `test` so the pure golden tests are reachable under `cargo test --lib`.
-// `owned_execution` itself is `not(test)`, so the two never overlap.
+// The fault controller takes precedence over owned execution, so geometry
+// may compile without a live consumer when those proof features are combined.
 #[cfg(any(
     test,
     feature = "owned_dispatcher_test",
     feature = "owned_workspace_test"
 ))]
+#[cfg_attr(feature = "fault_test", allow(dead_code))]
 mod arena_profile;
 #[cfg(all(
     feature = "circle_test",
@@ -251,8 +251,15 @@ mod dispatcher_runtime;
     ))
 ))]
 #[cfg_attr(
-    feature = "linux_loader_entry_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ),
     path = "x86_64/linux_loader_entry_runtime.rs"
+)]
+#[cfg_attr(
+    feature = "source_mapping_execute_test",
+    path = "x86_64/source_mapping_execute_runtime.rs"
 )]
 #[cfg_attr(
     not(feature = "linux_loader_entry_test"),
@@ -284,9 +291,27 @@ mod linux_loader_plan;
 mod linux_loader_reply;
 #[cfg(any(
     test,
-    feature = "linux_loader_entry_test",
     feature = "native_program_test",
-    feature = "native_manifest_test"
+    feature = "native_manifest_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    )
 ))]
 mod linux_loader_source;
 #[cfg(feature = "linux_application_test")]
@@ -419,6 +444,8 @@ global_asm!(
     include_str!("x86_64/user_mapping_entry.S"),
     options(att_syntax)
 );
+#[cfg(any(test, feature = "source_mapping_execute_test"))]
+mod controlled_source_plan;
 #[cfg(all(
     feature = "memory_test",
     not(feature = "input_wait_test"),

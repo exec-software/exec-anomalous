@@ -9,7 +9,10 @@ use anomalous_veil_protocol::file_service::{
     source_error,
 };
 use anomalous_veil_protocol::stage_operation;
-use anomalous_veil_protocol::{loader_mapping_policy, source_mapping, source_mapping_lifetime};
+use anomalous_veil_protocol::{
+    loader_execute_policy, loader_mapping_policy, source_mapping, source_mapping_execute,
+    source_mapping_lifetime,
+};
 
 const context_operation: u64 = 24;
 const context_size: usize = 80;
@@ -557,6 +560,98 @@ fn resumed_mapping_refusal_probes(
     mapping_completion_refusal(mapping.sequence(), mapping.base());
 }
 
+fn execute_mapping_call(
+    request: source_mapping_execute::source_mapping_execute_request,
+    arguments: [u64; 6],
+) -> call_record {
+    use source_mapping_execute::{execute_byte_count, source_mapping_execute_operation};
+
+    // Earlier file callbacks have ended. This task exclusively owns this BSS
+    // buffer, and the native transport copies its complete 96-byte prefix before
+    // decoding it. The remaining buffer stays clear; no libc-sized local is
+    // needed on the native service's stack.
+    fill_source_buffer(0);
+    for (index, word) in request.words().iter().enumerate() {
+        for (byte, value) in word.to_le_bytes().iter().enumerate() {
+            // SAFETY: The twelve words fit inside the linker-bounded private
+            // BSS buffer. No Rust borrow or file publication survives this call.
+            unsafe { ptr::write_volatile(source_buffer().add(index * 8 + byte), *value) };
+        }
+    }
+    let reply = call(source_mapping_execute_operation, arguments);
+    let mut preserved = true;
+    for (index, word) in request.words().iter().enumerate() {
+        for (byte, value) in word.to_le_bytes().iter().enumerate() {
+            // SAFETY: The native operation only reads this request. Observe
+            // every submitted byte after the call, including refused copies.
+            preserved &=
+                unsafe { ptr::read_volatile(source_buffer().add(index * 8 + byte)) } == *value;
+        }
+    }
+    for index in execute_byte_count..source_read::source_chunk_limit {
+        // SAFETY: Observe the rest of the exclusively owned BSS buffer. Defer
+        // any assertion until the complete temporary request has been cleared.
+        preserved &= unsafe { ptr::read_volatile(source_buffer().add(index)) } == 0;
+    }
+    // Clear the submitted bytes on every ordinary native return, including a
+    // rejected request, before inspecting its status or attempting completion.
+    fill_source_buffer(0);
+    check_source_buffer(0, 0);
+    check_source_canaries(0);
+    assert!(preserved, "execute request buffer changed");
+    reply
+}
+
+fn execute_mapping(request: source_mapping_execute::source_mapping_execute_request) {
+    use source_mapping_execute::execute_byte_count;
+
+    let sequence = request.sequence();
+    let address = source_buffer() as u64;
+    let length = execute_byte_count as u64;
+    let arguments = [sequence, address, length, 0, 0, 0];
+    for (arguments, status) in [
+        (
+            [sequence - 1, address, length, 0, 0, 0],
+            native_status::invalid,
+        ),
+        (
+            [sequence, address, length - 1, 0, 0, 0],
+            native_status::invalid,
+        ),
+        ([sequence, address, length, 1, 0, 0], native_status::invalid),
+        // The complete 96-byte copy must fail for both an absent first byte
+        // and the reserved eight-byte data tail followed by an absent page.
+        (
+            [sequence, 0x802000, length, 0, 0, 0],
+            native_status::bad_copy,
+        ),
+        (
+            [sequence, source_boundary_witness, length, 0, 0, 0],
+            native_status::bad_copy,
+        ),
+    ] {
+        let reply = execute_mapping_call(request, arguments);
+        assert_eq!(
+            (reply.status, reply.value, reply.auxiliary),
+            (status as u64, 0, 0)
+        );
+    }
+    let reply = execute_mapping_call(request, arguments);
+    assert_eq!(
+        (reply.status, reply.value, reply.auxiliary),
+        (
+            native_status::ok as u64,
+            request.page_count(),
+            request.byte_length(),
+        )
+    );
+    let duplicate = execute_mapping_call(request, arguments);
+    assert_eq!(
+        (duplicate.status, duplicate.value, duplicate.auxiliary),
+        (native_status::invalid as u64, 0, 0)
+    );
+}
+
 pub(super) fn run(
     mut current: invocation,
     path: &mut [u8; loader_policy::pathname_read_budget],
@@ -856,7 +951,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7)
+                if matches!(mode, 0 | 7 | 8)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -886,8 +981,8 @@ pub(super) fn run(
                     assert_eq!(context.identity(), initial.identity());
                     assert_eq!(context.words[9], acknowledged);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
-                    // Capture this new boundary for the kernel's observation;
-                    // do not execute any policy for its syscall or arguments.
+                    // The original scenarios stop at this new boundary. Only
+                    // scenario8 selects the already observed Linux RX request.
                     assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
                     let after = report(
                         &service,
@@ -898,6 +993,65 @@ pub(super) fn run(
                         acknowledged,
                     );
                     assert_eq!(&after[4..], &before[4..]);
+                    if mode == 8 {
+                        let retained =
+                            source_mapping_execute::source_mapping_retained_context::new(
+                                mapping,
+                                source.binding,
+                                mapping_handle,
+                            )
+                            .expect("invalid retained mapping observations");
+                        let execute = loader_execute_policy::executable_file_mapping(
+                            current,
+                            source.binding,
+                            retained,
+                            &service,
+                            owner,
+                            handle.unwrap(),
+                            snapshot,
+                        )
+                        .expect("unrecognized executable Linux mapping");
+                        execute_mapping(execute);
+                        mapping_completion_refusal(
+                            current.sequence(),
+                            execute.base() + source_mapping::page_size,
+                        );
+                        assert_eq!(
+                            report(
+                                &service,
+                                owner,
+                                handle,
+                                mode,
+                                current.sequence(),
+                                acknowledged,
+                            ),
+                            after
+                        );
+                        assert_eq!(
+                            complete(current.sequence(), execute.base(), 0, 0),
+                            publication_result::committed
+                        );
+                        acknowledged = current.sequence();
+                        current = request();
+                        assert_eq!(current.sequence(), acknowledged + 1);
+                        context = caller_context::query(current.sequence());
+                        assert_eq!(context.identity(), initial.identity());
+                        assert_eq!(context.words[9], acknowledged);
+                        assert!(service.file(owner, handle.unwrap()).ok() == Some(snapshot));
+                        let next = report(
+                            &service,
+                            owner,
+                            handle,
+                            mode,
+                            current.sequence(),
+                            acknowledged,
+                        );
+                        assert_eq!(&next[4..], &before[4..]);
+                        // Capture the actual next request and retire it without
+                        // examining its syscall number, arguments or pathname.
+                        write_report(next);
+                        retire(current.sequence());
+                    }
                     if mode == 7 {
                         expected_fault(after);
                     }

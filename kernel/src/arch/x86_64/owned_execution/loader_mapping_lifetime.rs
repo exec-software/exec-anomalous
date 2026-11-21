@@ -1,5 +1,6 @@
-//! One retained source owner and one caller subtree, admitted for hardware only
-//! by an exact creation-bound reply transaction.
+//! One retained source owner and one caller subtree. Original publication uses
+//! an exact creation-bound reply; executable replacement requires a distinct
+//! fresh sealed invocation and full-frame-preserving completion.
 
 use super::*;
 use crate::arch::x86_64::dispatcher_runtime::fail;
@@ -54,6 +55,8 @@ pub(super) struct retained_mapping {
     incarnation: u64,
     correlation: [u64; 4],
     binding: anomalous_veil_protocol::source_read::source_binding,
+    creation: source_mapping_request,
+    execute: Option<execute::loader_execute_state>,
     caller_index: usize,
     caller_root: u64,
     before: frame_accounting,
@@ -92,10 +95,11 @@ impl retained_mapping {
 
     pub(super) fn resume_committed(&self) -> bool {
         self.resume == resume_phase::committed
-            && self
-                .graft
-                .as_ref()
-                .is_some_and(pdpt_graft::hardware_admitted)
+            && self.graft.as_ref().is_some_and(|graft| {
+                graft.hardware_admitted()
+                    && graft.phase()
+                        == crate::arch::x86_64::owned_mapping::pdpt_graft::graft_phase::published
+            })
     }
 
     pub(super) fn mapping(&self) -> &super::super::owned_mapping::staged_mapping {
@@ -108,10 +112,12 @@ impl retained_mapping {
 }
 
 impl owned_execution_group<3> {
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn has_loader_mapping(&self) -> bool {
         self.loader_mapping.is_some()
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn loader_mapping_resumed(&self) -> bool {
         self.loader_mapping
             .as_ref()
@@ -246,6 +252,8 @@ impl owned_execution_group<3> {
             incarnation: context.incarnation,
             correlation: context.authorization.correlation_words(),
             binding: context.binding,
+            creation: request,
+            execute: None,
             caller_index: caller,
             caller_root,
             before,
@@ -552,6 +560,7 @@ impl owned_execution_group<3> {
         observation
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn loader_mapping_inspected(&self) -> bool {
         self.loader_mapping
             .as_ref()
@@ -690,6 +699,7 @@ impl owned_execution_group<3> {
         Ok(slot.observation)
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn authenticate_loader_mapping(
         &self,
         context: lifetime_context<'_>,
@@ -698,3 +708,7 @@ impl owned_execution_group<3> {
         self.lifetime_index(&context, circles).map(|_| ())
     }
 }
+
+// Both loader and controlled profiles use the same fresh-invocation owner.
+mod execute;
+pub(in crate::arch::x86_64) use execute::{execute_context, loader_execute_observation};

@@ -25,7 +25,7 @@ pub(super) struct lifetime_observation {
 
 impl lifetime_observation {
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 0 | 7) {
+        if matches!(scenario, 0 | 7 | 8) {
             self.sequence == 11
                 && self.generation == 1
                 && self.retentions == 1
@@ -162,6 +162,7 @@ impl runtime {
                 self.mapping_lifetime.generation = 1;
                 self.mapping_lifetime.retentions = 1;
                 self.mapping_lifetime.mapping = observation;
+                self.mapping_creation = Some(request);
                 return Ok((1, self.incarnation));
             }
             if !self.execution.has_loader_mapping() {

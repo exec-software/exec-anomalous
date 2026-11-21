@@ -30,14 +30,15 @@ checks and the final audit pass. The
 [Mapping Resume Log](../notebook/Development/2026-10-18%20Mapping%20Resume%20Log.md)
 records evidence, substantial development-image differences and retained failures.
 
-The caller is suspended at sequence 12 after eleven Linux returns. The next
-request is `mmap(0x100028000, 0x198000, 5, 0x812, 3, 0x28000)`, requesting a
-fixed private read/execute mapping. Select the next bounded userspace Linux
-policy from that observation while preserving retained ownership and fault
-cleanup. Further mapping/protection, dynamic linking, main `true` entry, Linux
-exit and Electron/Antimatter execution remain open. Candidate-leaf Accessed
-evidence is separate from proof that the interpreter resumed. Foreign syscall
-and ELF policy remain in userspace; Windows and macOS follow the Linux baseline.
+[ADR 0120](adr/0120-return-the-pinned-linux-executable-mapping.md) advances the
+current pinned loader through its 393-page read/execute libc request. The
+caller receives twelve replies and stops at sequence 13,
+`mmap(0x1001b1000, 0x4f000, 1, 0x812, 3, 0x1b1000)`. The next bounded
+policy can confirm those 79 existing read-only pages under the fresh
+invocation and return the exact base. Further mapping and protection,
+dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
+execution remain open. Foreign syscall and ELF policy remain in
+userspace. Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching

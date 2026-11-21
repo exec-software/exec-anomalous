@@ -26,14 +26,15 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Seven complete source-import/service lifetimes also run under KVM.
+// Nine complete source-import/service lifetimes also run under KVM.
 const timeout: Duration = Duration::from_secs(180);
-// Local proof budgets, including eight clean service lifetimes and bounded
+// Local proof budgets, including nine clean service lifetimes and bounded
 // actual caller/stage byte witnesses. They are not global path or file limits.
 pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&source_execute_smoke::feature)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -143,7 +144,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file open/read/pread64/fstat, sequence11 mmap return, fresh request observation and post-resume containment verified at 96/320 MiB; no policy is executed for the observed next request, with no libc startup or true completion claim"
+        "Unchanged interpreter file replies, sequence11 mapping and sequence12 sealed executable mapping return verified at 96/320 MiB; sequence13 is captured without a reply or further Linux policy, with no libc startup or true completion claim"
     );
     Ok(())
 }

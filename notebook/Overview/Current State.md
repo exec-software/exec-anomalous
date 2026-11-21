@@ -8,6 +8,21 @@ domain: foundations
 
 # Anomalous — Current State
 
+## Current Linux checkpoint — executable libc mapping
+
+[ADR 0120](../../docs/adr/0120-return-the-pinned-linux-executable-mapping.md)
+brings the earlier executable-mapping implementation into this checkout
+for the current pinned glibc. The unchanged interpreter receives its
+twelfth reply for a 393-page RX mapping of libc and resumes. It stops
+at a new read-only request covering 79 pages from `0x1001b1000`.
+
+The earlier eight loader lifetimes still pass alongside the new scoped
+reply. The controlled proof separately executes immutable source-backed
+instructions and checks write protection and both non-executable
+neighbours. The [Pinned Executable Mapping Log](../Development/2026-11-21%20Pinned%20Executable%20Mapping%20Log.md)
+records the proof, the 33 passing jobs, and the separate application CPU
+fixture's TCG limitation reproduced on the starting commit.
+
 ## Current host checkpoint — boolean control and floating-point console output
 
 [ADR 0119](../../docs/adr/0119-add-boolean-control-and-float-console.md)
