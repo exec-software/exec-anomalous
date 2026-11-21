@@ -8,7 +8,22 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — executable libc mapping
+## Current Linux checkpoint — read-only libc mapping
+
+[ADR 0121](../../docs/adr/0121-return-the-pinned-linux-read-only-mapping.md)
+adds the tenth loader lifetime for the pinned glibc. Sequence 13 returns
+the base of 79 previously mapped read-only pages, with only RAX changed
+and no new page-table writes or invalidations. The preceding executable
+interval and retained source are preserved.
+
+The unchanged interpreter reaches sequence 14 for a writable mapping of
+six pages. The file offset `0x1ff000` is one page earlier than the virtual
+offset `0x200000` within the original libc mapping. The request remains
+unanswered. The [Pinned Read-only Mapping Log](../Development/2026-11-21%20Pinned%20Read-only%20Mapping%20Log.md)
+records the results and limits. Eight guest boots and all 21 repository
+qualification jobs passed on the frozen source.
+
+## Previous Linux checkpoint — executable libc mapping
 
 [ADR 0120](../../docs/adr/0120-return-the-pinned-linux-executable-mapping.md)
 brings the earlier executable-mapping implementation into this checkout

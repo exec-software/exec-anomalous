@@ -31,14 +31,16 @@ checks and the final audit pass. The
 records evidence, substantial development-image differences and retained failures.
 
 [ADR 0120](adr/0120-return-the-pinned-linux-executable-mapping.md) advances the
-current pinned loader through its 393-page read/execute libc request. The
-caller receives twelve replies and stops at sequence 13,
-`mmap(0x1001b1000, 0x4f000, 1, 0x812, 3, 0x1b1000)`. The next bounded
-policy can confirm those 79 existing read-only pages under the fresh
-invocation and return the exact base. Further mapping and protection,
-dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
-execution remain open. Foreign syscall and ELF policy remain in
-userspace. Windows and macOS follow the Linux baseline.
+current pinned loader through its 393-page read/execute libc request.
+[ADR 0121](adr/0121-return-the-pinned-linux-read-only-mapping.md) confirms the
+following 79 retained read-only pages and returns their base. The caller
+receives thirteen replies and stops at sequence 14,
+`mmap(0x100200000, 0x6000, 3, 0x812, 3, 0x1ff000)`. The next writable
+mapping needs private backing from the requested file offset, which is one
+page earlier than the destination's offset within the current file mapping.
+Further mapping and protection, dynamic linking, main `true` entry, Linux
+exit, and Electron/Antimatter execution remain open. Foreign syscall and
+ELF policy remain in userspace. Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching

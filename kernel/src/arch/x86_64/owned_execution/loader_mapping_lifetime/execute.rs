@@ -76,6 +76,27 @@ pub(in crate::arch::x86_64) struct loader_execute_observation {
 }
 
 impl retained_mapping {
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    pub(super) fn accepts_retained_reply(&self, sequence: u64, correlation: [u64; 4]) -> bool {
+        self.resume_committed()
+            && self.execute.as_ref().is_some_and(|execute| {
+                execute.ready
+                    && sequence > execute.request.sequence()
+                    && correlation != execute.correlation
+                    && correlation[0] == execute.correlation[0]
+                    && correlation[1] == execute.correlation[1]
+                    && correlation[2] > execute.correlation[2]
+            })
+    }
+
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    pub(super) fn revoke_execute_resume(&mut self) {
+        self.resume = resume_phase::revoked;
+        if let Some(execute) = self.execute.as_mut() {
+            execute.ready = false;
+        }
+    }
+
     pub(in crate::arch::x86_64::owned_execution) fn accepts_execute_return(
         &self,
         address: u64,
@@ -90,7 +111,7 @@ impl retained_mapping {
 }
 
 impl owned_execution_group<3> {
-    fn execute_index(
+    pub(super) fn execute_index(
         &mut self,
         context: &execute_context<'_>,
         circles: &circle_table,

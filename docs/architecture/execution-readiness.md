@@ -1,5 +1,23 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux read-only mapping return (2026-11-21)
+
+[ADR 0121](../adr/0121-return-the-pinned-linux-read-only-mapping.md)
+reuses the retained owner for the 79 pages immediately after the
+executable libc interval. A fresh sealed ticket returns `0x1001b1000`
+on sequence 13 with only RAX changed. The mapping, source bytes, and
+execute epoch are preserved. The reply makes no page-table writes or
+invalidations.
+
+The unchanged interpreter resumes to sequence 14,
+`mmap(0x100200000, 0x6000, 3, 0x812, 3, 0x1ff000)`. The virtual
+offset is one page ahead of the requested file offset. The six-page
+writable mapping needs backing bytes from that shifted file range.
+The proof records the request and retires the caller. The
+[Pinned Read-only Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Read-only%20Mapping%20Log.md)
+records the evidence. Both proof profiles pass TCG and KVM at 96 and
+320 MiB, and all 21 repository qualification jobs pass.
+
 ## Pinned Linux executable mapping return (2026-11-21)
 
 [ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)

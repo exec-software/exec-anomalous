@@ -23,8 +23,9 @@ desktop, or a security boundary for sensitive workloads.
   loading, service ownership, persistence, and workspace integration.
 - Linux ELF planning and interpreter proofs exercise an unchanged Linux
   interpreter with constrained userspace policy. The loader receives its
-  first executable libc mapping and reaches the following read-only mapping
-  request. Dynamic startup and general Linux applications remain open.
+  executable and read-only libc mapping replies and reaches the following
+  writable mapping request. Dynamic startup and general Linux applications
+  remain open.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final

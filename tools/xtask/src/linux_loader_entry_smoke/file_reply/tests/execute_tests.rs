@@ -1,13 +1,13 @@
 use super::*;
 
-fn word_hex(words: &[u64]) -> String {
+pub(super) fn word_hex(words: &[u64]) -> String {
     hex(&words
         .iter()
         .flat_map(|word| word.to_le_bytes())
         .collect::<Vec<_>>())
 }
 
-fn execute_fixture() -> (
+pub(super) fn execute_fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -16,7 +16,7 @@ fn execute_fixture() -> (
     execute_fixture_with_site(false)
 }
 
-fn execute_fixture_with_site(
+pub(super) fn execute_fixture_with_site(
     rx: bool,
 ) -> (
     Vec<structured_record>,
@@ -292,6 +292,18 @@ fn find(records: &[structured_record], name: &str, sequence: Option<u64>) -> usi
                 })
         })
         .unwrap()
+}
+
+// Keep the accepted nine-lifetime checkpoint independently exercised while the
+// production oracle now requires the tenth retained-reply lifetime as well.
+fn verify(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    expected_faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_lifetimes(transcript, plan, source, file, expected_faults, 9)
 }
 
 #[test]
