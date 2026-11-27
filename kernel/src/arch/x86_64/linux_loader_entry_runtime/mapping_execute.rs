@@ -13,6 +13,7 @@ use anomalous_veil_protocol::source_mapping_lifetime::source_mapping_handle;
 
 #[derive(Default)]
 pub(super) struct execute_observation {
+    pub(super) request: Option<source_mapping_execute_request>,
     pub(super) ready: Option<loader_execute_observation>,
     pub(super) terminal: Option<loader_execute_observation>,
     pub(super) committed: bool,
@@ -36,8 +37,9 @@ impl execute_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 8 | 9) {
+        if matches!(scenario, 8..=10) {
             self.committed
+                && self.request.is_some_and(|request| request.sequence() == 12)
                 && self.next_sequence == 13
                 && self.attempts == 7
                 && self.rejections == 6
@@ -46,7 +48,8 @@ impl execute_observation {
                     .ready
                     .is_some_and(|ready| ready.creation_sequence == 11 && ready.sequence == 12)
         } else {
-            self.ready.is_none()
+            self.request.is_none()
+                && self.ready.is_none()
                 && self.terminal.is_none()
                 && !self.committed
                 && self.next_sequence == 0
@@ -96,7 +99,7 @@ impl runtime {
             value.register_9,
         ];
         let result = (|| -> Result<(u64, u64), native_status> {
-            if !matches!(self.scenario, 8 | 9)
+            if !matches!(self.scenario, 8..=10)
                 || self.sequence != 12
                 || self.mapping_execute.ready.is_some()
                 || self.mapping_execute.committed
@@ -156,6 +159,7 @@ impl runtime {
             })
             .unwrap_or_else(|e| fail(e.reason()))?;
             self.mapping_execute.ready = Some(observation);
+            self.mapping_execute.request = Some(request);
             Ok((observation.page_count, observation.byte_length))
         })();
         if !self.authenticated_request(sequence)
@@ -202,7 +206,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 8 | 9) {
+    if !matches!(state.scenario, 8..=10) {
         return;
     }
     if state.fault_vector != 0 {
@@ -237,7 +241,16 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || terminal.page_count != ready.page_count
         || terminal.verified_bytes != state.file_binding.length()
         || terminal.source_fnv64 != state.file_binding.fnv64()
-        || terminal.destination_fnv64 != state.file_binding.fnv64()
+        || ready.destination_fnv64 != state.file_binding.fnv64()
+        || if state.scenario == 10 {
+            state
+                .mapping_write
+                .terminal
+                .as_ref()
+                .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64)
+        } else {
+            terminal.destination_fnv64 != state.file_binding.fnv64()
+        }
         || terminal.addresses != ready.addresses
         || !state.scratch_is_clear()
         || state.mapping_readback != [0; 4096]
@@ -260,7 +273,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         terminal.page_count,
         terminal.verified_bytes,
         terminal.source_fnv64,
-        terminal.destination_fnv64,
+        ready.destination_fnv64,
         state.mapping_execute.attempts,
         state.mapping_execute.rejections,
         state.mapping_execute.resume_rejections
@@ -284,8 +297,16 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     emit_frame(serial, &state.reply_frames[11][0]);
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[11][1]);
+    let _ = write!(serial, "\"");
+    if state.scenario == 10 {
+        let _ = write!(
+            serial,
+            r#", "terminal_destination_fnv64":{}"#,
+            terminal.destination_fnv64
+        );
+    }
     let _ = writeln!(
         serial,
-        r#"","whole_tree_verified":true,"source_bytes_preserved":true,"scratch_cleared":true,"terminal_release":true}}"#
+        r#", "whole_tree_verified":true,"source_bytes_preserved":true,"scratch_cleared":true,"terminal_release":true}}"#
     );
 }

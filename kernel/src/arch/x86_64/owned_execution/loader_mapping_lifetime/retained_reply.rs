@@ -29,6 +29,15 @@ pub(super) struct loader_retained_reply_record {
     committed: bool,
 }
 
+impl loader_retained_reply_record {
+    pub(super) fn precedes(&self, sequence: u64, correlation: [u64; 4]) -> bool {
+        self.committed
+            && sequence > self.sequence
+            && correlation[..2] == self.correlation[..2]
+            && correlation[2] > self.correlation[2]
+    }
+}
+
 /// Private, move-only and confined to one excluded owner method. It cannot be
 /// returned to the runtime, recreated from evidence or reused by a later call.
 #[must_use]

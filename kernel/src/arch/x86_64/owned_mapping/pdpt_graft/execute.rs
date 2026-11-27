@@ -13,22 +13,13 @@ use anomalous_veil_protocol::source_mapping_execute::{
     source_mapping_execute_request, source_mapping_retained_context,
 };
 
-struct pending_leaf {
-    slot: usize,
-    before: u64,
-    after: u64,
-}
+use super::replacement::{replacement_kind, replacement_progress, replacement_step};
 
 pub(super) struct execute_state {
-    epoch: u64,
-    // Retain the exact metadata with the transaction; neither value establishes
-    // source ownership or authentication of a globally fresh invocation.
-    retained: source_mapping_retained_context,
-    request: source_mapping_execute_request,
-    table_index: usize,
-    first_slot: usize,
-    confirmed: usize,
-    pending: Option<pending_leaf>,
+    pub(super) epoch: u64,
+    pub(super) retained: source_mapping_retained_context,
+    pub(super) request: source_mapping_execute_request,
+    pub(super) progress: replacement_progress,
 }
 
 impl execute_state {
@@ -39,24 +30,13 @@ impl execute_state {
         original: u64,
         allow_pending: bool,
     ) -> Result<(u64, Option<u64>), graft_error> {
-        if table != self.table_index {
-            return Ok((original, None));
-        }
-        if slot >= self.first_slot && slot < self.first_slot + self.confirmed {
-            return Ok((original & !paging::no_execute, None));
-        }
-        let alternative =
-            if let Some(pending) = self.pending.as_ref().filter(|pending| pending.slot == slot) {
-                if pending.before & !accessed != original
-                    || pending.after != pending.before & !paging::no_execute
-                {
-                    return Err(graft_error::invalid_geometry);
-                }
-                allow_pending.then_some(pending.after & !accessed)
-            } else {
-                None
-            };
-        Ok((original, alternative))
+        self.progress.expected(
+            replacement_kind::execute,
+            table,
+            slot,
+            original,
+            allow_pending,
+        )
     }
 }
 
@@ -132,27 +112,21 @@ impl pdpt_graft {
             epoch,
             retained,
             request,
-            table_index: index,
-            first_slot,
-            confirmed: 0,
-            pending: None,
+            progress: replacement_progress {
+                table_index: index,
+                first_slot,
+                page_count: request.page_count() as usize,
+                confirmed: 0,
+                pending: None,
+            },
         });
         self.phase = graft_phase::execute_prepared;
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn check_execute(
-        &self,
-        caller: &staged_mapping,
-        candidate: &staged_mapping,
-        allocator: &frame_allocator<'_>,
-        memory: &impl mapping_memory,
-        epoch: u64,
-        phase: graft_phase,
-    ) -> Result<(), graft_error> {
+    pub(super) fn check_execute_metadata(&self, epoch: u64) -> Result<(), graft_error> {
         let state = self.execute.as_ref().ok_or(graft_error::invalid_state)?;
-        if self.phase != phase || state.epoch != epoch || epoch == 0 {
+        if state.epoch != epoch || epoch == 0 || self.write.is_some() {
             return Err(graft_error::invalid_state);
         }
         if source_mapping_execute_request::decode(
@@ -161,27 +135,18 @@ impl pdpt_graft {
             state.retained,
             state.request.words(),
         ) != Ok(state.request)
+            || state.progress.page_count != state.request.page_count() as usize
         {
             return Err(graft_error::invalid_geometry);
         }
-        self.validate_identity(caller, candidate)?;
-        require_inactive(caller, candidate, memory)?;
-        caller
-            .verify_ownership(allocator)
-            .map_err(graft_error::mapping)?;
-        candidate
-            .verify_ownership(allocator)
-            .map_err(graft_error::mapping)?;
         Ok(())
     }
 
-    /// Remove the external edge for reconfiguration, without ending ownership.
-    /// Any attempted edge store/readback failure is terminal-only uncertainty.
+    /// Remove the external edge for reconfiguration; uncertainty remains terminal-only.
     ///
     /// # Safety
-    /// The full `begin_execute` exclusion/ownership contract remains in force.
-    /// No caller or saved continuation can run, even on a failed return. Retain
-    /// both owners and source until explicit terminal withdrawal and cleanup.
+    /// The complete `begin_execute` ownership/exclusion contract holds.
+    /// No consumer may run, even after a failed store/readback.
     pub(in crate::arch::x86_64) unsafe fn execute_detach(
         &mut self,
         caller: &staged_mapping,
@@ -190,36 +155,24 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        self.check_execute(
-            caller,
-            candidate,
-            allocator,
-            memory,
-            epoch,
-            graft_phase::execute_prepared,
-        )?;
-        self.phase = graft_phase::execute_uncertain;
-        // SAFETY: No consumer is runnable and both exact trees remain retained.
-        unsafe { self.verify_composition(caller, candidate, memory, true, false) }?;
-        // SAFETY: Only the independently owned exact caller edge is addressed.
-        if !unsafe { memory.write_entry(self.parent_table, parent_slot, 0) }
-            || unsafe { memory.read_entry(self.parent_table, parent_slot) } != Some(0)
-        {
-            return Err(graft_error::replacement_unknown);
+        // SAFETY: The typed caller supplies every retained-owner and invalidation obligation.
+        unsafe {
+            self.replacement_detach(
+                replacement_kind::execute,
+                caller,
+                candidate,
+                allocator,
+                memory,
+                epoch,
+            )
         }
-        // SAFETY: Verify the entire original caller and unchanged candidate.
-        unsafe { self.verify_composition(caller, candidate, memory, false, false) }?;
-        self.phase = graft_phase::execute_detached;
-        Ok(())
     }
 
-    /// Advance only after actual detachment invalidation, never a terminal release.
+    /// Confirm actual detachment invalidation, without terminal release.
     ///
     /// # Safety
-    /// The `begin_execute` contract holds. An independent root is current and
-    /// the activation owner has completed all required invalidation after edge
-    /// removal. No stale hardware/software consumer can reach candidate storage.
-    /// This method verifies memory; it does not execute an invalidation itself.
+    /// The complete `begin_execute` ownership/exclusion contract holds.
+    /// Required invalidation has completed after edge removal; no stale consumer remains.
     pub(in crate::arch::x86_64) unsafe fn confirm_execute_detach_invalidation(
         &mut self,
         caller: &staged_mapping,
@@ -228,28 +181,24 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        self.check_execute(
-            caller,
-            candidate,
-            allocator,
-            memory,
-            epoch,
-            graft_phase::execute_detached,
-        )?;
-        self.phase = graft_phase::execute_uncertain;
-        // SAFETY: Caller asserted completed invalidation with all owners held.
-        unsafe { self.verify_composition(caller, candidate, memory, false, false) }?;
-        self.phase = graft_phase::execute_changing;
-        Ok(())
+        // SAFETY: The typed caller supplies every retained-owner and invalidation obligation.
+        unsafe {
+            self.replacement_detach_invalidation(
+                replacement_kind::execute,
+                caller,
+                candidate,
+                allocator,
+                memory,
+                epoch,
+            )
+        }
     }
 
-    /// Replace exactly the next leaf and independently read it back. Full trees
-    /// are verified before and after; no local table-sized scratch is allocated.
+    /// Change exactly the next owned leaf and independently read it back.
     ///
     /// # Safety
-    /// The complete `begin_execute` contract and detached invalidation hold.
-    /// All consumers remain revoked and candidate storage is exclusively held.
-    /// Failure forbids retry/resume; only terminal detachment may follow.
+    /// The complete `begin_execute` ownership/exclusion contract holds.
+    /// Detached invalidation completed; every consumer remains revoked.
     pub(in crate::arch::x86_64) unsafe fn execute_next_leaf(
         &mut self,
         caller: &staged_mapping,
@@ -258,66 +207,24 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        self.check_execute(
-            caller,
-            candidate,
-            allocator,
-            memory,
-            epoch,
-            graft_phase::execute_changing,
-        )?;
-        self.phase = graft_phase::execute_uncertain;
-        // SAFETY: The exact completed prefix is immutable during this check.
-        unsafe { self.verify_composition(caller, candidate, memory, false, false) }?;
-        let state = self.execute.as_ref().unwrap();
-        if state.pending.is_some() || state.confirmed >= state.request.page_count() as usize {
-            return Err(graft_error::invalid_state);
+        // SAFETY: The typed caller supplies every retained-owner and invalidation obligation.
+        unsafe {
+            self.replacement_next_leaf(
+                replacement_kind::execute,
+                caller,
+                candidate,
+                allocator,
+                memory,
+                epoch,
+            )
         }
-        let index = state.table_index;
-        let slot = state.first_slot + state.confirmed;
-        let table = candidate
-            .table_address(index)
-            .map_err(graft_error::mapping)?;
-        let expected = self.candidate_expectation(candidate, index, slot, false)?;
-        // SAFETY: Address is derived from candidate lease, not an observed PTE.
-        let before = unsafe { memory.read_entry(table, slot) }
-            .filter(|actual| expected.matches(*actual))
-            .ok_or(graft_error::mapping(mapping_error::read_failed))?;
-        let after = before & !paging::no_execute;
-        // Record before calling the fallible physical backend: false may still
-        // mean the store took effect, and readback may fail after a true store.
-        self.execute.as_mut().unwrap().pending = Some(pending_leaf {
-            slot,
-            before,
-            after,
-        });
-        // SAFETY: Detached, invalidated, exclusively owned leaf; only NX changes.
-        if !unsafe { memory.write_entry(table, slot, after) }
-            || unsafe { memory.read_entry(table, slot) } != Some(after)
-        {
-            return Err(graft_error::replacement_unknown);
-        }
-        let state = self.execute.as_mut().unwrap();
-        state.confirmed += 1;
-        state.pending = None;
-        // SAFETY: Known exact store/readback advances only this one-leaf prefix.
-        unsafe { self.verify_composition(caller, candidate, memory, false, false) }?;
-        self.phase = if self.execute.as_ref().unwrap().confirmed
-            == self.execute.as_ref().unwrap().request.page_count() as usize
-        {
-            graft_phase::execute_changed
-        } else {
-            graft_phase::execute_changing
-        };
-        Ok(())
     }
 
-    /// Republish the exact edge after complete detached RX-tree verification.
-    /// Publication and its following invalidation still grant no consumer use.
+    /// Republish the complete verified candidate without admitting execution.
     ///
     /// # Safety
-    /// The `begin_execute` contract holds. All original owners, source and
-    /// allocator bindings remain unchanged and all consumers remain revoked.
+    /// The complete `begin_execute` ownership/exclusion contract holds.
+    /// All source/mapping owners remain held and all consumers remain barred.
     pub(in crate::arch::x86_64) unsafe fn publish_execute(
         &mut self,
         caller: &staged_mapping,
@@ -326,38 +233,24 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        self.check_execute(
-            caller,
-            candidate,
-            allocator,
-            memory,
-            epoch,
-            graft_phase::execute_changed,
-        )?;
-        self.phase = graft_phase::execute_uncertain;
-        // SAFETY: Complete prefix and every neighbour/private ancestor are held.
-        unsafe { self.verify_composition(caller, candidate, memory, false, false) }?;
-        // SAFETY: Exact retained caller slot, verified absent before publication.
-        if !unsafe { memory.write_entry(self.parent_table, parent_slot, self.directory_entry) }
-            || unsafe { memory.read_entry(self.parent_table, parent_slot) }
-                != Some(self.directory_entry)
-        {
-            return Err(graft_error::replacement_unknown);
+        // SAFETY: The typed caller supplies every retained-owner and invalidation obligation.
+        unsafe {
+            self.replacement_publish(
+                replacement_kind::execute,
+                caller,
+                candidate,
+                allocator,
+                memory,
+                epoch,
+            )
         }
-        // SAFETY: Publication cannot select either inactive root.
-        unsafe { self.verify_composition(caller, candidate, memory, true, false) }?;
-        self.phase = graft_phase::execute_published;
-        Ok(())
     }
 
-    /// Record post-publication invalidation and complete verification. The ready
-    /// state is deliberately NOT accepted by copies or root-selection validators.
+    /// Confirm actual post-publication invalidation; keep readiness fenced.
     ///
     /// # Safety
-    /// The `begin_execute` contract holds and the activation owner has completed
-    /// actual required invalidation after publication under the same exclusion.
-    /// All consumers and saved frames remain barred pending a future fresh,
-    /// sealed, one-use completion. This method itself performs no invalidation.
+    /// The complete `begin_execute` ownership/exclusion contract holds.
+    /// Required invalidation completed after publication; sealed completion is still pending.
     pub(in crate::arch::x86_64) unsafe fn confirm_execute_publish_invalidation(
         &mut self,
         caller: &staged_mapping,
@@ -366,20 +259,19 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<(), graft_error> {
-        self.check_execute(
-            caller,
-            candidate,
-            allocator,
-            memory,
-            epoch,
-            graft_phase::execute_published,
-        )?;
-        self.phase = graft_phase::execute_uncertain;
-        // SAFETY: Both trees and invalidated consumer state are retained.
-        unsafe { self.verify_composition(caller, candidate, memory, true, false) }?;
-        self.phase = graft_phase::execute_ready;
-        Ok(())
+        // SAFETY: The typed caller supplies every retained-owner and invalidation obligation.
+        unsafe {
+            self.replacement_publish_invalidation(
+                replacement_kind::execute,
+                caller,
+                candidate,
+                allocator,
+                memory,
+                epoch,
+            )
+        }
     }
+
     /// Recheck a ready transaction while the fresh caller invocation is sealed.
     /// This does not open the consumer gate or consume a scheduler capability.
     ///
@@ -395,16 +287,19 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         epoch: u64,
     ) -> Result<u64, graft_error> {
-        self.check_execute(
+        self.check_replacement(
+            replacement_kind::execute,
             caller,
             candidate,
             allocator,
             memory,
             epoch,
-            graft_phase::execute_ready,
+            replacement_step::ready,
         )?;
         let state = self.execute.as_ref().ok_or(graft_error::invalid_state)?;
-        if state.confirmed != state.request.page_count() as usize || state.pending.is_some() {
+        if state.progress.confirmed != state.request.page_count() as usize
+            || state.progress.pending.is_some()
+        {
             return Err(graft_error::invalid_state);
         }
         // SAFETY: Both exact inactive trees/source remain independently retained.
@@ -453,8 +348,8 @@ impl pdpt_graft {
         if self.phase != graft_phase::execute_ready
             || state.epoch != epoch
             || epoch == 0
-            || state.confirmed != state.request.page_count() as usize
-            || state.pending.is_some()
+            || state.progress.confirmed != state.request.page_count() as usize
+            || state.progress.pending.is_some()
         {
             return Err(graft_error::invalid_state);
         }
@@ -465,8 +360,8 @@ impl pdpt_graft {
     pub(in crate::arch::x86_64) fn committed_execute_contains(&self, address: u64) -> bool {
         self.phase == graft_phase::published
             && self.execute.as_ref().is_some_and(|state| {
-                state.pending.is_none()
-                    && state.confirmed == state.request.page_count() as usize
+                state.progress.pending.is_none()
+                    && state.progress.confirmed == state.request.page_count() as usize
                     && address >= state.request.base()
                     && address < state.request.base() + state.request.byte_length()
             })
@@ -488,7 +383,7 @@ impl pdpt_graft {
     ) -> Result<[u64; 4], graft_error> {
         if !matches!(
             self.phase,
-            graft_phase::execute_ready | graft_phase::published
+            graft_phase::execute_ready | graft_phase::write_ready | graft_phase::published
         ) || self.execute.is_none()
             || address < window_base
             || address >= self.populated_end

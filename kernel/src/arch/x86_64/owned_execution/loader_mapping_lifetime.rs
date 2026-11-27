@@ -57,6 +57,7 @@ pub(super) struct retained_mapping {
     binding: anomalous_veil_protocol::source_read::source_binding,
     creation: source_mapping_request,
     execute: Option<execute::loader_execute_state>,
+    write: Option<write::loader_write_state>,
     #[cfg(not(feature = "source_mapping_execute_test"))]
     retained_reply: Option<retained_reply::loader_retained_reply_record>,
     caller_index: usize,
@@ -256,6 +257,7 @@ impl owned_execution_group<3> {
             binding: context.binding,
             creation: request,
             execute: None,
+            write: None,
             #[cfg(not(feature = "source_mapping_execute_test"))]
             retained_reply: None,
             caller_index: caller,
@@ -720,3 +722,8 @@ pub(in crate::arch::x86_64) use execute::{execute_context, loader_execute_observ
 mod retained_reply;
 #[cfg(not(feature = "source_mapping_execute_test"))]
 pub(in crate::arch::x86_64) use retained_reply::loader_retained_reply_observation;
+
+#[allow(dead_code)]
+mod write;
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use write::loader_write_observation;

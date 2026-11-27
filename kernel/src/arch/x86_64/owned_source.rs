@@ -511,6 +511,18 @@ impl owned_source {
 }
 
 impl sealed_source_reader<'_> {
+    /// Revalidate this actual sealed lease against the retained mappings' own
+    /// allocator before inspecting physical independence. The returned extent
+    /// is geometry only: it grants no direct access or cleanup authority.
+    #[cfg(feature = "linux_loader_entry_test")]
+    pub(super) fn verified_retained_range(
+        &self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<physical_range, source_error> {
+        self.owner.verify_sealed_binding(allocator)?;
+        self.owner.owned_range()
+    }
+
     pub(super) const fn length(&self) -> u64 {
         self.owner.length
     }
@@ -1302,8 +1314,17 @@ mod tests {
         );
         owner.seal(uploader(), grant).unwrap();
         assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        let reader = owner.reader().unwrap();
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            owner.retained_range().ok_or(source_error::invalid_state)
+        );
         assert!(matches!(
             owner.verify_sealed_binding(&foreign),
+            Err(source_error::frame(_))
+        ));
+        assert!(matches!(
+            reader.verified_retained_range(&foreign),
             Err(source_error::frame(_))
         ));
         let retained = owner.storage.as_ref().unwrap();
@@ -1312,8 +1333,16 @@ mod tests {
             owner.verify_sealed_binding(&allocator),
             Err(source_error::invalid_binding)
         );
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            Err(source_error::invalid_binding)
+        );
         allocator.bind(&retained.lease).unwrap();
         assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            owner.retained_range().ok_or(source_error::invalid_state)
+        );
         // SAFETY: Reader borrows ended and the same real owner/allocator remain.
         unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
         assert_eq!(

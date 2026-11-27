@@ -34,6 +34,20 @@ pub(in crate::arch::x86_64) enum graft_phase {
     execute_ready,
     #[cfg(feature = "linux_loader_entry_test")]
     execute_uncertain,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_prepared,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_detached,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_changing,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_changed,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_published,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_ready,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +79,8 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     hardware_admitted: bool,
     #[cfg(feature = "linux_loader_entry_test")]
     execute: Option<execute::execute_state>,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write: Option<write::write_state>,
 }
 
 /// The single candidate-entry expectation used by inspection, copies and
@@ -141,6 +157,8 @@ impl pdpt_graft {
             hardware_admitted: false,
             #[cfg(feature = "linux_loader_entry_test")]
             execute: None,
+            #[cfg(feature = "linux_loader_entry_test")]
+            write: None,
         })
     }
 
@@ -375,7 +393,14 @@ impl pdpt_graft {
             | graft_phase::execute_changed
             | graft_phase::execute_published
             | graft_phase::execute_ready
-            | graft_phase::execute_uncertain => true,
+            | graft_phase::execute_uncertain
+            | graft_phase::write_prepared
+            | graft_phase::write_detached
+            | graft_phase::write_changing
+            | graft_phase::write_changed
+            | graft_phase::write_published
+            | graft_phase::write_ready
+            | graft_phase::write_uncertain => true,
             _ => false,
         }
     }
@@ -473,13 +498,20 @@ impl pdpt_graft {
         {
             return Err(user_copy_error::non_user_address);
         }
-        // SAFETY: The edge is in the retained caller table, not an actual-entry
-        // supplied address. Check it even for copies of original caller pages.
+        // SAFETY: Refuse a known-bad external edge before reading any other
+        // table. This exact caller-owned address never follows an observed PTE.
         if !unsafe { memory.read_entry(self.parent_table, parent_slot) }
             .is_some_and(|entry| self.matches_external_entry(entry))
         {
             return Err(user_copy_error::translation_mismatch);
         }
+        // SAFETY: The public entry point authenticated either the current
+        // caller root or its inactive owner beneath an independent current root.
+        // Complete composition must hold even outside the requested paths,
+        // including absent entries and private candidate ancestry. This reads
+        // only retained table frames and does not rehash or copy source bytes.
+        unsafe { self.verify_composition_trees(caller, candidate, memory, true, false) }
+            .map_err(|_| user_copy_error::translation_mismatch)?;
         let mut result = checked_copy_spans {
             ranges: [physical_range::new(0, 0); copy_span_capacity],
             count: 0,
@@ -565,6 +597,7 @@ impl pdpt_graft {
         &self,
         candidate: &staged_mapping,
         table_index: usize,
+        slot: usize,
         expected: u64,
     ) -> u64 {
         if self.hardware_admitted
@@ -577,7 +610,23 @@ impl pdpt_graft {
                     matches!(node.level(), table_level::directory | table_level::leaf)
                 })
         {
-            accessed
+            let allowed = accessed;
+            #[cfg(feature = "linux_loader_entry_test")]
+            let allowed = if expected & writable != 0
+                && expected & paging::no_execute != 0
+                && candidate.plan.tables()[table_index].level() == table_level::leaf
+                && self
+                    .write
+                    .as_ref()
+                    .is_some_and(|state| state.permits_dirty(table_index, slot))
+            {
+                allowed | (1 << 6)
+            } else {
+                allowed
+            };
+            #[cfg(not(feature = "linux_loader_entry_test"))]
+            let _ = slot;
+            allowed
         } else {
             0
         }
@@ -599,6 +648,17 @@ impl pdpt_graft {
         } else {
             (original, None)
         };
+        #[cfg(feature = "linux_loader_entry_test")]
+        let (exact, terminal_alternative) = if let Some(state) = self.write.as_ref() {
+            // Write preparation requires the exact prior RX transaction complete;
+            // its earlier uncertain alternative can never coexist with this one.
+            if terminal_alternative.is_some() {
+                return Err(graft_error::invalid_state);
+            }
+            state.expected(index, slot, exact, allow_pending)?
+        } else {
+            (exact, terminal_alternative)
+        };
         #[cfg(not(feature = "linux_loader_entry_test"))]
         let (exact, terminal_alternative) = {
             let _ = allow_pending;
@@ -607,7 +667,7 @@ impl pdpt_graft {
         Ok(candidate_expectation {
             exact,
             terminal_alternative,
-            runtime_bits: self.candidate_runtime_bits(candidate, index, exact),
+            runtime_bits: self.candidate_runtime_bits(candidate, index, slot, exact),
         })
     }
 
@@ -658,11 +718,31 @@ impl pdpt_graft {
     ) -> Result<u64, graft_error> {
         self.validate_identity(caller, candidate)?;
         require_inactive(caller, candidate, memory)?;
+        // SAFETY: This caller requires both roots inactive. Copy preflight uses
+        // the same observer after separately authenticating its current root.
+        unsafe {
+            self.verify_composition_trees(caller, candidate, memory, published, allow_pending)
+        }
+    }
+
+    /// Inspect all retained entries independently of current-root mode. The
+    /// calling entry point must authenticate either two inactive roots or the
+    /// exact admitted current caller; the private candidate root is never current.
+    /// Actual ownership, physical alias and sole-BSP exclusion remain retained.
+    unsafe fn verify_composition_trees(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+        published: bool,
+        allow_pending: bool,
+    ) -> Result<u64, graft_error> {
+        self.validate_identity(caller, candidate)?;
         caller
             .verify_lease_geometry()
             .map_err(graft_error::mapping)?;
-        // SAFETY: Both complete owners are inactive and their retained geometry
-        // is checked separately from any actual table contents.
+        // SAFETY: Both complete owners and the authenticated current-root mode
+        // remain retained; geometry is checked independently of actual entries.
         unsafe { self.verify_candidate(candidate, memory, allow_pending) }?;
         for index in 0..caller.table_count() {
             let table = caller.table_address(index).map_err(graft_error::mapping)?;
@@ -702,7 +782,9 @@ impl pdpt_graft {
         address: u64,
         length: usize,
     ) -> Result<physical_range, user_copy_error> {
-        let plan = copy_plan::new(candidate.plan(), direction, address, length)?;
+        // The immutable RO plan establishes geometry only. Permissions come
+        // from the exact retained composition and requested direction below.
+        let plan = copy_plan::new(candidate.plan(), copy_direction::from_user, address, length)?;
         let span = plan.spans().first().ok_or(user_copy_error::unmapped)?;
         if plan.spans().len() != 1 || span.region != 0 {
             return Err(user_copy_error::translation_mismatch);
@@ -758,7 +840,7 @@ impl pdpt_graft {
             let permitted = if depth == 1 {
                 self.external_runtime_bits()
             } else if depth >= 2 {
-                self.candidate_runtime_bits(candidate, index, expected)
+                self.candidate_runtime_bits(candidate, index, slot, expected)
             } else {
                 owner.permitted_runtime_bits(index, expected)
             };
@@ -775,11 +857,14 @@ impl pdpt_graft {
         let permissions = paging::effective_permissions_from_path(&path);
         if !permissions.present
             || !permissions.user
-            || permissions.writable
             || permissions != paging::effective_permissions_from_path(&expected_path)
             || paging::entry_address(path[3]) != physical & !(page_size - 1)
         {
             return Err(user_copy_error::translation_mismatch);
+        }
+        if direction == copy_direction::to_user && (!permissions.writable || permissions.executable)
+        {
+            return Err(user_copy_error::permission_denied);
         }
         Ok(physical_range::new(physical, length as u64))
     }
@@ -903,6 +988,12 @@ fn require_disjoint(
 
 #[cfg(feature = "linux_loader_entry_test")]
 mod execute;
+#[cfg(feature = "linux_loader_entry_test")]
+mod replacement;
+#[cfg(feature = "linux_loader_entry_test")]
+mod write;
+#[cfg(feature = "linux_loader_entry_test")]
+pub(in crate::arch::x86_64) use write::retained_content_view;
 
 #[cfg(test)]
 mod tests;

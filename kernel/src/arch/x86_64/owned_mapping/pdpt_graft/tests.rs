@@ -984,7 +984,7 @@ fn admitted_active_copy_preserves_both_owners_and_only_permitted_hardware_bits()
                 memory.set(
                     table,
                     slot,
-                    expected | graft.candidate_runtime_bits(&candidate, index, expected),
+                    expected | graft.candidate_runtime_bits(&candidate, index, slot, expected),
                 );
             }
         }

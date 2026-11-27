@@ -65,6 +65,8 @@ mod program_manifest;
 mod shared_veil_smoke;
 mod source_execute_artifact;
 mod source_execute_smoke;
+mod source_write_artifact;
+mod source_write_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
@@ -845,6 +847,7 @@ const all_kernel_features: &[&str] = &[
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
     source_execute_smoke::feature,
+    source_write_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2597,6 +2600,29 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
         }
+        Some("source-mapping-write-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            source_write_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("source-mapping-write-image") => {
+            reject_extra_arguments(arguments)?;
+            source_write_smoke::build().map(|_| ())
+        }
+        Some("source-mapping-write-smoke") => {
+            reject_extra_arguments(arguments)?;
+            source_write_smoke::smoke()
+        }
+        Some("verify-source-mapping-write-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-source-mapping-write-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript =
+                read_bounded_optional_utf8_file(&path, source_write_smoke::transcript_byte_limit)?;
+            source_write_smoke::verify_transcript(&transcript)
+        }
         Some("source-mapping-execute-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3382,6 +3408,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&source_write_smoke::feature)
+        && !expanded.contains(&source_execute_smoke::feature)
+    {
+        expanded.push(source_execute_smoke::feature);
+    }
     // Cargo enables the retained-loader machinery for the controlled execute
     // proof. Give payload selectors the same dependency view so lower proof
     // payloads remain excluded even when only the new feature is requested.
@@ -3441,6 +3472,11 @@ fn build_image_with_context(
     };
     let workspace_payload = if workspace_dev::selected(kernel_features) {
         Some(workspace_dev::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let source_write_payload = if source_write_smoke::selected(kernel_features) {
+        Some(source_write_artifact::package_image(&root, &build)?)
     } else {
         None
     };
@@ -3568,9 +3604,14 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        source_execute_payload
+        source_write_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                source_execute_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 linux_loader_entry_payload
                     .as_ref()
@@ -3671,6 +3712,7 @@ fn build_image_with_context(
             || linux_tls_smoke::selected(kernel_features)
             || linux_loader_entry_smoke::selected(kernel_features)
             || source_execute_smoke::selected(kernel_features)
+            || source_write_smoke::selected(kernel_features)
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
@@ -3683,6 +3725,9 @@ fn build_image_with_context(
             || native_relaunch_smoke::selected(kernel_features)
             || elf_relaunch_smoke::selected(kernel_features),
     )?;
+    if let Some(artifact) = source_write_payload.as_ref() {
+        source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = source_execute_payload.as_ref() {
         source_execute_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -3837,7 +3882,9 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if source_execute_smoke::selected(kernel_features) {
+    let image = build.join(if source_write_smoke::selected(kernel_features) {
+        "source-mapping-write-test.img"
+    } else if source_execute_smoke::selected(kernel_features) {
         "source-mapping-execute-test.img"
     } else if linux_loader_entry_smoke::selected(kernel_features) {
         "linux-loader-entry-test.img"
@@ -6758,6 +6805,7 @@ fn inspect_normal_feature_exclusion(
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_loader_entry_artifact::verify_absent(&symbol_listing, &bytes)?;
     source_execute_artifact::verify_absent(&symbol_listing, &bytes)?;
+    source_write_artifact::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -16183,6 +16231,10 @@ Usage:\n\
   cargo xtask build-native-runtime build the guarded native arena proof image\n\
   cargo xtask smoke-native-runtime prove startup, arena copies, faults and reclamation\n\
   cargo xtask verify-native-runtime-log <log> validate native startup and arena evidence\n\
+  cargo xtask source-mapping-write-inspect package the controlled retained-source writable proof\n\
+  cargo xtask source-mapping-write-image build the controlled retained-source writable image\n\
+  cargo xtask source-mapping-write-smoke prove source RW writes, retained RX returns and protection faults\n\
+  cargo xtask verify-source-mapping-write-transcript LOG verify controlled writable evidence\n\
   cargo xtask source-mapping-execute-inspect package the controlled retained-source execute proof\n\
   cargo xtask source-mapping-execute-image build the controlled retained-source execute image\n\
   cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
@@ -19936,6 +19988,16 @@ mod tests {
             let features = build_feature_dependencies(&[execute, name]);
             assert!(source_execute_smoke::selected(&features), "{name}");
             assert!(!selected(&features), "{name}");
+            // Direct helpers must honor the higher write profile even when
+            // the caller has not expanded its execute/loader dependencies.
+            let write = source_write_smoke::feature;
+            for features in [
+                vec![write, name],
+                build_feature_dependencies(&[write, name]),
+            ] {
+                assert!(source_write_smoke::selected(&features), "{name}");
+                assert!(!selected(&features), "write must precede {name}");
+            }
         }
         let combined = build_feature_dependencies(
             &lower
@@ -19947,6 +20009,17 @@ mod tests {
         assert!(source_execute_smoke::selected(&combined));
         for (name, selected) in lower {
             assert!(!selected(&combined), "{name}");
+        }
+        let mut combined_write = combined.clone();
+        combined_write.push(source_write_smoke::feature);
+        assert!(source_write_smoke::selected(&combined_write));
+        assert!(!source_execute_smoke::selected(&combined_write));
+        assert!(!linux_loader_entry_smoke::selected(&combined_write));
+        for (name, selected) in lower {
+            assert!(
+                !selected(&combined_write),
+                "combined write must precede {name}"
+            );
         }
         for higher in [
             "fault_test",
@@ -20040,6 +20113,7 @@ mod tests {
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
             source_execute_smoke::feature,
+            source_write_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());
@@ -20637,5 +20711,65 @@ mod tests {
         }
         drop(probes);
         fs::remove_dir_all(directory).expect("remove synthetic OUT_DIR");
+    }
+    #[test]
+    fn source_write_profile_is_separate_and_expands_its_exact_dependencies() {
+        let write = source_write_smoke::feature;
+        for (lower, selected) in [
+            (
+                source_execute_smoke::feature,
+                source_execute_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
+        ] {
+            assert!(source_write_smoke::selected(&[write, lower]));
+            assert!(
+                !selected(&[write, lower]),
+                "unexpanded write must precede {lower}"
+            );
+        }
+        for request in [
+            vec![write],
+            vec![write, source_execute_smoke::feature],
+            vec![linux_loader_entry_smoke::feature, write],
+        ] {
+            let features = build_feature_dependencies(&request);
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert_eq!(
+                features
+                    .iter()
+                    .filter(|v| **v == source_execute_smoke::feature)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                features
+                    .iter()
+                    .filter(|v| **v == linux_loader_entry_smoke::feature)
+                    .count(),
+                1
+            );
+            assert!(source_write_smoke::selected(&features));
+            assert!(!source_execute_smoke::selected(&features));
+            assert!(!linux_loader_entry_smoke::selected(&features));
+            assert!(!native_application_smoke::selected(&features));
+        }
+        assert!(!source_write_smoke::selected(&[
+            source_execute_smoke::feature
+        ]));
+        for higher in [
+            "fault_test",
+            "desktop_dev",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+        ] {
+            assert!(!source_write_smoke::selected(&build_feature_dependencies(
+                &[write, higher]
+            )));
+        }
+        assert!(!source_write_smoke::selected(all_kernel_features));
     }
 }

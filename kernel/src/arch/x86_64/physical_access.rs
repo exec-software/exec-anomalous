@@ -25,6 +25,9 @@ const accessed: u64 = 1 << 5;
 const dirty: u64 = 1 << 6;
 const bootstrap_table_count: u64 = 6;
 
+#[cfg(feature = "linux_loader_entry_test")]
+pub(super) mod return_observation;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum access_error {
     invalid_state,

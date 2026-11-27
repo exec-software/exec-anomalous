@@ -1,5 +1,7 @@
 extern crate std;
 
+mod write_tests;
+
 use super::*;
 use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};
 use crate::arch::x86_64::paging::page_permissions;
@@ -375,12 +377,12 @@ unsafe fn seed_prefix(
     count: usize,
 ) {
     let state = graft.execute.as_mut().unwrap();
-    let table = candidate.table_address(state.table_index).unwrap();
+    let table = candidate.table_address(state.progress.table_index).unwrap();
     for offset in 0..count {
-        let slot = state.first_slot + offset;
+        let slot = state.progress.first_slot + offset;
         memory.set(table, slot, memory.get(table, slot) & !paging::no_execute);
     }
-    state.confirmed = count;
+    state.progress.confirmed = count;
     graft.phase = if count == 408 {
         graft_phase::execute_changed
     } else {
@@ -403,8 +405,11 @@ fn execute_actual_408_page_transaction_preserves_owners_and_fences_consumers() {
                 graft
                     .execute_next_leaf(caller, candidate, allocator, memory, epoch)
                     .unwrap();
-                assert_eq!(graft.execute.as_ref().unwrap().confirmed, count + 1);
-                assert!(graft.execute.as_ref().unwrap().pending.is_none());
+                assert_eq!(
+                    graft.execute.as_ref().unwrap().progress.confirmed,
+                    count + 1
+                );
+                assert!(graft.execute.as_ref().unwrap().progress.pending.is_none());
             }
             assert_barred(caller, candidate, memory, graft);
             graft
@@ -418,9 +423,9 @@ fn execute_actual_408_page_transaction_preserves_owners_and_fences_consumers() {
             assert_barred(caller, candidate, memory, graft);
             assert_eq!(memory.writes - writes, 410);
             let state = graft.execute.as_ref().unwrap();
-            let table = candidate.table_address(state.table_index).unwrap();
+            let table = candidate.table_address(state.progress.table_index).unwrap();
             for (word, (actual, original)) in memory.words.iter().zip(&before).enumerate() {
-                let first = (table / 8) as usize + state.first_slot;
+                let first = (table / 8) as usize + state.progress.first_slot;
                 let edge = (graft.parent_table / 8) as usize + parent_slot;
                 let expected = if word >= first && word < first + 408 {
                     original & !paging::no_execute
@@ -469,11 +474,11 @@ fn execute_all_leaf_store_failures_keep_exact_pending_progress_and_terminal_rele
                     );
                     assert_eq!(graft.phase, graft_phase::execute_uncertain);
                     let state = graft.execute.as_ref().unwrap();
-                    assert_eq!(state.confirmed, position);
-                    let pending = state.pending.as_ref().unwrap();
+                    assert_eq!(state.progress.confirmed, position);
+                    let pending = state.progress.pending.as_ref().unwrap();
                     assert_eq!(pending.slot, 40 + position);
                     assert_eq!(pending.after, pending.before & !paging::no_execute);
-                    let table = candidate.table_address(state.table_index).unwrap();
+                    let table = candidate.table_address(state.progress.table_index).unwrap();
                     assert_eq!(
                         memory.get(table, pending.slot),
                         if matches!(failure, store_failure::before) {
@@ -716,7 +721,7 @@ fn execute_terminal_requires_exact_partial_prefix_pending_neighbor_and_private_a
                     Err(graft_error::replacement_unknown)
                 );
                 let state = graft.execute.as_ref().unwrap();
-                let leaf = candidate.table_address(state.table_index).unwrap();
+                let leaf = candidate.table_address(state.progress.table_index).unwrap();
                 let (table, slot, altered) = match corruption {
                     0 => (leaf, 40, memory.get(leaf, 40) | paging::no_execute), // confirmed prefix reverted
                     1 => (leaf, 244, memory.get(leaf, 244) & !paging::no_execute), // untouched next leaf changed
@@ -742,7 +747,7 @@ fn execute_terminal_requires_exact_partial_prefix_pending_neighbor_and_private_a
                 memory.set(table, slot, altered);
                 assert!(graft.detach(caller, candidate, memory).is_err());
                 assert_eq!(graft.phase, graft_phase::uncertain);
-                assert!(graft.execute.as_ref().unwrap().pending.is_some());
+                assert!(graft.execute.as_ref().unwrap().progress.pending.is_some());
                 assert_eq!(
                     graft.confirm_invalidation(caller, candidate, memory),
                     Err(graft_error::invalid_state)
@@ -844,7 +849,7 @@ fn execute_ready_resolver_reads_rx_and_preserves_exact_neighbor_permissions() {
             );
             memory.active = independent_root;
             let state = graft.execute.as_ref().unwrap();
-            let table = candidate.table_address(state.table_index).unwrap();
+            let table = candidate.table_address(state.progress.table_index).unwrap();
             for (slot, mask) in [
                 (39, paging::no_execute),
                 (40, paging::no_execute),

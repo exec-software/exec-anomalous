@@ -16,7 +16,7 @@ use anomalous_veil_protocol::source_mapping_execute::{
 use anomalous_veil_protocol::source_mapping_lifetime::source_mapping_handle;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-static next_execute_epoch: AtomicU64 = AtomicU64::new(1);
+static next_permission_epoch: AtomicU64 = AtomicU64::new(1);
 const fnv_offset: u64 = 0xcbf2_9ce4_8422_2325;
 const fnv_prime: u64 = 0x0000_0100_0000_01b3;
 
@@ -33,11 +33,11 @@ pub(in crate::arch::x86_64) struct execute_context<'a> {
 }
 
 pub(super) struct loader_execute_state {
-    request: source_mapping_execute_request,
-    epoch: u64,
-    correlation: [u64; 4],
+    pub(super) request: source_mapping_execute_request,
+    pub(super) epoch: u64,
+    pub(super) correlation: [u64; 4],
     before_frame: [u64; 22],
-    ready: bool,
+    pub(super) ready: bool,
 }
 
 /// Move-only completion minted under the exact current scheduler capability.
@@ -79,6 +79,10 @@ impl retained_mapping {
     #[cfg(not(feature = "source_mapping_execute_test"))]
     pub(super) fn accepts_retained_reply(&self, sequence: u64, correlation: [u64; 4]) -> bool {
         self.resume_committed()
+            && self
+                .write
+                .as_ref()
+                .is_none_or(|write| write.precedes(sequence, correlation))
             && self.execute.as_ref().is_some_and(|execute| {
                 execute.ready
                     && sequence > execute.request.sequence()
@@ -89,7 +93,6 @@ impl retained_mapping {
             })
     }
 
-    #[cfg(not(feature = "source_mapping_execute_test"))]
     pub(super) fn revoke_execute_resume(&mut self) {
         self.resume = resume_phase::revoked;
         if let Some(execute) = self.execute.as_mut() {
@@ -230,11 +233,7 @@ impl owned_execution_group<3> {
         if frame_words(unsafe { ptr::read(frame) }) != before {
             return Err(native_status::denied);
         }
-        let epoch = next_execute_epoch
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                value.checked_add(1)
-            })
-            .map_err(|_| native_status::exhausted)?;
+        let epoch = permission_epoch()?;
         let slot = self.loader_mapping.as_mut().unwrap();
         slot.resume = resume_phase::revoked;
         slot.execute = Some(loader_execute_state {
@@ -600,7 +599,20 @@ impl owned_execution_group<3> {
             }
             .map_err(|_| native_status::bad_copy)?;
         }
-        let (bytes, source_hash, destination_hash) = self.compare_execute_source(scratch)?;
+        let (bytes, source_hash, destination_hash) = if self
+            .loader_mapping
+            .as_ref()
+            .is_some_and(|slot| slot.write.is_some())
+        {
+            let verified = self.compare_retained_source(allocator, scratch)?;
+            (
+                verified.source_bytes,
+                verified.source_fnv64,
+                verified.destination_fnv64,
+            )
+        } else {
+            self.compare_execute_source(scratch)?
+        };
         result.verified_bytes = bytes;
         result.source_fnv64 = source_hash;
         result.destination_fnv64 = destination_hash;
@@ -695,7 +707,7 @@ impl owned_execution_group<3> {
     }
 }
 
-fn execute_controls_valid() -> bool {
+pub(super) fn execute_controls_valid() -> bool {
     if interrupts::interrupts_enabled() {
         return false;
     }
@@ -706,4 +718,13 @@ fn execute_controls_valid() -> bool {
         asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
     }
     cr4 & ((1 << 7) | (1 << 17)) == 0
+}
+
+// One nonwrapping epoch namespace covers RX and subsequent RW replacements.
+pub(super) fn permission_epoch() -> Result<u64, native_status> {
+    next_permission_epoch
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
+        .map_err(|_| native_status::exhausted)
 }

@@ -1,4 +1,4 @@
-//! Independent physical oracle for ten clean bounded file-service lifetimes.
+//! Independent physical oracle for eleven clean bounded file-service lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -6,6 +6,7 @@ use super::*;
 
 mod execute;
 mod retained_reply;
+mod write;
 
 const boundary_limit: usize = 32;
 const line_limit: usize = 32768;
@@ -257,7 +258,7 @@ fn staged_scenario(scenario: u64) -> bool {
 }
 
 fn mapping_scenario(scenario: u64) -> bool {
-    matches!(scenario, 0 | 7 | 8 | 9)
+    matches!(scenario, 0 | 7 | 8..=10)
 }
 
 impl flow {
@@ -273,7 +274,7 @@ pub(super) fn verify(
     file: &[u8],
     faults: [u64; 2],
 ) -> Result<run_evidence, String> {
-    verify_lifetimes(transcript, plan, source, file, faults, 10)
+    verify_lifetimes(transcript, plan, source, file, faults, 11)
 }
 
 fn verify_lifetimes(
@@ -291,7 +292,7 @@ fn verify_lifetimes(
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 352,
+            line.len() <= line_limit && records.len() < 384,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -332,12 +333,16 @@ fn verify_lifetimes(
         verify_mapping_cancel(&mapping, &flow, file, scenario)?;
         let mapping_lifetime = next(&records, &mut cursor, mapping_lifetime_event, scenario)?;
         verify_mapping_lifetime(&mapping_lifetime, &flow, file, scenario)?;
-        if matches!(scenario, 8 | 9) {
+        if matches!(scenario, 8..=10) {
             let record = next(&records, &mut cursor, execute::event, scenario)?;
             execute::verify(&record, &flow, file)?;
-            if scenario == 9 {
+            if scenario >= 9 {
                 let retained = next(&records, &mut cursor, retained_reply::event, scenario)?;
                 retained_reply::verify(&retained, &record, &flow, file)?;
+                if scenario == 10 {
+                    let writable = next(&records, &mut cursor, write::event, scenario)?;
+                    write::verify(&writable, &record, &retained, &flow, file)?;
+                }
             }
         }
         let containment = next(&records, &mut cursor, containment_event, scenario)?;
@@ -488,7 +493,7 @@ fn verify_flow(
             returned,
             plan,
             source,
-            (matches!(scenario, 8 | 9) && sequence >= 13).then_some(file),
+            (matches!(scenario, 8..=10) && sequence >= 13).then_some(file),
         )?;
         let number = required_number(&boundary, events[9], "number")?;
         let result = required_number(&boundary, events[9], "result_bits")?;
@@ -496,7 +501,11 @@ fn verify_flow(
         if returned {
             check(
                 !mapping_scenario(scenario)
-                    || sequence <= 11 + u64::from(scenario >= 8) + u64::from(scenario == 9),
+                    || sequence
+                        <= 11
+                            + u64::from(scenario >= 8)
+                            + u64::from(scenario >= 9)
+                            + u64::from(scenario == 10),
                 "post-mapping observation executed another Linux syscall policy",
             )?;
             let reply = next(records, cursor, events[10], scenario)?;
@@ -511,8 +520,9 @@ fn verify_flow(
                 "copy_bytes",
                 "copy_hex",
             ];
-            if (matches!(scenario, 8 | 9) && matches!(sequence, 11 | 12))
-                || (scenario == 9 && sequence == 13)
+            if (matches!(scenario, 8..=10) && matches!(sequence, 11 | 12))
+                || (scenario >= 9 && sequence == 13)
+                || (scenario == 10 && sequence == 14)
             {
                 reply_fields.push("correlation_hex");
             }
@@ -540,18 +550,24 @@ fn verify_flow(
                     "first mmap lacks completed file evidence or copied an unexpected pathname",
                 )?;
                 verify_mapping_return(&boundary)?;
-            } else if matches!(scenario, 8 | 9) && sequence == 12 {
+            } else if matches!(scenario, 8..=10) && sequence == 12 {
                 check(
                     copied.is_empty(),
                     "execute reply copied an unexpected pathname",
                 )?;
                 execute::verify_return(&boundary)?;
-            } else if scenario == 9 && sequence == 13 {
+            } else if scenario >= 9 && sequence == 13 {
                 check(
                     copied.is_empty(),
                     "retained reply copied an unexpected pathname",
                 )?;
                 retained_reply::verify_return(&boundary, file)?;
+            } else if scenario == 10 && sequence == 14 {
+                check(
+                    copied.is_empty(),
+                    "writable reply copied an unexpected pathname",
+                )?;
+                write::verify_return(&boundary, file)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -622,7 +638,7 @@ fn verify_flow(
                 &boundary,
                 events[9],
                 "result_bits",
-                if matches!(scenario, 0 | 8 | 9) {
+                if matches!(scenario, 0 | 8..=10) {
                     (-38i64) as u64
                 } else {
                     0
@@ -643,7 +659,9 @@ fn verify_flow(
                     &boundary,
                     events[9],
                     "sequence",
-                    12 + u64::from(scenario >= 8) + u64::from(scenario == 9),
+                    12 + u64::from(scenario >= 8)
+                        + u64::from(scenario >= 9)
+                        + u64::from(scenario == 10),
                 )?;
                 verify_mapping_return(mapping_boundary(&flow)?)?;
                 check(
@@ -670,7 +688,7 @@ fn verify_flow(
             check(
                 flow.deliveries.len()
                     == match scenario {
-                        0 | 7 | 8 | 9 => 4,
+                        0 | 7 | 8..=10 => 4,
                         1 | 2 => 1,
                         3 | 4 => 2,
                         _ => 3,
@@ -890,7 +908,8 @@ fn verify_service(record: &structured_record, flow: &flow, scenario: u64) -> Res
     let last = acknowledged
         - u64::from(unknown_scenario(scenario) || mapping_scenario(scenario))
         - u64::from(scenario >= 8)
-        - u64::from(scenario == 9);
+        - u64::from(scenario >= 9)
+        - u64::from(scenario == 10);
     let count = if unknown_scenario(scenario) { 0 } else { 1 };
     let offset = if unknown_scenario(scenario) {
         u64::MAX
@@ -1152,13 +1171,13 @@ fn verify_containment(
         record,
         containment_event,
         "fault_vector",
-        if matches!(scenario, 0 | 8 | 9) { 0 } else { 6 },
+        if matches!(scenario, 0 | 8..=10) { 0 } else { 6 },
     )?;
     require_number(
         record,
         containment_event,
         "fault_instruction_pointer",
-        if matches!(scenario, 0 | 8 | 9) {
+        if matches!(scenario, 0 | 8..=10) {
             0
         } else {
             faults[if staged_scenario(scenario) { 0 } else { 1 }]
@@ -1180,7 +1199,7 @@ fn verify_containment(
         record,
         containment_event,
         "expected_fault",
-        !matches!(scenario, 0 | 8 | 9),
+        !matches!(scenario, 0 | 8..=10),
     )?;
     require_bool(record, containment_event, "peer_survived", true)
 }
@@ -1212,9 +1231,10 @@ fn verify_passed(
     let queries = raw - 3 - u64::from(unknown_scenario(scenario))
         + source_reads
         + 3 * u64::from(mapping_scenario(scenario))
-        + u64::from(scenario == 9);
+        + u64::from(scenario >= 9)
+        + u64::from(scenario == 10);
     let requests = raw - u64::from(unknown_scenario(scenario));
-    let completions = raw - u64::from(!matches!(scenario, 0 | 8 | 9));
+    let completions = raw - u64::from(!matches!(scenario, 0 | 8..=10));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
     // return/retirement. Each delivery adds nine stage calls and four rejected
     // completions. Only data reads add a provider call and provider context;
@@ -1229,7 +1249,10 @@ fn verify_passed(
     // completion; its extra successful reply/request/context use ordinary counts.
     // Scenario 9 preserves those probes and adds five rejected retained replies
     // plus one explicit context recheck after its precommit probes. Its scalar
-    // reply and next opaque boundary use ordinary counts.
+    // reply and next opaque boundary use ordinary counts. Scenario 10 adds
+    // seven writable-stage gates (six rejected), three rejected completions
+    // and one context recheck; its reply and opaque next request add ordinary
+    // request/completion/context gates, totaling fourteen more than scenario 9.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1247,7 +1270,8 @@ fn verify_passed(
         + metadata_probes
         + 31 * u64::from(mapping_scenario(scenario))
         + 8 * u64::from(scenario >= 8)
-        + 5 * u64::from(scenario == 9);
+        + 5 * u64::from(scenario >= 9)
+        + 10 * u64::from(scenario == 10);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -2985,4 +3009,5 @@ mod tests {
 
     mod execute_tests;
     mod retained_reply_tests;
+    mod write_tests;
 }
