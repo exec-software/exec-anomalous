@@ -39,7 +39,11 @@ six private writable pages from file bytes one page earlier than the
 destination offset. The caller receives fourteen replies and stops at
 sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. The next
 mapping must provide zero-filled backing across thirteen pages of the
-retained reservation.
+retained reservation. [ADR 0123](adr/0123-prepare-pinned-linux-zero-backing.md)
+qualifies the current request model and detached physical backing, including
+an exact snapshot of the six earlier writable pages. The next integration
+installs two replacements and eleven new leaves in the retained caller
+mapping, with verified withdrawal and resource recovery.
 Further mapping and protection, dynamic linking, main `true` entry, Linux
 exit, and Electron/Antimatter execution remain open. Foreign syscall and
 ELF policy remain in userspace. Windows and macOS follow the Linux baseline.

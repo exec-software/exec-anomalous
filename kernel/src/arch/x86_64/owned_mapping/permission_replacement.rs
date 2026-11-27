@@ -949,3 +949,5 @@ fn table(owner: &staged_mapping, level: table_level, prefix: u64) -> Result<usiz
 
 #[cfg(test)]
 mod tests;
+
+mod zero;

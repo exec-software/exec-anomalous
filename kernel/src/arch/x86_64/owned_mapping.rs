@@ -573,7 +573,16 @@ impl staged_mapping {
     /// Actual allocator and independently live access remain retained. This
     /// original owner is inactive, all external grafts are detached, and no
     /// concurrent caller, hardware walker or owner mutation can intervene.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "linux_loader_entry_test",
+        all(
+            feature = "memory_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
+        )
+    ))]
     pub(super) unsafe fn verify_inactive(
         &self,
         allocator: &frame_allocator<'_>,
@@ -2443,3 +2452,14 @@ mod tests {
 // A host-only specification model; no runtime permission adapter is admitted.
 #[cfg(all(test, feature = "linux_loader_entry_test"))]
 mod permission_replacement;
+
+#[cfg(any(
+    test,
+    all(
+        feature = "memory_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
+))]
+pub(super) mod zero_backing;

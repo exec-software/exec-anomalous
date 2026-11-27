@@ -477,6 +477,7 @@ mod owned_mapping;
 mod owned_mapping_test;
 #[cfg(any(
     test,
+    feature = "memory_test",
     feature = "owned_source_test",
     feature = "native_program_test",
     feature = "native_manifest_test"
@@ -1338,3 +1339,12 @@ global_asm!(
     include_str!("x86_64/native_editor_workspace_entry.S"),
     options(att_syntax)
 );
+
+#[cfg(all(
+    feature = "memory_test",
+    not(feature = "input_wait_test"),
+    not(feature = "supervised_renderer_test"),
+    not(feature = "semantic_surface_transport_test"),
+    not(test)
+))]
+mod zero_backing_test;

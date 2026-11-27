@@ -636,6 +636,7 @@ const expected_input_wait_serial_events: &[&str] = &[
 ];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
+const memory_transcript_byte_limit: usize = 1024 * 1024;
 const memory_frame_size: u64 = 4096;
 const memory_address_limit: u64 = 4 * 1024 * 1024 * 1024;
 const memory_total_frames: u64 = memory_address_limit / memory_frame_size;
@@ -3280,17 +3281,49 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("memory-image") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["memory_test"])?;
+            println!("memory-test image: {}", image.display());
+            Ok(())
+        }
+        Some("verify-memory-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-memory-transcript requires LOG KERNEL_ELF [SECOND_LOG]")?;
+            let kernel_elf = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-memory-transcript requires LOG KERNEL_ELF [SECOND_LOG]")?;
+            let second_path = arguments.next().map(PathBuf::from);
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            let bounds = memory_bounds_from_elf(&root, &kernel_elf)?;
+            let transcript = read_bounded_optional_utf8_file(&path, memory_transcript_byte_limit)?;
+            let first = verify_memory_transcript(&transcript, bounds)?;
+            if let Some(second_path) = second_path {
+                let second =
+                    read_bounded_optional_utf8_file(&second_path, memory_transcript_byte_limit)?;
+                verify_memory_size_evidence(first, verify_memory_transcript(&second, bounds)?)?;
+                println!(
+                    "memory transcripts verified: exact lifecycle, unpublished zero backing, cleanup, and 96M-to-320M allocator delta"
+                );
+            } else {
+                println!(
+                    "memory transcript verified: exact lifecycle, unpublished zero backing, and cleanup (initial free frames: {})",
+                    first.initial_free_frames
+                );
+            }
+            Ok(())
+        }
         Some("memory-smoke") => {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()?;
             let image = build_image(&["memory_test"])?;
             let root = repository_root()?;
             let kernel_elf = root.join("build/kernel.elf");
-            let bounds = memory_image_bounds {
-                kernel_start: symbol_u64(&root, &kernel_elf, "kernel_image_start")?,
-                kernel_end: symbol_u64(&root, &kernel_elf, "kernel_memory_end")?,
-            };
-            validate_memory_image_bounds(bounds)?;
+            let bounds = memory_bounds_from_elf(&root, &kernel_elf)?;
             run_qemu_memory_smoke(&image, bounds)
         }
         Some("interrupt-smoke") => {
@@ -7346,6 +7379,7 @@ fn verify_memory_symbols_absent(listing: &str) -> Result<(), String> {
         };
         if symbol.contains("memory_test")
             || symbol.contains("user_mapping_test")
+            || symbol.contains("zero_backing_test")
             || symbol.starts_with("x86_64_owned_user_")
             || symbol.starts_with("owned_user_")
         {
@@ -9025,7 +9059,7 @@ fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<()
     let large = run_qemu_memory_size(image, "320M", bounds)?;
     verify_memory_size_evidence(small, large)?;
     println!(
-        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, prepared launch/cancellation, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
+        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, prepared launch/cancellation, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, unpublished zero backing with exact retained-byte snapshots, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
         small.initial_free_frames, large.initial_free_frames
     );
     Ok(())
@@ -9504,6 +9538,15 @@ fn verify_smoke_output(
     Ok(())
 }
 
+fn memory_bounds_from_elf(root: &Path, kernel_elf: &Path) -> Result<memory_image_bounds, String> {
+    let bounds = memory_image_bounds {
+        kernel_start: symbol_u64(root, kernel_elf, "kernel_image_start")?,
+        kernel_end: symbol_u64(root, kernel_elf, "kernel_memory_end")?,
+    };
+    validate_memory_image_bounds(bounds)?;
+    Ok(bounds)
+}
+
 fn validate_memory_image_bounds(bounds: memory_image_bounds) -> Result<(), String> {
     if bounds.kernel_start != u64::from(kernel_load_address)
         || bounds.kernel_end <= bounds.kernel_start
@@ -9790,6 +9833,9 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
     "kernel.memory_test.launch.verified",
+    "kernel.memory_test.zero_backing.ready",
+    "kernel.memory_test.zero_backing.verified",
+    "kernel.memory_test.zero_backing.released",
     "kernel.memory_test.passed",
 ];
 
@@ -9814,6 +9860,9 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
     "kernel.memory_test.launch.verified",
+    "kernel.memory_test.zero_backing.ready",
+    "kernel.memory_test.zero_backing.verified",
+    "kernel.memory_test.zero_backing.released",
     "kernel.memory_test.passed",
 ];
 
@@ -10362,6 +10411,9 @@ fn verify_memory_transcript(
         &lifecycle_records[18],
         &lifecycle_records[19],
         &lifecycle_records[20],
+        &lifecycle_records[21],
+        &lifecycle_records[22],
+        &lifecycle_records[23],
     ];
     let observed_memory_events = memory_records
         .iter()
@@ -11057,17 +11109,19 @@ fn verify_memory_transcript(
         require_bool(launch, launch_event, field, true)?;
     }
 
-    let passed = memory_records[17];
+    verify_zero_backing_memory_records(&memory_records[17..20], initial_free_frames)?;
+
+    let passed = memory_records[20];
     require_memory_header(
         passed,
-        expected_memory_events[17],
+        expected_memory_events[20],
         &["roots", "switches", "reused_frames"],
     )?;
-    require_number(passed, expected_memory_events[17], "roots", 2)?;
-    require_number(passed, expected_memory_events[17], "switches", 3)?;
+    require_number(passed, expected_memory_events[20], "roots", 2)?;
+    require_number(passed, expected_memory_events[20], "switches", 3)?;
     require_number(
         passed,
-        expected_memory_events[17],
+        expected_memory_events[20],
         "reused_frames",
         memory_test_data_frames,
     )?;
@@ -11081,6 +11135,141 @@ fn verify_memory_transcript(
         root_a,
         root_b,
     })
+}
+
+fn verify_zero_backing_memory_records(
+    records: &[&structured_record],
+    initial_free_frames: u64,
+) -> Result<(), String> {
+    const reservation_pages: u64 = 531;
+    const original_pages: u64 = 520;
+    const first_snapshot_page: u64 = 512;
+    const snapshot_pages: u64 = 6;
+    const first_zero_page: u64 = first_snapshot_page + snapshot_pages;
+    const replaced_pages: u64 = original_pages - first_zero_page;
+    const newly_backed_pages: u64 = reservation_pages - original_pages;
+    const fresh_pages: u64 = replaced_pages + newly_backed_pages;
+    const requested_bytes: u64 = 0xcd90;
+    const fresh_bytes: u64 = fresh_pages * memory_frame_size;
+    const table_frames: u64 = 5;
+    const data_frames: u64 = original_pages + fresh_pages + snapshot_pages;
+
+    let ready = records[0];
+    let backing_ready_event = "kernel.memory_test.zero_backing.ready";
+    require_memory_header(
+        ready,
+        backing_ready_event,
+        &[
+            "virtual_pages",
+            "original_pages",
+            "first_snapshot_page",
+            "first_zero_page",
+            "replaced_pages",
+            "newly_backed_pages",
+            "fresh_pages",
+            "snapshot_pages",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "free_frames",
+        ],
+    )?;
+    let remaining = initial_free_frames
+        .checked_sub(data_frames + table_frames)
+        .ok_or("zero backing exceeds initial free frames")?;
+    for (field, expected) in [
+        ("virtual_pages", reservation_pages),
+        ("original_pages", original_pages),
+        ("first_snapshot_page", first_snapshot_page),
+        ("first_zero_page", first_zero_page),
+        ("replaced_pages", replaced_pages),
+        ("newly_backed_pages", newly_backed_pages),
+        ("fresh_pages", fresh_pages),
+        ("snapshot_pages", snapshot_pages),
+        ("data_owned_frames", data_frames),
+        ("table_owned_frames", table_frames),
+        ("active_leases", 4),
+        ("bound_leases", 4),
+        ("free_frames", remaining),
+    ] {
+        require_number(ready, backing_ready_event, field, expected)?;
+    }
+
+    let verified = records[1];
+    let verified_event = "kernel.memory_test.zero_backing.verified";
+    require_memory_header(
+        verified,
+        verified_event,
+        &[
+            "requested_bytes",
+            "rounded_tail_bytes",
+            "zero_bytes",
+            "snapshot_bytes",
+            "original_bytes",
+            "fresh_corruption_rejections",
+            "snapshot_corruption_rejections",
+            "original_corruption_rejections",
+            "allocation_failures",
+            "snapshot_failures",
+            "cleanup_failures",
+            "cleanup_retries",
+            "scratch_cleared",
+            "original_preserved",
+            "unpublished",
+        ],
+    )?;
+    for (field, expected) in [
+        ("requested_bytes", requested_bytes),
+        ("rounded_tail_bytes", fresh_bytes - requested_bytes),
+        ("zero_bytes", fresh_bytes),
+        ("snapshot_bytes", snapshot_pages * memory_frame_size),
+        ("original_bytes", original_pages * memory_frame_size),
+        ("fresh_corruption_rejections", 1),
+        ("snapshot_corruption_rejections", 1),
+        ("original_corruption_rejections", 1),
+        ("allocation_failures", 2),
+        ("snapshot_failures", 1),
+        ("cleanup_failures", 2),
+        ("cleanup_retries", 2),
+    ] {
+        require_number(verified, verified_event, field, expected)?;
+    }
+    for field in ["scratch_cleared", "original_preserved", "unpublished"] {
+        require_bool(verified, verified_event, field, true)?;
+    }
+
+    let released = records[2];
+    let released_event = "kernel.memory_test.zero_backing.released";
+    require_memory_header(
+        released,
+        released_event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "window_removed",
+            "kernel_cr3_restored",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(released, released_event, field, initial_free_frames)?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+    ] {
+        require_number(released, released_event, field, 0)?;
+    }
+    for field in ["window_removed", "kernel_cr3_restored"] {
+        require_bool(released, released_event, field, true)?;
+    }
+    Ok(())
 }
 
 fn require_memory_header(
@@ -16323,6 +16512,8 @@ Usage:\n\
   cargo xtask semantic-presentation-smoke prove exact native render, present, and host publication\n\
   cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
   cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
+  cargo xtask memory-image build the memory proof image without booting\n\
+  cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -16704,6 +16895,9 @@ mod tests {
             r#"{"schema":1,"event":"kernel.memory_test.user.verified","level":"info","entries":2,"resumed_reports":4,"root_switches":3,"faulted_tasks":1,"exited_tasks":1,"supervisor_read_denied":true,"peer_continued":true,"private_data_isolated":true,"noninitial_stack_return":true,"bootstrap_restored":true,"ts_restored":true,"tss_restored":true,"continuations_cleared":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.user.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_tasks":0,"active_circles":0,"attached_contexts":0,"generations_retired":true,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.launch.verified","level":"info","allocation_failures":4,"table_write_failures":1,"payload_failures":1,"circle_failures":1,"prepared_cancellations":1,"unstarted_cancellations":5,"cleanup_failures":5,"cleanup_retries":5,"successful_commits":2,"prepared_without_tasks":true,"cancelled_before_cleanup":true,"commit_before_entry":true,"retry_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.ready","level":"info","virtual_pages":531,"original_pages":520,"first_snapshot_page":512,"first_zero_page":518,"replaced_pages":2,"newly_backed_pages":11,"fresh_pages":13,"snapshot_pages":6,"data_owned_frames":539,"table_owned_frames":5,"active_leases":4,"bound_leases":4,"free_frames":19456}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.verified","level":"info","requested_bytes":52624,"rounded_tail_bytes":624,"zero_bytes":53248,"snapshot_bytes":24576,"original_bytes":2129920,"fresh_corruption_rejections":1,"snapshot_corruption_rejections":1,"original_corruption_rejections":1,"allocation_failures":2,"snapshot_failures":1,"cleanup_failures":2,"cleanup_retries":2,"scratch_cleared":true,"original_preserved":true,"unpublished":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
@@ -18471,6 +18665,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let index = lines
                 .iter()
@@ -18516,6 +18713,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let line = valid
                 .lines()
@@ -18583,6 +18783,123 @@ mod tests {
     }
 
     #[test]
+    fn memory_transcript_rejects_partial_zero_backing_and_snapshot_evidence() {
+        let valid = valid_memory_transcript();
+        for (suffix, original, replacement) in [
+            ("ready", r#""virtual_pages":531"#, r#""virtual_pages":545"#),
+            (
+                "ready",
+                r#""first_snapshot_page":512"#,
+                r#""first_snapshot_page":511"#,
+            ),
+            (
+                "ready",
+                r#""first_zero_page":518"#,
+                r#""first_zero_page":519"#,
+            ),
+            ("ready", r#""replaced_pages":2"#, r#""replaced_pages":3"#),
+            (
+                "ready",
+                r#""newly_backed_pages":11"#,
+                r#""newly_backed_pages":10"#,
+            ),
+            ("ready", r#""fresh_pages":13"#, r#""fresh_pages":10"#),
+            (
+                "ready",
+                r#""data_owned_frames":539"#,
+                r#""data_owned_frames":533"#,
+            ),
+            ("ready", r#""active_leases":4"#, r#""active_leases":3"#),
+            ("ready", r#""free_frames":19456"#, r#""free_frames":19462"#),
+            (
+                "verified",
+                r#""requested_bytes":52624"#,
+                r#""requested_bytes":53248"#,
+            ),
+            (
+                "verified",
+                r#""rounded_tail_bytes":624"#,
+                r#""rounded_tail_bytes":0"#,
+            ),
+            ("verified", r#""zero_bytes":53248"#, r#""zero_bytes":52624"#),
+            (
+                "verified",
+                r#""snapshot_bytes":24576"#,
+                r#""snapshot_bytes":4096"#,
+            ),
+            (
+                "verified",
+                r#""original_bytes":2129920"#,
+                r#""original_bytes":2129424"#,
+            ),
+            (
+                "verified",
+                r#""fresh_corruption_rejections":1"#,
+                r#""fresh_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""snapshot_corruption_rejections":1"#,
+                r#""snapshot_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""original_corruption_rejections":1"#,
+                r#""original_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""allocation_failures":2"#,
+                r#""allocation_failures":1"#,
+            ),
+            (
+                "verified",
+                r#""snapshot_failures":1"#,
+                r#""snapshot_failures":0"#,
+            ),
+            (
+                "verified",
+                r#""cleanup_retries":2"#,
+                r#""cleanup_retries":1"#,
+            ),
+            (
+                "verified",
+                r#""unpublished":true"#,
+                r#""unpublished":false"#,
+            ),
+            (
+                "released",
+                r#""free_frames":20000"#,
+                r#""free_frames":19987"#,
+            ),
+            (
+                "released",
+                r#""free_frames":20000"#,
+                r#""free_frames":19994"#,
+            ),
+            (
+                "released",
+                r#""initial_free_frames":20000"#,
+                r#""initial_free_frames":19456"#,
+            ),
+            ("released", r#""bound_leases":0"#, r#""bound_leases":1"#),
+        ] {
+            let event = format!("kernel.memory_test.zero_backing.{suffix}");
+            let line = valid
+                .lines()
+                .find(|line| line.contains(&format!(r#""event":"{event}""#)))
+                .expect("zero backing proof event");
+            assert!(line.contains(original), "missing fixture field {original}");
+            let changed = line.replacen(original, replacement, 1);
+            assert!(
+                verify_memory_transcript(&valid.replacen(line, &changed, 1), test_memory_bounds)
+                    .is_err(),
+                "accepted {event} mutation {original} -> {replacement}"
+            );
+        }
+    }
+
+    #[test]
     fn memory_transcript_rejects_owned_mapping_private_fields() {
         let valid = valid_memory_transcript();
         for event in [
@@ -18596,6 +18913,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let line = valid
                 .lines()
@@ -18862,6 +19182,12 @@ mod tests {
         assert!(verify_memory_symbols_absent("run_memory_test T 100000 10\n").is_err());
         assert!(
             verify_memory_symbols_absent(
+                "_ZN17anomalous_kernel17zero_backing_test3run17h1234567890abcdefE t 100000 10\n"
+            )
+            .is_err()
+        );
+        assert!(
+            verify_memory_symbols_absent(
                 "_ZN17anomalous_kernel17user_mapping_test3run17h1234567890abcdefE t 100000 10\n"
             )
             .is_err()
@@ -18887,6 +19213,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             assert!(verify_memory_bytes_absent(event.as_bytes()).is_err());
         }
