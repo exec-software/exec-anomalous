@@ -347,3 +347,13 @@ pub mod source_mapping_write;
     feature = "source-mapping"
 ))]
 pub mod loader_writable_policy;
+
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping_zero;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_zero_policy;

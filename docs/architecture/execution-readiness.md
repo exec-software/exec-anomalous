@@ -1,5 +1,23 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux zero-backing preparation (2026-11-26)
+
+[ADR 0123](../adr/0123-prepare-pinned-linux-zero-backing.md)
+adds exact anonymous-request recognition and a host transaction model for
+the current pinned loader. The existing reservation covers thirteen pages
+for this request. Two still have file backing, and eleven are absent.
+The model uses the earlier six writable destination pages when freezing
+their contents, independently of their shifted file offset.
+
+The opt-in memory proof prepares a real detached thirteen-page zero
+allocation and a six-page snapshot through the owned physical window.
+It verifies the full rounded allocation, preserves the old backing, and
+checks resource recovery after injected failures. The Linux loader still
+stops at sequence 15. Installing and withdrawing the fresh backing in
+the caller's page tables requires the next physical integration.
+The [Pinned Zero Backing Log](../../notebook/Development/2026-11-26%20Pinned%20Zero%20Backing%20Log.md)
+records the detached proof and loader regression.
+
 ## Pinned Linux writable mapping return (2026-11-21)
 
 [ADR 0122](../adr/0122-return-the-pinned-linux-writable-mapping.md)

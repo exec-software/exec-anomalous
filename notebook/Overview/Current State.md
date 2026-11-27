@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-11-21
+date: 2026-11-26
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,21 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — private writable libc mapping
+## Current Linux checkpoint — detached anonymous backing
+
+[ADR 0123](../../docs/adr/0123-prepare-pinned-linux-zero-backing.md)
+reintegrates the anonymous request model and storage preparation for the
+current pinned libc. The memory proof zeroes all thirteen fresh pages
+and compares an exact six-page snapshot of the earlier writable
+destination. The kernel preserves the old backing and restores the
+allocator and physical window after cleanup.
+
+The unchanged loader still stops at sequence 15. The next integration
+must attach the prepared backing to the caller's retained page tables.
+The [Pinned Zero Backing Log](../Development/2026-11-26%20Pinned%20Zero%20Backing%20Log.md)
+records proof coverage and the loader regression.
+
+## Previous Linux checkpoint — private writable libc mapping
 
 [ADR 0122](../../docs/adr/0122-return-the-pinned-linux-writable-mapping.md)
 adds the eleventh loader lifetime. Its fourteenth reply returns six writable,

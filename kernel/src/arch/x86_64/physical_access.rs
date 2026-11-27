@@ -12,7 +12,7 @@ use super::owned_mapping::mapping_memory;
 use super::paging::{self, entries_per_table, huge_page, no_execute, page_size, present, writable};
 use super::physical_window::planned_physical_window;
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -49,7 +49,7 @@ pub(super) struct bootstrap_physical_access_group<const task_count: usize> {
 }
 
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -63,7 +63,7 @@ struct byte_span {
 /// Construction is unsafe because alias geometry alone grants no RAM access.
 /// The copying methods perform no fallible checks after their first byte.
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -76,7 +76,7 @@ pub(super) struct physical_byte_spans<'a, const task_count: usize> {
 }
 
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -345,7 +345,7 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// before the operation is consumed. A privileged hardware fault is fatal,
     /// not a recoverable copy error or a promise of rollback after mutation.
     #[cfg(any(
-        test,
+        any(test, feature = "memory_test"),
         feature = "application_profile_test",
         feature = "owned_source_test"
     ))]
@@ -932,6 +932,7 @@ mod tests {
 // alias pointer survives the synchronous operation or root/owner withdrawal.
 #[cfg(any(
     test,
+    feature = "memory_test",
     feature = "owned_source_test",
     feature = "native_program_test",
     feature = "native_manifest_test"
