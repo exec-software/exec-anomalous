@@ -1,6 +1,8 @@
 extern crate std;
 
 mod write_tests;
+#[cfg(feature = "source_mapping_zero_test")]
+mod zero_tests;
 
 use super::*;
 use crate::arch::x86_64::mapping_plan::{mapping_budget, mapping_request, reserved_request};

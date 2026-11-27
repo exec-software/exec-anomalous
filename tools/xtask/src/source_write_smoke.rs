@@ -32,25 +32,30 @@ const lifetime_events: [&str; 9] = [
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
-        && !features.iter().any(|value| {
-            matches!(
-                *value,
-                "fault_test"
-                    | "circle_test"
-                    | "control_test"
-                    | "rite_test"
-                    | "memory_test"
-                    | "interrupt_test"
-                    | "supervision_test"
-                    | "shell_vessel_test"
-                    | "input_wait_test"
-                    | "display_vessel_test"
-                    | "supervised_renderer_test"
-                    | "semantic_surface_transport_test"
-                    | "semantic_surface_presentation_test"
-                    | "desktop_dev"
-            )
-        })
+        && !features.contains(&source_zero_smoke::feature)
+        && !higher_priority(features)
+}
+
+pub(super) fn higher_priority(features: &[&str]) -> bool {
+    features.iter().any(|value| {
+        matches!(
+            *value,
+            "fault_test"
+                | "circle_test"
+                | "control_test"
+                | "rite_test"
+                | "memory_test"
+                | "interrupt_test"
+                | "supervision_test"
+                | "shell_vessel_test"
+                | "input_wait_test"
+                | "display_vessel_test"
+                | "supervised_renderer_test"
+                | "semantic_surface_transport_test"
+                | "semantic_surface_presentation_test"
+                | "desktop_dev"
+        )
+    })
 }
 
 pub(super) fn build() -> Result<built_image, String> {
@@ -63,20 +68,30 @@ pub(super) fn build() -> Result<built_image, String> {
 }
 
 pub(super) fn smoke() -> Result<(), String> {
+    smoke_variant(false)
+}
+
+pub(super) fn smoke_zero() -> Result<(), String> {
+    smoke_variant(true)
+}
+
+fn smoke_variant(zero: bool) -> Result<(), String> {
     let root = repository_root()?;
     let build = root.join("build");
-    let logs = [
-        build.join("qemu_source_mapping_write_96M.log"),
-        build.join("qemu_source_mapping_write_320M.log"),
-    ];
+    let variant = if zero { "zero" } else { "write" };
+    let memories = ["96M", "320M"];
+    let logs = memories.map(|ram| build.join(format!("qemu_source_mapping_{variant}_{ram}.log")));
     for log in &logs {
         remove_optional_file(log)?;
     }
     build_and_inspect_normal_image()?;
-    let image = self::build()?;
-    let fixture = artifact::retained(&root)?;
+    let (image, fixture) = if zero {
+        (source_zero_smoke::build()?, artifact::retained_zero(&root)?)
+    } else {
+        (self::build()?, artifact::retained(&root)?)
+    };
     let mut evidence = Vec::new();
-    for (memory, log) in ["96M", "320M"].into_iter().zip(logs) {
+    for (memory, log) in memories.into_iter().zip(logs) {
         let mut command = qemu_command_with_memory(&image.path, memory)?;
         command.args([
             "-cpu",
@@ -90,21 +105,24 @@ pub(super) fn smoke() -> Result<(), String> {
             "-fw_cfg",
         ]);
         command.arg(format!(
-            "name=opt/anomalous/source-mapping-write,file={}",
+            "name=opt/anomalous/source-mapping-{variant},file={}",
             build
-                .join("source-mapping-write/source.bin")
+                .join(format!("source-mapping-{variant}/source.bin"))
                 .display()
                 .to_string()
                 .replace(',', ",,")
         ));
         let mut observed = None;
-        println!("Controlled source write QEMU RAM: {memory}");
+        println!("Controlled source {variant} QEMU RAM: {memory}");
         run_qemu_with_transcript(command, timeout, |status, transcript| {
             // Preserve failed attempted output as evidence too. A retained log
             // does not become accepted until this strict oracle has succeeded.
             fs::write(&log, transcript).map_err(|e| e.to_string())?;
             if status.code() != Some(qemu_success_status) {
-                return Err(format!("source write QEMU status was {:?}", status.code()));
+                return Err(format!(
+                    "source {variant} QEMU status was {:?}",
+                    status.code()
+                ));
             }
             observed = Some(verify_records(transcript, &fixture)?);
             Ok(())
@@ -112,14 +130,25 @@ pub(super) fn smoke() -> Result<(), String> {
         evidence.push(observed.ok_or("source write emitted no verified evidence")?);
     }
     verify_size_evidence(evidence[0], evidence[1])?;
-    println!(
-        "Controlled source RW writes, RX syscall/gate/timer returns, NX and RX/RO write faults verified with exact cleanup at 96/320 MiB"
-    );
+    if zero {
+        println!(
+            "Controlled anonymous RW/NX replacement, rounded tail, seam copies and exact cleanup verified at 96/320 MiB"
+        );
+    } else {
+        println!(
+            "Controlled source RW writes, RX syscall/gate/timer returns, NX and RX/RO write faults verified with exact cleanup at 96/320 MiB"
+        );
+    }
     Ok(())
 }
 
 pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     let fixture = artifact::retained(&repository_root()?)?;
+    verify_records(transcript, &fixture).map(|_| ())
+}
+
+pub(super) fn verify_zero_transcript(transcript: &str) -> Result<(), String> {
+    let fixture = artifact::retained_zero(&repository_root()?)?;
     verify_records(transcript, &fixture).map(|_| ())
 }
 
@@ -134,7 +163,7 @@ fn check(condition: bool, reason: &str) -> Result<(), String> {
     condition.then_some(()).ok_or_else(|| reason.into())
 }
 
-fn words<const N: usize>(
+pub(super) fn words<const N: usize>(
     record: &structured_record,
     event: &str,
     field: &str,
@@ -160,7 +189,7 @@ fn words<const N: usize>(
     Ok(result)
 }
 
-fn physical(address: u64) -> bool {
+pub(super) fn physical(address: u64) -> bool {
     address != 0 && address < memory_address_limit && address.is_multiple_of(memory_frame_size)
 }
 
@@ -169,6 +198,7 @@ fn verify_paths(
     terminal: [u64; 20],
     caller: u64,
     candidate: u64,
+    fresh: Option<u64>,
 ) -> Result<(), String> {
     const accessed: u64 = 1 << 5;
     const dirty: u64 = 1 << 6;
@@ -192,15 +222,24 @@ fn verify_paths(
                 ready[index] & !address_mask & !accessed == expected,
                 "write ready path has unexpected rights or Dirty",
             )?;
-            check(
-                terminal[index] & !address_mask & !allowed == expected,
-                "write terminal path has unexpected rights or Dirty placement",
-            )?;
-            check(
-                terminal[index] & address_mask == address
-                    && terminal[index] & ready[index] & accessed == ready[index] & accessed,
-                "write path changed identity or lost Accessed",
-            )?;
+            if let Some(fresh) = fresh.filter(|_| page == 4 && level == 3) {
+                check(
+                    terminal[index] == fresh | nx | 0x207 | accessed | dirty,
+                    "first zero leaf lacks fresh RW/NX backing and CPL3 Accessed/Dirty",
+                )?;
+            } else {
+                check(
+                    terminal[index] & !address_mask & !allowed == expected,
+                    "write terminal path has unexpected rights or Dirty placement",
+                )?;
+                check(
+                    terminal[index] & address_mask == address
+                        && (fresh.is_some() && level == 1
+                            || terminal[index] & ready[index] & accessed
+                                == ready[index] & accessed),
+                    "write path changed identity or lost Accessed",
+                )?;
+            }
             if level == 3 && writable {
                 check(
                     terminal[index] & (accessed | dirty) == accessed | dirty,
@@ -236,6 +275,18 @@ fn verify_paths(
 }
 
 fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_evidence, String> {
+    let zero = fixture.zero_syscall_offset.is_some();
+    let scenarios: &[u64] = if zero { &[2] } else { &[0, 1, 2, 3] };
+    let mut events = lifetime_events.to_vec();
+    let reply_count = if zero { 4 } else { 3 };
+    if zero {
+        events.insert(4, lifetime_events[1]);
+        events.insert(6, source_zero_smoke::mapping_event);
+    }
+    let write_index = reply_count + 1;
+    let timer_index = write_index + if zero { 2 } else { 1 };
+    let boot_count = boot_events.len();
+    let record_count = boot_count + scenarios.len() * events.len();
     check(
         transcript.len() <= transcript_byte_limit,
         "write transcript exceeds bound",
@@ -249,37 +300,47 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
         if line.trim().is_empty() {
             continue;
         }
-        check(records.len() < 44, "write transcript has extra records")?;
-        let event = if records.len() < 8 {
+        check(
+            records.len() < record_count,
+            "write transcript has extra records",
+        )?;
+        let event = if records.len() < boot_count {
             boot_events[records.len()]
         } else {
-            lifetime_events[(records.len() - 8) % 9]
+            events[(records.len() - boot_count) % events.len()]
         };
         let record = json_parser::new(line.trim()).parse_record()?;
         require_string(&record, event, "event", event)?;
         records.push(record);
     }
     check(
-        records.len() == 44,
-        "write transcript lacks four complete lifetimes",
+        records.len() == record_count,
+        "write transcript lacks all complete lifetimes",
     )?;
-    validate_scheduler_boot_records(&records[..8])?;
+    validate_scheduler_boot_records(&records[..boot_count])?;
     let evidence = run_evidence {
         total_frames: required_number(&records[4], boot_events[4], "total_frames")?,
         free_frames: required_number(&records[4], boot_events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], boot_events[4], "unavailable_frames")?,
     };
+    let source_bytes = if zero {
+        artifact::zero_source_length
+    } else {
+        artifact::source_length
+    };
     check(
-        fixture.source.len() as u64 == artifact::source_length,
+        fixture.source.len() as u64 == source_bytes,
         "write fixture length changed",
     )?;
     let hash = linux_loader_entry_artifact::fnv64(&fixture.source);
     let destination_hash =
         linux_loader_entry_artifact::fnv64(&artifact::expected_destination(fixture));
-    for scenario in 0..4 {
-        let block = &records[8 + scenario * 9..8 + (scenario + 1) * 9];
-        let scenario = scenario as u64;
-        for (record, event) in block.iter().zip(lifetime_events) {
+    for (block, &scenario) in records[boot_count..]
+        .chunks_exact(events.len())
+        .zip(scenarios)
+    {
+        let incarnation = if zero { 1 } else { scenario + 1 };
+        for (record, event) in block.iter().zip(&events) {
             require_number(record, event, "scenario", scenario)?;
         }
         let event = lifetime_events[0];
@@ -301,13 +362,13 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             ],
         )?;
         for (field, value) in [
-            ("incarnation", scenario + 1),
+            ("incarnation", incarnation),
             ("caller_task", 1),
             ("caller_generation", 1),
             ("veil_task", 3),
             ("veil_generation", 1),
             ("source_grant", artifact::source_grant),
-            ("source_bytes", artifact::source_length),
+            ("source_bytes", source_bytes),
             ("source_fnv64", hash),
             ("base", artifact::mapping_base),
         ] {
@@ -316,12 +377,13 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
         let caller = required_number(&block[0], event, "caller_root")?;
         check(physical(caller), "write caller root invalid")?;
         let correlations = [
-            [scenario + 1, 0, 1, 2],
-            [scenario + 1, 0, 3, 4],
-            [scenario + 1, 0, 5, 6],
+            [incarnation, 0, 1, 2],
+            [incarnation, 0, 3, 4],
+            [incarnation, 0, 5, 6],
+            [incarnation, 0, 7, 8],
         ];
-        for index in 0..3 {
-            let event = lifetime_events[index + 1];
+        for (index, correlation) in correlations[..reply_count].iter().enumerate() {
+            let event = lifetime_events[1];
             let record = &block[index + 1];
             require_control_header(
                 record,
@@ -339,12 +401,13 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             let result = match index {
                 0 => artifact::mapping_base,
                 1 => artifact::rx_base,
-                _ => artifact::rw_base,
+                2 => artifact::rw_base,
+                _ => artifact::zero_base,
             };
             require_number(record, event, "sequence", sequence)?;
             require_number(record, event, "result", result)?;
             check(
-                words::<4>(record, event, "correlation_hex")? == correlations[index],
+                words::<4>(record, event, "correlation_hex")? == *correlation,
                 "write reply correlation changed",
             )?;
             let before = artifact::expected_reply_frame(scenario, sequence, fixture);
@@ -358,15 +421,22 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
                 words::<22>(record, event, "frame_after_hex")? == after,
                 "write reply changed more than RAX",
             )?;
-            if index == 2 {
+            if index >= 2 {
                 check(
                     before[17] >= artifact::rx_base && before[17] < artifact::rw_base,
                     "write request did not suspend inside retained RX",
                 )?;
             }
+            if let Some(offset) = fixture.zero_syscall_offset.filter(|_| sequence == 4) {
+                let offset = offset as usize;
+                check(
+                    fixture.source.get(offset - 2..offset) == Some(&[0x0f, 0x05]),
+                    "anonymous request does not return from a retained SYSCALL",
+                )?;
+            }
         }
         let event = lifetime_events[4];
-        let record = &block[4];
+        let record = &block[write_index];
         require_control_header(
             record,
             event,
@@ -403,19 +473,16 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             ("creation_sequence", 1),
             ("execute_sequence", 2),
             ("sequence", 3),
-            ("execute_epoch", scenario * 2 + 1),
-            ("epoch", scenario * 2 + 2),
+            ("execute_epoch", (incarnation - 1) * 2 + 1),
+            ("epoch", (incarnation - 1) * 2 + 2),
             ("caller_root", caller),
             ("base", artifact::rw_base),
             ("byte_length", artifact::rw_length),
             ("source_offset", 8192),
             ("confirmed_pages", 2),
             ("invalidations", 2),
-            ("verified_bytes", artifact::source_length),
-            (
-                "immutable_bytes",
-                artifact::source_length - artifact::rw_length,
-            ),
+            ("verified_bytes", source_bytes),
+            ("immutable_bytes", source_bytes - artifact::rw_length),
             ("mutable_bytes", artifact::rw_length),
             ("source_fnv64", hash),
             ("ready_destination_fnv64", hash),
@@ -450,14 +517,24 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
                 ],
             "write sampled ranges changed",
         )?;
-        verify_paths(
-            words::<20>(record, event, "paths_ready_hex")?,
-            words::<20>(record, event, "paths_terminal_hex")?,
-            caller,
-            candidate,
-        )?;
+        let ready = words::<20>(record, event, "paths_ready_hex")?;
+        let terminal = words::<20>(record, event, "paths_terminal_hex")?;
+        let fresh = if zero {
+            Some(source_zero_smoke::verify_mapping(
+                &block[write_index + 1],
+                &ready,
+                &terminal,
+                caller,
+                candidate,
+                hash,
+                destination_hash,
+            )?)
+        } else {
+            None
+        };
+        verify_paths(ready, terminal, caller, candidate, fresh)?;
         let event = lifetime_events[5];
-        let record = &block[5];
+        let record = &block[timer_index];
         require_control_header(
             record,
             event,
@@ -508,7 +585,7 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             "write timer hardware frame differs from fixture",
         )?;
         let event = lifetime_events[6];
-        let record = &block[6];
+        let record = &block[timer_index + 1];
         require_control_header(
             record,
             event,
@@ -539,7 +616,7 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             "write RX gate changed non-RAX state",
         )?;
         let event = lifetime_events[7];
-        let record = &block[7];
+        let record = &block[timer_index + 2];
         require_control_header(
             record,
             event,
@@ -556,7 +633,7 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
         let cr2 = match scenario {
             0 => 0,
             1 => artifact::mapping_base + 0x1f80,
-            2 => artifact::mapping_base + 0x2080,
+            2 => expected[17],
             _ => artifact::mapping_base + 0x4080,
         };
         for (field, value) in [
@@ -574,7 +651,7 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
             "write fault hardware frame differs from immutable fixture",
         )?;
         let event = lifetime_events[8];
-        let record = &block[8];
+        let record = &block[timer_index + 3];
         require_control_header(
             record,
             event,
@@ -598,7 +675,7 @@ fn verify_records(transcript: &str, fixture: &artifact::fixture) -> Result<run_e
         )?;
         for (field, value) in [
             ("gate_returns", 1),
-            ("caller_returns", 3),
+            ("caller_returns", reply_count as u64),
             ("write_rejections", 6),
             ("copy_rejections", 2),
             ("first_byte", 0xa5),
@@ -706,23 +783,29 @@ mod tests {
         let hash = linux_loader_entry_artifact::fnv64(&fixture.source);
         let destination_hash =
             linux_loader_entry_artifact::fnv64(&artifact::expected_destination(fixture));
-        for scenario in 0..4 {
+        let zero = fixture.zero_syscall_offset.is_some();
+        let scenarios: &[u64] = if zero { &[2] } else { &[0, 1, 2, 3] };
+        let source_bytes = fixture.source.len() as u64;
+        for &scenario in scenarios {
+            let incarnation = if zero { 1 } else { scenario + 1 };
+            let replies = if zero { 4 } else { 3 };
             let correlations = [
-                [scenario + 1, 0, 1, 2],
-                [scenario + 1, 0, 3, 4],
-                [scenario + 1, 0, 5, 6],
+                [incarnation, 0, 1, 2],
+                [incarnation, 0, 3, 4],
+                [incarnation, 0, 5, 6],
+                [incarnation, 0, 7, 8],
             ];
             records.push(record(
                 lifetime_events[0],
                 scenario,
                 &[
-                    ("incarnation", scenario + 1),
+                    ("incarnation", incarnation),
                     ("caller_task", 1),
                     ("caller_generation", 1),
                     ("veil_task", 3),
                     ("veil_generation", 1),
                     ("source_grant", artifact::source_grant),
-                    ("source_bytes", artifact::source_length),
+                    ("source_bytes", source_bytes),
                     ("source_fnv64", hash),
                     ("caller_root", 0x300000),
                     ("base", artifact::mapping_base),
@@ -730,21 +813,22 @@ mod tests {
                 &[],
                 &[],
             ));
-            for index in 0..3 {
+            for (index, correlation) in correlations[..replies].iter().enumerate() {
                 let sequence = index as u64 + 1;
                 let before = artifact::expected_reply_frame(scenario, sequence, fixture);
                 let mut after = before;
                 after[0] = match index {
                     0 => artifact::mapping_base,
                     1 => artifact::rx_base,
-                    _ => artifact::rw_base,
+                    2 => artifact::rw_base,
+                    _ => artifact::zero_base,
                 };
                 records.push(record(
-                    lifetime_events[index + 1],
+                    lifetime_events[1],
                     scenario,
                     &[("sequence", sequence), ("result", after[0])],
                     &[
-                        ("correlation_hex", hex_words(&correlations[index])),
+                        ("correlation_hex", hex_words(correlation)),
                         ("frame_before_hex", hex_words(&before)),
                         ("frame_after_hex", hex_words(&after)),
                     ],
@@ -768,6 +852,9 @@ mod tests {
                         };
                 }
             }
+            if zero {
+                terminal[19] = 0xa00267 | (1 << 63);
+            }
             records.push(record(
                 lifetime_events[4],
                 scenario,
@@ -775,8 +862,8 @@ mod tests {
                     ("creation_sequence", 1),
                     ("execute_sequence", 2),
                     ("sequence", 3),
-                    ("execute_epoch", scenario * 2 + 1),
-                    ("epoch", scenario * 2 + 2),
+                    ("execute_epoch", (incarnation - 1) * 2 + 1),
+                    ("epoch", (incarnation - 1) * 2 + 2),
                     ("caller_root", 0x300000),
                     ("candidate_root", 0x400000),
                     ("base", artifact::rw_base),
@@ -784,11 +871,8 @@ mod tests {
                     ("source_offset", 8192),
                     ("confirmed_pages", 2),
                     ("invalidations", 2),
-                    ("verified_bytes", artifact::source_length),
-                    (
-                        "immutable_bytes",
-                        artifact::source_length - artifact::rw_length,
-                    ),
+                    ("verified_bytes", source_bytes),
+                    ("immutable_bytes", source_bytes - artifact::rw_length),
                     ("mutable_bytes", artifact::rw_length),
                     ("source_fnv64", hash),
                     ("ready_destination_fnv64", hash),
@@ -813,6 +897,9 @@ mod tests {
                 ],
                 &["committed"],
             ));
+            if zero {
+                records.push(valid_zero_mapping(&ready, hash, destination_hash));
+            }
             let timer_ip = artifact::mapping_base + fixture.timer_offsets[0];
             let timer =
                 artifact::expected_timer_frame(scenario, timer_ip, artifact::timer_wait_passes);
@@ -851,7 +938,7 @@ mod tests {
             let cr2 = match scenario {
                 0 => 0,
                 1 => artifact::mapping_base + 0x1f80,
-                2 => artifact::mapping_base + 0x2080,
+                2 => fault[17],
                 _ => artifact::mapping_base + 0x4080,
             };
             records.push(record(
@@ -871,7 +958,7 @@ mod tests {
                 scenario,
                 &[
                     ("gate_returns", 1),
-                    ("caller_returns", 3),
+                    ("caller_returns", replies as u64),
                     ("write_rejections", 6),
                     ("copy_rejections", 2),
                     ("first_byte", 0xa5),
@@ -891,6 +978,101 @@ mod tests {
             ));
         }
         records
+    }
+
+    fn valid_zero_mapping(earlier: &[u64; 20], source: u64, destination: u64) -> structured_record {
+        let fresh = 0xa00000;
+        let mut paths = [0u64; 24];
+        for path in paths.chunks_exact_mut(4) {
+            path[..3].copy_from_slice(&earlier[..3]);
+        }
+        paths[3] = earlier[7] | 0x20;
+        paths[7] = earlier[11] | 0x60;
+        for (index, offset) in [0, 0x1000, 0x2000, 0xc000].into_iter().enumerate() {
+            paths[11 + index * 4] = (fresh + offset) | 0x207 | (1 << 63);
+        }
+        record(
+            source_zero_smoke::mapping_event,
+            2,
+            &[
+                ("sequence", 4),
+                ("write_epoch", 2),
+                ("epoch", 3),
+                ("caller_root", 0x300000),
+                ("candidate_root", 0x400000),
+                ("base", 0x100004000),
+                ("byte_length", 0xcd90),
+                ("rounded_byte_length", 0xd000),
+                ("confirmed_pages", 13),
+                ("replaced_pages", 2),
+                ("newly_populated_pages", 11),
+                ("fresh_physical_base", fresh),
+                ("snapshot_physical_base", 0xb00000),
+                ("verified_zero_bytes", 53248),
+                ("verified_snapshot_bytes", 8192),
+                ("verified_source_bytes", 24576),
+                ("source_fnv64", source),
+                ("original_destination_fnv64", destination),
+                ("invalidations", 2),
+                ("first_byte", 0x3c),
+                ("last_byte", 0xc3),
+            ],
+            &[
+                ("correlation_hex", hex_words(&[1, 0, 7, 8])),
+                (
+                    "addresses_hex",
+                    hex_words(&[
+                        0x100001000,
+                        0x100002000,
+                        0x100004000,
+                        0x100005000,
+                        0x100006000,
+                        0x100010000,
+                    ]),
+                ),
+                ("paths_ready_hex", hex_words(&paths)),
+            ],
+            &["committed", "copy_roundtrip"],
+        )
+    }
+
+    #[test]
+    fn zero_mapping_checks_exact_lifetime_and_refuses_forged_evidence() {
+        let fixture = artifact::zero_fixture();
+        let records = valid_records(&fixture);
+        assert_eq!(records.len(), 19);
+        verify_records(&transcript(&records), &fixture).unwrap();
+
+        for (field, wrong) in [
+            ("verified_zero_bytes", 52624),
+            ("replaced_pages", 3),
+            ("newly_populated_pages", 10),
+            ("epoch", 2),
+            ("snapshot_physical_base", 0x800000),
+            ("fresh_physical_base", 0xb00000),
+            ("last_byte", 0x5a),
+        ] {
+            let mut mutated = records.clone();
+            mutated[14].insert(field.into(), json_scalar::number(wrong.to_string()));
+            assert!(
+                verify_records(&transcript(&mutated), &fixture).is_err(),
+                "{field}"
+            );
+        }
+        let mut mutated = records.clone();
+        let zero = &mut mutated[14];
+        let mut paths =
+            words::<24>(zero, source_zero_smoke::mapping_event, "paths_ready_hex").unwrap();
+        paths[19] &= !(1 << 63);
+        put_words(zero, "paths_ready_hex", &paths);
+        assert!(verify_records(&transcript(&mutated), &fixture).is_err());
+
+        let mut mutated = records.clone();
+        let after = &mut mutated[12];
+        let mut frame = words::<22>(after, lifetime_events[1], "frame_after_hex").unwrap();
+        frame[1] ^= 1;
+        put_words(after, "frame_after_hex", &frame);
+        assert!(verify_records(&transcript(&mutated), &fixture).is_err());
     }
 
     fn put_words(record: &mut structured_record, field: &str, value: &[u64]) {

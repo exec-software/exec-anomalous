@@ -48,6 +48,20 @@ pub(in crate::arch::x86_64) enum graft_phase {
     write_ready,
     #[cfg(feature = "linux_loader_entry_test")]
     write_uncertain,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_prepared,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_detached,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_changing,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_changed,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_published,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_ready,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +95,8 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     execute: Option<execute::execute_state>,
     #[cfg(feature = "linux_loader_entry_test")]
     write: Option<write::write_state>,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero: Option<zero::zero_state>,
 }
 
 /// The single candidate-entry expectation used by inspection, copies and
@@ -89,12 +105,22 @@ struct candidate_expectation {
     exact: u64,
     terminal_alternative: Option<u64>,
     runtime_bits: u64,
+    #[cfg(feature = "source_mapping_zero_test")]
+    strict_alternative: bool,
 }
 
 impl candidate_expectation {
     fn matches(&self, actual: u64) -> bool {
         let canonical = actual & !self.runtime_bits;
-        canonical == self.exact || self.terminal_alternative == Some(canonical)
+        #[cfg(feature = "source_mapping_zero_test")]
+        let alternative = if self.strict_alternative {
+            actual
+        } else {
+            canonical
+        };
+        #[cfg(not(feature = "source_mapping_zero_test"))]
+        let alternative = canonical;
+        canonical == self.exact || self.terminal_alternative == Some(alternative)
     }
 }
 
@@ -159,6 +185,8 @@ impl pdpt_graft {
             execute: None,
             #[cfg(feature = "linux_loader_entry_test")]
             write: None,
+            #[cfg(feature = "source_mapping_zero_test")]
+            zero: None,
         })
     }
 
@@ -401,6 +429,14 @@ impl pdpt_graft {
             | graft_phase::write_published
             | graft_phase::write_ready
             | graft_phase::write_uncertain => true,
+            #[cfg(feature = "source_mapping_zero_test")]
+            graft_phase::zero_prepared
+            | graft_phase::zero_detached
+            | graft_phase::zero_changing
+            | graft_phase::zero_changed
+            | graft_phase::zero_published
+            | graft_phase::zero_ready
+            | graft_phase::zero_uncertain => true,
             _ => false,
         }
     }
@@ -600,6 +636,21 @@ impl pdpt_graft {
         slot: usize,
         expected: u64,
     ) -> u64 {
+        #[cfg(feature = "source_mapping_zero_test")]
+        if let Some(state) = self
+            .zero
+            .as_ref()
+            .filter(|state| state.replaced(table_index, slot))
+        {
+            // No hardware can have observed the new leaf before its actual
+            // scheduler completion. After admission its exact RW/NX flags
+            // permit only these two architectural leaf updates.
+            return if state.admitted {
+                accessed | (1 << 6)
+            } else {
+                0
+            };
+        }
         if self.hardware_admitted
             && expected & present != 0
             && candidate
@@ -659,6 +710,19 @@ impl pdpt_graft {
         } else {
             (exact, terminal_alternative)
         };
+        #[cfg(feature = "source_mapping_zero_test")]
+        let (exact, terminal_alternative, strict_alternative) =
+            if let Some(state) = self.zero.as_ref() {
+                // Earlier complete replacement histories cannot contribute a
+                // second uncertain leaf to this terminal observation.
+                if terminal_alternative.is_some() {
+                    return Err(graft_error::invalid_state);
+                }
+                let (exact, alternative) = state.expected(index, slot, exact, allow_pending)?;
+                (exact, alternative, alternative.is_some())
+            } else {
+                (exact, terminal_alternative, false)
+            };
         #[cfg(not(feature = "linux_loader_entry_test"))]
         let (exact, terminal_alternative) = {
             let _ = allow_pending;
@@ -668,6 +732,8 @@ impl pdpt_graft {
             exact,
             terminal_alternative,
             runtime_bits: self.candidate_runtime_bits(candidate, index, slot, exact),
+            #[cfg(feature = "source_mapping_zero_test")]
+            strict_alternative,
         })
     }
 
@@ -782,33 +848,43 @@ impl pdpt_graft {
         address: u64,
         length: usize,
     ) -> Result<physical_range, user_copy_error> {
-        // The immutable RO plan establishes geometry only. Permissions come
-        // from the exact retained composition and requested direction below.
-        let plan = copy_plan::new(candidate.plan(), copy_direction::from_user, address, length)?;
-        let span = plan.spans().first().ok_or(user_copy_error::unmapped)?;
-        if plan.spans().len() != 1 || span.region != 0 {
-            return Err(user_copy_error::translation_mismatch);
-        }
-        let data = candidate.data[0]
-            .as_ref()
-            .ok_or(user_copy_error::owner_unavailable)?;
-        let pages = (self.populated_end - window_base) / page_size;
-        let range = checked_range(&data.lease, frame_purpose::data, pages as usize)
-            .map_err(|_| user_copy_error::owner_unavailable)?;
-        if !data.bound || range != self.candidate_data {
-            return Err(user_copy_error::owner_unavailable);
-        }
-        let physical = range
-            .base
-            .checked_add(span.region_offset)
-            .ok_or(user_copy_error::owner_unavailable)?;
-        if span
-            .region_offset
-            .checked_add(length as u64)
-            .is_none_or(|end| end > range.length)
-        {
-            return Err(user_copy_error::owner_unavailable);
-        }
+        #[cfg(feature = "source_mapping_zero_test")]
+        let fresh = self.fresh_copy_address(address, length)?;
+        #[cfg(not(feature = "source_mapping_zero_test"))]
+        let fresh = None;
+        let physical = if let Some(physical) = fresh {
+            physical
+        } else {
+            // The immutable RO plan establishes original geometry only.
+            // Permissions come from the exact composed path below.
+            let plan =
+                copy_plan::new(candidate.plan(), copy_direction::from_user, address, length)?;
+            let span = plan.spans().first().ok_or(user_copy_error::unmapped)?;
+            if plan.spans().len() != 1 || span.region != 0 {
+                return Err(user_copy_error::translation_mismatch);
+            }
+            let data = candidate.data[0]
+                .as_ref()
+                .ok_or(user_copy_error::owner_unavailable)?;
+            let pages = (self.populated_end - window_base) / page_size;
+            let range = checked_range(&data.lease, frame_purpose::data, pages as usize)
+                .map_err(|_| user_copy_error::owner_unavailable)?;
+            if !data.bound || range != self.candidate_data {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            let physical = range
+                .base
+                .checked_add(span.region_offset)
+                .ok_or(user_copy_error::owner_unavailable)?;
+            if span
+                .region_offset
+                .checked_add(length as u64)
+                .is_none_or(|end| end > range.length)
+            {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            physical
+        };
         let indexes = paging::indexes(address);
         let mut path = [0; 4];
         let mut expected_path = [0; 4];
@@ -994,6 +1070,8 @@ mod replacement;
 mod write;
 #[cfg(feature = "linux_loader_entry_test")]
 pub(in crate::arch::x86_64) use write::retained_content_view;
+#[cfg(feature = "source_mapping_zero_test")]
+mod zero;
 
 #[cfg(test)]
 mod tests;

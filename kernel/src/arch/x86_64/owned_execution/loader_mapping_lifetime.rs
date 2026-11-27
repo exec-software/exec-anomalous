@@ -58,6 +58,8 @@ pub(super) struct retained_mapping {
     creation: source_mapping_request,
     execute: Option<execute::loader_execute_state>,
     write: Option<write::loader_write_state>,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero: Option<zero::loader_zero_state>,
     #[cfg(not(feature = "source_mapping_execute_test"))]
     retained_reply: Option<retained_reply::loader_retained_reply_record>,
     caller_index: usize,
@@ -258,6 +260,8 @@ impl owned_execution_group<3> {
             creation: request,
             execute: None,
             write: None,
+            #[cfg(feature = "source_mapping_zero_test")]
+            zero: None,
             #[cfg(not(feature = "source_mapping_execute_test"))]
             retained_reply: None,
             caller_index: caller,
@@ -528,6 +532,40 @@ impl owned_execution_group<3> {
                 fail("loader_retained_cleanup");
             }
         }
+        #[cfg(feature = "source_mapping_zero_test")]
+        if let Some(zero) = slot.zero.as_mut() {
+            let graft = slot
+                .graft
+                .as_ref()
+                .unwrap_or_else(|| fail("loader_zero_missing_graft"));
+            // SAFETY: The genuine caller parent was withdrawn and invalidated;
+            // the original candidate tables that named fresh DATA are now
+            // fully cleared and released. All task selection remains blocked.
+            if unsafe {
+                zero.backing.cleanup_after_withdrawal(
+                    slot.owner.mapping(),
+                    graft,
+                    allocator,
+                    &mut self.access,
+                )
+            }
+            .is_err()
+            {
+                slot.observation.cleanup_retries += 1;
+                if unsafe {
+                    zero.backing.cleanup_after_withdrawal(
+                        slot.owner.mapping(),
+                        graft,
+                        allocator,
+                        &mut self.access,
+                    )
+                }
+                .is_err()
+                {
+                    fail("loader_zero_backing_cleanup");
+                }
+            }
+        }
         if slot.circle_attached {
             circles
                 .detach_child(
@@ -727,3 +765,10 @@ pub(in crate::arch::x86_64) use retained_reply::loader_retained_reply_observatio
 mod write;
 #[allow(unused_imports)]
 pub(in crate::arch::x86_64) use write::loader_write_observation;
+
+#[cfg(feature = "source_mapping_zero_test")]
+#[allow(dead_code)]
+mod zero;
+#[cfg(feature = "source_mapping_zero_test")]
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use zero::loader_zero_observation;

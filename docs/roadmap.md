@@ -41,9 +41,12 @@ sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. The next
 mapping must provide zero-filled backing across thirteen pages of the
 retained reservation. [ADR 0123](adr/0123-prepare-pinned-linux-zero-backing.md)
 qualifies the current request model and detached physical backing, including
-an exact snapshot of the six earlier writable pages. The next integration
-installs two replacements and eleven new leaves in the retained caller
-mapping, with verified withdrawal and resource recovery.
+an exact snapshot of the six earlier writable pages.
+[ADR 0124](adr/0124-publish-and-withdraw-a-zero-backed-graft.md) exercises two
+replacements and eleven new leaves in the controlled caller, with checked
+copies, an NX fault, and verified withdrawal. The next integration needs to
+finish the pinned Linux request through the same owned mechanism and record
+the interpreter's subsequent boundary.
 Further mapping and protection, dynamic linking, main `true` entry, Linux
 exit, and Electron/Antimatter execution remain open. Foreign syscall and
 ELF policy remain in userspace. Windows and macOS follow the Linux baseline.

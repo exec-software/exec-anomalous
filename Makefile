@@ -29,6 +29,13 @@ dispatcher-image:
 dispatcher-smoke:
 	cargo xtask dispatcher-smoke
 
+.PHONY: source-mapping-zero-image source-mapping-zero-smoke
+source-mapping-zero-image:
+	cargo xtask source-mapping-zero-image
+
+source-mapping-zero-smoke:
+	cargo xtask source-mapping-zero-smoke
+
 .PHONY: source-mapping-write-inspect source-mapping-write-image source-mapping-write-smoke
 source-mapping-write-inspect:
 	cargo xtask source-mapping-write-inspect
@@ -434,6 +441,7 @@ check:
 	cargo test --package kernel --lib --features linux_loader_entry_test,native_editor_workspace_test
 	cargo test --package kernel --lib --features source_mapping_execute_test
 	cargo test --package kernel --lib --features source_mapping_write_test
+	cargo test --package kernel --lib --features source_mapping_zero_test
 	cargo test --package kernel --lib --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test
 	cargo test --package kernel --lib --features source_mapping_execute_test,fault_test
 	cargo test --package kernel --lib --features linux_tls_test,workspace_dev
@@ -500,6 +508,7 @@ check:
 	cargo xtask build-linux-loader-entry
 	cargo xtask source-mapping-execute-image
 	cargo xtask source-mapping-write-image
+	cargo xtask source-mapping-zero-image
 	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
@@ -666,6 +675,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,native_editor_workspace_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_write_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_zero_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,fault_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,workspace_dev -- -D warnings

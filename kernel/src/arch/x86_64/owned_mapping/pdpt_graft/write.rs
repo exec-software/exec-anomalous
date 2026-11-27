@@ -187,7 +187,7 @@ impl pdpt_graft {
         self.validate_write_metadata(epoch)
     }
 
-    fn validate_write_metadata(&self, epoch: u64) -> Result<(), graft_error> {
+    pub(super) fn validate_write_metadata(&self, epoch: u64) -> Result<(), graft_error> {
         let state = self.write.as_ref().ok_or(graft_error::invalid_state)?;
         let execute = self.execute.as_ref().ok_or(graft_error::invalid_state)?;
         if state.epoch != epoch
@@ -537,6 +537,11 @@ impl pdpt_graft {
                 if !write.progress.complete() {
                     return Err(graft_error::invalid_state);
                 }
+                (true, false)
+            }
+            #[cfg(feature = "source_mapping_zero_test")]
+            graft_phase::zero_ready => {
+                self.check_current_zero_ready()?;
                 (true, false)
             }
             graft_phase::detached | graft_phase::withdrawn => (false, true),

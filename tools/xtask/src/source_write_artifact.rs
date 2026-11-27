@@ -10,6 +10,13 @@ pub(super) const rx_base: u64 = mapping_base + 4096;
 pub(super) const nonce_base: u64 = 0x7265_785f_6e6f_6e63;
 pub(super) const post_return_mask: u64 = 0x55aa_55aa_55aa_55aa;
 pub(super) const timer_wait_passes: u64 = 65536;
+pub(super) const zero_source_length: u64 = 6 * 4096;
+pub(super) const zero_byte_length: u64 = 0xcd90;
+pub(super) const zero_rounded_length: u64 = 13 * 4096;
+pub(super) const zero_base: u64 = rw_base + rw_length;
+pub(super) const zero_first_byte: u8 = 0x3c;
+pub(super) const zero_last_byte: u8 = 0xc3;
+const zero_reservation_length: u64 = zero_base - mapping_base + zero_byte_length;
 const counter_seed: u64 = 0x6666_7777_8888_9999;
 const prefix: &str = "x86_64_source_mapping_write";
 const seeds: [(usize, u64); 7] = [
@@ -31,6 +38,7 @@ pub(super) struct fixture {
     pub fault_offsets: [u64; 4],
     pub syscall_offsets: [u64; 3],
     pub timer_offsets: [u64; 3],
+    pub zero_syscall_offset: Option<u64>,
 }
 
 #[derive(Default)]
@@ -86,20 +94,21 @@ impl code {
     }
 }
 
-fn syscall_args(sequence: u64) -> [u64; 6] {
+fn syscall_args(sequence: u64, reservation: u64) -> [u64; 6] {
     match sequence {
-        1 => [mapping_base, source_length, 1, 0, source_grant, 0],
+        1 => [mapping_base, reservation, 1, 0, source_grant, 0],
         2 => [rx_base, 4096, 5, 0, source_grant, 4096],
         3 => [rw_base, rw_length, 3, 0, source_grant, 8192],
+        4 => [zero_base, zero_byte_length, 3, 0, 0, 0],
         _ => panic!("unrecognized controlled syscall"),
     }
 }
 
-fn syscall(source: &mut code, sequence: u64) -> u64 {
+fn syscall(source: &mut code, sequence: u64, reservation: u64) -> u64 {
     for (register, value) in seeds {
         source.mov(register, value);
     }
-    source.arguments(9, syscall_args(sequence));
+    source.arguments(9, syscall_args(sequence, reservation));
     source.emit(&[0x4d, 0x39, 0xff, 0x0f, 0x05]);
     let site = source.bytes.len() as u64;
     source.mov(
@@ -107,7 +116,8 @@ fn syscall(source: &mut code, sequence: u64) -> u64 {
         match sequence {
             1 => mapping_base,
             2 => rx_base,
-            _ => rw_base,
+            3 => rw_base,
+            _ => zero_base,
         },
     );
     source.emit(&[0x4c, 0x39, 0xe8]);
@@ -115,7 +125,7 @@ fn syscall(source: &mut code, sequence: u64) -> u64 {
     site
 }
 
-fn request_words(native: &mut code, sequence: u64, digest: u64) {
+fn request_words(native: &mut code, sequence: u64, source_bytes: u64, digest: u64) {
     native.native(24, [0; 6]);
     native.emit(&[0x49, 0x89, 0xcc]); // MOV R12,RCX (incarnation).
     native.mov(3, 0x800100);
@@ -129,7 +139,7 @@ fn request_words(native: &mut code, sequence: u64, digest: u64) {
         1,
         0,
         source_grant,
-        source_length,
+        source_bytes,
         digest,
         base,
         length,
@@ -156,7 +166,45 @@ fn refused(native: &mut code, operation: u64, args: [u64; 6]) {
     native.fail_unless_equal();
 }
 
+fn zero_witness(source: &mut code, reservation: u64) -> u64 {
+    let offset = syscall(source, 4, reservation);
+    source.mov(0, 0);
+    source.mov(1, zero_rounded_length / 8);
+    source.mov(7, zero_base);
+    source.emit(&[0xfc, 0xf3, 0x48, 0xaf]); // CLD; REPE SCASQ.
+    source.fail_unless_equal();
+    source.emit(&[0x48, 0x85, 0xc9]); // TEST RCX,RCX.
+    source.fail_unless_equal();
+    for (address, value) in [
+        (zero_base, zero_first_byte),
+        (zero_base + zero_rounded_length - 1, zero_last_byte),
+    ] {
+        source.mov(0, address);
+        source.emit(&[0xc6, 0, value, 0x80, 0x38, value]);
+        source.fail_unless_equal();
+    }
+    for (address, value) in [(rw_base, 0xa5), (rw_base + rw_length - 1, 0x5a)] {
+        source.mov(0, address);
+        source.emit(&[0x80, 0x38, value]);
+        source.fail_unless_equal();
+    }
+    offset
+}
+
 pub(super) fn fixture() -> fixture {
+    fixture_variant(false)
+}
+
+pub(super) fn zero_fixture() -> fixture {
+    fixture_variant(true)
+}
+
+fn fixture_variant(zero_backed: bool) -> fixture {
+    let (source_bytes, reservation) = if zero_backed {
+        (zero_source_length, zero_reservation_length)
+    } else {
+        (source_length, source_length)
+    };
     let mut source = code::default();
     let entry = source.branch(&[0xe9]);
     source.pad(0x80);
@@ -164,15 +212,15 @@ pub(super) fn fixture() -> fixture {
     source.pad(0x100);
     source.resolve(entry, 0x100);
     let mut syscalls = [0; 3];
-    syscalls[0] = syscall(&mut source, 1);
-    syscalls[1] = syscall(&mut source, 2);
+    syscalls[0] = syscall(&mut source, 1, reservation);
+    syscalls[1] = syscall(&mut source, 2, reservation);
     source.mov(0, mapping_base + 0x1100);
     source.emit(&[0xff, 0xe0]);
     source.finish_failures();
     source.pad(0x1100);
     // The third syscall and its saved continuation are physically fetched from
     // the retained RX page before the disjoint write replacement is requested.
-    syscalls[2] = syscall(&mut source, 3);
+    syscalls[2] = syscall(&mut source, 3, reservation);
     for (address, value) in [(rw_base, 0xa5), (rw_base + rw_length - 1, 0x5a)] {
         source.mov(0, address);
         source.emit(&[0xc6, 0x00, value, 0x80, 0x38, value]);
@@ -205,6 +253,7 @@ pub(super) fn fixture() -> fixture {
     let done = source.bytes.len();
     source.resolve(timer_seen, done);
     let timers = [wait_start, wait_end, query_return];
+    let zero_syscall_offset = zero_backed.then(|| zero_witness(&mut source, reservation));
     source.mov(0, mapping_base + 0x1500);
     source.emit(&[
         0x4c, 0x89, 0xfa, 0x48, 0x69, 0xd2, 0x80, 0x01, 0, 0, 0x48, 0x01, 0xd0, 0xff, 0xe0,
@@ -238,7 +287,11 @@ pub(super) fn fixture() -> fixture {
                 source.emit(&[0xc6, 0x00, 0xc3]);
             }
             _ => {
-                faults[scenario] = 0x2080;
+                faults[scenario] = if zero_backed {
+                    zero_base - mapping_base
+                } else {
+                    0x2080
+                };
                 source.mov(0, mapping_base + faults[scenario]);
                 source.emit(&[0xff, 0xe0]);
             }
@@ -255,15 +308,22 @@ pub(super) fn fixture() -> fixture {
     source.emit(&[0x22]);
     source.pad(0x4080);
     source.emit(&[0x33]);
-    source.pad(source_length as usize);
+    if zero_backed {
+        source.pad(0x5000);
+        source.emit(&[0x44]);
+        source.pad(0x5fff);
+        source.emit(&[0x55]);
+    }
+    source.pad(source_bytes as usize);
     let digest = linux_loader_entry_artifact::fnv64(&source.bytes);
     let mut facts = b"ANFSB001".to_vec();
-    for word in [source_grant, source_length, digest]
+    for word in [source_grant, source_bytes, digest]
         .into_iter()
         .chain(gates)
         .chain(faults)
         .chain(syscalls)
         .chain(timers)
+        .chain(zero_syscall_offset)
     {
         facts.extend(word.to_le_bytes());
     }
@@ -275,14 +335,7 @@ pub(super) fn fixture() -> fixture {
     native.emit(&[0x49, 0x89, 0xcc]);
     native.native(
         26,
-        [
-            1,
-            source_grant,
-            mapping_base,
-            source_length,
-            source_length,
-            1,
-        ],
+        [1, source_grant, mapping_base, reservation, source_bytes, 1],
     );
     for operation in [27, 28] {
         native.arguments(operation, [1, 1, 0, 0, 0, 0]);
@@ -290,10 +343,10 @@ pub(super) fn fixture() -> fixture {
         native.fail_unless_equal();
     }
     native.native(20, [1, mapping_base, 0, 0, 0, 0]);
-    request_words(&mut native, 2, digest);
+    request_words(&mut native, 2, source_bytes, digest);
     native.native(30, [2, 0x800100, 96, 0, 0, 0]);
     native.native(20, [2, rx_base, 0, 0, 0, 0]);
-    request_words(&mut native, 3, digest);
+    request_words(&mut native, 3, source_bytes, digest);
     for (operation, args) in [
         (32, [2, 0x800100, 96, 0, 0, 0]),
         (32, [3, 0x800100, 95, 0, 0, 0]),
@@ -310,6 +363,9 @@ pub(super) fn fixture() -> fixture {
     native.native(32, [3, 0x800100, 96, 0, 0, 0]);
     refused(&mut native, 32, [3, 0x800100, 96, 0, 0, 0]);
     native.native(20, [3, rw_base, 0, 0, 0, 0]);
+    if zero_backed {
+        native.native(20, [4, zero_base, 0, 0, 0, 0]);
+    }
     native.emit(&[0x0f, 0x0b]);
     let peer = native.bytes.len();
     native.resolve(peer_branch, peer);
@@ -324,6 +380,7 @@ pub(super) fn fixture() -> fixture {
         fault_offsets: faults,
         syscall_offsets: syscalls,
         timer_offsets: timers,
+        zero_syscall_offset,
     }
 }
 
@@ -351,14 +408,22 @@ fn seeded_frame(scenario: u64) -> [u64; 22] {
 pub(super) fn expected_reply_frame(scenario: u64, sequence: u64, facts: &fixture) -> [u64; 22] {
     let mut frame = seeded_frame(scenario);
     frame[0] = 9;
-    for (slot, word) in [6, 5, 3, 9, 7, 8].into_iter().zip(syscall_args(sequence)) {
+    let reservation = if facts.zero_syscall_offset.is_some() {
+        zero_reservation_length
+    } else {
+        source_length
+    };
+    for (slot, word) in [6, 5, 3, 9, 7, 8]
+        .into_iter()
+        .zip(syscall_args(sequence, reservation))
+    {
         frame[slot] = word;
     }
-    frame[17] = if sequence == 3 {
-        mapping_base
-    } else {
-        0x400000
-    } + facts.syscall_offsets[sequence as usize - 1];
+    frame[17] = match sequence {
+        1 | 2 => 0x400000 + facts.syscall_offsets[sequence as usize - 1],
+        3 => mapping_base + facts.syscall_offsets[2],
+        _ => mapping_base + facts.zero_syscall_offset.unwrap(),
+    };
     frame[2] = frame[17];
     frame[10] = frame[19];
     frame[15] = 0x100;
@@ -392,7 +457,7 @@ pub(super) fn expected_fault_frame(scenario: u64, facts: &fixture) -> [u64; 22] 
     frame[0] = match scenario {
         0 => nonce_base,
         1 => mapping_base + 0x1f80,
-        2 => mapping_base + 0x2080,
+        2 => mapping_base + facts.fault_offsets[2],
         _ => mapping_base + 0x4080,
     };
     frame[13] = (nonce_base ^ scenario) ^ post_return_mask;
@@ -413,14 +478,21 @@ pub(super) struct artifact {
 }
 
 pub(super) fn retained(root: &Path) -> Result<fixture, String> {
-    let fixture = fixture();
+    retained_variant(root, "source-mapping-write", fixture())
+}
+
+pub(super) fn retained_zero(root: &Path) -> Result<fixture, String> {
+    retained_variant(root, "source-mapping-zero", zero_fixture())
+}
+
+fn retained_variant(root: &Path, directory: &str, fixture: fixture) -> Result<fixture, String> {
     for (name, expected) in [
         ("source", &fixture.source),
         ("payload", &fixture.payload),
         ("data", &fixture.data),
         ("facts", &fixture.facts),
     ] {
-        let path = root.join(format!("build/source-mapping-write/{name}.bin"));
+        let path = root.join(format!("build/{directory}/{name}.bin"));
         if fs::metadata(&path).map_err(|e| e.to_string())?.len() != expected.len() as u64
             || fs::read(path).map_err(|e| e.to_string())? != *expected
         {
@@ -433,10 +505,23 @@ pub(super) fn retained(root: &Path) -> Result<fixture, String> {
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
-    let output = build.join("source-mapping-write");
+    package_variant(root, build, "source-mapping-write", "write", fixture())
+}
+
+pub(super) fn package_zero_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_variant(root, build, "source-mapping-zero", "zero", zero_fixture())
+}
+
+fn package_variant(
+    root: &Path,
+    build: &Path,
+    directory: &str,
+    scope: &str,
+    fixture: fixture,
+) -> Result<artifact, String> {
+    let output = build.join(directory);
     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
     let output = fs::canonicalize(output).map_err(|e| e.to_string())?;
-    let fixture = fixture();
     let mut assembly = String::from(".section .rodata.source_mapping_write,\"a\",@progbits\n");
     for (name, bytes) in [
         ("source", &fixture.source),
@@ -483,10 +568,11 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         fs::write(output.join(format!("{name}.disassembly")), listing.stdout)
             .map_err(|e| e.to_string())?;
     }
-    fs::write(output.join("report.json"), format!("{{\"scope\":\"controlled-source-write-input\",\"executed\":false,\"source_bytes\":{source_length},\"source_sha256\":\"{}\",\"payload_sha256\":\"{}\"}}\n",
+    let source_bytes = fixture.source.len();
+    fs::write(output.join("report.json"), format!("{{\"scope\":\"controlled-source-{scope}-input\",\"executed\":false,\"source_bytes\":{source_bytes},\"source_sha256\":\"{}\",\"payload_sha256\":\"{}\"}}\n",
         native_durable_smoke::sha256(&output.join("source.bin"))?, native_durable_smoke::sha256(&output.join("payload.bin"))?))
         .map_err(|e| e.to_string())?;
-    let _ = retained(root)?;
+    let fixture = retained_variant(root, directory, fixture)?;
     Ok(artifact { object, fixture })
 }
 
@@ -593,11 +679,15 @@ fn verify_linked_bytes(
 
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     if symbols.contains("source_mapping_write")
-        || bytes
-            .windows(b"kernel.source_mapping_write_test".len())
-            .any(|v| v == b"kernel.source_mapping_write_test")
+        || [
+            &b"kernel.source_mapping_write_test"[..],
+            &b"kernel.source_mapping_zero_test"[..],
+            &b"opt/anomalous/source-mapping-zero"[..],
+        ]
+        .into_iter()
+        .any(|marker| bytes.windows(marker.len()).any(|slice| slice == marker))
     {
-        return Err("controlled source-writable profile leaked into normal image".into());
+        return Err("controlled source-write or zero profile leaked into normal image".into());
     }
     Ok(())
 }

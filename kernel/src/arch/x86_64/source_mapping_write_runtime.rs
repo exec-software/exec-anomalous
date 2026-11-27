@@ -40,17 +40,39 @@ use anomalous_veil_protocol::source_read::source_binding;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
+#[cfg(feature = "source_mapping_zero_test")]
+#[path = "source_mapping_write_runtime/zero.rs"]
+mod zero;
+
+#[cfg(not(feature = "source_mapping_zero_test"))]
 const source_name: &[u8] = b"opt/anomalous/source-mapping-write";
+#[cfg(feature = "source_mapping_zero_test")]
+const source_name: &[u8] = b"opt/anomalous/source-mapping-zero";
 const source_grant: u64 = anomalous_veil_protocol::source_read::source_grant;
 const mapping_base: u64 = 0x1_0000_0000;
 const rx_base: u64 = mapping_base + 4096;
 const rw_base: u64 = mapping_base + 8192;
 const rw_length: u64 = 8192;
-const source_length: u64 = 5 * 4096;
+const zero_proof: bool = cfg!(feature = "source_mapping_zero_test");
+const source_length: u64 = if zero_proof { 6 * 4096 } else { 5 * 4096 };
+const mapping_length: u64 = if zero_proof { 0x10d90 } else { source_length };
+const reply_count: usize = if zero_proof { 4 } else { 3 };
 const nonce_base: u64 = 0x7265_785f_6e6f_6e63;
 const post_return_mask: u64 = 0x55aa_55aa_55aa_55aa;
 const completion_status: u64 = 0x4558;
-const facts_length: usize = 144;
+const facts_length: usize = if zero_proof { 152 } else { 144 };
+
+fn reply_address(sequence: u64) -> Option<u64> {
+    match sequence {
+        1 => Some(mapping_base),
+        2 => Some(rx_base),
+        3 => Some(rw_base),
+        #[cfg(feature = "source_mapping_zero_test")]
+        4 => Some(zero::base),
+        _ => None,
+    }
+}
+
 static next_incarnation: AtomicU64 = AtomicU64::new(1);
 static active: AtomicPtr<runtime> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
@@ -121,19 +143,23 @@ struct runtime {
     observation: Option<loader_write_observation>,
     write_ready: Option<loader_write_observation>,
     write_request: Option<source_mapping_write_request>,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_ready: Option<zero::observation>,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero_copy_verified: bool,
     pending: Option<scheduler_call_authorization>,
     waiting: Option<scheduler_veil_wait_authorization>,
     request: [u8; 80],
     execute_bytes: [u8; 96],
     scratch: [u8; 4096],
     readback: [u8; 4096],
-    reply_frames: [[[u64; 22]; 2]; 3],
-    correlations: [[u64; 4]; 3],
+    reply_frames: [[[u64; 22]; 2]; reply_count],
+    correlations: [[u64; 4]; reply_count],
     gate_frames: [[u64; 22]; 2],
     fault_frame: [u64; 22],
     gate_offsets: [u64; 4],
     fault_offsets: [u64; 4],
-    syscall_offsets: [u64; 3],
+    syscall_offsets: [u64; reply_count],
     timer_offsets: [u64; 3],
     timer_frames: [[u64; 22]; 2],
     write_timer_returns: u64,
@@ -324,7 +350,7 @@ impl runtime {
                 }
                 let request =
                     source_mapping_request::decode(self.sequence, self.binding, arguments)?;
-                if request.base() != mapping_base || request.byte_length() != source_length {
+                if request.base() != mapping_base || request.byte_length() != mapping_length {
                     return Err(native_status::invalid);
                 }
                 let context = lifetime!(self);
@@ -487,7 +513,7 @@ impl runtime {
                     })
                     .unwrap_or_else(|e| fail(e.reason()))?;
                     self.published = true;
-                    Ok((source_length / 4096, source_length / 4096))
+                    Ok((mapping_length.div_ceil(4096), source_length / 4096))
                 }
                 28 if self.published && !self.inspected => {
                     let context = lifetime!(self);
@@ -532,14 +558,7 @@ impl runtime {
                 value.register_8,
                 value.register_9,
             ] != [0; 4]
-            || value.source_index
-                != if self.sequence == 1 {
-                    mapping_base
-                } else if self.sequence == 2 {
-                    rx_base
-                } else {
-                    rw_base
-                }
+            || reply_address(self.sequence) != Some(value.source_index)
             || (self.sequence == 3 && self.write_request.is_none())
             || (self.sequence == 1 && !self.inspected)
             || (self.sequence == 2 && !self.executed)
@@ -591,6 +610,8 @@ impl runtime {
             None
         };
         let sequence = self.sequence;
+        #[cfg(feature = "source_mapping_zero_test")]
+        let zero_request = (sequence == 4).then(|| self.zero_request());
         let prepared = self
             .scheduler
             .prepare_call_reply(&mut self.tasks, &mut self.pending, &mut self.waiting)
@@ -600,36 +621,60 @@ impl runtime {
         {
             fail("write_reply_task");
         }
-        if self.sequence == 3 {
-            let request = self.write_request.unwrap();
-            let mut observation = loader_write_observation::default();
-            memory::with_frame_allocator(|allocator| {
-                self.execution.complete_loader_mapping_write(
-                    allocator,
-                    prepared,
-                    &self.circles,
-                    self.binding,
-                    self.sequence,
-                    self.incarnation,
-                    request,
-                    (&mut self.scratch, &mut self.readback),
-                    &mut observation,
-                )
-            })
-            .unwrap_or_else(|e| fail(e.reason()))
-            .unwrap_or_else(|_| fail("write_resume_commit"));
-            self.write_ready = Some(observation);
-        } else if let Some(ticket) = execute_ticket {
-            // The owner consumes the real prepared scheduler capability and
-            // validates/writes the RAX-only frame effect before opening use.
-            self.execution
-                .commit_loader_execute_resume(ticket, prepared, &self.circles)
+        match sequence {
+            3 => {
+                let request = self.write_request.unwrap();
+                let mut observation = loader_write_observation::default();
+                memory::with_frame_allocator(|allocator| {
+                    self.execution.complete_loader_mapping_write(
+                        allocator,
+                        prepared,
+                        &self.circles,
+                        self.binding,
+                        sequence,
+                        self.incarnation,
+                        request,
+                        (&mut self.scratch, &mut self.readback),
+                        &mut observation,
+                    )
+                })
+                .unwrap_or_else(|e| fail(e.reason()))
                 .unwrap_or_else(|_| fail("write_resume_commit"));
-        } else {
-            prepared.commit();
-            // SAFETY: Creation ticket authenticates this exact retained frame.
-            unsafe {
-                (*caller).accumulator = value.source_index;
+                self.write_ready = Some(observation);
+            }
+            #[cfg(feature = "source_mapping_zero_test")]
+            4 => {
+                let mut observation = zero::observation::default();
+                memory::with_frame_allocator(|allocator| {
+                    self.execution.complete_loader_mapping_zero(
+                        allocator,
+                        prepared,
+                        &self.circles,
+                        self.binding,
+                        sequence,
+                        self.incarnation,
+                        zero_request.unwrap(),
+                        (&mut self.scratch, &mut self.readback),
+                        &mut observation,
+                    )
+                })
+                .unwrap_or_else(|e| fail(e.reason()))
+                .unwrap_or_else(|_| fail("zero_resume_commit"));
+                self.zero_ready = Some(observation);
+            }
+            2 => {
+                // The owner consumes the prepared scheduler capability and
+                // verifies the RAX-only frame effect before admitting use.
+                self.execution
+                    .commit_loader_execute_resume(execute_ticket.unwrap(), prepared, &self.circles)
+                    .unwrap_or_else(|_| fail("write_resume_commit"));
+            }
+            _ => {
+                prepared.commit();
+                // SAFETY: Creation ticket authenticates this exact retained frame.
+                unsafe {
+                    (*caller).accumulator = value.source_index;
+                }
             }
         }
         // SAFETY: Both frames are exact retained private supervisor frames. The
@@ -728,6 +773,11 @@ fn initialize(allocator: &mut frame_allocator<'_>, scenario: u64) {
         ptr::addr_of_mut!((*pointer).observation).write(None);
         ptr::addr_of_mut!((*pointer).write_ready).write(None);
         ptr::addr_of_mut!((*pointer).write_request).write(None);
+        #[cfg(feature = "source_mapping_zero_test")]
+        {
+            ptr::addr_of_mut!((*pointer).zero_ready).write(None);
+            ptr::addr_of_mut!((*pointer).zero_copy_verified).write(false);
+        }
         ptr::addr_of_mut!((*pointer).pending).write(None);
         ptr::addr_of_mut!((*pointer).waiting).write(None);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).request), 0, 1);
@@ -744,7 +794,8 @@ fn initialize(allocator: &mut frame_allocator<'_>, scenario: u64) {
         let word = |i: usize| u64::from_le_bytes(facts[i * 8..i * 8 + 8].try_into().unwrap());
         let gates = core::array::from_fn(|i| word(4 + i));
         let faults = core::array::from_fn(|i| word(8 + i));
-        let syscalls = [word(12), word(13), word(14)];
+        let syscalls: [u64; reply_count] =
+            core::array::from_fn(|index| word(if index < 3 { 12 + index } else { 18 }));
         let timers = [word(15), word(16), word(17)];
         if timers[0] < syscalls[2]
             || timers[1].checked_sub(timers[0]) != Some(64)
@@ -755,6 +806,10 @@ fn initialize(allocator: &mut frame_allocator<'_>, scenario: u64) {
             fail("write_timer_sites");
         }
         ptr::addr_of_mut!((*pointer).timer_offsets).write(timers);
+        #[cfg(feature = "source_mapping_zero_test")]
+        if syscalls[3] < timers[1] || syscalls[3] >= 0x1500 {
+            fail("zero_syscall_site");
+        }
         for (i, gate) in gates.iter().enumerate() {
             if *gate < 0x1500 + i as u64 * 0x180
                 || *gate >= 0x1680 + i as u64 * 0x180
@@ -813,7 +868,7 @@ fn initialize(allocator: &mut frame_allocator<'_>, scenario: u64) {
         if !source.is_ready()
             || source.length() != source_length
             || source.observed_fnv64() != binding.fnv64()
-            || source.chunks() != 5
+            || source.chunks() != source_length / 4096
         {
             fail("write_source_import");
         }
@@ -953,7 +1008,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     if state.selected != 0
         || state.sequence != 0
         || state.pending.is_some()
-        || state.caller_returns >= 3
+        || state.caller_returns >= reply_count as u64
         || state.calls != state.caller_returns
     {
         fail("write_raw_state");
@@ -963,7 +1018,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
     let index = state.calls as usize;
     if !linux_syscall::entry_frame_matches_hardware(value)
         || value.instruction_pointer
-            != (if index == 2 {
+            != (if index >= 2 {
                 mapping_base
             } else {
                 caller_code
@@ -1000,6 +1055,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         ],
     )
     .unwrap_or_else(|_| fail("write_invocation"));
+    #[cfg(feature = "source_mapping_zero_test")]
+    if sequence == 4 && !zero::invocation_matches(request) {
+        fail("zero_raw_shape");
+    }
     state.reply_frames[index][0] = frame_words(value);
     let prepared = state
         .scheduler
@@ -1072,7 +1131,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         if value.accumulator != 31
             || state.gate_returns != 0
             || state.write_timer_returns != 1
-            || state.caller_returns != 3
+            || state.caller_returns != reply_count as u64
             || !state.executed
             || state.pending.is_some()
             || state.waiting.is_none()
@@ -1105,8 +1164,20 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         if bytes != [0xcd, 0xf4] {
             fail("write_rx_gate_bytes");
         }
-        for address in [rw_base - 1, rw_base + rw_length - 1] {
+        #[cfg(feature = "source_mapping_zero_test")]
+        state.verify_zero_copies();
+        let last_address = if zero_proof {
+            mapping_base + mapping_length.div_ceil(4096) * 4096 - 1
+        } else {
+            rw_base + rw_length - 1
+        };
+        for address in [rw_base - 1, last_address] {
             let mut before = [0; 2];
+            let count = if zero_proof && address == last_address {
+                1
+            } else {
+                2
+            };
             state
                 .execution
                 .copy_from_user(
@@ -1115,7 +1186,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
                     &state.scheduler,
                     state.identities[0],
                     address,
-                    &mut before,
+                    &mut before[..count],
                 )
                 .unwrap_or_else(|_| fail("write_cross_before"));
             let result = state.execution.copy_to_user(
@@ -1126,7 +1197,9 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
                 address,
                 &[0xc3, 0xc3],
             );
-            if result != Err(super::user_copy::user_copy_error::permission_denied) {
+            if (count == 2 && result != Err(super::user_copy::user_copy_error::permission_denied))
+                || (count == 1 && result.is_ok())
+            {
                 fail("write_cross_permission");
             }
             let mut after = [0; 2];
@@ -1138,7 +1211,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
                     &state.scheduler,
                     state.identities[0],
                     address,
-                    &mut after,
+                    &mut after[..count],
                 )
                 .unwrap_or_else(|_| fail("write_cross_after"));
             if before != after {
@@ -1251,7 +1324,7 @@ pub(super) fn fault(
         || state.selected != 0
         || state.pending.is_some()
         || state.waiting.is_none()
-        || state.caller_returns != 3
+        || state.caller_returns != reply_count as u64
         || state.gate_returns != 1
         || state.fault_verified
     {
@@ -1269,6 +1342,9 @@ pub(super) fn fault(
     let expected = match state.scenario {
         0 => (6, 0, 0),
         1 => (14, 7, mapping_base + 0x1f80),
+        #[cfg(feature = "source_mapping_zero_test")]
+        2 => (14, 21, zero::base),
+        #[cfg(not(feature = "source_mapping_zero_test"))]
         2 => (14, 21, mapping_base + 0x2080),
         3 => (14, 7, mapping_base + 0x4080),
         _ => fail("write_fault_scenario"),
@@ -1343,7 +1419,9 @@ fn enter_lifetime() {
             fail("write_publication");
         }
         state.stage(frame);
-        if state.scenario == 0 && !unsafe { interrupts::start_source_write_timer_before_entry() } {
+        if (state.scenario == 0 || zero_proof)
+            && !unsafe { interrupts::start_source_write_timer_before_entry() }
+        {
             fail("write_timer_rearm");
         }
         frame
@@ -1373,8 +1451,8 @@ fn enter_lifetime() {
         || !state.cpu.storage_is_cleared()
         || !state.cpu.linux_entry_is_restored()
         || !state.cpu.linux_entry_storage_is_cleared()
-        || state.calls != 3
-        || state.caller_returns != 3
+        || state.calls != reply_count as u64
+        || state.caller_returns != reply_count as u64
         || state.gate_returns != 1
         || state.write_timer_returns != 1
         || state.timer_queries == 0
@@ -1392,6 +1470,10 @@ fn enter_lifetime() {
         || state.terminal != [true; 3]
     {
         fail("write_bootstrap_continuation");
+    }
+    #[cfg(feature = "source_mapping_zero_test")]
+    if !state.zero_copy_verified || state.zero_ready.is_none() {
+        fail("zero_bootstrap_continuation");
     }
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
     if !state.tls.storage_is_cleared() {
@@ -1493,16 +1575,12 @@ fn emit() {
         state.binding.fnv64(),
         state.caller_root
     );
-    for index in 0..3 {
+    for index in 0..reply_count {
         let _ = write!(
             serial,
             r#"{{"schema":1,"event":"kernel.source_mapping_write_test.reply","level":"info","scenario":{scenario},"sequence":{},"result":{},"correlation_hex":""#,
             index + 1,
-            match index {
-                0 => mapping_base,
-                1 => rx_base,
-                _ => rw_base,
-            }
+            reply_address((index + 1) as u64).unwrap()
         );
         emit_hex(&mut serial, &state.correlations[index]);
         let _ = write!(serial, r#"","frame_before_hex":""#);
@@ -1596,6 +1674,8 @@ fn emit() {
         emit_hex(&mut serial, path);
     }
     let _ = writeln!(serial, r#""}}"#);
+    #[cfg(feature = "source_mapping_zero_test")]
+    state.emit_zero(&mut serial, observed);
     let _ = write!(
         serial,
         r#"{{"schema":1,"event":"kernel.source_mapping_write_test.timer","level":"info","scenario":{scenario},"returns":1,"queries":{},"instruction_pointer":{},"frame_before_hex":""#,
@@ -1625,7 +1705,7 @@ fn emit() {
     let _ = writeln!(serial, r#""}}"#);
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.source_mapping_write_test.passed","level":"info","scenario":{scenario},"gate_returns":1,"caller_returns":3,"write_rejections":6,"copy_rejections":2,"first_byte":165,"last_byte":90,"peer_survived":true,"source_bytes_preserved":true,"source_cleared":true,"cpu_restored":true,"tls_cleared":true,"resources_restored":true,"initial_free":{},"final_free":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.source_mapping_write_test.passed","level":"info","scenario":{scenario},"gate_returns":1,"caller_returns":{reply_count},"write_rejections":6,"copy_rejections":2,"first_byte":165,"last_byte":90,"peer_survived":true,"source_bytes_preserved":true,"source_cleared":true,"cpu_restored":true,"tls_cleared":true,"resources_restored":true,"initial_free":{},"final_free":{}}}"#,
         state.initial_free, state.final_free
     );
 }
@@ -1643,7 +1723,8 @@ pub(super) fn run() -> ! {
     // SAFETY: Exclusive BSP withdraws the bootstrap framebuffer before user CR3s.
     unsafe { crate::console::withdraw_interrupt_failure_surface() }
         .unwrap_or_else(|| fail("write_framebuffer_withdraw"));
-    for scenario in 0..4 {
+    let scenarios = if zero_proof { 2..3 } else { 0..4 };
+    for scenario in scenarios {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             initialize(allocator, scenario);

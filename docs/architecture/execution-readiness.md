@@ -1,5 +1,19 @@
 # Native execution and compatibility readiness
 
+## Controlled zero-backed graft (2026-11-26)
+
+[ADR 0124](../adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
+publishes thirteen fresh RW/NX pages under a sealed reply in a controlled
+ring-3 proof. Two replace prior file-backed pages and eleven populate
+absent entries. Checked copies use the retained original and fresh owners.
+The caller verifies all zero bytes, writes both endpoints, and faults on
+instruction fetch from the new range. Withdrawal and invalidation
+precede candidate table scrubbing and release of the fresh storage.
+
+The Linux loader still stops at its pending anonymous request.
+The [Zero-backed Graft Log](../../notebook/Development/2026-11-26%20Zero-backed%20Graft%20Log.md)
+records the controlled proof and separate loader regression.
+
 ## Pinned Linux zero-backing preparation (2026-11-26)
 
 [ADR 0123](../adr/0123-prepare-pinned-linux-zero-backing.md)

@@ -44,6 +44,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
+                    | "source_mapping_zero_test"
             )
         })
         && native_application_smoke::selected(
