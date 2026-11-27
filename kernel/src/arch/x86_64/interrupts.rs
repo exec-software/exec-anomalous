@@ -22,6 +22,8 @@ const pic_slave_vector: u8 = 0x28;
 const pic_vector_count: usize = 16;
 const pic_end_of_interrupt: u8 = 0x20;
 const pic_read_in_service: u8 = 0x0b;
+#[cfg(any(test, feature = "source_mapping_write_test"))]
+const pic_read_request: u8 = 0x0a;
 const pic_all_masked: u8 = 0xff;
 const pic_timer_mask: u8 = 1 << 0;
 const pic_keyboard_mask: u8 = 1 << 1;
@@ -29,6 +31,8 @@ const pic_keyboard_mask: u8 = 1 << 1;
 const pit_channel_0_port: u16 = 0x40;
 const pit_command_port: u16 = 0x43;
 const pit_channel_0_mode_2: u8 = 0x34;
+#[cfg(any(test, feature = "source_mapping_write_test"))]
+const pit_channel_0_mode_0: u8 = 0x30;
 pub(super) const pit_input_hz: u32 = 1_193_182;
 pub(super) const pit_divisor: u16 = 11_932;
 
@@ -515,6 +519,121 @@ pub(super) fn restrict_to_scheduler_timer() -> bool {
 
 #[cfg(feature = "owned_multi_region_test")]
 static multi_region_timer_rearmed: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "source_mapping_write_test")]
+static source_write_timer_phase: AtomicU8 = AtomicU8::new(0);
+
+#[cfg(any(test, feature = "source_mapping_write_test"))]
+#[derive(Clone, Copy)]
+struct source_write_timer_observation {
+    state: u8,
+    if_enabled: bool,
+    master: u8,
+    slave: u8,
+    input: bool,
+}
+
+#[cfg(any(test, feature = "source_mapping_write_test"))]
+#[derive(Clone, Copy)]
+// Another proof feature can take precedence and exclude both live IRQ hooks.
+#[allow(dead_code)]
+enum source_write_timer_transition {
+    start,
+    interrupt_entry,
+    interrupt_return,
+}
+
+/// Start the controlled writable profile's one-shot pacing after initial frame
+/// staging. Other profiles keep the ordinary periodic PIT configuration.
+///
+/// # Safety
+/// Sole BSP, IF clear/NMI masked, immediately before the first user entry of
+/// this profile. All return/frame checks have completed. This is not a clock
+/// cadence or scheduling-latency qualification.
+#[cfg(feature = "source_mapping_write_test")]
+#[allow(dead_code)]
+pub(super) unsafe fn start_source_write_timer_before_entry() -> bool {
+    transition_source_write_timer(source_write_timer_transition::start)
+}
+
+#[cfg(feature = "source_mapping_write_test")]
+fn transition_source_write_timer(transition: source_write_timer_transition) -> bool {
+    source_write_timer_transition_with(
+        &mut hardware_pic_ports,
+        &mut hardware_pit_ports,
+        &source_write_timer_phase,
+        source_write_timer_observation {
+            state: initialization.load(Ordering::Acquire),
+            if_enabled: interrupts_enabled(),
+            master: master_mask.load(Ordering::Acquire),
+            slave: slave_mask.load(Ordering::Acquire),
+            input: input_available.load(Ordering::Acquire),
+        },
+        transition,
+    )
+}
+
+#[cfg(any(test, feature = "source_mapping_write_test"))]
+fn source_write_timer_transition_with(
+    pic: &mut impl pic_ports,
+    pit: &mut impl pit_ports,
+    phase: &AtomicU8,
+    observed: source_write_timer_observation,
+    transition: source_write_timer_transition,
+) -> bool {
+    const unstarted: u8 = 0;
+    const armed: u8 = 1;
+    const handling: u8 = 2;
+    const pending: u8 = 3;
+    if observed.state != initialization_ready
+        || observed.if_enabled
+        || observed.master != scheduler_timer_master_mask()
+        || observed.slave != pic_all_masked
+        || observed.input
+    {
+        return false;
+    }
+    let previous = phase.load(Ordering::Acquire);
+    let next = match transition {
+        source_write_timer_transition::start if previous == unstarted => armed,
+        source_write_timer_transition::interrupt_entry if matches!(previous, armed | pending) => {
+            handling
+        }
+        source_write_timer_transition::interrupt_return if previous == handling => {
+            // Select IRR without acknowledging or discarding an edge. ISR
+            // readers explicitly select their own register with OCW3 0x0b.
+            pic.write(pic_master_command_port, pic_read_request);
+            if pic.read(pic_master_command_port) & pic_timer_mask != 0 {
+                pending
+            } else {
+                armed
+            }
+        }
+        _ => return false,
+    };
+    if phase
+        .compare_exchange(previous, next, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+    match transition {
+        source_write_timer_transition::interrupt_entry => {
+            // Request mode-0 stop without loading another count. A backend
+            // may retain a previously scheduled expiry; the late IRR check
+            // lets that pending edge drain through ordinary delivery/EOI.
+            pit.write(pit_command_port, pit_channel_0_mode_0);
+        }
+        _ if next == armed => {
+            let [low, high] = pit_divisor_bytes();
+            pit.write(pit_command_port, pit_channel_0_mode_0);
+            pit.write(pit_channel_0_port, low);
+            pit.write(pit_channel_0_port, high);
+        }
+        _ => {}
+    }
+    true
+}
 
 #[cfg(feature = "owned_source_test")]
 static source_timer_phase: AtomicU8 = AtomicU8::new(0);
@@ -1172,6 +1291,32 @@ unsafe extern "C" fn x86_64_interrupt_dispatch(
             ) {
                 interrupt_fatal(interrupt_fatal_reason::source_not_armed);
             }
+            #[cfg(all(
+                feature = "source_mapping_write_test",
+                not(test),
+                not(any(
+                    feature = "fault_test",
+                    feature = "circle_test",
+                    feature = "control_test",
+                    feature = "rite_test",
+                    feature = "memory_test",
+                    feature = "interrupt_test",
+                    feature = "supervision_test",
+                    feature = "shell_vessel_test",
+                    feature = "input_wait_test",
+                    feature = "display_vessel_test",
+                    feature = "supervised_renderer_test",
+                    feature = "semantic_surface_transport_test",
+                    feature = "semantic_surface_presentation_test",
+                    feature = "desktop_dev"
+                ))
+            ))]
+            if origin == interrupt_origin::user
+                && super::dispatcher_runtime::is_active()
+                && !transition_source_write_timer(source_write_timer_transition::interrupt_entry)
+            {
+                interrupt_fatal(interrupt_fatal_reason::source_not_armed);
+            }
             // SAFETY: Interrupt gates clear IF and only the BSP advances this
             // bootstrap source during the current one-processor slice.
             let instant = unsafe { crate::time::advance_from_interrupt() };
@@ -1359,6 +1504,34 @@ fn dispatch_scheduler_timer(
     let selected_frame = unsafe { ptr::read(selected_frame_address) };
     if interrupt_frame_origin(&selected_frame) != Some(interrupt_origin::user) {
         interrupt_fatal(interrupt_fatal_reason::invalid_frame);
+    }
+    // Keep the controlled one-shot reload after every Rust return validation,
+    // including the complete retained mapping checks above. A pending IRQ is
+    // delivered normally before another countdown is armed.
+    #[cfg(all(
+        feature = "source_mapping_write_test",
+        not(test),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    ))]
+    if super::dispatcher_runtime::is_active()
+        && !transition_source_write_timer(source_write_timer_transition::interrupt_return)
+    {
+        interrupt_fatal(interrupt_fatal_reason::source_not_armed);
     }
     selected_frame_address
 }
@@ -2262,6 +2435,174 @@ mod tests {
                 (pit_channel_0_port, 0x2e),
             ]
         );
+    }
+
+    fn source_write_timer_observed() -> source_write_timer_observation {
+        source_write_timer_observation {
+            state: initialization_ready,
+            if_enabled: false,
+            master: 0xfe,
+            slave: 0xff,
+            input: false,
+        }
+    }
+
+    #[test]
+    fn source_write_timer_rejects_invalid_guards_and_phases_without_port_effects() {
+        let valid = source_write_timer_observed();
+        for (transition, valid_phase) in [
+            (source_write_timer_transition::start, 0),
+            (source_write_timer_transition::interrupt_entry, 1),
+            (source_write_timer_transition::interrupt_entry, 3),
+            (source_write_timer_transition::interrupt_return, 2),
+        ] {
+            for observed in [
+                source_write_timer_observation {
+                    state: initialization_uninitialized,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    state: initialization_in_progress,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    state: initialization_failed,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    if_enabled: true,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    master: 0xff,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    master: 0xfc,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    slave: 0xfe,
+                    ..valid
+                },
+                source_write_timer_observation {
+                    input: true,
+                    ..valid
+                },
+            ] {
+                let phase = AtomicU8::new(valid_phase);
+                let mut pic = simulated_pic_ports::default();
+                let mut pit = simulated_pit_ports::default();
+                assert!(!source_write_timer_transition_with(
+                    &mut pic, &mut pit, &phase, observed, transition,
+                ));
+                assert_eq!(phase.load(Ordering::Acquire), valid_phase);
+                assert!(pic.writes.is_empty());
+                assert!(pit.writes.is_empty());
+            }
+            for invalid_phase in [0, 1, 2, 3, u8::MAX] {
+                let permitted = match transition {
+                    source_write_timer_transition::start => invalid_phase == 0,
+                    source_write_timer_transition::interrupt_entry => {
+                        matches!(invalid_phase, 1 | 3)
+                    }
+                    source_write_timer_transition::interrupt_return => invalid_phase == 2,
+                };
+                if permitted {
+                    continue;
+                }
+                let phase = AtomicU8::new(invalid_phase);
+                let mut pic = simulated_pic_ports::default();
+                let mut pit = simulated_pit_ports::default();
+                assert!(!source_write_timer_transition_with(
+                    &mut pic, &mut pit, &phase, valid, transition,
+                ));
+                assert_eq!(phase.load(Ordering::Acquire), invalid_phase);
+                assert!(pic.writes.is_empty());
+                assert!(pit.writes.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn source_write_timer_starts_once_drains_pending_edges_and_rearms_exactly() {
+        let valid = source_write_timer_observed();
+        let phase = AtomicU8::new(0);
+        let mut pic = simulated_pic_ports::default();
+        let mut pit = simulated_pit_ports::default();
+        let arm = [
+            (pit_command_port, 0x30),
+            (pit_channel_0_port, 0x9c),
+            (pit_channel_0_port, 0x2e),
+        ];
+        assert!(source_write_timer_transition_with(
+            &mut pic,
+            &mut pit,
+            &phase,
+            valid,
+            source_write_timer_transition::start,
+        ));
+        assert_eq!(phase.load(Ordering::Acquire), 1);
+        assert_eq!(pit.writes, arm);
+        assert!(pic.writes.is_empty());
+        pit.writes.clear();
+        assert!(!source_write_timer_transition_with(
+            &mut pic,
+            &mut pit,
+            &phase,
+            valid,
+            source_write_timer_transition::start,
+        ));
+        assert!(pit.writes.is_empty());
+        // An already-pending edge, including a previously scheduled expiry,
+        // receives no replacement countdown. Its next ordinary IRQ entry can
+        // drain it. Other masked request bits do not suppress IRQ0 rearming.
+        for requests in [1, 1, 0, 2, 0] {
+            assert!(source_write_timer_transition_with(
+                &mut pic,
+                &mut pit,
+                &phase,
+                valid,
+                source_write_timer_transition::interrupt_entry,
+            ));
+            assert_eq!(phase.load(Ordering::Acquire), 2);
+            assert_eq!(pit.writes, [(pit_command_port, 0x30)]);
+            assert!(pic.writes.is_empty());
+            pit.writes.clear();
+            pic.reads.push_back(requests);
+            assert!(source_write_timer_transition_with(
+                &mut pic,
+                &mut pit,
+                &phase,
+                valid,
+                source_write_timer_transition::interrupt_return,
+            ));
+            assert_eq!(pic.writes, [(pic_master_command_port, 0x0a)]);
+            assert!(pic.reads.is_empty());
+            if requests & 1 != 0 {
+                assert_eq!(phase.load(Ordering::Acquire), 3);
+                assert!(pit.writes.is_empty());
+            } else {
+                assert_eq!(phase.load(Ordering::Acquire), 1);
+                assert_eq!(pit.writes, arm);
+            }
+            pic.writes.clear();
+            pit.writes.clear();
+        }
+        let failed = source_write_timer_observation {
+            state: initialization_failed,
+            ..valid
+        };
+        assert!(!source_write_timer_transition_with(
+            &mut pic,
+            &mut pit,
+            &phase,
+            failed,
+            source_write_timer_transition::interrupt_entry,
+        ));
+        assert_eq!(phase.load(Ordering::Acquire), 1);
+        assert!(pic.writes.is_empty());
+        assert!(pit.writes.is_empty());
     }
 
     #[test]

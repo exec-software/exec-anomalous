@@ -41,7 +41,7 @@ pub(super) fn verify_boundary(
     if (plan[72]..plan[73]).contains(&instruction) {
         return verify_boundary_hardware(record, plan, source);
     }
-    // This alternative is used only after the execute reply in scenarios 8/9.
+    // This alternative is used only after the execute reply in scenarios 8/9/10.
     // Its execute event and sealed reply are mandatory in the exact transcript.
     let returned = required_number(record, events[9], "instruction_pointer")?;
     let stack = required_number(record, events[9], "stack_pointer")?;
@@ -79,6 +79,29 @@ pub(super) fn verify_paths(
     caller: u64,
     candidate: u64,
 ) -> Result<(), String> {
+    verify_paths_inner(ready, terminal, caller, candidate, false)
+}
+
+// Writable replacement republishes the one actual PDPT edge with a canonical
+// directory entry. That store may clear Accessed at depth 1. No other old
+// hardware observation or permission gains an exception, and no old lifetime
+// uses this comparison.
+pub(super) fn verify_paths_after_write(
+    ready: [u64; 12],
+    terminal: [u64; 12],
+    caller: u64,
+    candidate: u64,
+) -> Result<(), String> {
+    verify_paths_inner(ready, terminal, caller, candidate, true)
+}
+
+fn verify_paths_inner(
+    ready: [u64; 12],
+    terminal: [u64; 12],
+    caller: u64,
+    candidate: u64,
+    republished_parent: bool,
+) -> Result<(), String> {
     const accessed: u64 = 1 << 5;
     const nx: u64 = 1 << 63;
     const address_mask: u64 = 0x000f_ffff_ffff_f000;
@@ -103,7 +126,8 @@ pub(super) fn verify_paths(
             )?;
             check(
                 terminal[index] & !accessed == ready[index] & !accessed
-                    && terminal[index] & ready[index] & accessed == ready[index] & accessed,
+                    && ((republished_parent && level == 1)
+                        || terminal[index] & ready[index] & accessed == ready[index] & accessed),
                 "execute path changed beyond monotonic hardware Accessed",
             )?;
             if level < 3 {
@@ -149,7 +173,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         "scratch_cleared",
         "terminal_release",
     ];
-    let fields = numbers
+    let mut fields = numbers
         .iter()
         .map(|(name, _)| *name)
         .chain([
@@ -170,6 +194,10 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         ])
         .chain(flags)
         .collect::<Vec<_>>();
+    if flow.raw_calls() == 15 {
+        fields.push("terminal_destination_fnv64");
+        required_number(record, event, "terminal_destination_fnv64")?;
+    }
     require_control_header(record, event, &fields)?;
     for (field, expected) in numbers {
         require_number(record, event, field, expected)?;
@@ -182,7 +210,10 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         "execute epoch is empty",
     )?;
     check(
-        matches!((flow.raw_calls(), flow.replies.len()), (13, 12) | (14, 13)),
+        matches!(
+            (flow.raw_calls(), flow.replies.len()),
+            (13, 12) | (14, 13) | (15, 14)
+        ),
         "execute lifetime lacks its sealed reply and later unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
@@ -233,7 +264,12 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         words::<3>(record, "addresses_hex")? == [execute_base - 4096, execute_base, execute_end],
         "execute witnesses identify the wrong RX boundary pages",
     )?;
-    verify_paths(
+    let verify_terminal = if flow.raw_calls() == 15 {
+        verify_paths_after_write
+    } else {
+        verify_paths
+    };
+    verify_terminal(
         words::<12>(record, "paths_ready_hex")?,
         words::<12>(record, "paths_terminal_hex")?,
         caller,

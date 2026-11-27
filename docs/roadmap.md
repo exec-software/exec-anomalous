@@ -33,11 +33,13 @@ records evidence, substantial development-image differences and retained failure
 [ADR 0120](adr/0120-return-the-pinned-linux-executable-mapping.md) advances the
 current pinned loader through its 393-page read/execute libc request.
 [ADR 0121](adr/0121-return-the-pinned-linux-read-only-mapping.md) confirms the
-following 79 retained read-only pages and returns their base. The caller
-receives thirteen replies and stops at sequence 14,
-`mmap(0x100200000, 0x6000, 3, 0x812, 3, 0x1ff000)`. The next writable
-mapping needs private backing from the requested file offset, which is one
-page earlier than the destination's offset within the current file mapping.
+following 79 retained read-only pages and returns their base.
+[ADR 0122](adr/0122-return-the-pinned-linux-writable-mapping.md) returns the
+six private writable pages from file bytes one page earlier than the
+destination offset. The caller receives fourteen replies and stops at
+sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. The next
+mapping must provide zero-filled backing across thirteen pages of the
+retained reservation.
 Further mapping and protection, dynamic linking, main `true` entry, Linux
 exit, and Electron/Antimatter execution remain open. Foreign syscall and
 ELF policy remain in userspace. Windows and macOS follow the Linux baseline.

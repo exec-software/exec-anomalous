@@ -30,6 +30,7 @@ const lifetime_events: [&str; 7] = [
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&source_write_smoke::feature)
         && !features.iter().any(|value| {
             matches!(
                 *value,

@@ -5,6 +5,9 @@
 //! This adapter grants no authority, publishes no mapping and releases no
 //! ownership. Authentication and lifetime management belong to its caller.
 
+#[cfg(feature = "linux_loader_entry_test")]
+pub(super) mod retained;
+
 use super::mapping_plan::{table_frame_capacity, user_address_limit};
 use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::owned_source::{sealed_source_reader, source_memory};

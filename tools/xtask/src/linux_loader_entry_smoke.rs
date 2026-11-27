@@ -26,16 +26,18 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Ten source-import lifetimes also run under KVM. The previous nine-lifetime
-// run took nearly three minutes per boot on the pinned host.
-const timeout: Duration = Duration::from_secs(240);
-// Local proof budgets, including ten clean service lifetimes and bounded
+// Eleven complete source-import/service lifetimes also run under KVM. The
+// previous ten-lifetime run took 195 seconds; writable publication adds another
+// lifetime and full retained-source verification. Keep a bounded 420s deadline.
+const timeout: Duration = Duration::from_secs(420);
+// Local proof budgets, including eleven clean service lifetimes and bounded
 // actual caller/stage byte witnesses. They are not global path or file limits.
 pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
         && !features.contains(&source_execute_smoke::feature)
+        && !features.contains(&source_write_smoke::feature)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -145,7 +147,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file replies and sealed mappings through sequence13 verified at 96/320 MiB; sequence14 is captured without a reply"
+        "Unchanged interpreter file replies and sealed creation11/RX12/RO13/RW14 replies verified at 96/320 MiB; actual sequence15 is captured without a reply or further Linux policy, with no libc startup or true completion claim"
     );
     Ok(())
 }

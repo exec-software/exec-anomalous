@@ -31,7 +31,7 @@ impl retained_reply_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if scenario == 9 {
+        if matches!(scenario, 9 | 10) {
             self.committed
                 && self.owner.sequence == 13
                 && self.after.is_some()
@@ -47,7 +47,11 @@ impl retained_reply_observation {
     }
 }
 
-fn preserved(before: &loader_execute_observation, after: &loader_execute_observation) -> bool {
+pub(super) fn preserved(
+    before: &loader_execute_observation,
+    after: &loader_execute_observation,
+    write_terminal: bool,
+) -> bool {
     before.creation_sequence == after.creation_sequence
         && before.sequence == after.sequence
         && before.creation_correlation == after.creation_correlation
@@ -61,14 +65,20 @@ fn preserved(before: &loader_execute_observation, after: &loader_execute_observa
         && before.page_count == after.page_count
         && before.verified_bytes == after.verified_bytes
         && before.source_fnv64 == after.source_fnv64
-        && before.destination_fnv64 == after.destination_fnv64
+        && (write_terminal || before.destination_fnv64 == after.destination_fnv64)
         && before.addresses == after.addresses
         && before.paths.iter().zip(&after.paths).all(|(left, right)| {
-            left.iter().zip(right).all(|(old, new)| {
-                // Hardware may set Accessed; no permission/address bit may
-                // change and an already observed Accessed bit cannot vanish.
-                (old ^ new) & !0x20 == 0 && old & 0x20 & !new == 0
-            })
+            left.iter()
+                .zip(right)
+                .enumerate()
+                .all(|(depth, (old, new))| {
+                    // Hardware may set Accessed; no permission/address bit may
+                    // change. The later write transaction republishes only the
+                    // shared PDPTE (depth 1), whose canonical value clears Accessed.
+                    // Every other already observed Accessed bit must remain set.
+                    (old ^ new) & !0x20 == 0
+                        && ((write_terminal && depth == 1) || old & 0x20 & !new == 0)
+                })
         })
 }
 
@@ -79,7 +89,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 9 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 9 | 10) || state.fault_vector != 0 {
         return;
     }
     let value = &state.retained_reply;
@@ -101,9 +111,15 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     if !value.qualified(state.scenario)
         || value.owner.correlation != state.reply_correlations[12]
         || value.owner.result != state.boundaries[12].result_bits
-        || !preserved(execute, before)
-        || !preserved(before, after)
-        || !preserved(after, terminal)
+        || !preserved(execute, before, false)
+        || !preserved(before, after, false)
+        || !preserved(after, terminal, state.scenario == 10)
+        || (state.scenario == 10
+            && state
+                .mapping_write
+                .terminal
+                .as_ref()
+                .is_none_or(|write| terminal.destination_fnv64 != write.destination_fnv64))
         || before.verified_bytes != state.file_binding.length()
         || before.source_fnv64 != state.file_binding.fnv64()
         || before.destination_fnv64 != state.file_binding.fnv64()
@@ -115,7 +131,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.retained_reply","level":"info","scenario":9,"creation_sequence":{},"execute_sequence":{},"sequence":{},"result_bits":{},"epoch":{},"caller_root":{},"candidate_root":{},"verified_bytes":{},"source_fnv64":{},"destination_fnv64":{},"completion_rejections":{},"table_writes":0,"invalidations":0,"correlation_hex":""#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.retained_reply","level":"info","scenario":{},"creation_sequence":{},"execute_sequence":{},"sequence":{},"result_bits":{},"epoch":{},"caller_root":{},"candidate_root":{},"verified_bytes":{},"source_fnv64":{},"destination_fnv64":{},"completion_rejections":{},"table_writes":0,"invalidations":0,"correlation_hex":""#,
+        state.scenario,
         before.creation_sequence,
         before.sequence,
         value.owner.sequence,
@@ -147,8 +164,16 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     emit_frame(serial, &state.reply_frames[12][0]);
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[12][1]);
+    let _ = write!(serial, "\"");
+    if state.scenario == 10 {
+        let _ = write!(
+            serial,
+            r#", "terminal_destination_fnv64":{}"#,
+            terminal.destination_fnv64
+        );
+    }
     let _ = writeln!(
         serial,
-        r#"","committed":true,"whole_tree_verified":true,"source_bytes_preserved":true,"permissions_unchanged":true,"scratch_cleared":true,"terminal_release":true}}"#
+        r#", "committed":true,"whole_tree_verified":true,"source_bytes_preserved":true,"permissions_unchanged":true,"scratch_cleared":true,"terminal_release":true}}"#
     );
 }

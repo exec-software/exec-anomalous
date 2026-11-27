@@ -1,5 +1,23 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux writable mapping return (2026-11-21)
+
+[ADR 0122](../adr/0122-return-the-pinned-linux-writable-mapping.md)
+answers the pinned interpreter's fourteenth invocation. While the caller's
+mapping is detached and fenced, the native owner copies 24,576 bytes from the
+sealed file offset `0x1ff000` into the private mapping at `0x100200000`.
+It verifies the populated bytes before admitting six writable,
+non-executable pages and returns their base in RAX. Full source and immutable
+destination checks and owner retirement remain part of the proof.
+
+The unchanged interpreter resumes and reaches
+`mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. Sequence 15 remains
+pending until retirement. The existing reservation covers the thirteen
+rounded pages. The anonymous mapping needs to replace two backed file-tail
+pages and populate eleven absent pages. The
+[Pinned Writable Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Writable%20Mapping%20Log.md)
+records the observed boundary and separate controlled permission proofs.
+
 ## Pinned Linux read-only mapping return (2026-11-21)
 
 [ADR 0121](../adr/0121-return-the-pinned-linux-read-only-mapping.md)

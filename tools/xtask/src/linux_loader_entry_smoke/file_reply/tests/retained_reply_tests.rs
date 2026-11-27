@@ -1,7 +1,7 @@
 use super::*;
 use execute_tests::word_hex;
 
-fn fixture_with_site(
+pub(super) fn fixture_with_site(
     rx: bool,
 ) -> (
     Vec<structured_record>,
@@ -167,6 +167,18 @@ fn without_scenario(record: &structured_record) -> structured_record {
     let mut result = record.clone();
     result.remove("scenario");
     result
+}
+
+// Preserve the accepted ten-lifetime checkpoint while production also requires
+// the eleventh lifetime's actual writable reply.
+fn verify(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    expected_faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_lifetimes(transcript, plan, source, file, expected_faults, 10)
 }
 
 #[test]

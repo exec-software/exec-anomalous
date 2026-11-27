@@ -258,8 +258,15 @@ mod dispatcher_runtime;
     path = "x86_64/linux_loader_entry_runtime.rs"
 )]
 #[cfg_attr(
-    feature = "source_mapping_execute_test",
+    all(
+        feature = "source_mapping_execute_test",
+        not(feature = "source_mapping_write_test")
+    ),
     path = "x86_64/source_mapping_execute_runtime.rs"
+)]
+#[cfg_attr(
+    feature = "source_mapping_write_test",
+    path = "x86_64/source_mapping_write_runtime.rs"
 )]
 #[cfg_attr(
     not(feature = "linux_loader_entry_test"),

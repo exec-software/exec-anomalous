@@ -16,6 +16,8 @@ use super::descriptors;
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
 use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::paging::{self, page_permissions, page_size};
+#[cfg(feature = "linux_loader_entry_test")]
+use super::physical_access::return_observation::return_table_observation;
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
 use super::physical_window::planned_physical_window;
 use super::prepared_launch::prepared_launch;
@@ -153,12 +155,13 @@ pub(super) struct owned_execution_group<const task_count: usize> {
 /// access to the physical alias or permitting page-table effects.
 #[cfg(feature = "linux_loader_entry_test")]
 struct return_mapping_view<'a, const task_count: usize> {
-    access: &'a bootstrap_physical_access_group<task_count>,
+    observation: return_table_observation<'a, task_count>,
 }
 
-// SAFETY: Every read delegates to the independently checked live alias; the
-// unsafe caller proves ownership of the exact retained table/entry. Effect
-// methods always reject without touching memory. The view cannot switch roots.
+// SAFETY: The caller retains sole-BSP IF-clear/NMI-masked exclusion and every
+// exact table owner. Every word is checked against the retained alias extent
+// and read volatile. Entry and finish check live controls and the same root;
+// no mutation or callback can intervene. Effect methods always reject.
 #[cfg(feature = "linux_loader_entry_test")]
 unsafe impl<const task_count: usize> mapping_memory for return_mapping_view<'_, task_count> {
     unsafe fn clear_and_verify(&mut self, _: physical_range) -> bool {
@@ -173,11 +176,11 @@ unsafe impl<const task_count: usize> mapping_memory for return_mapping_view<'_, 
         }
         let address = table.checked_add(index as u64 * 8)?;
         // SAFETY: Graft preflight derives the address from a retained owner;
-        // read_word independently checks complete alias coverage and alignment.
-        unsafe { self.access.read_word(address) }
+        // the scoped reader checks complete alias coverage and alignment.
+        unsafe { self.observation.read_word(address) }
     }
     fn active_root(&self) -> u64 {
-        self.access.active_root()
+        self.observation.active_root()
     }
 }
 
@@ -1209,9 +1212,14 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             let Some(graft) = slot.graft() else {
                 return false;
             };
-            let mut view = return_mapping_view {
-                access: &self.access,
+            // SAFETY: This shared return check retains every owner under the
+            // entry code's sole-BSP IF-clear/NMI-masked exclusion. The narrow
+            // path below only observes tables: no root/control/owner mutation
+            // or callback may intervene, and no alias or copy span escapes.
+            let Some(observation) = (unsafe { self.access.observe_return_tables() }) else {
+                return false;
             };
+            let mut view = return_mapping_view { observation };
             let current = view.active_root();
             // SAFETY: The actual aggregate retains both mappings, original
             // admission, source and alias. Entry code owns this sole-BSP IF/NMI
@@ -1239,7 +1247,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     )
                 }
             };
-            result.is_ok()
+            // Reduce the local, nonescaping preflight result to a boolean. Even
+            // an early tree/path refusal must perform the live endpoint check.
+            view.observation.finish(result.is_ok())
         }
         #[cfg(not(feature = "linux_loader_entry_test"))]
         {

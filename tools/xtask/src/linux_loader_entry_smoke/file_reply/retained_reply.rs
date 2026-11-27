@@ -55,7 +55,7 @@ pub(super) fn verify(
         "scratch_cleared",
         "terminal_release",
     ];
-    let fields = numbers
+    let mut fields = numbers
         .iter()
         .map(|(name, _)| *name)
         .chain([
@@ -75,6 +75,10 @@ pub(super) fn verify(
         ])
         .chain(flags)
         .collect::<Vec<_>>();
+    if flow.raw_calls() == 15 {
+        fields.push("terminal_destination_fnv64");
+        required_number(record, event, "terminal_destination_fnv64")?;
+    }
     require_control_header(record, event, &fields)?;
     for (field, expected) in numbers {
         require_number(record, event, field, expected)?;
@@ -83,8 +87,8 @@ pub(super) fn verify(
         require_bool(record, event, flag, true)?;
     }
     check(
-        flow.raw_calls() == 14 && flow.replies.len() == 13,
-        "retained-reply lifetime lacks thirteen replies and one unreplied boundary",
+        matches!((flow.raw_calls(), flow.replies.len()), (14, 13) | (15, 14)),
+        "retained-reply lifetime lacks its sealed reply and one unreplied boundary",
     )?;
     verify_return(&flow.boundaries[12], file)?;
     let reply = &flow.replies[12];
@@ -137,7 +141,11 @@ pub(super) fn verify(
     let terminal = words::<12>(record, "paths_terminal_hex")?;
     execute::verify_paths(ready, before, caller, candidate)?;
     execute::verify_paths(before, after, caller, candidate)?;
-    execute::verify_paths(after, terminal, caller, candidate)?;
+    if flow.raw_calls() == 15 {
+        execute::verify_paths_after_write(after, terminal, caller, candidate)?;
+    } else {
+        execute::verify_paths(after, terminal, caller, candidate)?;
+    }
     let execute_terminal = words::<12>(execute_record, "paths_terminal_hex")?;
     check(
         terminal
