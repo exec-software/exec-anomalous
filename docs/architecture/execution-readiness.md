@@ -1,5 +1,17 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader descriptor close (2026-11-27)
+
+[ADR 0126](../adr/0126-return-the-pinned-linux-loader-close.md)
+answers `close(3)` at sequence 16 through the existing scalar reply.
+The userspace descriptor service confirms the exact old snapshot survives
+a rejected publication and removes the descriptor after the successful
+receipt. The kernel verifies the retained source and page-table ownership
+before the reply and through retirement. The interpreter's pending
+sequence 17 requests an 8 KiB anonymous mapping with no prescribed address.
+The [Pinned Loader Close Log](../../notebook/Development/2026-11-26%20Pinned%20Loader%20Close%20Log.md)
+records the observed request and qualification.
+
 ## Pinned Linux anonymous mapping return (2026-11-26)
 
 [ADR 0125](../adr/0125-return-the-pinned-linux-anonymous-mapping.md)

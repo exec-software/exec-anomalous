@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-11-26
+date: 2026-11-27
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — pinned anonymous mapping
+## Current Linux checkpoint — loader descriptor close
+
+[ADR 0126](../../docs/adr/0126-return-the-pinned-linux-loader-close.md)
+returns zero for `close(3)` at sequence 16. The exact descriptor is removed
+after the sealed reply and the kernel keeps the independent libc mapping live.
+The interpreter resumes and requests an 8 KiB anonymous mapping without a
+prescribed address. That seventeenth request remains pending. Main
+application entry and Linux exit remain open.
+The [Pinned Loader Close Log](../Development/2026-11-26%20Pinned%20Loader%20Close%20Log.md)
+records the boot and descriptor evidence.
+
+## Previous Linux checkpoint — pinned anonymous mapping
 
 [ADR 0125](../../docs/adr/0125-return-the-pinned-linux-anonymous-mapping.md)
 returns `0x100206000` for request 15 under the actual held scheduler reply.

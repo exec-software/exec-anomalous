@@ -1,10 +1,41 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), allow(dead_code))]
 
-//! Pure caller-copy shape checks and saved-frame helpers.
+//! Pure entry-budget, caller-copy shape and saved-frame helpers.
 //! The runtime separately authenticates the task, saved frames and sealed call
 //! authority. Result bits carry no Linux interpretation or mapping authority.
 use super::scheduler_test::scheduler_frame;
+
+const max_synchronous_entries: u64 = 10_000;
+const max_consecutive_timer_entries: u64 = 10_000;
+
+/// Separate deterministic guest progress from timer delivery, which varies
+/// with guest speed. Each runtime stops on the first exhausted allowance.
+#[derive(Default)]
+pub(super) struct entry_budget {
+    total: u64,
+    synchronous: u64,
+    consecutive_timers: u64,
+}
+
+impl entry_budget {
+    pub(super) fn record_synchronous(&mut self) -> bool {
+        self.total += 1;
+        self.synchronous += 1;
+        self.consecutive_timers = 0;
+        self.synchronous < max_synchronous_entries
+    }
+
+    pub(super) fn record_timer(&mut self) -> bool {
+        self.total += 1;
+        self.consecutive_timers += 1;
+        self.consecutive_timers < max_consecutive_timer_entries
+    }
+
+    pub(super) const fn total(&self) -> u64 {
+        self.total
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum reply_error {
@@ -88,6 +119,31 @@ pub(super) fn returned_frame(mut before: scheduler_frame, result: u64) -> schedu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_budget_allows_more_than_the_old_total_with_synchronous_progress() {
+        let mut budget = entry_budget::default();
+        for _ in 1..max_consecutive_timer_entries {
+            assert!(budget.record_timer());
+        }
+        assert!(budget.record_synchronous());
+        for _ in 1..max_consecutive_timer_entries {
+            assert!(budget.record_timer());
+        }
+        assert_eq!(budget.total(), 2 * max_consecutive_timer_entries - 1);
+        assert!(!budget.record_timer());
+    }
+
+    #[test]
+    fn entry_budget_never_replenishes_synchronous_entries() {
+        let mut budget = entry_budget::default();
+        for _ in 1..max_synchronous_entries {
+            assert!(budget.record_synchronous());
+            assert!(budget.record_timer());
+        }
+        assert_eq!(budget.total(), 2 * (max_synchronous_entries - 1));
+        assert!(!budget.record_synchronous());
+    }
 
     fn distinct_frame() -> scheduler_frame {
         scheduler_frame {

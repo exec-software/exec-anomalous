@@ -24,9 +24,9 @@ desktop, or a security boundary for sensitive workloads.
 - Linux ELF planning and interpreter proofs exercise an unchanged Linux
   interpreter with constrained userspace policy. The loader receives its
   executable, read-only and private writable libc mapping replies, followed by
-  thirteen anonymous zero-backed pages. It resumes and reaches a pending
-  `close(3)` at sequence 16. Dynamic startup and general Linux applications
-  remain open.
+  thirteen anonymous zero-backed pages and a successful `close(3)`. It next
+  requests an anonymous 8 KiB mapping with no prescribed address. Dynamic
+  startup and general Linux applications remain open.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final

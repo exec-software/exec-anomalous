@@ -38,7 +38,7 @@ impl zero_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if scenario == 11 {
+        if matches!(scenario, 11 | 12) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 15)
                 && self.ready.sequence == 15
@@ -71,7 +71,7 @@ impl runtime {
         };
         let ready = &self.mapping_write.ready;
         let correlation = pending.correlation_words();
-        self.scenario == 11
+        matches!(self.scenario, 11 | 12)
             && self.sequence == 15
             && self.raw_calls == 15
             && self.last_committed == 14
@@ -214,7 +214,7 @@ impl runtime {
     }
 }
 
-fn preserved_path(old: &[u64; 4], new: &[u64; 4], writable: bool) -> bool {
+pub(super) fn preserved_path(old: &[u64; 4], new: &[u64; 4], writable: bool) -> bool {
     old.iter().zip(new).enumerate().all(|(depth, (a, b))| {
         let hardware = 0x20 | if writable && depth == 3 { 0x40 } else { 0 };
         (a ^ b) & !hardware == 0 && a & hardware & !b == 0
@@ -229,7 +229,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 11 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 11 | 12) || state.fault_vector != 0 {
         return;
     }
     let zero = &state.mapping_zero;
@@ -304,7 +304,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.zero","level":"info","scenario":11,"sequence":{},"next_sequence":{},"write_epoch":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"rounded_byte_length":{},"confirmed_pages":{},"replaced_pages":{},"newly_populated_pages":{},"fresh_physical_base":{},"snapshot_physical_base":{},"verified_zero_bytes":{},"verified_snapshot_bytes":{},"verified_source_bytes":{},"source_fnv64":{},"original_before_fnv64":{},"original_destination_fnv64":{},"terminal_original_destination_fnv64":{},"invalidations":2,"attempts":{},"rejections":{},"completion_rejections":{},"write_correlation_hex":""#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.zero","level":"info","scenario":{},"sequence":{},"next_sequence":{},"write_epoch":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"rounded_byte_length":{},"confirmed_pages":{},"replaced_pages":{},"newly_populated_pages":{},"fresh_physical_base":{},"snapshot_physical_base":{},"verified_zero_bytes":{},"verified_snapshot_bytes":{},"verified_source_bytes":{},"source_fnv64":{},"original_before_fnv64":{},"original_destination_fnv64":{},"terminal_original_destination_fnv64":{},"invalidations":2,"attempts":{},"rejections":{},"completion_rejections":{},"write_correlation_hex":""#,
+        state.scenario,
         ready.sequence,
         zero.next_sequence,
         ready.write_epoch,
