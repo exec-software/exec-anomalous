@@ -350,7 +350,13 @@ impl<'a> zero_backing<'a> {
 
     /// Move all acquired leases, including partial preparation, into the
     /// retained execution owner before the first possible page-table effect.
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     pub(in crate::arch::x86_64) fn into_leases(self) -> zero_backing_leases {
         let original_root = self.source.root_address();
         let original_range = self.source_range().ok();
@@ -371,7 +377,13 @@ impl<'a> zero_backing<'a> {
 /// Lease custody after the original borrowed prepare operation. This owner has
 /// no prepublication cleanup entry point. Its fresh lease may already be named
 /// by candidate PTEs even if publication returned an error.
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
 #[must_use = "retain both DATA leases through withdrawal and candidate cleanup"]
 pub(in crate::arch::x86_64) struct zero_backing_leases {
     original_root: Option<u64>,
@@ -385,7 +397,13 @@ pub(in crate::arch::x86_64) struct zero_backing_leases {
     phase: zero_backing_phase,
 }
 
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
 impl zero_backing_leases {
     fn verified_ranges(
         &self,

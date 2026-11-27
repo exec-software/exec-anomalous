@@ -36,20 +36,20 @@ current pinned loader through its 393-page read/execute libc request.
 following 79 retained read-only pages and returns their base.
 [ADR 0122](adr/0122-return-the-pinned-linux-writable-mapping.md) returns the
 six private writable pages from file bytes one page earlier than the
-destination offset. The caller receives fourteen replies and stops at
-sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. The next
-mapping must provide zero-filled backing across thirteen pages of the
-retained reservation. [ADR 0123](adr/0123-prepare-pinned-linux-zero-backing.md)
+destination offset. At that checkpoint the caller received fourteen replies
+and stopped at sequence 15. [ADR 0123](adr/0123-prepare-pinned-linux-zero-backing.md)
 qualifies the current request model and detached physical backing, including
 an exact snapshot of the six earlier writable pages.
 [ADR 0124](adr/0124-publish-and-withdraw-a-zero-backed-graft.md) exercises two
 replacements and eleven new leaves in the controlled caller, with checked
-copies, an NX fault, and verified withdrawal. The next integration needs to
-finish the pinned Linux request through the same owned mechanism and record
-the interpreter's subsequent boundary.
-Further mapping and protection, dynamic linking, main `true` entry, Linux
-exit, and Electron/Antimatter execution remain open. Foreign syscall and
-ELF policy remain in userspace. Windows and macOS follow the Linux baseline.
+copies, an NX fault, and verified withdrawal.
+[ADR 0125](adr/0125-return-the-pinned-linux-anonymous-mapping.md) answers
+sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`, with the
+same owned mechanism. The interpreter receives fifteen replies and reaches
+an unanswered `close(3)` at sequence 16. Further syscall handling, mapping and
+protection, dynamic linking, main `true` entry, Linux exit, and
+Electron/Antimatter execution remain open. Foreign syscall and ELF policy
+remain in userspace. Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching

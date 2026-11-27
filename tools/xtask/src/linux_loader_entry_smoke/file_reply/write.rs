@@ -46,6 +46,7 @@ fn verify_paths(
     execute_record: &structured_record,
     caller: u64,
     candidate: u64,
+    zero_replaced_tail: bool,
 ) -> Result<(), String> {
     const accessed: u64 = 1 << 5;
     const dirty: u64 = 1 << 6;
@@ -89,11 +90,22 @@ fn verify_paths(
                 "writable ready path has wrong permission, owner or premature Dirty bits",
             )?;
             let allowed = accessed | if writable_leaf { dirty } else { 0 };
-            check(
-                terminal[index] & !allowed == ready[index] & !allowed
-                    && terminal[index] & ready[index] & accessed == ready[index] & accessed,
-                "writable terminal path changed beyond admitted RW Dirty and monotonic Accessed",
-            )?;
+            if zero_replaced_tail && page == 4 && level == 3 {
+                // The anonymous event binds this leaf to its fresh DATA owner.
+                check(
+                    physical(terminal[index] & address_mask)
+                        && terminal[index] & !address_mask & !(accessed | dirty) == nx | 0x207,
+                    "replaced writable terminal neighbour lacks RW/NX backing",
+                )?;
+            } else {
+                check(
+                    terminal[index] & !allowed == ready[index] & !allowed
+                        && (zero_replaced_tail && level == 1
+                            || terminal[index] & ready[index] & accessed
+                                == ready[index] & accessed),
+                    "writable terminal path changed beyond admitted RW Dirty and Accessed",
+                )?;
+            }
             if level < 2 || (level == 2 && page < 2) {
                 check(
                     ready[index] == ready[level] && terminal[index] == terminal[level],
@@ -142,6 +154,7 @@ pub(super) fn verify(
     flow: &flow,
     file: &[u8],
 ) -> Result<(), String> {
+    let zero_replaced_tail = flow.raw_calls() == 16;
     let numbers = [
         ("creation_sequence", 11),
         ("execute_sequence", 12),
@@ -207,8 +220,8 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        flow.raw_calls() == 15 && flow.replies.len() == 14,
-        "writable lifetime lacks fourteen actual replies and one opaque unreplied boundary",
+        matches!((flow.raw_calls(), flow.replies.len()), (15, 14) | (16, 15)),
+        "writable lifetime lacks actual replies followed by an opaque unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
     execute::verify_return(&flow.boundaries[11])?;
@@ -320,5 +333,11 @@ pub(super) fn verify(
         require_number(prior, prior_event, "caller_root", caller)?;
         require_number(prior, prior_event, "candidate_root", candidate)?;
     }
-    verify_paths(record, execute_record, caller, candidate)
+    verify_paths(
+        record,
+        execute_record,
+        caller,
+        candidate,
+        zero_replaced_tail,
+    )
 }

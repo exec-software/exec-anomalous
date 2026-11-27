@@ -9,6 +9,43 @@ const write_sequence: u64 = creation_sequence + 9;
 const zero_sequence: u64 = creation_sequence + 17;
 const mapping_base: u64 = 0x4200_0000;
 
+#[test]
+fn zero_operation_copies_the_complete_canonical_twelve_word_packet() {
+    assert_eq!(source_mapping_zero_operation, 34);
+    assert_ne!(
+        source_mapping_zero_operation,
+        crate::source_mapping_write::source_mapping_write_operation,
+    );
+    assert_eq!(zero_word_count, 12);
+    assert_eq!(zero_byte_count, 96);
+    let sequence = (1 << 48) | 15;
+    let address = user_address_limit - zero_byte_count as u64;
+    let arguments = [sequence, address, 96, 0, 0, 0];
+    let transport = source_mapping_zero_call::decode(sequence, arguments).unwrap();
+    assert_eq!(
+        (
+            transport.sequence(),
+            transport.address(),
+            transport.arguments()
+        ),
+        (sequence, address, arguments)
+    );
+    for (index, value) in [(0, 15), (1, address + 1), (2, 95), (3, 1)] {
+        let mut malformed = arguments;
+        malformed[index] = value;
+        assert_eq!(
+            source_mapping_zero_call::decode(sequence, malformed),
+            Err(native_status::invalid)
+        );
+    }
+    let request = words();
+    let mut bytes = [0; zero_byte_count];
+    for (slot, word) in bytes.chunks_exact_mut(8).zip(request) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    assert_eq!(zero_words(bytes), request);
+}
+
 fn binding() -> source_binding {
     source_binding::new(source_grant, 12 * page_size + 17, 0x9876).unwrap()
 }

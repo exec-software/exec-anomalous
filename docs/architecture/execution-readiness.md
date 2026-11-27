@@ -1,5 +1,19 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux anonymous mapping return (2026-11-26)
+
+[ADR 0125](../adr/0125-return-the-pinned-linux-anonymous-mapping.md)
+answers the pinned loader's fifteenth invocation. The userspace veil
+recognizes the exact request against its descriptor and mapping history.
+The native owner verifies 53,248 zero bytes and retains an exact 24,576-byte
+snapshot of the previous writable destination across publication. Two
+fresh RW/NX pages replace file-backed leaves and eleven fill absent entries.
+The owner checks the sealed source, saved frame, table composition, and
+reclamation. The interpreter reaches `close(3)` at sequence 16, which the proof
+records while the request is pending. The
+[Pinned Anonymous Mapping Log](../../notebook/Development/2026-11-26%20Pinned%20Anonymous%20Mapping%20Log.md)
+records the request, ownership checks, and boot evidence.
+
 ## Controlled zero-backed graft (2026-11-26)
 
 [ADR 0124](../adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
@@ -10,7 +24,7 @@ The caller verifies all zero bytes, writes both endpoints, and faults on
 instruction fetch from the new range. Withdrawal and invalidation
 precede candidate table scrubbing and release of the fresh storage.
 
-The Linux loader still stops at its pending anonymous request.
+The Linux regression at this checkpoint stopped at its pending anonymous request.
 The [Zero-backed Graft Log](../../notebook/Development/2026-11-26%20Zero-backed%20Graft%20Log.md)
 records the controlled proof and separate loader regression.
 
@@ -26,9 +40,8 @@ their contents, independently of their shifted file offset.
 The opt-in memory proof prepares a real detached thirteen-page zero
 allocation and a six-page snapshot through the owned physical window.
 It verifies the full rounded allocation, preserves the old backing, and
-checks resource recovery after injected failures. The Linux loader still
-stops at sequence 15. Installing and withdrawing the fresh backing in
-the caller's page tables requires the next physical integration.
+checks resource recovery after injected failures. The Linux loader stopped
+at sequence 15 at this checkpoint, before page-table publication.
 The [Pinned Zero Backing Log](../../notebook/Development/2026-11-26%20Pinned%20Zero%20Backing%20Log.md)
 records the detached proof and loader regression.
 

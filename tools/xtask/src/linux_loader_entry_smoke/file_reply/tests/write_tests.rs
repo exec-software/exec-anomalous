@@ -20,7 +20,7 @@ fn without_scenario(record: &structured_record) -> structured_record {
     result
 }
 
-fn fixture_with_site(
+pub(super) fn fixture_with_site(
     rx: bool,
 ) -> (
     Vec<structured_record>,
@@ -232,6 +232,16 @@ fn fixture_with_site(
     eleventh.insert(containment, write);
     records.extend(eleventh);
     (records, plan, source, file)
+}
+
+fn verify(
+    text: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    fault_sites: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_lifetimes(text, plan, source, file, fault_sites, 11)
 }
 
 fn isolated(

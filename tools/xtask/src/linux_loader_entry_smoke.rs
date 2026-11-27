@@ -26,11 +26,10 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Eleven complete source-import/service lifetimes also run under KVM. The
-// previous ten-lifetime run took 195 seconds; writable publication adds another
-// lifetime and full retained-source verification. Keep a bounded 420s deadline.
-const timeout: Duration = Duration::from_secs(420);
-// Local proof budgets, including eleven clean service lifetimes and bounded
+// The eleven-lifetime KVM baseline took 310 seconds. The twelfth lifetime
+// repeats retained RX/RW publication and adds a full zero-graft transaction.
+const timeout: Duration = Duration::from_secs(540);
+// Local proof budgets, including twelve clean service lifetimes and bounded
 // actual caller/stage byte witnesses. They are not global path or file limits.
 pub(super) const transcript_byte_limit: usize = 512 * 1024;
 
@@ -148,7 +147,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file replies and sealed creation11/RX12/RO13/RW14 replies verified at 96/320 MiB; actual sequence15 is captured without a reply or further Linux policy, with no libc startup or true completion claim"
+        "Unchanged interpreter file replies and sealed creation11/RX12/RO13/RW14/anonymous15 replies verified at 96/320 MiB; actual sequence16 is captured pending retirement"
     );
     Ok(())
 }

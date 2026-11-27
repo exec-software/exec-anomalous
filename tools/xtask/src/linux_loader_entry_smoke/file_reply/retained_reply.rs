@@ -75,7 +75,7 @@ pub(super) fn verify(
         ])
         .chain(flags)
         .collect::<Vec<_>>();
-    if flow.raw_calls() == 15 {
+    if flow.raw_calls() >= 15 {
         fields.push("terminal_destination_fnv64");
         required_number(record, event, "terminal_destination_fnv64")?;
     }
@@ -87,7 +87,10 @@ pub(super) fn verify(
         require_bool(record, event, flag, true)?;
     }
     check(
-        matches!((flow.raw_calls(), flow.replies.len()), (14, 13) | (15, 14)),
+        matches!(
+            (flow.raw_calls(), flow.replies.len()),
+            (14, 13) | (15, 14) | (16, 15)
+        ),
         "retained-reply lifetime lacks its sealed reply and one unreplied boundary",
     )?;
     verify_return(&flow.boundaries[12], file)?;
@@ -141,7 +144,7 @@ pub(super) fn verify(
     let terminal = words::<12>(record, "paths_terminal_hex")?;
     execute::verify_paths(ready, before, caller, candidate)?;
     execute::verify_paths(before, after, caller, candidate)?;
-    if flow.raw_calls() == 15 {
+    if flow.raw_calls() >= 15 {
         execute::verify_paths_after_write(after, terminal, caller, candidate)?;
     } else {
         execute::verify_paths(after, terminal, caller, candidate)?;

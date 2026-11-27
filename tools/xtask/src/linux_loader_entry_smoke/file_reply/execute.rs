@@ -194,7 +194,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         ])
         .chain(flags)
         .collect::<Vec<_>>();
-    if flow.raw_calls() == 15 {
+    if flow.raw_calls() >= 15 {
         fields.push("terminal_destination_fnv64");
         required_number(record, event, "terminal_destination_fnv64")?;
     }
@@ -212,7 +212,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
     check(
         matches!(
             (flow.raw_calls(), flow.replies.len()),
-            (13, 12) | (14, 13) | (15, 14)
+            (13, 12) | (14, 13) | (15, 14) | (16, 15)
         ),
         "execute lifetime lacks its sealed reply and later unreplied boundary",
     )?;
@@ -264,7 +264,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
         words::<3>(record, "addresses_hex")? == [execute_base - 4096, execute_base, execute_end],
         "execute witnesses identify the wrong RX boundary pages",
     )?;
-    let verify_terminal = if flow.raw_calls() == 15 {
+    let verify_terminal = if flow.raw_calls() >= 15 {
         verify_paths_after_write
     } else {
         verify_paths
