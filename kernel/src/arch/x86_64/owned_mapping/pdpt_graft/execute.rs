@@ -381,13 +381,16 @@ impl pdpt_graft {
         memory: &mut impl mapping_memory,
         address: u64,
     ) -> Result<[u64; 4], graft_error> {
-        if !matches!(
+        let observable_phase = matches!(
             self.phase,
             graft_phase::execute_ready | graft_phase::write_ready | graft_phase::published
-        ) || self.execute.is_none()
-            || address < window_base
-            || address >= self.populated_end
-        {
+        );
+        let populated = address < self.populated_end;
+        #[cfg(feature = "source_mapping_zero_test")]
+        let observable_phase = observable_phase || self.phase == graft_phase::zero_ready;
+        #[cfg(feature = "source_mapping_zero_test")]
+        let populated = populated || self.zero_address_present(address);
+        if !observable_phase || self.execute.is_none() || address < window_base || !populated {
             return Err(graft_error::invalid_state);
         }
         // SAFETY: Observe only an exact, completely verified inactive composition.

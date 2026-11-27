@@ -347,6 +347,191 @@ impl<'a> zero_backing<'a> {
         }
         Ok((source, fresh, snapshot))
     }
+
+    /// Move all acquired leases, including partial preparation, into the
+    /// retained execution owner before the first possible page-table effect.
+    #[cfg(feature = "source_mapping_zero_test")]
+    pub(in crate::arch::x86_64) fn into_leases(self) -> zero_backing_leases {
+        let original_root = self.source.root_address();
+        let original_range = self.source_range().ok();
+        zero_backing_leases {
+            original_root,
+            original_range,
+            snapshot_offset: self.source_offset,
+            fresh_pages: self.fresh_pages,
+            snapshot_pages: self.snapshot_pages,
+            fresh: self.fresh,
+            snapshot: self.snapshot,
+            copied_bytes: self.copied_bytes,
+            phase: self.phase,
+        }
+    }
+}
+
+/// Lease custody after the original borrowed prepare operation. This owner has
+/// no prepublication cleanup entry point. Its fresh lease may already be named
+/// by candidate PTEs even if publication returned an error.
+#[cfg(feature = "source_mapping_zero_test")]
+#[must_use = "retain both DATA leases through withdrawal and candidate cleanup"]
+pub(in crate::arch::x86_64) struct zero_backing_leases {
+    original_root: Option<u64>,
+    original_range: Option<physical_range>,
+    snapshot_offset: u64,
+    fresh_pages: usize,
+    snapshot_pages: usize,
+    fresh: Option<retained_lease>,
+    snapshot: Option<retained_lease>,
+    copied_bytes: u64,
+    phase: zero_backing_phase,
+}
+
+#[cfg(feature = "source_mapping_zero_test")]
+impl zero_backing_leases {
+    fn verified_ranges(
+        &self,
+        original: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(physical_range, physical_range, physical_range), zero_backing_error> {
+        if self.phase != zero_backing_phase::ready {
+            return Err(zero_backing_error::invalid_phase);
+        }
+        // The live adapter always snapshots region zero of the retained
+        // original candidate, and checks the actual bound leases again.
+        let view = zero_backing::new(
+            original,
+            self.fresh_pages,
+            0,
+            self.snapshot_offset,
+            self.snapshot_pages,
+        )?;
+        let source = view.verify_source(allocator)?;
+        if self.original_root.is_none()
+            || self.original_root != original.root_address()
+            || self.original_range != Some(source)
+            || self.copied_bytes != source.length
+        {
+            return Err(zero_backing_error::source_extent);
+        }
+        let fresh = bound_range(self.fresh.as_ref(), self.fresh_pages, allocator)?;
+        let snapshot = bound_range(self.snapshot.as_ref(), self.snapshot_pages, allocator)?;
+        disjoint(fresh, snapshot)?;
+        Self::disjoint_mapping(original, fresh, snapshot)?;
+        Ok((source, fresh, snapshot))
+    }
+
+    pub(in crate::arch::x86_64) fn verified_fresh_range(
+        &self,
+        original: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+        snapshot_offset: u64,
+        snapshot_pages: usize,
+        fresh_pages: usize,
+    ) -> Result<physical_range, zero_backing_error> {
+        if self.snapshot_offset != snapshot_offset
+            || self.snapshot_pages != snapshot_pages
+            || self.fresh_pages != fresh_pages
+        {
+            return Err(zero_backing_error::invalid_request);
+        }
+        self.verified_ranges(original, allocator)
+            .map(|ranges| ranges.1)
+    }
+
+    fn disjoint_mapping(
+        mapping: &staged_mapping,
+        fresh: physical_range,
+        snapshot: physical_range,
+    ) -> Result<(), zero_backing_error> {
+        for owner in mapping.tables.iter().chain(mapping.data.iter().flatten()) {
+            let range = owner
+                .lease
+                .range()
+                .ok_or(zero_backing_error::source_extent)?;
+            disjoint(fresh, range)?;
+            disjoint(snapshot, range)?;
+        }
+        Ok(())
+    }
+
+    /// Recheck live evidence after the table transaction but before admitting
+    /// either writable interval to the caller. The newer copy is still zero;
+    /// the existing dirty copy must exactly match its frozen capture.
+    ///
+    /// # Safety
+    /// The same authentic original and caller owners and independently verified
+    /// sealed source range stay retained. No consumer can run during inspection.
+    /// Both initialized scratch arrays are exclusive, disjoint and nonretained.
+    pub(in crate::arch::x86_64) unsafe fn verify_initial(
+        &self,
+        original: &staged_mapping,
+        caller: &staged_mapping,
+        sealed_source: physical_range,
+        allocator: &frame_allocator<'_>,
+        memory: &mut impl source_memory,
+        scratch: (&mut [u8; chunk_bytes], &mut [u8; chunk_bytes]),
+    ) -> Result<(physical_range, physical_range), zero_backing_error> {
+        let result = (|| {
+            let (source, fresh, snapshot) = self.verified_ranges(original, allocator)?;
+            caller
+                .verify_ownership(allocator)
+                .map_err(zero_backing_error::source_owner)?;
+            Self::disjoint_mapping(caller, fresh, snapshot)?;
+            disjoint(fresh, sealed_source)?;
+            disjoint(snapshot, sealed_source)?;
+            // SAFETY: Genuine, disjoint extents and exclusion remain held.
+            unsafe {
+                inspect(
+                    memory,
+                    source,
+                    fresh,
+                    snapshot,
+                    (&mut *scratch.0, &mut *scratch.1),
+                )
+            }?;
+            Ok((fresh, snapshot))
+        })();
+        wipe(scratch);
+        result
+    }
+
+    /// # Safety
+    /// The authentic graft's caller parent has been detached and its
+    /// translations invalidated, and the same original candidate's tables
+    /// have been scrubbed and released. All consumers remain barred. The
+    /// retained independent access backend is live through both clears.
+    pub(in crate::arch::x86_64) unsafe fn cleanup_after_withdrawal(
+        &mut self,
+        original: &staged_mapping,
+        graft: &super::pdpt_graft::pdpt_graft,
+        allocator: &mut frame_allocator<'_>,
+        memory: &mut impl source_memory,
+    ) -> Result<(), zero_backing_error> {
+        if graft.phase() != super::pdpt_graft::graft_phase::withdrawn
+            || original.retained_leases() != 0
+        {
+            return Err(zero_backing_error::invalid_phase);
+        }
+        self.phase = zero_backing_phase::cleaning;
+        for owner in self.fresh.iter().chain(self.snapshot.iter()) {
+            if allocator
+                .is_bound(&owner.lease)
+                .map_err(zero_backing_error::frame)?
+                != owner.bound
+            {
+                return Err(zero_backing_error::binding);
+            }
+        }
+        // SAFETY: Withdrawal and verified candidate cleanup exclude all
+        // residual PTE, translation or continuations. Partial clear/release
+        // stays represented by the exact same retained lease for retry.
+        unsafe {
+            release_slot(&mut self.snapshot, allocator, memory)?;
+            release_slot(&mut self.fresh, allocator, memory)?;
+        }
+        self.copied_bytes = 0;
+        self.phase = zero_backing_phase::released;
+        Ok(())
+    }
 }
 
 unsafe fn allocate_slot(

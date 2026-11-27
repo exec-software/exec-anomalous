@@ -8,7 +8,19 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — detached anonymous backing
+## Current Linux checkpoint — controlled anonymous graft
+
+[ADR 0124](../../docs/adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
+publishes thirteen fresh RW/NX pages through an actual sealed reply in a
+controlled guest. The caller scans the zeroed extent, writes the endpoints,
+and faults on a fetch from the fresh range. The kernel checks a copy across
+the backing boundary and verifies withdrawal and resource recovery.
+
+The pinned Linux request remains pending at sequence 15.
+The [Zero-backed Graft Log](../Development/2026-11-26%20Zero-backed%20Graft%20Log.md)
+records the distinction between the controlled proof and the loader regression.
+
+## Previous Linux checkpoint — detached anonymous backing
 
 [ADR 0123](../../docs/adr/0123-prepare-pinned-linux-zero-backing.md)
 reintegrates the anonymous request model and storage preparation for the
@@ -17,8 +29,8 @@ and compares an exact six-page snapshot of the earlier writable
 destination. The kernel preserves the old backing and restores the
 allocator and physical window after cleanup.
 
-The unchanged loader still stops at sequence 15. The next integration
-must attach the prepared backing to the caller's retained page tables.
+The unchanged loader stopped at sequence 15. That checkpoint retained
+the allocation before any page-table publication.
 The [Pinned Zero Backing Log](../Development/2026-11-26%20Pinned%20Zero%20Backing%20Log.md)
 records proof coverage and the loader regression.
 

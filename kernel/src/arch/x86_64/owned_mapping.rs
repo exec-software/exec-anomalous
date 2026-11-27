@@ -2455,6 +2455,7 @@ mod permission_replacement;
 
 #[cfg(any(
     test,
+    feature = "source_mapping_zero_test",
     all(
         feature = "memory_test",
         not(feature = "input_wait_test"),

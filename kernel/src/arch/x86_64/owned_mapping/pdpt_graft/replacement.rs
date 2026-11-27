@@ -1,4 +1,4 @@
-//! Shared physical transaction for two explicitly selected permission changes.
+//! Shared physical transaction for explicitly selected mapping replacements.
 //! Typed request adapters choose the kind; arbitrary permission masks are not
 //! accepted. All calls preserve the enclosing retained-owner safety contract.
 
@@ -8,6 +8,8 @@ use super::*;
 pub(super) enum replacement_kind {
     execute,
     write,
+    #[cfg(feature = "source_mapping_zero_test")]
+    zero(u64),
 }
 
 #[derive(Clone, Copy)]
@@ -39,13 +41,36 @@ impl replacement_kind {
             (Self::write, published) => graft_phase::write_published,
             (Self::write, ready) => graft_phase::write_ready,
             (Self::write, uncertain) => graft_phase::write_uncertain,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), prepared) => graft_phase::zero_prepared,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), detached) => graft_phase::zero_detached,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), changing) => graft_phase::zero_changing,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), changed) => graft_phase::zero_changed,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), published) => graft_phase::zero_published,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), ready) => graft_phase::zero_ready,
+            #[cfg(feature = "source_mapping_zero_test")]
+            (Self::zero(_), uncertain) => graft_phase::zero_uncertain,
         }
     }
 
-    fn after(self, before: u64) -> u64 {
+    fn after(self, before: u64, #[cfg(feature = "source_mapping_zero_test")] page: usize) -> u64 {
         match self {
             Self::execute => before & !paging::no_execute,
             Self::write => before | writable,
+            #[cfg(feature = "source_mapping_zero_test")]
+            Self::zero(base) => {
+                (base + page as u64 * page_size)
+                    | present
+                    | writable
+                    | user_accessible
+                    | ownership_marker
+                    | paging::no_execute
+            }
         }
     }
 }
@@ -87,18 +112,30 @@ impl replacement_progress {
             return Ok((before, None));
         }
         if slot >= self.first_slot && slot < self.first_slot + self.confirmed {
-            return Ok((kind.after(before), None));
+            #[cfg(feature = "source_mapping_zero_test")]
+            let after = kind.after(before, slot - self.first_slot);
+            #[cfg(not(feature = "source_mapping_zero_test"))]
+            let after = kind.after(before);
+            return Ok((after, None));
         }
-        let alternative = if let Some(pending) =
-            self.pending.as_ref().filter(|pending| pending.slot == slot)
-        {
-            if pending.before & !accessed != before || pending.after != kind.after(pending.before) {
-                return Err(graft_error::invalid_geometry);
-            }
-            allow_pending.then_some(pending.after & !accessed)
-        } else {
-            None
-        };
+        let alternative =
+            if let Some(pending) = self.pending.as_ref().filter(|pending| pending.slot == slot) {
+                #[cfg(feature = "source_mapping_zero_test")]
+                let page = slot
+                    .checked_sub(self.first_slot)
+                    .filter(|page| *page < self.page_count)
+                    .ok_or(graft_error::invalid_geometry)?;
+                #[cfg(feature = "source_mapping_zero_test")]
+                let after = kind.after(pending.before, page);
+                #[cfg(not(feature = "source_mapping_zero_test"))]
+                let after = kind.after(pending.before);
+                if pending.before & !accessed != before || pending.after != after {
+                    return Err(graft_error::invalid_geometry);
+                }
+                allow_pending.then_some(pending.after & !accessed)
+            } else {
+                None
+            };
         Ok((before, alternative))
     }
 }
@@ -111,6 +148,8 @@ impl pdpt_graft {
         match kind {
             replacement_kind::execute => self.execute.as_ref().map(|state| &state.progress),
             replacement_kind::write => self.write.as_ref().map(|state| &state.progress),
+            #[cfg(feature = "source_mapping_zero_test")]
+            replacement_kind::zero(_) => self.zero.as_ref().map(|state| &state.progress),
         }
         .ok_or(graft_error::invalid_state)
     }
@@ -122,6 +161,8 @@ impl pdpt_graft {
         match kind {
             replacement_kind::execute => self.execute.as_mut().map(|state| &mut state.progress),
             replacement_kind::write => self.write.as_mut().map(|state| &mut state.progress),
+            #[cfg(feature = "source_mapping_zero_test")]
+            replacement_kind::zero(_) => self.zero.as_mut().map(|state| &mut state.progress),
         }
         .ok_or(graft_error::invalid_state)
     }
@@ -143,6 +184,8 @@ impl pdpt_graft {
         match kind {
             replacement_kind::execute => self.check_execute_metadata(epoch)?,
             replacement_kind::write => self.check_write_metadata(epoch)?,
+            #[cfg(feature = "source_mapping_zero_test")]
+            replacement_kind::zero(base) => self.check_zero_metadata(epoch, base)?,
         }
         self.validate_identity(caller, candidate)?;
         require_inactive(caller, candidate, memory)?;
@@ -252,6 +295,9 @@ impl pdpt_graft {
         let before = unsafe { memory.read_entry(table, slot) }
             .filter(|actual| expected.matches(*actual))
             .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+        #[cfg(feature = "source_mapping_zero_test")]
+        let after = kind.after(before, progress.confirmed);
+        #[cfg(not(feature = "source_mapping_zero_test"))]
         let after = kind.after(before);
         // A false return can follow an effective store. Retain this one attempt
         // before calling the backend, and retain it if either observation fails.
@@ -260,7 +306,8 @@ impl pdpt_graft {
             before,
             after,
         });
-        // SAFETY: Detached and invalidated exact leaf; only its selected bit changes.
+        // SAFETY: The exact bounded leaf is detached and invalidated. The
+        // selected replacement changes only its authorized flags/backing.
         if !unsafe { memory.write_entry(table, slot, after) }
             || unsafe { memory.read_entry(table, slot) } != Some(after)
         {

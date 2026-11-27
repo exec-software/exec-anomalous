@@ -35,6 +35,11 @@ impl loader_write_state {
             && correlation[..2] == self.correlation[..2]
             && correlation[2] > self.correlation[2]
     }
+
+    #[cfg(feature = "source_mapping_zero_test")]
+    pub(super) fn zero_predecessor(&self) -> (source_mapping_write_request, u64) {
+        (self.request, self.epoch)
+    }
 }
 
 #[derive(Clone, Copy, Default)]

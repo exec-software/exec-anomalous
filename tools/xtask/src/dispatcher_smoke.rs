@@ -54,6 +54,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "linux_loader_entry_test"
                     | "source_mapping_execute_test"
                     | "source_mapping_write_test"
+                    | "source_mapping_zero_test"
                     | "application_profile_test"
                     | "owned_dispatcher_test"
                     | "owned_multi_region_test"
