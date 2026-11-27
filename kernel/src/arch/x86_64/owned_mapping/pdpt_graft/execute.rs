@@ -386,9 +386,21 @@ impl pdpt_graft {
             graft_phase::execute_ready | graft_phase::write_ready | graft_phase::published
         );
         let populated = address < self.populated_end;
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         let observable_phase = observable_phase || self.phase == graft_phase::zero_ready;
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         let populated = populated || self.zero_address_present(address);
         if !observable_phase || self.execute.is_none() || address < window_base || !populated {
             return Err(graft_error::invalid_state);

@@ -45,6 +45,17 @@ pub(in crate::arch::x86_64) struct loader_zero_observation {
     pub destination_fnv64: u64,
     pub addresses: [u64; 6],
     pub paths: [[u64; 4]; 6],
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    pub original_before_fnv64: u64,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    pub displaced_paths: [[u64; 4]; 2],
+}
+
+#[cfg(not(feature = "source_mapping_execute_test"))]
+pub(in crate::arch::x86_64) struct loader_zero_terminal_observation {
+    pub source_fnv64: u64,
+    pub destination_fnv64: u64,
+    pub paths: [[u64; 4]; 6],
 }
 
 impl owned_execution_group<3> {
@@ -161,6 +172,30 @@ impl owned_execution_group<3> {
         let before_accounting = slot.live;
         // SAFETY: The sealed call authenticated this complete owned saved frame.
         let before_frame = frame_words(unsafe { ptr::read(frame) });
+        #[cfg(not(feature = "source_mapping_execute_test"))]
+        let displaced_paths = {
+            let mut paths = [[0; 4]; 2];
+            if request.replaced_page_count() != 0 {
+                let graft = slot.graft.as_ref().ok_or(native_status::denied)?;
+                let base = self.launches[caller].as_ref().unwrap().mapping();
+                let first = request.base();
+                let last = first + (request.replaced_page_count() - 1) * page_size;
+                for (path, address) in paths.iter_mut().zip([first, last]) {
+                    // SAFETY: Both original owners and the inactive caller
+                    // composition remain held before the first mutation.
+                    *path = unsafe {
+                        graft.observe_execute_path(
+                            base,
+                            slot.owner.mapping(),
+                            &mut self.access,
+                            address,
+                        )
+                    }
+                    .map_err(|_| native_status::bad_copy)?;
+                }
+            }
+            paths
+        };
         let original_bytes =
             match self.compare_retained_source(allocator, (&mut *scratch.0, &mut *scratch.1)) {
                 Ok(bytes) => bytes,
@@ -409,6 +444,10 @@ impl owned_execution_group<3> {
             destination_fnv64: current_bytes.destination_fnv64,
             addresses,
             paths: [[0; 4]; 6],
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            original_before_fnv64: original_bytes.destination_fnv64,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            displaced_paths,
         };
         for (index, address) in addresses.into_iter().enumerate() {
             // SAFETY: Read-only witnesses from the completely verified tree.
@@ -440,5 +479,57 @@ impl owned_execution_group<3> {
         slot.resume = resume_phase::committed;
         *observation = evidence;
         Ok(transition)
+    }
+
+    /// Inspect the actual composed tree after the caller reaches its next
+    /// boundary. The original immutable bytes and sealed source still hold.
+    /// The committed writable intervals can contain ordinary caller stores.
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn inspect_loader_zero_terminal(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        scratch: (&mut [u8; 4096], &mut [u8; 4096]),
+        ready: &loader_zero_observation,
+    ) -> Result<loader_zero_terminal_observation, native_status> {
+        if !execute_controls_valid() || !self.access.is_current() || !self.current_stack_is_owned()
+        {
+            return Err(native_status::denied);
+        }
+        let bytes = self.compare_retained_source(allocator, scratch)?;
+        let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
+        let zero = slot.zero.as_ref().ok_or(native_status::denied)?;
+        let candidate = slot.owner.mapping();
+        if !slot.resume_committed()
+            || !zero.committed
+            || allocator.accounting() != slot.live
+            || zero.correlation != ready.correlation
+            || zero.epoch != ready.mutation_epoch
+            || zero.request.sequence() != ready.sequence
+            || zero.request.base() != ready.base
+            || zero.request.rounded_byte_length() != ready.rounded_byte_length
+            || candidate.root_address() != Some(ready.candidate_root)
+            || slot.caller_root != ready.caller_root
+        {
+            return Err(native_status::denied);
+        }
+        let graft = slot.graft.as_ref().ok_or(native_status::denied)?;
+        let base = self.launches[slot.caller_index].as_ref().unwrap().mapping();
+        // SAFETY: The same actual owned backing and inactive roots remain
+        // available during the excluded bootstrap terminal inspection.
+        unsafe { graft.verify_hardware_use(base, candidate, allocator, &mut self.access) }
+            .map_err(|_| native_status::bad_copy)?;
+        let mut paths = [[0; 4]; 6];
+        for (path, address) in paths.iter_mut().zip(ready.addresses) {
+            // SAFETY: The exact same inactive owner and access window remain.
+            *path =
+                unsafe { graft.observe_execute_path(base, candidate, &mut self.access, address) }
+                    .map_err(|_| native_status::bad_copy)?;
+        }
+        Ok(loader_zero_terminal_observation {
+            source_fnv64: bytes.source_fnv64,
+            destination_fnv64: bytes.destination_fnv64,
+            paths,
+        })
     }
 }

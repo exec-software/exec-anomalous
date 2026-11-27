@@ -48,19 +48,61 @@ pub(in crate::arch::x86_64) enum graft_phase {
     write_ready,
     #[cfg(feature = "linux_loader_entry_test")]
     write_uncertain,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_prepared,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_detached,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_changing,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_changed,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_published,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_ready,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero_uncertain,
 }
 
@@ -95,7 +137,13 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     execute: Option<execute::execute_state>,
     #[cfg(feature = "linux_loader_entry_test")]
     write: Option<write::write_state>,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero: Option<zero::zero_state>,
 }
 
@@ -105,20 +153,38 @@ struct candidate_expectation {
     exact: u64,
     terminal_alternative: Option<u64>,
     runtime_bits: u64,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     strict_alternative: bool,
 }
 
 impl candidate_expectation {
     fn matches(&self, actual: u64) -> bool {
         let canonical = actual & !self.runtime_bits;
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         let alternative = if self.strict_alternative {
             actual
         } else {
             canonical
         };
-        #[cfg(not(feature = "source_mapping_zero_test"))]
+        #[cfg(not(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        )))]
         let alternative = canonical;
         canonical == self.exact || self.terminal_alternative == Some(alternative)
     }
@@ -185,7 +251,13 @@ impl pdpt_graft {
             execute: None,
             #[cfg(feature = "linux_loader_entry_test")]
             write: None,
-            #[cfg(feature = "source_mapping_zero_test")]
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
             zero: None,
         })
     }
@@ -429,7 +501,13 @@ impl pdpt_graft {
             | graft_phase::write_published
             | graft_phase::write_ready
             | graft_phase::write_uncertain => true,
-            #[cfg(feature = "source_mapping_zero_test")]
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
             graft_phase::zero_prepared
             | graft_phase::zero_detached
             | graft_phase::zero_changing
@@ -636,7 +714,13 @@ impl pdpt_graft {
         slot: usize,
         expected: u64,
     ) -> u64 {
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         if let Some(state) = self
             .zero
             .as_ref()
@@ -710,7 +794,13 @@ impl pdpt_graft {
         } else {
             (exact, terminal_alternative)
         };
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         let (exact, terminal_alternative, strict_alternative) =
             if let Some(state) = self.zero.as_ref() {
                 // Earlier complete replacement histories cannot contribute a
@@ -732,7 +822,13 @@ impl pdpt_graft {
             exact,
             terminal_alternative,
             runtime_bits: self.candidate_runtime_bits(candidate, index, slot, exact),
-            #[cfg(feature = "source_mapping_zero_test")]
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
             strict_alternative,
         })
     }
@@ -848,9 +944,21 @@ impl pdpt_graft {
         address: u64,
         length: usize,
     ) -> Result<physical_range, user_copy_error> {
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         let fresh = self.fresh_copy_address(address, length)?;
-        #[cfg(not(feature = "source_mapping_zero_test"))]
+        #[cfg(not(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        )))]
         let fresh = None;
         let physical = if let Some(physical) = fresh {
             physical
@@ -1070,7 +1178,13 @@ mod replacement;
 mod write;
 #[cfg(feature = "linux_loader_entry_test")]
 pub(in crate::arch::x86_64) use write::retained_content_view;
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
 mod zero;
 
 #[cfg(test)]

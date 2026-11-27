@@ -1,12 +1,13 @@
 //! Inert geometry for fresh zero-backed RW/NX pages inside a retained mapping.
 //!
-//! This distinct experimental twelve-word request has no native opcode or call
-//! transport. It does not extend the initialized-source permission request.
-//! Supplied source, handle, RX and RW observations are public metadata, not
-//! authenticated owners or completion receipts. Repeated decoding is inert.
+//! Experimental native operation 34 stages a complete 96-byte private copy.
+//! It has its own request geometry and shares the bounded copy envelope with
+//! the initialized-source write operation. Source, handle, RX and RW fields
+//! are public metadata. The native adapter authenticates actual owners and
+//! the sealed invocation before completing any mapping.
 //!
 //! The complete rounded interval needs fresh backing, including pages that
-//! replace existing read-only backing. A future owner must preserve the source,
+//! replace existing read-only backing. The owner must preserve the source,
 //! prior RX and RW contents/history and displaced storage through uncertainty
 //! and verified withdrawal. Every new page, including final-page slack, must
 //! initially be zero. This decoder allocates nothing, changes no mapping and
@@ -21,7 +22,14 @@ use crate::source_mapping_lifetime::source_mapping_handle;
 use crate::source_mapping_write::{source_mapping_write_request, user_read_write};
 use crate::source_read::source_binding;
 
-pub const zero_word_count: usize = 12;
+// Both operations use the same validated sequence, pointer, full-copy length
+// and zero reserved envelope. Their distinct opcode and body choose the policy.
+pub use crate::source_mapping_write::{
+    source_mapping_write_call as source_mapping_zero_call, write_words as zero_words,
+};
+pub const zero_word_count: usize = crate::source_mapping_write::write_word_count;
+pub const zero_byte_count: usize = crate::source_mapping_write::write_byte_count;
+pub const source_mapping_zero_operation: u64 = 34;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct source_mapping_zero_request {

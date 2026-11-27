@@ -58,7 +58,13 @@ pub(super) struct retained_mapping {
     creation: source_mapping_request,
     execute: Option<execute::loader_execute_state>,
     write: Option<write::loader_write_state>,
-    #[cfg(feature = "source_mapping_zero_test")]
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     zero: Option<zero::loader_zero_state>,
     #[cfg(not(feature = "source_mapping_execute_test"))]
     retained_reply: Option<retained_reply::loader_retained_reply_record>,
@@ -260,7 +266,13 @@ impl owned_execution_group<3> {
             creation: request,
             execute: None,
             write: None,
-            #[cfg(feature = "source_mapping_zero_test")]
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
             zero: None,
             #[cfg(not(feature = "source_mapping_execute_test"))]
             retained_reply: None,
@@ -532,7 +544,13 @@ impl owned_execution_group<3> {
                 fail("loader_retained_cleanup");
             }
         }
-        #[cfg(feature = "source_mapping_zero_test")]
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
         if let Some(zero) = slot.zero.as_mut() {
             let graft = slot
                 .graft
@@ -766,9 +784,26 @@ mod write;
 #[allow(unused_imports)]
 pub(in crate::arch::x86_64) use write::loader_write_observation;
 
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
 #[allow(dead_code)]
 mod zero;
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
 #[allow(unused_imports)]
 pub(in crate::arch::x86_64) use zero::loader_zero_observation;
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(in crate::arch::x86_64) use zero::loader_zero_terminal_observation;

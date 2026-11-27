@@ -2457,6 +2457,10 @@ mod permission_replacement;
     test,
     feature = "source_mapping_zero_test",
     all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ),
+    all(
         feature = "memory_test",
         not(feature = "input_wait_test"),
         not(feature = "supervised_renderer_test"),

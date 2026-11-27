@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — controlled anonymous graft
+## Current Linux checkpoint — pinned anonymous mapping
+
+[ADR 0125](../../docs/adr/0125-return-the-pinned-linux-anonymous-mapping.md)
+returns `0x100206000` for request 15 under the actual held scheduler reply.
+The kernel verifies all thirteen fresh zero-filled pages, the prior six-page
+writable snapshot, and the retained source. The unchanged interpreter resumes
+and reaches `close(3)` as its unanswered sixteenth request. Application entry
+and Linux exit remain open. The
+[Pinned Anonymous Mapping Log](../Development/2026-11-26%20Pinned%20Anonymous%20Mapping%20Log.md)
+records the boot and cleanup evidence.
+
+## Previous Linux checkpoint — controlled anonymous graft
 
 [ADR 0124](../../docs/adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
 publishes thirteen fresh RW/NX pages through an actual sealed reply in a
@@ -16,7 +27,7 @@ controlled guest. The caller scans the zeroed extent, writes the endpoints,
 and faults on a fetch from the fresh range. The kernel checks a copy across
 the backing boundary and verifies withdrawal and resource recovery.
 
-The pinned Linux request remains pending at sequence 15.
+The pinned Linux request remained pending at sequence 15 at this checkpoint.
 The [Zero-backed Graft Log](../Development/2026-11-26%20Zero-backed%20Graft%20Log.md)
 records the distinction between the controlled proof and the loader regression.
 

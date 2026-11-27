@@ -37,7 +37,7 @@ impl write_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if scenario == 10 {
+        if matches!(scenario, 10..=11) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 14)
                 && self.ready.creation_sequence == 11
@@ -80,7 +80,7 @@ impl runtime {
         };
         let readonly = &self.retained_reply.owner;
         let correlation = pending.correlation_words();
-        self.scenario == 10
+        matches!(self.scenario, 10..=11)
             && self.sequence == 14
             && self.raw_calls == 14
             && self.last_committed == 13
@@ -232,7 +232,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 10 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 10..=11) || state.fault_vector != 0 {
         return;
     }
     let value = &state.mapping_write;
@@ -298,7 +298,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     // establish the six-page transaction or permit Dirty on any other leaf.
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.write","level":"info","scenario":10,"creation_sequence":{},"execute_sequence":{},"readonly_sequence":{},"sequence":{},"next_sequence":{},"execute_epoch":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"source_offset":{},"destination_offset":{},"initialized_bytes":{},"initialized_source_fnv64":{},"initialized_destination_fnv64":{},"confirmed_pages":{},"invalidations":2,"verified_bytes":{},"ready_immutable_bytes":{},"ready_mutable_bytes":{},"immutable_bytes":{},"mutable_bytes":{},"source_fnv64":{},"destination_fnv64":{},"terminal_destination_fnv64":{},"attempts":{},"rejections":{},"completion_rejections":{},"creation_correlation_hex":""#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.write","level":"info","scenario":{},"creation_sequence":{},"execute_sequence":{},"readonly_sequence":{},"sequence":{},"next_sequence":{},"execute_epoch":{},"epoch":{},"caller_root":{},"candidate_root":{},"base":{},"byte_length":{},"source_offset":{},"destination_offset":{},"initialized_bytes":{},"initialized_source_fnv64":{},"initialized_destination_fnv64":{},"confirmed_pages":{},"invalidations":2,"verified_bytes":{},"ready_immutable_bytes":{},"ready_mutable_bytes":{},"immutable_bytes":{},"mutable_bytes":{},"source_fnv64":{},"destination_fnv64":{},"terminal_destination_fnv64":{},"attempts":{},"rejections":{},"completion_rejections":{},"creation_correlation_hex":""#,
+        state.scenario,
         ready.creation_sequence,
         ready.execute_sequence,
         readonly.sequence,

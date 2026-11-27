@@ -539,7 +539,13 @@ impl pdpt_graft {
                 }
                 (true, false)
             }
-            #[cfg(feature = "source_mapping_zero_test")]
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
             graft_phase::zero_ready => {
                 self.check_current_zero_ready()?;
                 (true, false)
