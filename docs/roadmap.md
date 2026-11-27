@@ -45,9 +45,12 @@ replacements and eleven new leaves in the controlled caller, with checked
 copies, an NX fault, and verified withdrawal.
 [ADR 0125](adr/0125-return-the-pinned-linux-anonymous-mapping.md) answers
 sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`, with the
-same owned mechanism. The interpreter receives fifteen replies and reaches
-an unanswered `close(3)` at sequence 16. Further syscall handling, mapping and
-protection, dynamic linking, main `true` entry, Linux exit, and
+same owned mechanism. [ADR 0126](adr/0126-return-the-pinned-linux-loader-close.md)
+returns success for `close(3)` at sequence 16 and retains the source and
+mapping independently of the closed descriptor. The interpreter next
+requests an 8 KiB anonymous mapping with no prescribed address.
+Further syscall handling, mapping and protection, dynamic linking,
+main `true` entry, Linux exit, and
 Electron/Antimatter execution remain open. Foreign syscall and ELF policy
 remain in userspace. Windows and macOS follow the Linux baseline.
 

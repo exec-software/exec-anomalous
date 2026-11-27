@@ -658,6 +658,12 @@ impl mapping_file<'_, '_> {
     }
 
     #[inline(never)]
+    fn preserved_report(&self, sequence: u64, acknowledged: u64, expected: &[u64; 10]) {
+        self.preserved_file();
+        assert!(self.report(sequence, acknowledged) == *expected);
+    }
+
+    #[inline(never)]
     fn next_report(&self, sequence: u64, acknowledged: u64, previous: &[u64; 10]) -> [u64; 10] {
         self.preserved_file();
         let next = self.report(sequence, acknowledged);
@@ -721,6 +727,18 @@ fn stage_mapping(mapping: &staged_mapping, sequence: u64) {
 }
 
 #[inline(never)]
+fn next_mapping_invocation(
+    acknowledged: u64,
+    previous: &caller_context,
+) -> (invocation, caller_context) {
+    let next = request();
+    assert!(next.sequence() == acknowledged + 1);
+    let context = caller_context::query(next.sequence());
+    assert!(context.words[2..9] == previous.words[2..9] && context.words[9] == acknowledged);
+    (next, context)
+}
+
+#[inline(never)]
 fn complete_staged_mapping(
     file: &mapping_file<'_, '_>,
     before: &mapping_boundary,
@@ -735,8 +753,7 @@ fn complete_staged_mapping(
     stage_mapping(mapping, sequence);
     mapping_completion_refusal(sequence, mapping.base + source_mapping::page_size);
     assert!(caller_context::query(sequence) == before.context);
-    assert!(file.report(sequence, before.context.words[9]) == before.report);
-    file.preserved_file();
+    file.preserved_report(sequence, before.context.words[9], &before.report);
     check_source_buffer(0, 0);
     check_source_canaries(0);
     assert_eq!(
@@ -744,11 +761,7 @@ fn complete_staged_mapping(
         publication_result::committed
     );
 
-    let next = request();
-    assert_eq!(next.sequence(), sequence + 1);
-    let context = caller_context::query(next.sequence());
-    assert_eq!(context.identity(), before.context.identity());
-    assert_eq!(context.words[9], sequence);
+    let (next, context) = next_mapping_invocation(sequence, &before.context);
     mapping_completion_refusal(sequence, mapping.base);
     let pending_report = file.next_report(next.sequence(), sequence, &before.report);
     check_source_buffer(0, 0);
@@ -758,6 +771,66 @@ fn complete_staged_mapping(
         context,
         report: pending_report,
     }
+}
+
+#[inline(never)]
+fn close_mapping_file(
+    service: &mut file_service<'_, 2, native_source>,
+    owner: client_identity,
+    handle: descriptor_handle,
+    snapshot: file_snapshot<'_, native_source>,
+    before: &mapping_boundary,
+) -> ! {
+    let sequence = before.request.sequence();
+    let fd = before.request.arguments()[0] as u32;
+    assert!(
+        sequence == 16
+            && before.request.number() == 3
+            && fd == 3
+            && handle.fd() == fd
+            && handle.generation() == 1
+            && before.context.sequence() == sequence
+            && before.context.words[9] == 15
+            && before.report[1..] == [12, 16, 15, 10, 1, 3, 1, 832, 0]
+    );
+    let verify_open = |service: &file_service<'_, 2, native_source>| {
+        mapping_file {
+            service,
+            owner,
+            handle,
+            snapshot,
+            mode: 12,
+        }
+        .preserved_report(sequence, 15, &before.report);
+    };
+    verify_open(service);
+    write_report(before.report);
+    // A rejected native publication leaves the exact descriptor and file
+    // watermark retained. The next callback commits the real close result.
+    for result in [1, 0] {
+        let attempt = service.close(owner, sequence, handle, |effect| {
+            assert!(effect == publication::closed { descriptor: fd });
+            complete(sequence, result, 0, 0)
+        });
+        if result == 1 {
+            assert!(attempt == Err(file_error::publication_rejected));
+            verify_open(service);
+        } else {
+            assert!(attempt.is_ok());
+        }
+    }
+    assert!(service.handle_for_fd(owner, fd) == Err(file_error::bad_descriptor));
+    assert!(matches!(
+        service.file(owner, handle),
+        Err(file_error::stale_handle)
+    ));
+    let (next, _) = next_mapping_invocation(sequence, &before.context);
+    let pending = report(service, owner, None, 12, next.sequence(), sequence);
+    assert!(pending[4..] == [16, 0, 0, 0, u64::MAX, 0]);
+    check_source_buffer(0, 0);
+    check_source_canaries(0);
+    write_report(pending);
+    retire(next.sequence());
 }
 
 pub(super) fn run(
@@ -1059,7 +1132,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7..=11)
+                if matches!(mode, 0 | 7..=12)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -1081,22 +1154,18 @@ pub(super) fn run(
                     mapping_preparation_probes(mapping);
                     assert!(caller_context::query(sequence) == context);
                     let mapping_handle = mapping_lifetime_probes(mapping, &context, source.binding);
-                    file.preserved_file();
-                    assert!(file.report(sequence, acknowledged) == before);
+                    file.preserved_report(sequence, acknowledged, &before);
                     assert_eq!(
                         complete(sequence, mapping.base(), 0, 0),
                         publication_result::committed
                     );
                     acknowledged = sequence;
-                    current = request();
-                    context = caller_context::query(current.sequence());
-                    assert_eq!(context.identity(), initial.identity());
-                    assert_eq!(context.words[9], acknowledged);
+                    (current, _) = next_mapping_invocation(acknowledged, &initial);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
                     // The original scenarios stop at this new boundary.
-                    // Scenarios 8 through 11 select the observed Linux RX request.
+                    // Scenarios 8 through 12 select the observed Linux RX request.
                     let after = file.next_report(current.sequence(), acknowledged, &before);
-                    if matches!(mode, 8..=11) {
+                    if matches!(mode, 8..=12) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1134,13 +1203,9 @@ pub(super) fn run(
                             publication_result::committed
                         );
                         acknowledged = current.sequence();
-                        current = request();
-                        assert_eq!(current.sequence(), acknowledged + 1);
-                        context = caller_context::query(current.sequence());
-                        assert_eq!(context.identity(), initial.identity());
-                        assert_eq!(context.words[9], acknowledged);
+                        (current, context) = next_mapping_invocation(acknowledged, &initial);
                         let next = file.next_report(current.sequence(), acknowledged, &before);
-                        if matches!(mode, 9..=11) {
+                        if matches!(mode, 9..=12) {
                             assert_eq!(acknowledged, execute.sequence());
                             // Retain the actual RO invocation across its delayed
                             // acknowledgement, before request() replaces current.
@@ -1175,11 +1240,7 @@ pub(super) fn run(
                                 publication_result::committed
                             );
                             acknowledged = current.sequence();
-                            current = request();
-                            assert_eq!(current.sequence(), acknowledged + 1);
-                            context = caller_context::query(current.sequence());
-                            assert_eq!(context.identity(), initial.identity());
-                            assert_eq!(context.words[9], acknowledged);
+                            (current, context) = next_mapping_invocation(acknowledged, &initial);
                             // This is an actual stale replay under the next
                             // pending invocation, not a second completion of
                             // the already consumed scheduler capability.
@@ -1188,7 +1249,7 @@ pub(super) fn run(
                                 file.next_report(current.sequence(), acknowledged, &before);
                             check_source_buffer(0, 0);
                             check_source_canaries(0);
-                            if matches!(mode, 10 | 11) {
+                            if matches!(mode, 10..=12) {
                                 let writable_invocation = current;
                                 let writable_history =
                                     loader_writable_policy::writable_mapping_history::new(
@@ -1228,7 +1289,7 @@ pub(super) fn run(
                                         bytes: writable.byte_length(),
                                     },
                                 );
-                                if mode == 11 {
+                                if matches!(mode, 11 | 12) {
                                     let zero = loader_zero_policy::zero_backed_mapping(
                                         after_write.request,
                                         retained,
@@ -1266,6 +1327,16 @@ pub(super) fn run(
                                             bytes: zero.rounded_byte_length(),
                                         },
                                     );
+                                    if mode == 12 {
+                                        let selected = file.handle;
+                                        close_mapping_file(
+                                            &mut service,
+                                            owner,
+                                            selected,
+                                            snapshot,
+                                            &after_zero,
+                                        );
+                                    }
                                     // The next actual invocation remains pending.
                                     write_report(after_zero.report);
                                     retire(after_zero.request.sequence());

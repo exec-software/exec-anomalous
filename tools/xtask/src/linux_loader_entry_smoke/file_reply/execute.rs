@@ -212,7 +212,7 @@ pub(super) fn verify(record: &structured_record, flow: &flow, file: &[u8]) -> Re
     check(
         matches!(
             (flow.raw_calls(), flow.replies.len()),
-            (13, 12) | (14, 13) | (15, 14) | (16, 15)
+            (13, 12) | (14, 13) | (15, 14) | (16, 15) | (17, 16)
         ),
         "execute lifetime lacks its sealed reply and later unreplied boundary",
     )?;

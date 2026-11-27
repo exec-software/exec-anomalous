@@ -31,7 +31,7 @@ fn words<const N: usize>(r: &structured_record, field: &str) -> [u64; N] {
     core::array::from_fn(|i| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap()))
 }
 
-fn new_fixture(rx: bool) -> fixture {
+pub(super) fn new_fixture(rx: bool) -> fixture {
     let (mut records, plan, source, file) = write_tests::fixture_with_site(rx);
     let start = records
         .iter()
@@ -220,6 +220,16 @@ fn new_fixture(rx: bool) -> fixture {
     lane.insert(writable_index + 1, evidence);
     records.extend(lane);
     (records, plan, source, file)
+}
+
+fn verify(
+    text: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    fault_sites: [u64; 2],
+) -> Result<run_evidence, String> {
+    verify_lifetimes(text, plan, source, file, fault_sites, 12)
 }
 
 #[test]

@@ -47,7 +47,7 @@ pub(super) fn verify_return(
     )
 }
 
-fn words<const N: usize>(
+pub(super) fn words<const N: usize>(
     record: &structured_record,
     name: &str,
     field: &str,
@@ -227,8 +227,8 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        flow.raw_calls() == 16 && flow.replies.len() == 15,
-        "anonymous lifetime lacks the one unanswered post-return request",
+        matches!((flow.raw_calls(), flow.replies.len()), (16, 15) | (17, 16)),
+        "anonymous lifetime lacks the unanswered post-return request",
     )?;
     verify_return(&flow.boundaries[14], mapping_boundary(flow)?, file)?;
     for field in ["caller_root", "candidate_root", "source_fnv64"] {

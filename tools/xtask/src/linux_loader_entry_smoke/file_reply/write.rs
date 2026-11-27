@@ -154,7 +154,7 @@ pub(super) fn verify(
     flow: &flow,
     file: &[u8],
 ) -> Result<(), String> {
-    let zero_replaced_tail = flow.raw_calls() == 16;
+    let zero_replaced_tail = flow.raw_calls() >= 16;
     let numbers = [
         ("creation_sequence", 11),
         ("execute_sequence", 12),
@@ -220,7 +220,10 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        matches!((flow.raw_calls(), flow.replies.len()), (15, 14) | (16, 15)),
+        matches!(
+            (flow.raw_calls(), flow.replies.len()),
+            (15, 14) | (16, 15) | (17, 16)
+        ),
         "writable lifetime lacks actual replies followed by an opaque unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
