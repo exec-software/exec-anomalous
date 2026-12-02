@@ -1,5 +1,9 @@
 # ADR 0073: Run Linux Antimatter through the Linux veil
 
+[ADR 0131](0131-prioritize-native-antimatter-next.md) updates the first
+application milestone and preserves this Linux compatibility work for the
+later ELF comparison.
+
 - Status: Accepted
 - Date: 2026-10-07
 - Scope: Product direction; Linux application support remains open
