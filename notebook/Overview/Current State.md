@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — unplaced anonymous mapping
+## Current Linux checkpoint — loader FS update
+
+[ADR 0129](../../docs/adr/0129-return-the-pinned-linux-loader-set-fs.md)
+returns zero for `arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18.
+The native TLS proposal is checked against the caller's live anonymous
+page and committed under the held reply. The unchanged interpreter
+enters request 19 with the requested FS base and invokes
+`set_tid_address(0x140001450)`. Request 19 remains pending. The proof
+observes zero bases in the kernel and native tasks and clears the
+caller's TLS state before releasing its backing.
+
+## Previous Linux checkpoint — unplaced anonymous mapping
 
 [ADR 0128](../../docs/adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
 returns `0x140000000` for request 17. The new owner verifies all 8 KiB as

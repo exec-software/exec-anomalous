@@ -27,8 +27,8 @@ struct staged_placement {
 #[derive(Default)]
 pub(super) struct anonymous_observation {
     staged: Option<staged_placement>,
-    ready: loader_anonymous_observation,
-    terminal: Option<loader_anonymous_terminal_observation>,
+    pub(super) ready: loader_anonymous_observation,
+    pub(super) terminal: Option<loader_anonymous_terminal_observation>,
     entry_after_detach: Option<u64>,
     seam: Option<[u8; 8]>,
     next_correlation: [u64; 4],
@@ -61,19 +61,21 @@ impl anonymous_observation {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if state.scenario == 13 {
-            self.terminal_allowed(state.raw_calls)
+        if matches!(state.scenario, 13 | 14) {
+            self.terminal_allowed(next_sequence)
                 && self.seam.is_some()
                 && self.ready.sequence == sequence
                 && self.attempts == 2
                 && self.rejections == 1
                 && self.completion_rejections == 2
-                && state.last_committed == sequence
-                && state.caller_returns == sequence
-                && state.calls == 908
-                && state.context_queries == 25
                 && self.next_correlation == state.reply_correlations[reply_index + 1]
-                && closed_report_valid(&state.service_report, 13, next_sequence, sequence)
+                && (state.scenario == 14
+                    || (state.raw_calls == next_sequence
+                        && state.last_committed == sequence
+                        && state.caller_returns == sequence
+                        && state.calls == 908
+                        && state.context_queries == 25
+                        && closed_report_valid(&state.service_report, 13, next_sequence, sequence)))
         } else {
             self.staged.is_none()
                 && self.ready.sequence == 0
@@ -91,7 +93,7 @@ impl anonymous_observation {
 
 impl runtime {
     fn anonymous_request_ready(&self) -> bool {
-        self.scenario == 13
+        matches!(self.scenario, 13 | 14)
             && self.authenticated_request(sequence)
             && self.raw_calls == sequence
             && self.last_committed == close_sequence
@@ -221,8 +223,12 @@ impl runtime {
     #[inline(never)]
     pub(super) fn capture_anonymous_copy(&mut self) {
         let ready = &self.anonymous.ready;
-        if !closed_report_valid(&self.service_report, self.scenario, next_sequence, sequence)
-            || self.anonymous.seam.is_some()
+        if !closed_report_valid(
+            &self.service_report,
+            self.scenario,
+            self.sequence,
+            self.last_committed,
+        ) || self.anonymous.seam.is_some()
         {
             fail("loader_anonymous_terminal_report");
         }
@@ -325,7 +331,7 @@ pub(super) fn commit(
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 13 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 13 | 14) || state.fault_vector != 0 {
         return;
     }
     let observed = &state.anonymous;
@@ -359,7 +365,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || ready.verified_zero_bytes != byte_length
         || frame_after[0] != ready.base
         || frame_before[1..] != frame_after[1..]
-        || state.terminal_frames != [state.reply_frames[reply_index + 1][0]; 2]
+        || (state.scenario == 13
+            && state.terminal_frames != [state.reply_frames[reply_index + 1][0]; 2])
         || !state.path_copies[reply_index].is_clear()
         || !state.path_copies[reply_index + 1].is_clear()
         || !ready
@@ -383,6 +390,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     emit_placement(
         serial,
+        state.scenario,
         observed,
         staged,
         terminal,
@@ -392,6 +400,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
 
 fn emit_placement(
     serial: &mut serial_port,
+    scenario: u64,
     observed: &anonymous_observation,
     staged: &staged_placement,
     terminal: &loader_anonymous_terminal_observation,
@@ -400,7 +409,7 @@ fn emit_placement(
     let ready = &observed.ready;
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.anonymous","level":"info","scenario":13,"sequence":17,"next_sequence":18,"result_bits":{},"base":{},"byte_length":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{},"verified_zero_bytes":{},"initial_fnv64":{},"terminal_fnv64":{},"terminal_nonzero_bytes":{},"prior_source_fnv64":{}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.anonymous","level":"info","scenario":{scenario},"sequence":17,"next_sequence":18,"result_bits":{},"base":{},"byte_length":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{},"verified_zero_bytes":{},"initial_fnv64":{},"terminal_fnv64":{},"terminal_nonzero_bytes":{},"prior_source_fnv64":{}"#,
         ready.base,
         ready.base,
         ready.byte_length,

@@ -53,9 +53,12 @@ requests an 8 KiB anonymous mapping with no prescribed address.
 and two independent mapping owners in the host model.
 [ADR 0128](adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
 publishes both anonymous pages under the held sequence-17 reply. The
-interpreter writes to the new allocation and reaches the pending sequence-18
-thread-pointer request. Further syscall handling, dynamic linking, main
-`true` entry, Linux exit, and Electron/Antimatter execution remain open.
+interpreter writes to the new allocation and reaches the thread-pointer
+request. [ADR 0129](adr/0129-return-the-pinned-linux-loader-set-fs.md)
+commits the sequence-18 FS update and observes the actual pending
+`set_tid_address` request under that new base. Further syscall handling,
+dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
+execution remain open.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 

@@ -15,6 +15,7 @@ use anomalous_veil_protocol::source_read::source_binding;
 pub(in crate::arch::x86_64) const loader_anonymous_base: u64 = 5 << 30;
 const anonymous_bytes: u64 = 2 * page_size;
 const anonymous_sequence: u64 = 17;
+const fs_window_bytes: u64 = 24;
 const anonymous_budget: runtime_budget = runtime_budget {
     virtual_pages: 2,
     data_pages: 2,
@@ -59,6 +60,16 @@ pub(in crate::arch::x86_64) struct loader_anonymous_terminal_observation {
     pub data_fnv64: u64,
     pub nonzero_bytes: u64,
     pub seam: [u8; 8],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::arch::x86_64) struct loader_fs_observation {
+    pub base: u64,
+    pub caller_root: u64,
+    pub candidate_root: u64,
+    pub data_physical_base: u64,
+    pub physical_address: u64,
+    pub path: [u64; 4],
 }
 
 pub(super) struct loader_anonymous_state {
@@ -156,6 +167,107 @@ fn ordered(previous: [u64; 4], next: [u64; 4]) -> bool {
 }
 
 impl owned_execution_group<3> {
+    /// Verify the observed FS-relative window in the exact anonymous mapping.
+    /// This records only inert geometry; the prepared scheduler reply must
+    /// repeat the verification before consuming the native TLS proposal.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn inspect_loader_fs_base(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: lifetime_context<'_>,
+        circles: &circle_table,
+        base: u64,
+    ) -> Result<loader_fs_observation, native_status> {
+        if context.sequence != anonymous_sequence + 1 {
+            return Err(native_status::invalid);
+        }
+        if !execute_controls_valid() || !self.access.is_current() || !self.current_stack_is_owned()
+        {
+            return Err(native_status::denied);
+        }
+        let (caller, _) = self
+            .suspended_caller_index(
+                context.tasks,
+                circles,
+                context.scheduler,
+                context.authorization,
+            )
+            .map_err(|_| native_status::denied)?;
+        let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
+        let state = slot.anonymous.as_ref().ok_or(native_status::denied)?;
+        if !slot.attached_to(
+            context.authorization.caller(),
+            caller,
+            self.root(caller).unwrap_or(0),
+        ) || slot.veil != context.authorization.veil()
+            || slot.binding != context.binding
+            || slot.incarnation != context.incarnation
+            || !slot.resume_committed()
+            || !ordered(state.correlation, context.authorization.correlation_words())
+            || allocator.accounting() != state.live
+        {
+            return Err(native_status::denied);
+        }
+        let geometry = state.owner.geometry();
+        let offset = base
+            .checked_sub(geometry.start())
+            .ok_or(native_status::invalid)?;
+        let end = offset
+            .checked_add(fs_window_bytes)
+            .filter(|end| *end <= anonymous_bytes)
+            .ok_or(native_status::invalid)?;
+        if offset / page_size != (end - 1) / page_size {
+            return Err(native_status::invalid);
+        }
+        let candidate = state.owner.mapping();
+        let data = candidate.data_range(0).ok_or(native_status::denied)?;
+        let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
+        let original = self.launches[caller].as_ref().unwrap().mapping();
+        let view = composition(original, slot, candidate).map_err(|_| native_status::denied)?;
+        view.verify_leases(allocator)
+            .map_err(|_| native_status::denied)?;
+        slot.owner
+            .backing()
+            .verify_retained_binding(allocator)
+            .map_err(|_| native_status::denied)?;
+        slot.zero
+            .as_ref()
+            .ok_or(native_status::denied)?
+            .backing
+            .verify_additional_owner(slot.owner.mapping(), candidate, allocator)
+            .map_err(|_| native_status::denied)?;
+        // SAFETY: The authenticated independent veil root owns this named
+        // interval, with the caller and both private candidate roots inactive.
+        let paths = unsafe {
+            state
+                .graft
+                .as_ref()
+                .unwrap()
+                .observe_two_pages(view, &mut self.access)
+        }
+        .map_err(|_| native_status::bad_copy)?;
+        let path = paths[(offset / page_size) as usize];
+        let physical_address = data.base.checked_add(offset).ok_or(native_status::denied)?;
+        let permissions = paging::effective_permissions_from_path(&path);
+        if data.length != anonymous_bytes
+            || !permissions.present
+            || !permissions.user
+            || !permissions.writable
+            || permissions.executable
+            || paging::entry_address(path[3]) != physical_address & !(page_size - 1)
+        {
+            return Err(native_status::denied);
+        }
+        Ok(loader_fs_observation {
+            base,
+            caller_root: slot.caller_root,
+            candidate_root,
+            data_physical_base: data.base,
+            physical_address,
+            path,
+        })
+    }
+
     #[inline(never)]
     fn anonymous_plan(
         &self,

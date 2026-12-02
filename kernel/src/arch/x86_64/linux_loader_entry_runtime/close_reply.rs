@@ -67,12 +67,12 @@ impl close_observation {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if matches!(state.scenario, 12 | 13) {
+        if matches!(state.scenario, 12..=14) {
             self.terminal_allowed(next_sequence)
                 && self.before.is_some()
                 && self.rejections == 1
                 && self.next_correlation == state.reply_correlations[next_index]
-                && (state.scenario == 13
+                && (state.scenario >= 13
                     || (state.raw_calls == next_sequence
                         && state.caller_returns == close_sequence
                         && state.last_committed == close_sequence
@@ -222,7 +222,7 @@ impl runtime {
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 12 | 13) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 12..=14) || state.fault_vector != 0 {
         return;
     }
     let close = &state.close;

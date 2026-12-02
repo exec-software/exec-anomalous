@@ -113,7 +113,7 @@ pub(super) fn verify(
     }
     // The caller can change private RW bytes after either successful return.
     required_number(record, event, "destination_before_reply_fnv64")?;
-    let raw = next_sequence + u64::from(scenario == 13);
+    let raw = 12 + mapping_extensions(scenario);
     check(
         flow.raw_calls() == raw && flow.replies.len() as u64 == raw - 1,
         "close lacks an exact reply or the subsequent invocation",

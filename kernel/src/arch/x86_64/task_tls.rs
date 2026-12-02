@@ -210,6 +210,14 @@ impl suspended_fs_update {
     pub(super) fn is_pending(&self) -> bool {
         self.owner != 0
     }
+    /// Inert base metadata for repeating the execution owner's path check.
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(super) fn proposed_base(&self) -> Option<u64> {
+        self.is_pending().then_some(self.proposed)
+    }
     pub(super) fn storage_is_cleared(&self) -> bool {
         // SAFETY: repr(C) fifteen contiguous u64 words; no padding or pointers.
         let words = ptr::from_ref(self).cast::<u64>();

@@ -10,7 +10,12 @@ const data: u64 = 0x710_000;
 const flags: u64 = 0x207;
 const nx: u64 = 1 << 63;
 
-fn position(records: &[structured_record], lane: u64, name: &str, seq: Option<u64>) -> usize {
+pub(super) fn position(
+    records: &[structured_record],
+    lane: u64,
+    name: &str,
+    seq: Option<u64>,
+) -> usize {
     records
         .iter()
         .position(|record| {
@@ -21,7 +26,7 @@ fn position(records: &[structured_record], lane: u64, name: &str, seq: Option<u6
         .unwrap()
 }
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -183,7 +188,7 @@ fn returns_the_owned_mapping_and_leaves_sequence_eighteen_opaque() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 507);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 14)
     };
     verify(&records).unwrap();
     assert!(verify(&records[..position(&records, scenario, events[8], None)]).is_err());
@@ -225,7 +230,7 @@ fn owned_mapping_binds_fresh_frames_previous_owners_and_exact_retirement() {
     let anonymous = extract(zero::event);
     let writable = extract(write::event);
     let verify = |row: &structured_record| {
-        owned_rw::verify(row, &closed, &anonymous, &writable, &flow, &plan)
+        owned_rw::verify(row, &closed, &anonymous, &writable, &flow, &plan, scenario)
     };
     verify(&owned).unwrap();
     let mut occupied_slot = plan;
@@ -237,7 +242,8 @@ fn owned_mapping_binds_fresh_frames_previous_owners_and_exact_retirement() {
             &anonymous,
             &writable,
             &flow,
-            &occupied_slot
+            &occupied_slot,
+            scenario,
         )
         .err()
         .unwrap()

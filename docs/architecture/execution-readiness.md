@@ -1,5 +1,15 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader FS update (2026-12-02)
+
+[ADR 0129](../adr/0129-return-the-pinned-linux-loader-set-fs.md)
+returns zero for `arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18.
+The kernel admits the thread pointer against the live anonymous lease,
+stages the existing TLS update, and publishes it with the sealed reply.
+The interpreter enters its next syscall with the requested FS base.
+`set_tid_address(0x140001450)` at sequence 19 remains pending through
+TLS retirement and mapping cleanup.
+
 ## Pinned Linux loader unplaced mapping (2026-12-02)
 
 [ADR 0128](../adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
