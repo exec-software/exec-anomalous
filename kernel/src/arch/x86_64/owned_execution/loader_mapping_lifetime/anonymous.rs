@@ -16,6 +16,9 @@ pub(in crate::arch::x86_64) const loader_anonymous_base: u64 = 5 << 30;
 const anonymous_bytes: u64 = 2 * page_size;
 const anonymous_sequence: u64 = 17;
 const fs_window_bytes: u64 = 24;
+const registration_sequence: u64 = anonymous_sequence + 2;
+const retirement_sequence: u64 = registration_sequence + 1;
+const retirement_word_bytes: usize = 4;
 const anonymous_budget: runtime_budget = runtime_budget {
     virtual_pages: 2,
     data_pages: 2,
@@ -63,13 +66,22 @@ pub(in crate::arch::x86_64) struct loader_anonymous_terminal_observation {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::arch::x86_64) struct loader_fs_observation {
+pub(in crate::arch::x86_64) struct loader_address_observation {
     pub base: u64,
     pub caller_root: u64,
     pub candidate_root: u64,
     pub data_physical_base: u64,
     pub physical_address: u64,
     pub path: [u64; 4],
+}
+
+pub(in crate::arch::x86_64) type loader_fs_observation = loader_address_observation;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::arch::x86_64) struct loader_word_observation {
+    pub owner: loader_address_observation,
+    pub bytes: [u8; retirement_word_bytes],
+    pub correlation: [u64; 4],
 }
 
 pub(super) struct loader_anonymous_state {
@@ -181,6 +193,64 @@ impl owned_execution_group<3> {
         if context.sequence != anonymous_sequence + 1 {
             return Err(native_status::invalid);
         }
+        self.inspect_anonymous_window(allocator, &context, circles, base, fs_window_bytes)
+    }
+
+    /// Capture the exact writable word under registration or its subsequent
+    /// retirement call. The receipt carries no memory or scheduler authority.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) fn inspect_loader_retirement_word(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: lifetime_context<'_>,
+        circles: &circle_table,
+        address: u64,
+    ) -> Result<loader_word_observation, native_status> {
+        if !matches!(
+            context.sequence,
+            registration_sequence | retirement_sequence
+        ) || !address.is_multiple_of(retirement_word_bytes as u64)
+        {
+            return Err(native_status::invalid);
+        }
+        let owner = self.inspect_anonymous_window(
+            allocator,
+            &context,
+            circles,
+            address,
+            retirement_word_bytes as u64,
+        )?;
+        let mut bytes = [0; retirement_word_bytes];
+        let range = physical_range::new(owner.physical_address, retirement_word_bytes as u64);
+        // SAFETY: The held caller and bound DATA lease were just checked for
+        // this complete word. No scheduler, root or mapping operation intervenes.
+        if !unsafe { source_memory::read(&mut self.access, range, &mut bytes) } {
+            return Err(native_status::bad_copy);
+        }
+        Ok(loader_word_observation {
+            owner,
+            bytes,
+            correlation: context.authorization.correlation_words(),
+        })
+    }
+
+    #[inline(never)]
+    fn inspect_anonymous_window(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        context: &lifetime_context<'_>,
+        circles: &circle_table,
+        base: u64,
+        length: u64,
+    ) -> Result<loader_address_observation, native_status> {
+        let steps = context
+            .sequence
+            .checked_sub(anonymous_sequence)
+            .filter(|steps| (1..=retirement_sequence - anonymous_sequence).contains(steps))
+            .ok_or(native_status::invalid)?;
+        if length == 0 {
+            return Err(native_status::invalid);
+        }
         if !execute_controls_valid() || !self.access.is_current() || !self.current_stack_is_owned()
         {
             return Err(native_status::denied);
@@ -195,6 +265,8 @@ impl owned_execution_group<3> {
             .map_err(|_| native_status::denied)?;
         let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
         let state = slot.anonymous.as_ref().ok_or(native_status::denied)?;
+        let correlation = context.authorization.correlation_words();
+        let dispatch_delta = 2 * steps - 1;
         if !slot.attached_to(
             context.authorization.caller(),
             caller,
@@ -203,7 +275,9 @@ impl owned_execution_group<3> {
             || slot.binding != context.binding
             || slot.incarnation != context.incarnation
             || !slot.resume_committed()
-            || !ordered(state.correlation, context.authorization.correlation_words())
+            || state.correlation[..2] != correlation[..2]
+            || state.correlation[3].checked_add(dispatch_delta) != Some(correlation[2])
+            || correlation[2].checked_add(1) != Some(correlation[3])
             || allocator.accounting() != state.live
         {
             return Err(native_status::denied);
@@ -213,7 +287,7 @@ impl owned_execution_group<3> {
             .checked_sub(geometry.start())
             .ok_or(native_status::invalid)?;
         let end = offset
-            .checked_add(fs_window_bytes)
+            .checked_add(length)
             .filter(|end| *end <= anonymous_bytes)
             .ok_or(native_status::invalid)?;
         if offset / page_size != (end - 1) / page_size {
@@ -258,7 +332,7 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::denied);
         }
-        Ok(loader_fs_observation {
+        Ok(loader_address_observation {
             base,
             caller_root: slot.caller_root,
             candidate_root,

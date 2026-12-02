@@ -7,7 +7,7 @@ const scenario: u64 = 14;
 const arguments: [u64; 6] = [0x1002, tls::fs_base, 18446744068340835616, 136, 136, 0];
 const report_magic: u64 = u64::from_le_bytes(*b"ANFSPR01");
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -158,7 +158,7 @@ fn sealed_fs_reply_preserves_prior_lifetimes_and_leaves_sequence_nineteen_opaque
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 563);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 15)
     };
     verify(&records).unwrap();
     assert!(verify(&records[..position(&records, scenario, events[8], None)]).is_err());
@@ -200,7 +200,7 @@ fn fs_evidence_binds_the_actual_tcb_mapping_seals_and_cleared_owner() {
     };
     let evidence = extract(tls::event);
     let anonymous = extract(owned_rw::event);
-    let verify = |row: &structured_record| tls::verify(row, &anonymous, &flow);
+    let verify = |row: &structured_record| tls::verify(row, &anonymous, &flow, scenario);
     verify(&evidence).unwrap();
     for (field, value) in [
         ("fs_before", tls::fs_base),

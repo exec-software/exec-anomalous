@@ -8,7 +8,16 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — loader FS update
+## Current Linux checkpoint — task ID registration
+
+[ADR 0130](../../docs/adr/0130-return-the-pinned-linux-loader-tid.md)
+returns TID 1 for `set_tid_address(0x140001450)` at sequence 19. The
+registered word is zero at the reply, and the interpreter stores 1
+before reaching `set_robust_list(0x140001460, 24)` with FS still set.
+The proof keeps request 20 pending during supervised retirement and
+withdraws the registration before reclaiming the private backing.
+
+## Previous Linux checkpoint — loader FS update
 
 [ADR 0129](../../docs/adr/0129-return-the-pinned-linux-loader-set-fs.md)
 returns zero for `arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18.

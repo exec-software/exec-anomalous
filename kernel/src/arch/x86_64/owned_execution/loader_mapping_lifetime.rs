@@ -830,5 +830,5 @@ mod anonymous;
 #[allow(unused_imports)]
 pub(in crate::arch::x86_64) use anonymous::{
     loader_anonymous_base, loader_anonymous_context, loader_anonymous_observation,
-    loader_anonymous_terminal_observation, loader_fs_observation,
+    loader_anonymous_terminal_observation, loader_fs_observation, loader_word_observation,
 };

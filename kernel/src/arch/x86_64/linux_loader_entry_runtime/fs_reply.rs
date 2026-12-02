@@ -91,20 +91,22 @@ impl fs_observation {
     }
 
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if state.scenario == 14 {
-            self.terminal_allowed(state.raw_calls)
+        if matches!(state.scenario, 14 | 15) {
+            self.terminal_allowed(next_sequence)
                 && self.after == self.retired_fs
                 && self.staged.is_some()
                 && self.zero_task_entries == 0b110
                 && self.attempts == 3
                 && self.rejections == 2
                 && self.completion_rejections == 2
-                && state.last_committed == sequence
-                && state.caller_returns == sequence
-                && state.calls == 917
-                && state.context_queries == 27
                 && self.next_correlation == state.reply_correlations[reply_index + 1]
-                && closed_report_valid(&state.service_report, 14, next_sequence, sequence)
+                && (state.scenario == 15
+                    || (state.raw_calls == next_sequence
+                        && state.last_committed == sequence
+                        && state.caller_returns == sequence
+                        && state.calls == 917
+                        && state.context_queries == 27
+                        && closed_report_valid(&state.service_report, 14, next_sequence, sequence)))
         } else {
             self.staged.is_none()
                 && !self.committed()
@@ -175,7 +177,7 @@ impl runtime {
 
     #[inline(never)]
     pub(super) fn fs_stage_call(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
-        if self.scenario != 14
+        if !matches!(self.scenario, 14 | 15)
             || !self.authenticated_request(sequence)
             || self.raw_calls != sequence
             || self.last_committed != mapping_sequence
@@ -233,7 +235,7 @@ impl runtime {
         }
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        if !closed_report_valid(&report, 14, sequence, mapping_sequence) {
+        if !closed_report_valid(&report, self.scenario, sequence, mapping_sequence) {
             return Err(native_status::invalid);
         }
         let authority = self.pending.as_ref().unwrap();
@@ -296,8 +298,13 @@ impl runtime {
         let observed = self.fs_pending_value();
         if self.fs.retired_fs != 0
             || observed != self.fs.after
-            || !self.fs.terminal_allowed(self.sequence)
-            || !closed_report_valid(&self.service_report, 14, next_sequence, sequence)
+            || !self.fs.terminal_allowed(next_sequence)
+            || !closed_report_valid(
+                &self.service_report,
+                self.scenario,
+                self.sequence,
+                self.last_committed,
+            )
         {
             fail("loader_fs_terminal_owner");
         }
@@ -357,7 +364,7 @@ pub(super) fn commit(
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 14 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 14 | 15) || state.fault_vector != 0 {
         return;
     }
     let fs = &state.fs;
@@ -397,7 +404,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || before[1..] != after[1..]
         || next.sequence != next_sequence
         || next.fs_base != fs.after
-        || state.terminal_frames != [state.reply_frames[reply_index + 1][0]; 2]
+        || (state.scenario == 14
+            && state.terminal_frames != [state.reply_frames[reply_index + 1][0]; 2])
         || !state.path_copies[reply_index].is_clear()
         || !state.path_copies[reply_index + 1].is_clear()
     {
@@ -405,7 +413,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.tls","level":"info","scenario":14,"sequence":18,"next_sequence":19,"result_bits":0,"fs_before":0,"fs_after":{},"fs_observed":{},"retired_fs":{},"anonymous_base":{},"anonymous_candidate_root":{},"caller_root":{},"tcb_physical_address":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.tls","level":"info","scenario":{},"sequence":18,"next_sequence":19,"result_bits":0,"fs_before":0,"fs_after":{},"fs_observed":{},"retired_fs":{},"anonymous_base":{},"anonymous_candidate_root":{},"caller_root":{},"tcb_physical_address":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{}"#,
+        state.scenario,
         fs.after,
         fs.observed,
         fs.retired_fs,

@@ -8,62 +8,28 @@ pub(super) const event: &str = "kernel.linux_loader_entry_test.tls";
 pub(super) const sequence: u64 = 18;
 pub(super) const next_sequence: u64 = sequence + 1;
 pub(super) const fs_base: u64 = owned_rw::base + 0x1180;
-const accessed: u64 = 1 << 5;
-const dirty: u64 = 1 << 6;
 
 fn verify_tcb(record: &structured_record, anonymous: &structured_record) -> Result<(), String> {
-    for (field, previous) in [
-        ("anonymous_base", "base"),
-        ("anonymous_candidate_root", "candidate_root"),
-        ("caller_root", "caller_root"),
-    ] {
-        require_number(
-            record,
-            event,
-            field,
-            required_number(anonymous, owned_rw::event, previous)?,
-        )?;
-    }
-    let mapping = required_number(anonymous, owned_rw::event, "base")?;
-    let offset = fs_base
-        .checked_sub(mapping)
-        .filter(|&offset| offset >= memory_frame_size && offset + 24 <= owned_rw::byte_length)
-        .ok_or("FS TCB escaped its independently owned second page")?;
-    let data = required_number(anonymous, owned_rw::event, "data_base")?;
-    require_number(
+    owned_rw::verify_second_page(
         record,
         event,
+        anonymous,
+        (fs_base, 24),
         "tcb_physical_address",
-        data.checked_add(offset)
-            .ok_or("FS TCB physical address overflow")?,
+        &["path_hex"],
     )?;
     let bytes = words::<3>(record, event, "tcb_hex")?;
     check(
         bytes[0] == fs_base && bytes[2] == fs_base,
         "TCB self-pointers do not name the exact FS base",
-    )?;
-    let ready = words::<8>(anonymous, owned_rw::event, "ready_paths_hex")?;
-    let terminal = words::<8>(anonymous, owned_rw::event, "terminal_paths_hex")?;
-    let path = words::<4>(record, event, "path_hex")?;
-    for (depth, ((&ready, path), &terminal)) in
-        ready[4..].iter().zip(path).zip(&terminal[4..]).enumerate()
-    {
-        let runtime = accessed | if depth == 3 { dirty } else { 0 };
-        check(
-            ready & !runtime == path & !runtime
-                && path & !runtime == terminal & !runtime
-                && ready & runtime & !path == 0
-                && path & runtime & !terminal == 0,
-            "TCB path escaped the same admitted RW/NX page or lost an A/D witness",
-        )?;
-    }
-    Ok(())
+    )
 }
 
 pub(super) fn verify(
     record: &structured_record,
     anonymous: &structured_record,
     flow: &flow,
+    scenario: u64,
 ) -> Result<(), String> {
     let numbers = [
         ("sequence", sequence),
@@ -110,13 +76,14 @@ pub(super) fn verify(
     for field in flags {
         require_bool(record, event, field, true)?;
     }
+    let raw = 12 + mapping_extensions(scenario);
     check(
-        flow.raw_calls() == next_sequence && flow.replies.len() as u64 == sequence,
-        "FS update lacks an exact reply and a subsequent pending invocation",
+        flow.raw_calls() == raw && flow.replies.len() as u64 == raw - 1,
+        "FS update lacks an exact reply or subsequent invocation",
     )?;
     let boundary = &flow.boundaries[sequence as usize - 1];
     let reply = &flow.replies[sequence as usize - 1];
-    let pending = &flow.boundaries[next_sequence as usize - 1];
+    let resumed = &flow.boundaries[next_sequence as usize - 1];
     let request = boundary_invocation(boundary)?;
     check(
         request.sequence() == sequence
@@ -125,8 +92,8 @@ pub(super) fn verify(
         "pending request differs from the pinned ARCH_SET_FS invocation",
     )?;
     require_number(boundary, events[9], "fs_base", 0)?;
-    require_number(pending, events[9], "fs_base", fs_base)?;
-    require_bool(pending, events[9], "returned_to_caller", false)?;
+    require_number(resumed, events[9], "fs_base", fs_base)?;
+    require_bool(resumed, events[9], "returned_to_caller", scenario == 15)?;
     check(
         decode_hex(record, event, "request_hex", request_size)? == request.encode(),
         "FS staging packet differs from the actual captured request",
@@ -135,7 +102,7 @@ pub(super) fn verify(
         words::<10>(record, event, "service_before_hex")?
             == [
                 u64::from_le_bytes(*b"ANFSPR01"),
-                14,
+                scenario,
                 sequence,
                 sequence - 1,
                 close::sequence,

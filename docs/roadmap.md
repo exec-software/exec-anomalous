@@ -55,10 +55,11 @@ and two independent mapping owners in the host model.
 publishes both anonymous pages under the held sequence-17 reply. The
 interpreter writes to the new allocation and reaches the thread-pointer
 request. [ADR 0129](adr/0129-return-the-pinned-linux-loader-set-fs.md)
-commits the sequence-18 FS update and observes the actual pending
-`set_tid_address` request under that new base. Further syscall handling,
-dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
-execution remain open.
+commits the sequence-18 FS update and observes `set_tid_address` under
+that new base. [ADR 0130](adr/0130-return-the-pinned-linux-loader-tid.md)
+returns the namespace TID at sequence 19 and captures the pending
+`set_robust_list` invocation. Further syscall handling, dynamic linking,
+main `true` entry, Linux exit, and Electron/Antimatter execution remain open.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 

@@ -222,7 +222,7 @@ pub(super) fn verify(
     check(
         matches!(
             (flow.raw_calls(), flow.replies.len()),
-            (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18)
+            (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
         ),
         "writable lifetime lacks actual replies followed by an opaque unreplied boundary",
     )?;
