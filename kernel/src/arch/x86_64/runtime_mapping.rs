@@ -53,9 +53,21 @@ pub(super) enum runtime_plan_error {
     virtual_budget_exhausted,
     existing_mapping_collision,
     existing_reservation_collision,
-    #[cfg(test)]
+    #[cfg(any(
+        test,
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     invalid_placement_window,
-    #[cfg(test)]
+    #[cfg(any(
+        test,
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     placement_exhausted,
     mapping(plan_error),
 }
@@ -118,7 +130,13 @@ impl runtime_plan {
     /// The search excludes the original plan and all retained runtime extents,
     /// including tails with no page-table entries. The returned plan is
     /// detached. Publication must recheck all live owners and the target edge.
-    #[cfg(test)]
+    #[cfg(any(
+        test,
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
     pub(super) fn place_anonymous(
         existing: &mapping_plan,
         retained: &[runtime_geometry],

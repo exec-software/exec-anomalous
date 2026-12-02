@@ -26,12 +26,11 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// The twelve-lifetime KVM baseline took up to 406 seconds. The thirteenth
-// repeats retained RX/RW and zero publication plus one sealed file completion.
-const timeout: Duration = Duration::from_secs(660);
-// Local proof budgets, including thirteen clean service lifetimes and bounded
-// actual caller/stage byte witnesses. They are not global path or file limits.
-pub(super) const transcript_byte_limit: usize = 512 * 1024;
+// The thirteen-lifetime KVM baseline took up to 627 seconds. The fourteenth
+// repeats the loader and adds a second independently verified mapping.
+const timeout: Duration = Duration::from_secs(960);
+// Local proof budget for fourteen lifetimes and their caller/stage witnesses.
+pub(super) const transcript_byte_limit: usize = 576 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
@@ -147,7 +146,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file replies and sealed creation11/RX12/RO13/RW14/anonymous15/close16 replies verified at 96/320 MiB; actual sequence17 is captured pending retirement"
+        "Verified interpreter file and mapping replies through anonymous mmap17 at 96/320 MiB. The actual sequence18 is captured pending retirement"
     );
     Ok(())
 }

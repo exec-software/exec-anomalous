@@ -219,6 +219,17 @@ impl circle_table {
         }
     }
 
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(crate) const fn new_loader_anonymous_runtime() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: 11,
+        }
+    }
+
     pub(crate) fn create(&mut self) -> Result<circle_id, circle_error> {
         let mut saw_inactive = false;
         let mut candidate = None;

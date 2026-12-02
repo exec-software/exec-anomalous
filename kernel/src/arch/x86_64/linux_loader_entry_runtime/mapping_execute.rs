@@ -37,7 +37,7 @@ impl execute_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 8..=12) {
+        if matches!(scenario, 8..=13) {
             self.committed
                 && self.request.is_some_and(|request| request.sequence() == 12)
                 && self.next_sequence == 13
@@ -99,7 +99,7 @@ impl runtime {
             value.register_9,
         ];
         let result = (|| -> Result<(u64, u64), native_status> {
-            if !matches!(self.scenario, 8..=12)
+            if !matches!(self.scenario, 8..=13)
                 || self.sequence != 12
                 || self.mapping_execute.ready.is_some()
                 || self.mapping_execute.committed
@@ -206,7 +206,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 8..=12) {
+    if !matches!(state.scenario, 8..=13) {
         return;
     }
     if state.fault_vector != 0 {
@@ -242,7 +242,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || terminal.verified_bytes != state.file_binding.length()
         || terminal.source_fnv64 != state.file_binding.fnv64()
         || ready.destination_fnv64 != state.file_binding.fnv64()
-        || if matches!(state.scenario, 10..=12) {
+        || if matches!(state.scenario, 10..=13) {
             state
                 .mapping_write
                 .terminal
@@ -298,7 +298,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[11][1]);
     let _ = write!(serial, "\"");
-    if matches!(state.scenario, 10..=12) {
+    if matches!(state.scenario, 10..=13) {
         let _ = write!(
             serial,
             r#", "terminal_destination_fnv64":{}"#,

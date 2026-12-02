@@ -1,0 +1,270 @@
+//! Independent two-page RW/NX owner published beside the retained libc tree.
+
+use super::*;
+use anomalous_veil_protocol::loader_anonymous_policy::{
+    anonymous_mapping, anonymous_mapping_permissions, anonymous_mapping_sequence,
+};
+use anomalous_veil_protocol::{invocation, request_size};
+use zero::{physical_frame, verify_leases, words};
+
+pub(super) const event: &str = "kernel.linux_loader_entry_test.anonymous";
+pub(super) const base: u64 = 0x1_4000_0000;
+const sequence: u64 = anonymous_mapping_sequence;
+const next_sequence: u64 = sequence + 1;
+const page: u64 = memory_frame_size;
+const byte_length: u64 = 2 * page;
+const directory_bytes: u64 = 1 << 30;
+const table_flags: u64 = 0x207;
+const accessed: u64 = 1 << 5;
+const dirty: u64 = 1 << 6;
+const nx: u64 = 1 << 63;
+
+pub(super) fn verify_intent(
+    boundary: &structured_record,
+    acknowledged: u64,
+) -> Result<invocation, String> {
+    let boundary_event = events[9];
+    let mut arguments = [0; 6];
+    for (index, argument) in arguments.iter_mut().enumerate() {
+        *argument = required_number(boundary, boundary_event, &format!("arg{index}"))?;
+    }
+    let request = invocation::new(
+        required_number(boundary, boundary_event, "sequence")?,
+        required_number(boundary, boundary_event, "number")?,
+        arguments,
+    )
+    .map_err(|_| "invalid anonymous mapping invocation")?;
+    let intent = anonymous_mapping(request, acknowledged)
+        .ok_or("pending request differs from the pinned anonymous mmap")?;
+    check(
+        intent.sequence() == sequence
+            && intent.byte_length() == byte_length
+            && intent.permissions() == anonymous_mapping_permissions::user_read_write_no_execute,
+        "anonymous mmap intent is not two user RW/NX pages",
+    )?;
+    Ok(request)
+}
+
+fn verify_extent(flow: &flow, plan: &[u64; plan_word_count]) -> Result<(), String> {
+    let original = mapping_boundary(flow)?;
+    let original_base = required_number(original, events[9], "result_bits")?;
+    let original_pages = required_number(original, events[9], "arg1")?.div_ceil(page);
+    let disjoint = |start: u64, pages: u64| {
+        pages
+            .checked_mul(page)
+            .and_then(|length| start.checked_add(length))
+            .is_some_and(|end| end <= base || start >= base + directory_bytes)
+    };
+    check(
+        disjoint(original_base, original_pages)
+            && plan[16..43]
+                .chunks_exact(3)
+                .all(|region| disjoint(region[0], region[1])),
+        "anonymous directory slot overlaps an initial mapping or the retained reservation",
+    )
+}
+
+fn verify_backing(
+    record: &structured_record,
+    closed: &structured_record,
+    zero: &structured_record,
+    writable: &structured_record,
+) -> Result<(), String> {
+    let table = required_number(record, event, "table_base")?;
+    let data = required_number(record, event, "data_base")?;
+    let caller = required_number(zero, zero::event, "caller_root")?;
+    let primary = required_number(zero, zero::event, "candidate_root")?;
+    let source_bytes = required_number(zero, zero::event, "verified_source_bytes")?;
+    let prior_write = words::<20>(writable, write::event, "paths_ready_hex")?;
+    verify_leases(&[
+        (caller, page),
+        (primary, page),
+        (physical_frame(prior_write[0]), page),
+        (physical_frame(prior_write[1]), page),
+        (physical_frame(prior_write[2]), page),
+        (physical_frame(prior_write[10]), page),
+        (
+            physical_frame(prior_write[3]),
+            source_bytes.div_ceil(page) * page,
+        ),
+        (
+            required_number(zero, zero::event, "fresh_physical_base")?,
+            required_number(zero, zero::event, "rounded_byte_length")?,
+        ),
+        (
+            required_number(zero, zero::event, "snapshot_physical_base")?,
+            6 * page,
+        ),
+        (table, 4 * page),
+        (data, byte_length),
+    ])?;
+    // The primary's two leaf tables, directory, private PDPT and root occupy
+    // a single arena. The private primary PDPT is absent from live path samples.
+    verify_leases(&[(primary, 5 * page), (table, 4 * page), (data, byte_length)])?;
+    require_number(record, event, "caller_root", caller)?;
+    require_number(record, event, "primary_root", primary)?;
+    require_number(record, event, "candidate_root", table)?;
+    require_number(
+        record,
+        event,
+        "prior_source_fnv64",
+        required_number(zero, zero::event, "source_fnv64")?,
+    )?;
+
+    let prior_ready = words::<24>(record, event, "prior_paths_hex")?;
+    let prior_terminal = words::<24>(zero, zero::event, "paths_terminal_hex")?;
+    close::preserved_paths(
+        words::<24>(closed, close::event, "paths_before_hex")?,
+        prior_ready,
+        prior_terminal,
+    )?;
+    let installed = (table + 2 * page) | table_flags;
+    require_number(record, event, "installed_entry", installed)?;
+    let parent_terminal = required_number(record, event, "parent_terminal")?;
+    check(
+        parent_terminal & !accessed == installed,
+        "anonymous parent edge changed beyond hardware Accessed",
+    )?;
+    let ready = words::<8>(record, event, "ready_paths_hex")?;
+    let terminal = words::<8>(record, event, "terminal_paths_hex")?;
+    for (slot, (ready_path, terminal_path)) in ready
+        .chunks_exact(4)
+        .zip(terminal.chunks_exact(4))
+        .enumerate()
+    {
+        let directory_entry = (table + 3 * page) | table_flags;
+        let leaf = (data + slot as u64 * page) | nx | table_flags;
+        check(
+            ready_path == [prior_ready[0], installed, directory_entry, leaf]
+                && terminal_path[0] == prior_terminal[0]
+                && terminal_path[1] == parent_terminal
+                && terminal_path[2] & !accessed == directory_entry
+                && terminal_path[3] & !(accessed | dirty) == leaf,
+            "anonymous path did not retain its own exact user RW/NX backing",
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn verify(
+    record: &structured_record,
+    closed: &structured_record,
+    zero: &structured_record,
+    writable: &structured_record,
+    flow: &flow,
+    plan: &[u64; plan_word_count],
+) -> Result<(), String> {
+    let initial_hash = linux_loader_entry_artifact::fnv64(&[0; byte_length as usize]);
+    let numbers = [
+        ("sequence", sequence),
+        ("next_sequence", next_sequence),
+        ("result_bits", base),
+        ("base", base),
+        ("byte_length", byte_length),
+        ("stage_attempts", 2),
+        ("stage_rejections", 1),
+        ("completion_rejections", 2),
+        ("verified_zero_bytes", byte_length),
+        ("initial_fnv64", initial_hash),
+        ("added_data_frames", 2),
+        ("added_table_frames", 4),
+        ("added_active_leases", 2),
+        ("added_bound_leases", 2),
+        ("parent_slot", 5),
+        ("entry_before", 0),
+        ("entry_after_detach", 0),
+    ];
+    let flags = [
+        "committed",
+        "rejection_preserved",
+        "whole_tree_verified",
+        "source_bytes_preserved",
+        "translations_invalidated",
+        "terminal_release",
+        "guard_copy_rejected",
+    ];
+    let fields = numbers
+        .into_iter()
+        .map(|(field, _)| field)
+        .chain(flags)
+        .chain([
+            "caller_root",
+            "primary_root",
+            "candidate_root",
+            "table_base",
+            "data_base",
+            "installed_entry",
+            "parent_terminal",
+            "terminal_fnv64",
+            "terminal_nonzero_bytes",
+            "prior_source_fnv64",
+            "prior_paths_hex",
+            "ready_paths_hex",
+            "terminal_paths_hex",
+            "seam_hex",
+            "close_correlation_hex",
+            "correlation_hex",
+            "next_correlation_hex",
+            "request_hex",
+            "service_before_hex",
+        ])
+        .collect::<Vec<_>>();
+    require_control_header(record, event, &fields)?;
+    for (field, value) in numbers {
+        require_number(record, event, field, value)?;
+    }
+    for field in flags {
+        require_bool(record, event, field, true)?;
+    }
+
+    check(
+        flow.raw_calls() == next_sequence && flow.replies.len() as u64 == sequence,
+        "anonymous mapping lacks an exact reply and one pending request",
+    )?;
+    let boundary = &flow.boundaries[sequence as usize - 1];
+    let reply = &flow.replies[sequence as usize - 1];
+    let acknowledgement = required_number(closed, close::event, "sequence")?;
+    let request = verify_intent(boundary, acknowledgement)?;
+    check(
+        decode_hex(record, event, "request_hex", request_size)? == request.encode(),
+        "anonymous staging packet differs from the actual caller invocation",
+    )?;
+    check(
+        words::<10>(record, event, "service_before_hex")?
+            == [
+                u64::from_le_bytes(*b"ANFSPR01"),
+                13,
+                sequence,
+                acknowledgement,
+                acknowledgement,
+                0,
+                0,
+                0,
+                u64::MAX,
+                0,
+            ],
+        "anonymous placement did not preserve the closed file service state",
+    )?;
+    let prior = words::<4>(closed, close::event, "correlation_hex")?;
+    let current = words::<4>(record, event, "correlation_hex")?;
+    let next = words::<4>(record, event, "next_correlation_hex")?;
+    check(
+        words::<4>(record, event, "close_correlation_hex")? == prior
+            && words::<4>(closed, close::event, "next_correlation_hex")? == current
+            && words::<4>(reply, events[10], "correlation_hex")? == current
+            && close::follows(prior, current)
+            && close::follows(current, next),
+        "anonymous reply or pending successor lacks an exact fresh correlation",
+    )?;
+    let count = required_number(record, event, "terminal_nonzero_bytes")?;
+    let digest = required_number(record, event, "terminal_fnv64")?;
+    let seam = decode_hex(record, event, "seam_hex", 8)?;
+    check(
+        count <= byte_length
+            && count >= seam.iter().filter(|byte| **byte != 0).count() as u64
+            && (count != 0 || digest == initial_hash),
+        "terminal anonymous byte witness is inconsistent with its lease",
+    )?;
+    verify_extent(flow, plan)?;
+    verify_backing(record, closed, zero, writable)
+}

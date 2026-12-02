@@ -8,7 +8,24 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — disjoint anonymous placement
+## Current Linux checkpoint — unplaced anonymous mapping
+
+[ADR 0128](../../docs/adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+returns `0x140000000` for request 17. The new owner verifies all 8 KiB as
+zero before publication and keeps the libc source and its overlays live.
+The caller writes to both pages and requests
+`arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18. That request
+remains pending through retirement. A checked copy crosses the two pages,
+and a copy across the end is refused before changing its destination.
+
+The first integrated image measured 400 KiB against Threshold's 384 KiB
+staging limit. The packed-size diagnostic variant still measured 388 KiB
+and exceeded the bootstrap stack budget. Removing 40 KiB of synthetic
+smoke padding from the Linux proof produced a 360 KiB file-backed image
+with the usual release optimizer. Its real image still exercises multiple
+disk reads. The standalone smoke and controlled images retain the padding.
+
+## Previous Linux checkpoint — disjoint anonymous placement
 
 [ADR 0127](../../docs/adr/0127-plan-a-disjoint-anonymous-mapping.md)
 models a separate anonymous owner next to the live libc owner. Placement

@@ -68,6 +68,8 @@ pub(super) struct retained_mapping {
     zero: Option<zero::loader_zero_state>,
     #[cfg(not(feature = "source_mapping_execute_test"))]
     retained_reply: Option<retained_reply::loader_retained_reply_record>,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    anonymous: Option<anonymous::loader_anonymous_state>,
     caller_index: usize,
     caller_root: u64,
     before: frame_accounting,
@@ -105,6 +107,14 @@ impl retained_mapping {
     }
 
     pub(super) fn resume_committed(&self) -> bool {
+        #[cfg(not(feature = "source_mapping_execute_test"))]
+        if self
+            .anonymous
+            .as_ref()
+            .is_some_and(|anonymous| !anonymous.committed())
+        {
+            return false;
+        }
         self.resume == resume_phase::committed
             && self.graft.as_ref().is_some_and(|graft| {
                 graft.hardware_admitted()
@@ -276,6 +286,8 @@ impl owned_execution_group<3> {
             zero: None,
             #[cfg(not(feature = "source_mapping_execute_test"))]
             retained_reply: None,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            anonymous: None,
             caller_index: caller,
             caller_root,
             before,
@@ -489,6 +501,10 @@ impl owned_execution_group<3> {
             .loader_mapping
             .as_mut()
             .unwrap_or_else(|| fail("loader_release_missing"));
+        #[cfg(not(feature = "source_mapping_execute_test"))]
+        if slot.anonymous.is_some() {
+            fail("loader_release_anonymous_precedes_primary");
+        }
         if source.is_some()
             || !self.access.is_current()
             || interrupts::interrupts_enabled()
@@ -807,3 +823,12 @@ pub(in crate::arch::x86_64) use zero::loader_zero_observation;
     not(feature = "source_mapping_execute_test")
 ))]
 pub(in crate::arch::x86_64) use zero::loader_zero_terminal_observation;
+
+#[cfg(not(feature = "source_mapping_execute_test"))]
+mod anonymous;
+#[cfg(not(feature = "source_mapping_execute_test"))]
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use anonymous::{
+    loader_anonymous_base, loader_anonymous_context, loader_anonymous_observation,
+    loader_anonymous_terminal_observation,
+};

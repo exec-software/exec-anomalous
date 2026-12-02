@@ -50,10 +50,13 @@ returns success for `close(3)` at sequence 16 and retains the source and
 mapping independently of the closed descriptor. The interpreter next
 requests an 8 KiB anonymous mapping with no prescribed address.
 [ADR 0127](adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies placement
-and two independent mapping owners in the host model. The next guest step
-is to publish that allocation under the actual held reply. Further syscall
-handling, dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
-execution remain open. Foreign syscall and ELF policy remain in userspace.
+and two independent mapping owners in the host model.
+[ADR 0128](adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+publishes both anonymous pages under the held sequence-17 reply. The
+interpreter writes to the new allocation and reaches the pending sequence-18
+thread-pointer request. Further syscall handling, dynamic linking, main
+`true` entry, Linux exit, and Electron/Antimatter execution remain open.
+Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five

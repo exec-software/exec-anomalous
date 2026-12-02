@@ -34,7 +34,7 @@ fn report_matches(bytes: &[u8; 80], words: [u64; 10]) -> bool {
         .all(|(bytes, word)| bytes == word.to_le_bytes())
 }
 
-fn follows(previous: [u64; 4], current: [u64; 4]) -> bool {
+pub(super) fn follows(previous: [u64; 4], current: [u64; 4]) -> bool {
     current[..2] == previous[..2]
         && current[2] > previous[3]
         && current[2].checked_add(1) == Some(current[3])
@@ -66,35 +66,24 @@ impl close_observation {
         self.committed && self.next_correlation != [0; 4] && sequence == next_sequence
     }
 
-    pub(super) fn terminal_report_valid(&self, bytes: &[u8; 80]) -> bool {
-        report_matches(
-            bytes,
-            [
-                report_magic,
-                12,
-                next_sequence,
-                close_sequence,
-                close_sequence,
-                0,
-                0,
-                0,
-                u64::MAX,
-                0,
-            ],
-        )
-    }
-
     pub(super) fn qualified(&self, state: &runtime) -> bool {
-        if state.scenario == 12 {
-            self.terminal_allowed(state.raw_calls)
+        if matches!(state.scenario, 12 | 13) {
+            self.terminal_allowed(next_sequence)
                 && self.before.is_some()
                 && self.rejections == 1
-                && state.caller_returns == close_sequence
-                && state.last_committed == close_sequence
-                && state.calls == 900
-                && state.context_queries == 23
                 && self.next_correlation == state.reply_correlations[next_index]
-                && self.terminal_report_valid(&state.service_report)
+                && (state.scenario == 13
+                    || (state.raw_calls == next_sequence
+                        && state.caller_returns == close_sequence
+                        && state.last_committed == close_sequence
+                        && state.calls == 900
+                        && state.context_queries == 23
+                        && closed_report_valid(
+                            &state.service_report,
+                            12,
+                            next_sequence,
+                            close_sequence,
+                        )))
         } else {
             self.probe.is_none()
                 && self.before.is_none()
@@ -103,6 +92,33 @@ impl close_observation {
                 && self.next_correlation == [0; 4]
         }
     }
+
+    pub(super) fn paths_before(&self) -> Option<&[[u64; 4]; 6]> {
+        self.before.as_ref().map(|before| &before.paths)
+    }
+}
+
+pub(super) fn closed_report_valid(
+    bytes: &[u8; 80],
+    mode: u64,
+    active_sequence: u64,
+    acknowledged: u64,
+) -> bool {
+    report_matches(
+        bytes,
+        [
+            report_magic,
+            mode,
+            active_sequence,
+            acknowledged,
+            close_sequence,
+            0,
+            0,
+            0,
+            u64::MAX,
+            0,
+        ],
+    )
 }
 
 impl runtime {
@@ -138,7 +154,18 @@ impl runtime {
         self.read_service_report(&mut report);
         if !report_matches(
             &report,
-            [report_magic, 12, close_sequence, 15, 10, 1, 3, 1, 832, 0],
+            [
+                report_magic,
+                self.scenario,
+                close_sequence,
+                15,
+                10,
+                1,
+                3,
+                1,
+                832,
+                0,
+            ],
         ) {
             return false;
         }
@@ -195,7 +222,7 @@ impl runtime {
 
 #[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 12 || state.fault_vector != 0 {
+    if !matches!(state.scenario, 12 | 13) || state.fault_vector != 0 {
         return;
     }
     let close = &state.close;
@@ -223,7 +250,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || after_frame[0] != 0
         || before_frame[1..] != after_frame[1..]
         || next.sequence != next_sequence
-        || state.terminal_frames != [state.reply_frames[next_index][0]; 2]
+        || (state.scenario == 12 && state.terminal_frames != [state.reply_frames[next_index][0]; 2])
         || !state.path_copies[close_index].is_clear()
         || before.source_fnv64 != zero.source_fnv64
         || terminal.source_fnv64 != zero.source_fnv64
@@ -245,7 +272,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     }
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.close","level":"info","scenario":12,"sequence":{},"next_sequence":{},"result_bits":{},"completion_rejections":{},"zero_epoch":{},"caller_root":{},"candidate_root":{},"source_fnv64":{},"destination_before_reply_fnv64":{},"terminal_destination_fnv64":{},"zero_correlation_hex":""#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.close","level":"info","scenario":{},"sequence":{},"next_sequence":{},"result_bits":{},"completion_rejections":{},"zero_epoch":{},"caller_root":{},"candidate_root":{},"source_fnv64":{},"destination_before_reply_fnv64":{},"terminal_destination_fnv64":{},"zero_correlation_hex":""#,
+        state.scenario,
         boundary.sequence,
         next.sequence,
         boundary.result_bits,

@@ -134,6 +134,25 @@ impl checked_copy_spans<'_> {
 }
 
 impl staged_mapping {
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(super) fn disjoint_from(&self, other: physical_range) -> bool {
+        other.end().is_some_and(|other_end| {
+            self.tables
+                .iter()
+                .chain(self.data.iter().flatten())
+                .all(|owner| {
+                    owner.lease.range().is_some_and(|range| {
+                        range
+                            .end()
+                            .is_some_and(|end| end <= other.base || other_end <= range.base)
+                    })
+                })
+        })
+    }
+
     pub(super) fn new(plan: mapping_plan) -> Self {
         Self {
             plan,

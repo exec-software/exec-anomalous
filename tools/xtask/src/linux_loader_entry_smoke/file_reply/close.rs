@@ -1,14 +1,11 @@
 //! Descriptor closure while the published Linux mappings remain owned.
 
 use super::*;
-use anomalous_veil_protocol::loader_anonymous_policy::{
-    anonymous_mapping, anonymous_mapping_permissions,
-};
 use anomalous_veil_protocol::{invocation, request_size};
 use zero::words;
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.close";
-const sequence: u64 = 16;
+pub(super) const sequence: u64 = 16;
 const next_sequence: u64 = sequence + 1;
 const syscall: u64 = 3;
 const descriptor: u64 = 3;
@@ -21,34 +18,15 @@ pub(super) fn verify_return(boundary: &structured_record) -> Result<(), String> 
     require_bool(boundary, events[9], "returned_to_caller", true)
 }
 
-fn verify_pending_anonymous(boundary: &structured_record, acknowledged: u64) -> Result<(), String> {
-    let boundary_event = events[9];
-    require_bool(boundary, boundary_event, "returned_to_caller", false)?;
-    let mut arguments = [0; 6];
-    for (index, argument) in arguments.iter_mut().enumerate() {
-        *argument = required_number(boundary, boundary_event, &format!("arg{index}"))?;
-    }
-    let request = invocation::new(
-        required_number(boundary, boundary_event, "sequence")?,
-        required_number(boundary, boundary_event, "number")?,
-        arguments,
-    )
-    .map_err(|_| "invalid pending anonymous mapping invocation")?;
-    let intent = anonymous_mapping(request, acknowledged)
-        .ok_or("pending request differs from the pinned anonymous mmap")?;
-    check(
-        intent.sequence() == next_sequence
-            && intent.byte_length() == 8192
-            && intent.permissions() == anonymous_mapping_permissions::user_read_write_no_execute,
-        "pending anonymous mmap intent is not two user RW/NX pages",
-    )
-}
-
-fn follows(previous: [u64; 4], next: [u64; 4]) -> bool {
+pub(super) fn follows(previous: [u64; 4], next: [u64; 4]) -> bool {
     previous[..2] == next[..2] && next[2] > previous[3] && next[2].checked_add(1) == Some(next[3])
 }
 
-fn preserved_paths(ready: [u64; 24], before: [u64; 24], terminal: [u64; 24]) -> Result<(), String> {
+pub(super) fn preserved_paths(
+    ready: [u64; 24],
+    before: [u64; 24],
+    terminal: [u64; 24],
+) -> Result<(), String> {
     for (index, ((ready, before), terminal)) in
         ready.into_iter().zip(before).zip(terminal).enumerate()
     {
@@ -75,6 +53,7 @@ pub(super) fn verify(
     record: &structured_record,
     anonymous: &structured_record,
     flow: &flow,
+    scenario: u64,
 ) -> Result<(), String> {
     let numbers = [
         ("sequence", sequence),
@@ -134,16 +113,18 @@ pub(super) fn verify(
     }
     // The caller can change private RW bytes after either successful return.
     required_number(record, event, "destination_before_reply_fnv64")?;
+    let raw = next_sequence + u64::from(scenario == 13);
     check(
-        flow.raw_calls() == next_sequence && flow.replies.len() == sequence as usize,
-        "close lacks an exact reply and one pending request",
+        flow.raw_calls() == raw && flow.replies.len() as u64 == raw - 1,
+        "close lacks an exact reply or the subsequent invocation",
     )?;
     let boundary = &flow.boundaries[sequence as usize - 1];
     let reply = &flow.replies[sequence as usize - 1];
-    verify_pending_anonymous(
-        &flow.boundaries[next_sequence as usize - 1],
-        required_number(reply, events[10], "sequence")?,
-    )?;
+    if scenario == 12 {
+        let pending = &flow.boundaries[next_sequence as usize - 1];
+        require_bool(pending, events[9], "returned_to_caller", false)?;
+        owned_rw::verify_intent(pending, required_number(reply, events[10], "sequence")?)?;
+    }
     let request = decode_hex(record, event, "request_hex", request_size)?;
     let request = invocation::decode(&request).map_err(|_| "invalid close request packet")?;
     require_number(boundary, events[9], "sequence", request.sequence())?;
@@ -155,7 +136,7 @@ pub(super) fn verify(
         words::<10>(record, event, "service_before_hex")?
             == [
                 u64::from_le_bytes(*b"ANFSPR01"),
-                12,
+                scenario,
                 sequence,
                 sequence - 1,
                 10,

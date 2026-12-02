@@ -1228,7 +1228,13 @@ pub(in crate::arch::x86_64) use write::retained_content_view;
 ))]
 mod zero;
 
-#[cfg(test)]
-mod anonymous;
+#[cfg(any(
+    test,
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+pub(in crate::arch::x86_64) mod anonymous;
 #[cfg(test)]
 mod tests;

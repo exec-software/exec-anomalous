@@ -15,11 +15,11 @@ use anomalous_veil_protocol::source_read::source_binding;
 
 pub(super) struct loader_zero_state {
     pub(super) backing: zero_backing_leases,
-    request: source_mapping_zero_request,
+    pub(super) request: source_mapping_zero_request,
     epoch: u64,
-    correlation: [u64; 4],
+    pub(super) correlation: [u64; 4],
     before_frame: [u64; 22],
-    committed: bool,
+    pub(super) committed: bool,
 }
 
 #[derive(Clone, Copy, Default)]
