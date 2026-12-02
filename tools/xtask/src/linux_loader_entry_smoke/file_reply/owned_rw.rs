@@ -4,7 +4,7 @@ use super::*;
 use anomalous_veil_protocol::loader_anonymous_policy::{
     anonymous_mapping, anonymous_mapping_permissions, anonymous_mapping_sequence,
 };
-use anomalous_veil_protocol::{invocation, request_size};
+use anomalous_veil_protocol::request_size;
 use zero::{physical_frame, verify_leases, words};
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.anonymous";
@@ -12,7 +12,7 @@ pub(super) const base: u64 = 0x1_4000_0000;
 const sequence: u64 = anonymous_mapping_sequence;
 const next_sequence: u64 = sequence + 1;
 const page: u64 = memory_frame_size;
-const byte_length: u64 = 2 * page;
+pub(super) const byte_length: u64 = 2 * page;
 const directory_bytes: u64 = 1 << 30;
 const table_flags: u64 = 0x207;
 const accessed: u64 = 1 << 5;
@@ -23,17 +23,7 @@ pub(super) fn verify_intent(
     boundary: &structured_record,
     acknowledged: u64,
 ) -> Result<invocation, String> {
-    let boundary_event = events[9];
-    let mut arguments = [0; 6];
-    for (index, argument) in arguments.iter_mut().enumerate() {
-        *argument = required_number(boundary, boundary_event, &format!("arg{index}"))?;
-    }
-    let request = invocation::new(
-        required_number(boundary, boundary_event, "sequence")?,
-        required_number(boundary, boundary_event, "number")?,
-        arguments,
-    )
-    .map_err(|_| "invalid anonymous mapping invocation")?;
+    let request = boundary_invocation(boundary)?;
     let intent = anonymous_mapping(request, acknowledged)
         .ok_or("pending request differs from the pinned anonymous mmap")?;
     check(
@@ -153,6 +143,7 @@ pub(super) fn verify(
     writable: &structured_record,
     flow: &flow,
     plan: &[u64; plan_word_count],
+    scenario: u64,
 ) -> Result<(), String> {
     let initial_hash = linux_loader_entry_artifact::fnv64(&[0; byte_length as usize]);
     let numbers = [
@@ -217,9 +208,10 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
 
+    let raw = 12 + mapping_extensions(scenario);
     check(
-        flow.raw_calls() == next_sequence && flow.replies.len() as u64 == sequence,
-        "anonymous mapping lacks an exact reply and one pending request",
+        flow.raw_calls() == raw && flow.replies.len() as u64 == raw - 1,
+        "anonymous mapping lacks an exact reply or the subsequent invocation",
     )?;
     let boundary = &flow.boundaries[sequence as usize - 1];
     let reply = &flow.replies[sequence as usize - 1];
@@ -233,7 +225,7 @@ pub(super) fn verify(
         words::<10>(record, event, "service_before_hex")?
             == [
                 u64::from_le_bytes(*b"ANFSPR01"),
-                13,
+                scenario,
                 sequence,
                 acknowledgement,
                 acknowledgement,

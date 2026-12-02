@@ -11,11 +11,11 @@ use anomalous_veil_protocol::file_service::{
     immutable_file_source, namespace, namespace_entry, publication, publication_result,
     source_error,
 };
-use anomalous_veil_protocol::stage_operation;
+use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 use anomalous_veil_protocol::{
-    loader_anonymous_policy, loader_execute_policy, loader_mapping_policy, loader_readonly_policy,
-    loader_writable_policy, loader_zero_policy, source_mapping, source_mapping_execute,
-    source_mapping_lifetime, source_mapping_write, source_mapping_zero,
+    linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
+    loader_readonly_policy, loader_writable_policy, loader_zero_policy, source_mapping,
+    source_mapping_execute, source_mapping_lifetime, source_mapping_write, source_mapping_zero,
 };
 
 const context_operation: u64 = 24;
@@ -230,6 +230,11 @@ fn complete(sequence: u64, result: u64, token: u64, length: u64) -> publication_
     }
 }
 
+#[inline(never)]
+fn commit_scalar_reply(sequence: u64, result: u64, token: u64) {
+    assert!(complete(sequence, result, token, 0) == publication_result::committed);
+}
+
 fn capture_path(
     sequence: u64,
     pointer: u64,
@@ -258,11 +263,7 @@ fn stage_probes(sequence: u64, destination: u64, source: u64, length: u64) {
         ([sequence, 3, destination, length, u64::MAX, 0], 3),
         ([sequence, 3, u64::MAX, length, source, 0], 3),
     ] {
-        let rejected = call(stage_operation, arguments);
-        assert_eq!(
-            (rejected.status, rejected.value, rejected.auxiliary),
-            (expected, 0, 0)
-        );
+        expect_native_reply(stage_operation, arguments, (expected, 0, 0));
     }
 }
 
@@ -273,11 +274,7 @@ fn completion_probes(sequence: u64, result: u64) {
         [sequence, result, 0, sequence, 1, 0],
         [sequence, result, 2, sequence, 0, 0],
     ] {
-        let rejected = call(complete_operation, arguments);
-        assert_eq!(
-            (rejected.status, rejected.value, rejected.auxiliary),
-            (4, 0, 0)
-        );
+        expect_native_reply(complete_operation, arguments, (4, 0, 0));
     }
 }
 
@@ -285,18 +282,15 @@ fn metadata_admission_probes(sequence: u64, source: u64) {
     // No delivery for this metadata request has been selected yet. An
     // inaccessible first destination and a completion without a stage must
     // remain inert, including the prior delivery's retained observations.
-    let rejected = call(
+    expect_native_reply(
         stage_operation,
         [sequence, 3, u64::MAX, stat_size as u64, source, 0],
+        (3, 0, 0),
     );
-    assert_eq!(
-        (rejected.status, rejected.value, rejected.auxiliary),
-        (3, 0, 0)
-    );
-    let rejected = call(complete_operation, [sequence, 0, 0, sequence, 0, 0]);
-    assert_eq!(
-        (rejected.status, rejected.value, rejected.auxiliary),
-        (4, 0, 0)
+    expect_native_reply(
+        complete_operation,
+        [sequence, 0, 0, sequence, 0, 0],
+        (4, 0, 0),
     );
 }
 
@@ -408,39 +402,40 @@ fn mapping_preparation_probes(request: source_mapping::source_mapping_request) {
     ] {
         let mut invalid = arguments;
         invalid[index] = value;
-        let reply = call(source_mapping::source_mapping_operation, invalid);
-        assert_eq!(
-            (reply.status, reply.value, reply.auxiliary),
-            (status as u64, 0, 0)
+        expect_native_reply(
+            source_mapping::source_mapping_operation,
+            invalid,
+            (status as u64, 0, 0),
         );
     }
-    let prepared = call(source_mapping::source_mapping_operation, arguments);
-    assert_eq!(
-        (prepared.status, prepared.value, prepared.auxiliary),
+    expect_native_reply(
+        source_mapping::source_mapping_operation,
+        arguments,
         (
             native_status::ok as u64,
             request.data_pages(),
-            request.virtual_pages()
-        )
+            request.virtual_pages(),
+        ),
     );
     // The controller consumes this proof once, even though it cancels and
     // publishes nothing. A duplicate must preserve the first observation and
     // must not acquire another allocation. This remains a native result only.
-    let replayed = call(source_mapping::source_mapping_operation, arguments);
-    assert_eq!(
-        (replayed.status, replayed.value, replayed.auxiliary),
-        (native_status::invalid as u64, 0, 0)
+    expect_native_reply(
+        source_mapping::source_mapping_operation,
+        arguments,
+        (native_status::invalid as u64, 0, 0),
     );
 }
 
-fn mapping_lifetime_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
+#[inline(never)]
+fn expect_native_reply(operation: u64, arguments: [u64; 6], expected: (u64, u64, u64)) {
     let reply = call(operation, arguments);
     assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
 }
 
 #[inline(never)]
 fn mapping_completion_refusal(sequence: u64, result: u64) {
-    mapping_lifetime_reply(
+    expect_native_reply(
         complete_operation,
         [
             sequence,
@@ -474,14 +469,14 @@ fn mapping_lifetime_probes(
     mapping_completion_refusal(sequence, request.base());
     let unallocated = source_mapping_handle::new(1, context.words[8])
         .expect("invalid mapping service incarnation");
-    mapping_lifetime_reply(
+    expect_native_reply(
         source_mapping_publish_operation,
         unallocated.arguments(sequence),
         invalid,
     );
     let mut stale = request.arguments();
     stale[0] = sequence - 1;
-    mapping_lifetime_reply(source_mapping_retain_operation, stale, invalid);
+    expect_native_reply(source_mapping_retain_operation, stale, invalid);
 
     // These native replies leave the same foreign invocation suspended. The
     // real owner stays in the kernel across both intervening context queries.
@@ -491,7 +486,7 @@ fn mapping_lifetime_probes(
         .expect("invalid retained mapping handle");
     assert_eq!(handle.incarnation(), context.words[8]);
     assert!(caller_context::query(sequence) == *context);
-    mapping_lifetime_reply(
+    expect_native_reply(
         source_mapping_retain_operation,
         request.arguments(),
         invalid,
@@ -501,13 +496,13 @@ fn mapping_lifetime_probes(
     let control = handle.arguments(sequence);
     let mut wrong_generation = control;
     wrong_generation[1] ^= 1;
-    mapping_lifetime_reply(source_mapping_publish_operation, wrong_generation, invalid);
-    mapping_lifetime_reply(source_mapping_publish_operation, control, page_counts);
+    expect_native_reply(source_mapping_publish_operation, wrong_generation, invalid);
+    expect_native_reply(source_mapping_publish_operation, control, page_counts);
     assert!(caller_context::query(sequence) == *context);
     mapping_completion_refusal(sequence, request.base());
     // A retirement request must not tear down a published owner before the
     // required inspection. Refuse it before any destructive terminal work.
-    mapping_lifetime_reply(
+    expect_native_reply(
         complete_operation,
         [
             sequence,
@@ -519,17 +514,17 @@ fn mapping_lifetime_probes(
         ],
         invalid,
     );
-    mapping_lifetime_reply(source_mapping_publish_operation, control, invalid);
+    expect_native_reply(source_mapping_publish_operation, control, invalid);
 
     let mut wrong_incarnation = control;
     wrong_incarnation[2] ^= 1;
-    mapping_lifetime_reply(source_mapping_inspect_operation, wrong_incarnation, invalid);
-    mapping_lifetime_reply(
+    expect_native_reply(source_mapping_inspect_operation, wrong_incarnation, invalid);
+    expect_native_reply(
         source_mapping_inspect_operation,
         control,
         (0, binding.length(), binding.fnv64()),
     );
-    mapping_lifetime_reply(source_mapping_release_operation, wrong_generation, invalid);
+    expect_native_reply(source_mapping_release_operation, wrong_generation, invalid);
     mapping_completion_refusal(sequence, request.base() + source_mapping::page_size);
     mapping_completion_refusal(sequence - 1, request.base());
     // Leave the owner and published edge retained across the actual caller
@@ -555,7 +550,7 @@ fn resumed_mapping_refusal_probes(
             source_mapping_inspect_operation,
             source_mapping_release_operation,
         ] {
-            mapping_lifetime_reply(
+            expect_native_reply(
                 operation,
                 handle.arguments(sequence),
                 (native_status::invalid as u64, 0, 0),
@@ -575,7 +570,7 @@ fn readonly_completion_probes(sequence: u64, creation: u64, execute: u64, result
         [sequence, result, 0, sequence, 0, 0],
         [sequence, result, 0, 0, 1, 0],
     ] {
-        mapping_lifetime_reply(
+        expect_native_reply(
             complete_operation,
             arguments,
             (native_status::invalid as u64, 0, 0),
@@ -764,10 +759,7 @@ fn complete_staged_mapping(
     assert!(caller_context::query(sequence) == before.context);
     file.preserved_report(sequence, before.context.words[9], &before.report);
     check_mapping_scratch();
-    assert_eq!(
-        complete(sequence, mapping.base, 0, 0),
-        publication_result::committed
-    );
+    commit_scalar_reply(sequence, mapping.base, 0);
 
     let (next, context) = next_mapping_invocation(sequence, &before.context);
     mapping_completion_refusal(sequence, mapping.base);
@@ -781,7 +773,22 @@ fn complete_staged_mapping(
 }
 
 #[inline(never)]
-fn complete_anonymous_mapping(current: invocation, context: &caller_context) -> invocation {
+fn acknowledge_mapping_reply(
+    sequence: u64,
+    result: u64,
+    token: u64,
+    context: &caller_context,
+) -> (invocation, caller_context) {
+    assert!(caller_context::query(sequence) == *context);
+    commit_scalar_reply(sequence, result, token);
+    next_mapping_invocation(sequence, context)
+}
+
+#[inline(never)]
+fn complete_anonymous_mapping(
+    current: invocation,
+    context: &caller_context,
+) -> (invocation, caller_context) {
     let intent = loader_anonymous_policy::anonymous_mapping(current, context.words[9]).unwrap();
     let sequence = intent.sequence();
     let length = intent.byte_length();
@@ -796,15 +803,44 @@ fn complete_anonymous_mapping(current: invocation, context: &caller_context) -> 
             && base.is_multiple_of(source_mapping::page_size)
             && base <= source_mapping::user_address_limit - length
     );
-    mapping_lifetime_reply(
+    expect_native_reply(
         anonymous_mapping_operation,
         arguments,
         (native_status::invalid as u64, 0, 0),
     );
     mapping_completion_refusal(sequence, base + source_mapping::page_size);
-    assert!(caller_context::query(sequence) == *context);
-    assert!(complete(sequence, base, 0, 0) == publication_result::committed);
-    next_mapping_invocation(sequence, context).0
+    acknowledge_mapping_reply(sequence, base, 0, context)
+}
+
+#[inline(never)]
+fn probe_fs_stage(sequence: u64, base: u64, expected: (u64, u64, u64)) {
+    expect_native_reply(
+        caller_fs_stage_operation,
+        [sequence, base, 0, 0, 0, 0],
+        expected,
+    );
+}
+
+#[inline(never)]
+fn complete_initial_fs(current: invocation, context: &caller_context) -> invocation {
+    let sequence = current.sequence();
+    let base = 0x1_4000_1180;
+    assert!(
+        sequence == 18
+            && context.words[9] == 17
+            && linux_tls_policy::set_fs_base(current) == Some(base)
+    );
+    let invalid = (native_status::invalid as u64, 0, 0);
+    expect_native_reply(
+        complete_operation,
+        [sequence, 0, 0, sequence, 0, 0],
+        invalid,
+    );
+    probe_fs_stage(sequence, base + 8192, invalid);
+    probe_fs_stage(sequence, base, (0, sequence, 0));
+    probe_fs_stage(sequence, base, invalid);
+    mapping_completion_refusal(sequence, 0);
+    acknowledge_mapping_reply(sequence, 0, sequence, context).0
 }
 
 #[inline(never)]
@@ -833,7 +869,7 @@ fn close_mapping_file(
     let fd = before.request.arguments()[0] as u32;
     let mode = before.report[1];
     assert!(
-        matches!(mode, 12 | 13)
+        matches!(mode, 12..=14)
             && sequence == 16
             && before.request.number() == 3
             && fd == 3
@@ -874,12 +910,17 @@ fn close_mapping_file(
         service.file(owner, handle),
         Err(file_error::stale_handle)
     ));
-    let (mut next, context) = next_mapping_invocation(sequence, &before.context);
+    let (mut next, mut context) = next_mapping_invocation(sequence, &before.context);
     publish_closed_report(service, owner, mode, next.sequence(), sequence);
-    if mode == 13 {
+    if mode >= 13 {
         let mapping_sequence = next.sequence();
-        next = complete_anonymous_mapping(next, &context);
+        (next, context) = complete_anonymous_mapping(next, &context);
         publish_closed_report(service, owner, mode, next.sequence(), mapping_sequence);
+        if mode == 14 {
+            let fs_sequence = next.sequence();
+            next = complete_initial_fs(next, &context);
+            publish_closed_report(service, owner, mode, next.sequence(), fs_sequence);
+        }
     }
     retire(next.sequence());
 }
@@ -1183,7 +1224,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7..=13)
+                if matches!(mode, 0 | 7..=14)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -1206,17 +1247,14 @@ pub(super) fn run(
                     assert!(caller_context::query(sequence) == context);
                     let mapping_handle = mapping_lifetime_probes(mapping, &context, source.binding);
                     file.preserved_report(sequence, acknowledged, &before);
-                    assert_eq!(
-                        complete(sequence, mapping.base(), 0, 0),
-                        publication_result::committed
-                    );
+                    commit_scalar_reply(sequence, mapping.base(), 0);
                     acknowledged = sequence;
                     (current, _) = next_mapping_invocation(acknowledged, &initial);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
                     // The original scenarios stop at this new boundary.
-                    // Scenarios 8 through 13 select the observed Linux RX request.
+                    // Scenarios 8 through 14 select the observed Linux RX request.
                     let after = file.next_report(current.sequence(), acknowledged, &before);
-                    if matches!(mode, 8..=13) {
+                    if matches!(mode, 8..=14) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1249,14 +1287,11 @@ pub(super) fn run(
                             execute.base() + source_mapping::page_size,
                         );
                         assert!(file.report(current.sequence(), acknowledged) == after);
-                        assert_eq!(
-                            complete(current.sequence(), execute.base(), 0, 0),
-                            publication_result::committed
-                        );
+                        commit_scalar_reply(current.sequence(), execute.base(), 0);
                         acknowledged = current.sequence();
                         (current, context) = next_mapping_invocation(acknowledged, &initial);
                         let next = file.next_report(current.sequence(), acknowledged, &before);
-                        if matches!(mode, 9..=13) {
+                        if matches!(mode, 9..=14) {
                             assert_eq!(acknowledged, execute.sequence());
                             // Retain the actual RO invocation across its delayed
                             // acknowledgement, before request() replaces current.
@@ -1285,10 +1320,7 @@ pub(super) fn run(
                             // ordinary native completion independently binds
                             // fresh authority and revalidates the whole retained
                             // composition; no range or new opcode is submitted.
-                            assert_eq!(
-                                complete(current.sequence(), result, 0, 0),
-                                publication_result::committed
-                            );
+                            commit_scalar_reply(current.sequence(), result, 0);
                             acknowledged = current.sequence();
                             (current, context) = next_mapping_invocation(acknowledged, &initial);
                             // This is an actual stale replay under the next
@@ -1298,7 +1330,7 @@ pub(super) fn run(
                             let terminal =
                                 file.next_report(current.sequence(), acknowledged, &before);
                             check_mapping_scratch();
-                            if matches!(mode, 10..=13) {
+                            if matches!(mode, 10..=14) {
                                 let writable_invocation = current;
                                 let writable_history =
                                     loader_writable_policy::writable_mapping_history::new(
@@ -1338,7 +1370,7 @@ pub(super) fn run(
                                         bytes: writable.byte_length(),
                                     },
                                 );
-                                if matches!(mode, 11..=13) {
+                                if matches!(mode, 11..=14) {
                                     let zero = loader_zero_policy::zero_backed_mapping(
                                         after_write.request,
                                         retained,
@@ -1376,7 +1408,7 @@ pub(super) fn run(
                                             bytes: zero.rounded_byte_length(),
                                         },
                                     );
-                                    if matches!(mode, 12 | 13) {
+                                    if matches!(mode, 12..=14) {
                                         let selected = file.handle;
                                         close_mapping_file(
                                             &mut service,
