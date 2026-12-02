@@ -89,7 +89,7 @@ pub(super) fn verify(
     check(
         matches!(
             (flow.raw_calls(), flow.replies.len()),
-            (14, 13) | (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18)
+            (14, 13) | (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
         ),
         "retained-reply lifetime lacks its sealed reply and one unreplied boundary",
     )?;

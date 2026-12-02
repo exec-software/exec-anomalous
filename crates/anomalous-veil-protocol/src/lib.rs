@@ -16,6 +16,9 @@ pub mod loader_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_anonymous_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_tid_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
@@ -27,6 +30,9 @@ pub mod source_mapping;
 
 #[cfg(feature = "source-mapping")]
 pub mod anonymous_mapping;
+
+#[cfg(feature = "source-mapping")]
+pub mod exit_word_stage;
 
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping_lifetime;

@@ -31,7 +31,7 @@ impl retained_reply_observation {
     }
 
     pub(super) fn qualified(&self, scenario: u64) -> bool {
-        if matches!(scenario, 9..=14) {
+        if matches!(scenario, 9..=15) {
             self.committed
                 && self.owner.sequence == 13
                 && self.after.is_some()
@@ -89,7 +89,7 @@ fn emit_words(serial: &mut serial_port, words: &[u64]) {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if !matches!(state.scenario, 9..=14) || state.fault_vector != 0 {
+    if !matches!(state.scenario, 9..=15) || state.fault_vector != 0 {
         return;
     }
     let value = &state.retained_reply;
@@ -113,8 +113,8 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         || value.owner.result != state.boundaries[12].result_bits
         || !preserved(execute, before, false)
         || !preserved(before, after, false)
-        || !preserved(after, terminal, matches!(state.scenario, 10..=14))
-        || (matches!(state.scenario, 10..=14)
+        || !preserved(after, terminal, matches!(state.scenario, 10..=15))
+        || (matches!(state.scenario, 10..=15)
             && state
                 .mapping_write
                 .terminal
@@ -165,7 +165,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     let _ = write!(serial, r#"","frame_after_hex":""#);
     emit_frame(serial, &state.reply_frames[12][1]);
     let _ = write!(serial, "\"");
-    if matches!(state.scenario, 10..=14) {
+    if matches!(state.scenario, 10..=15) {
         let _ = write!(
             serial,
             r#", "terminal_destination_fnv64":{}"#,

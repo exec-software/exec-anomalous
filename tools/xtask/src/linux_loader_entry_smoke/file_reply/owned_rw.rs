@@ -136,6 +136,66 @@ fn verify_backing(
     Ok(())
 }
 
+pub(super) fn verify_second_page(
+    record: &structured_record,
+    name: &str,
+    anonymous: &structured_record,
+    span: (u64, u64),
+    physical_field: &str,
+    path_fields: &[&str],
+) -> Result<(), String> {
+    for (field, previous) in [
+        ("anonymous_base", "base"),
+        ("anonymous_candidate_root", "candidate_root"),
+        ("caller_root", "caller_root"),
+    ] {
+        require_number(
+            record,
+            name,
+            field,
+            required_number(anonymous, event, previous)?,
+        )?;
+    }
+    let mapping = required_number(anonymous, event, "base")?;
+    let offset = span
+        .0
+        .checked_sub(mapping)
+        .filter(|&offset| {
+            offset >= page
+                && offset
+                    .checked_add(span.1)
+                    .is_some_and(|end| end <= byte_length)
+        })
+        .ok_or("thread data escaped its independently owned second page")?;
+    let data = required_number(anonymous, event, "data_base")?;
+    require_number(
+        record,
+        name,
+        physical_field,
+        data.checked_add(offset)
+            .ok_or("thread data physical address overflow")?,
+    )?;
+    let ready = words::<8>(anonymous, event, "ready_paths_hex")?;
+    let terminal = words::<8>(anonymous, event, "terminal_paths_hex")?;
+    let mut previous: [u64; 4] = ready[4..].try_into().unwrap();
+    for path in path_fields
+        .iter()
+        .map(|field| words::<4>(record, name, field))
+        .chain([Ok(terminal[4..].try_into().unwrap())])
+    {
+        let path = path?;
+        for (depth, (earlier, later)) in previous.into_iter().zip(path).enumerate() {
+            let runtime = accessed | if depth == 3 { dirty } else { 0 };
+            check(
+                earlier & !runtime == later & !runtime && earlier & runtime & !later == 0,
+                "thread data escaped the admitted RW/NX page or lost an A/D witness",
+            )?;
+        }
+        previous = path;
+    }
+    Ok(())
+}
+
 pub(super) fn verify(
     record: &structured_record,
     closed: &structured_record,

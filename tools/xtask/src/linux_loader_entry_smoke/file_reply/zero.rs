@@ -229,7 +229,7 @@ pub(super) fn verify(
     check(
         matches!(
             (flow.raw_calls(), flow.replies.len()),
-            (16, 15) | (17, 16) | (18, 17) | (19, 18)
+            (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
         ),
         "anonymous lifetime lacks the unanswered post-return request",
     )?;

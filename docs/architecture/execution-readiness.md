@@ -1,5 +1,15 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader task ID registration (2026-12-02)
+
+[ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
+returns namespace TID 1 for `set_tid_address(0x140001450)` at sequence
+19. The sealed reply registers the word while preserving its zero value.
+The unchanged interpreter stores 1 and reaches
+`set_robust_list(0x140001460, 24)` with the same FS base. The proof
+holds request 20 pending, then retires the registration and reclaims
+the private mapping.
+
 ## Pinned Linux loader FS update (2026-12-02)
 
 [ADR 0129](../adr/0129-return-the-pinned-linux-loader-set-fs.md)
