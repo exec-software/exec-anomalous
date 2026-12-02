@@ -49,10 +49,12 @@ same owned mechanism. [ADR 0126](adr/0126-return-the-pinned-linux-loader-close.m
 returns success for `close(3)` at sequence 16 and retains the source and
 mapping independently of the closed descriptor. The interpreter next
 requests an 8 KiB anonymous mapping with no prescribed address.
-Further syscall handling, mapping and protection, dynamic linking,
-main `true` entry, Linux exit, and
-Electron/Antimatter execution remain open. Foreign syscall and ELF policy
-remain in userspace. Windows and macOS follow the Linux baseline.
+[ADR 0127](adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies placement
+and two independent mapping owners in the host model. The next guest step
+is to publish that allocation under the actual held reply. Further syscall
+handling, dynamic linking, main `true` entry, Linux exit, and Electron/Antimatter
+execution remain open. Foreign syscall and ELF policy remain in userspace.
+Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching

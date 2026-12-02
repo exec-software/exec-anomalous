@@ -1,6 +1,9 @@
 //! Descriptor closure while the published Linux mappings remain owned.
 
 use super::*;
+use anomalous_veil_protocol::loader_anonymous_policy::{
+    anonymous_mapping, anonymous_mapping_permissions,
+};
 use anomalous_veil_protocol::{invocation, request_size};
 use zero::words;
 
@@ -16,6 +19,29 @@ pub(super) fn verify_return(boundary: &structured_record) -> Result<(), String> 
     require_number(boundary, events[9], "arg0", descriptor)?;
     require_number(boundary, events[9], "result_bits", 0)?;
     require_bool(boundary, events[9], "returned_to_caller", true)
+}
+
+fn verify_pending_anonymous(boundary: &structured_record, acknowledged: u64) -> Result<(), String> {
+    let boundary_event = events[9];
+    require_bool(boundary, boundary_event, "returned_to_caller", false)?;
+    let mut arguments = [0; 6];
+    for (index, argument) in arguments.iter_mut().enumerate() {
+        *argument = required_number(boundary, boundary_event, &format!("arg{index}"))?;
+    }
+    let request = invocation::new(
+        required_number(boundary, boundary_event, "sequence")?,
+        required_number(boundary, boundary_event, "number")?,
+        arguments,
+    )
+    .map_err(|_| "invalid pending anonymous mapping invocation")?;
+    let intent = anonymous_mapping(request, acknowledged)
+        .ok_or("pending request differs from the pinned anonymous mmap")?;
+    check(
+        intent.sequence() == next_sequence
+            && intent.byte_length() == 8192
+            && intent.permissions() == anonymous_mapping_permissions::user_read_write_no_execute,
+        "pending anonymous mmap intent is not two user RW/NX pages",
+    )
 }
 
 fn follows(previous: [u64; 4], next: [u64; 4]) -> bool {
@@ -114,6 +140,10 @@ pub(super) fn verify(
     )?;
     let boundary = &flow.boundaries[sequence as usize - 1];
     let reply = &flow.replies[sequence as usize - 1];
+    verify_pending_anonymous(
+        &flow.boundaries[next_sequence as usize - 1],
+        required_number(reply, events[10], "sequence")?,
+    )?;
     let request = decode_hex(record, event, "request_hex", request_size)?;
     let request = invocation::decode(&request).map_err(|_| "invalid close request packet")?;
     require_number(boundary, events[9], "sequence", request.sequence())?;

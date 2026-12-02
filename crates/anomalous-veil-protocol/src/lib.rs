@@ -13,6 +13,9 @@ pub mod linux_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_anonymous_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 

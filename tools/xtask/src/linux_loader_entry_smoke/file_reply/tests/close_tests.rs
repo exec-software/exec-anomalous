@@ -50,8 +50,8 @@ fn fixture() -> (
         &mut operations,
         12,
         17,
-        u64::MAX,
-        [301, 302, 303, 304, 305, 306],
+        9,
+        [0, 8192, 3, 0x22, 0xffff_ffff, 0],
         (-38i64) as u64,
         false,
         None,
@@ -171,7 +171,7 @@ fn fixture() -> (
 }
 
 #[test]
-fn close_is_required_and_next_request_remains_opaque() {
+fn close_is_required_and_pinned_anonymous_request_stays_unanswered() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 454);
     let verify = |records: &[structured_record]| {
@@ -182,20 +182,21 @@ fn close_is_required_and_next_request_remains_opaque() {
     assert!(verify(&records[..start]).is_err());
     let pending = step(&records, events[9], Some(17));
     let pending_copy = step(&records, events[16], Some(17));
-    // Change the syscall and all six raw arguments while preserving the
-    // suspended frame evidence. The host must stay independent of policy.
-    number(&mut records[pending], "number", 3);
-    let mut frame = reply_frame(&records[pending_copy], "frame_before_hex").unwrap();
-    frame[0] = 3;
-    for (index, register) in [6, 5, 3, 9, 7, 8].into_iter().enumerate() {
-        let argument = u64::MAX - index as u64;
-        number(&mut records[pending], &format!("arg{index}"), argument);
-        frame[register] = argument;
-    }
+    // Sign extension would denote the same Linux fd, but the actual loader
+    // capture used the exact zero-extended value in the suspended frame.
+    let mut changed = records.clone();
+    number(&mut changed[pending], "arg4", u64::MAX);
+    let mut frame = reply_frame(&changed[pending_copy], "frame_before_hex").unwrap();
+    frame[7] = u64::MAX;
     for field in ["frame_before_hex", "frame_after_hex"] {
-        string(&mut records[pending_copy], field, &frame_hex(&frame));
+        string(&mut changed[pending_copy], field, &frame_hex(&frame));
     }
-    verify(&records).unwrap();
+    assert!(
+        verify(&changed)
+            .err()
+            .unwrap()
+            .contains("pending request differs from the pinned anonymous mmap")
+    );
     flag(&mut records[pending], "returned_to_caller", true);
     assert!(
         verify(&records)
