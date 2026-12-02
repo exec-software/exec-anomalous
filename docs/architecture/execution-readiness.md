@@ -1,5 +1,16 @@
 # Native execution and compatibility readiness
 
+## Pinned Linux loader unplaced mapping (2026-12-02)
+
+[ADR 0128](../adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+returns the 8 KiB anonymous mapping at sequence 17. A separate owner
+publishes two zeroed user RW/NX pages at `0x140000000` alongside the
+retained libc mapping. Both pages receive writes after the sealed reply.
+The interpreter reaches `arch_prctl(ARCH_SET_FS, 0x140001180)` as its
+pending request 18. Terminal inspection checks the new backing, a
+copy spanning both pages, refusal at the mapping boundary and release of both
+owners.
+
 ## Disjoint anonymous placement model (2026-12-02)
 
 [ADR 0127](../adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies detached

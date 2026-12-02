@@ -894,6 +894,18 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             {
                 return Err(user_copy_error::owner_unavailable);
             }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if slot.anonymous_attached() {
+                super::user_copy::validate_loader_anonymous_copy_binding(
+                    identity,
+                    launch.admission().bounds(),
+                    tasks,
+                    circles,
+                    scheduler,
+                    identity,
+                )?;
+                return self.verify_current_copy_root(index);
+            }
             super::user_copy::validate_loader_mapping_copy_binding
         } else {
             validate_binding
@@ -906,6 +918,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             scheduler,
             identity,
         )?;
+        self.verify_current_copy_root(index)
+    }
+
+    #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
+    fn verify_current_copy_root(&self, index: usize) -> Result<usize, user_copy_error> {
         if !self.access.is_current()
             || !self.current_stack_is_owned()
             || self.root(index).ok() != Some(paging::read_cr3())
@@ -939,6 +956,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }) {
             if !slot.circle_attached || !slot.resume_committed() {
                 return Err(user_copy_error::owner_unavailable);
+            }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(base, access, None, direction, address, length)
+            } {
+                return result;
             }
             let graft = slot.graft().ok_or(user_copy_error::owner_unavailable)?;
             // SAFETY: Exact current-task/root admission preceded this call;
@@ -1120,14 +1143,25 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         let validate_binding = validate_suspended_copy_binding;
         #[cfg(feature = "linux_loader_entry_test")]
         let validate_binding = if launch.has_multi_region_profile() {
-            if self.loader_mapping.as_ref().is_some_and(|slot| {
+            if let Some(slot) = self.loader_mapping.as_ref().filter(|slot| {
                 slot.attached_to(
                     authorization.caller(),
                     caller,
                     self.root(caller).unwrap_or(0),
                 )
             }) {
-                super::user_copy::validate_loader_mapping_suspended_copy_binding
+                #[cfg(not(feature = "source_mapping_execute_test"))]
+                let validate_binding = if slot.anonymous_attached() {
+                    super::user_copy::validate_loader_anonymous_suspended_copy_binding
+                } else {
+                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                };
+                #[cfg(feature = "source_mapping_execute_test")]
+                let validate_binding = {
+                    let _ = slot;
+                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                };
+                validate_binding
             } else {
                 super::user_copy::validate_loader_suspended_copy_binding
             }
@@ -1221,6 +1255,19 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             };
             let mut view = return_mapping_view { observation };
             let current = view.active_root();
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(
+                    launch.mapping(),
+                    &mut view,
+                    (current != root).then_some(current),
+                    copy_direction::from_user,
+                    value.instruction_pointer,
+                    1,
+                )
+            } {
+                return view.observation.finish(result.is_ok());
+            }
             // SAFETY: The actual aggregate retains both mappings, original
             // admission, source and alias. Entry code owns this sole-BSP IF/NMI
             // exclusion interval. Complete one-byte path preflight only reads
@@ -1291,6 +1338,19 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         if let Some(slot) = retained.filter(|slot| slot.circle_attached) {
             if launch.task().is_none_or(|id| !slot.belongs_to(id)) {
                 return Err(user_copy_error::task_binding);
+            }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(
+                    base,
+                    access,
+                    Some(current_root),
+                    direction,
+                    address,
+                    length,
+                )
+            } {
+                return result;
             }
             let graft = slot.graft().ok_or(user_copy_error::owner_unavailable)?;
             // SAFETY: Both actual owners and the publication receipt remain
@@ -1531,10 +1591,17 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             // timer returns keep their current frame without selecting again.
             // A future scheduler that reselects the current caller needs its own
             // active-root admission. Keep this full check strictly inactive.
-            if unsafe { graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access) }
-                .map_err(|_| "owned_runtime_caller_tree")?
-                != root
-            {
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            let observed =
+                unsafe { slot.verify_anonymous_selection(launch.mapping(), &mut self.access) }
+                    .unwrap_or_else(|| unsafe {
+                        graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access)
+                    });
+            #[cfg(feature = "source_mapping_execute_test")]
+            let observed = unsafe {
+                graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access)
+            };
+            if observed.map_err(|_| "owned_runtime_caller_tree")? != root {
                 return Err("owned_runtime_caller_root");
             }
         }

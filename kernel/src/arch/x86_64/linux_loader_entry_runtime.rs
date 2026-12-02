@@ -190,6 +190,9 @@ use mapping_zero::zero_observation;
 #[path = "linux_loader_entry_runtime/close_reply.rs"]
 mod close_reply;
 use close_reply::close_observation;
+#[path = "linux_loader_entry_runtime/anonymous_reply.rs"]
+mod anonymous_reply;
+use anonymous_reply::anonymous_observation;
 
 struct runtime {
     circles: circle_table,
@@ -208,6 +211,7 @@ struct runtime {
     mapping_write: write_observation,
     mapping_zero: zero_observation,
     close: close_observation,
+    anonymous: anonymous_observation,
     execute_bytes: [u8; 96],
     file_binding: source_binding,
     file_copy: file_copy_observation,
@@ -1201,17 +1205,20 @@ impl runtime {
         // the copied argument classifies evidence and never grants authority.
         let requested_sequence = unsafe { (*frame).destination_index };
         let readonly_replay =
-            matches!(self.scenario, 10..=12) && self.sequence == 14 && requested_sequence == 13;
+            matches!(self.scenario, 10..=13) && self.sequence == 14 && requested_sequence == 13;
         let writable_replay =
-            matches!(self.scenario, 11 | 12) && self.sequence == 15 && requested_sequence == 14;
-        let zero_replay = self.scenario == 12 && self.sequence == 16 && requested_sequence == 15;
-        if self.scenario == 12 && self.sequence >= 16 && !zero_replay {
+            matches!(self.scenario, 11..=13) && self.sequence == 15 && requested_sequence == 14;
+        let zero_replay =
+            matches!(self.scenario, 12 | 13) && self.sequence == 16 && requested_sequence == 15;
+        if self.scenario == 13 && self.sequence >= anonymous_reply::sequence {
+            self.anonymous.completion_rejections += 1;
+        } else if matches!(self.scenario, 12 | 13) && self.sequence >= 16 && !zero_replay {
             self.close.rejections += 1;
-        } else if matches!(self.scenario, 11 | 12) && self.sequence >= 15 && !writable_replay {
+        } else if matches!(self.scenario, 11..=13) && self.sequence >= 15 && !writable_replay {
             self.mapping_zero.completion_rejections += 1;
-        } else if matches!(self.scenario, 10..=12) && self.sequence >= 14 && !readonly_replay {
+        } else if matches!(self.scenario, 10..=13) && self.sequence >= 14 && !readonly_replay {
             self.mapping_write.completion_rejections += 1;
-        } else if matches!(self.scenario, 9..=12) && self.sequence >= 13 {
+        } else if matches!(self.scenario, 9..=13) && self.sequence >= 13 {
             self.retained_reply.rejections += 1;
         } else if self.mapping_execute.ready.is_some() {
             self.mapping_execute.resume_rejections += 1;
@@ -1264,16 +1271,16 @@ impl runtime {
         // Creation, execute and write completions consume distinct one-use owners.
         // Staged file delivery cannot be mixed with a permission transaction.
         let execute_reply = value.data == 0
-            && matches!(self.scenario, 8..=12)
+            && matches!(self.scenario, 8..=13)
             && self.sequence == 12
             && self.mapping_execute.ready.is_some();
         let retained_reply = value.data == 0
-            && matches!(self.scenario, 9..=12)
+            && matches!(self.scenario, 9..=13)
             && self.sequence == 13
             && self.mapping_execute.terminal_allowed(self.sequence)
             && !self.retained_reply.committed;
         let write_reply =
-            value.data == 0 && matches!(self.scenario, 10..=12) && self.sequence == 14;
+            value.data == 0 && matches!(self.scenario, 10..=13) && self.sequence == 14;
         if write_reply
             && (!self.write_history_valid()
                 || self.mapping_write.committed
@@ -1284,7 +1291,7 @@ impl runtime {
         {
             return self.completion_rejected(frame);
         }
-        let zero_reply = value.data == 0 && matches!(self.scenario, 11 | 12) && self.sequence == 15;
+        let zero_reply = value.data == 0 && matches!(self.scenario, 11..=13) && self.sequence == 15;
         if zero_reply
             && (!self.zero_history_valid()
                 || self.mapping_zero.committed
@@ -1295,20 +1302,34 @@ impl runtime {
         {
             return self.completion_rejected(frame);
         }
-        let close_reply = value.data == 0 && self.scenario == 12 && self.sequence == 16;
-        if self.scenario == 12
+        let close_reply =
+            value.data == 0 && matches!(self.scenario, 12 | 13) && self.sequence == 16;
+        let anonymous_reply =
+            value.data == 0 && self.scenario == 13 && self.sequence == anonymous_reply::sequence;
+        if matches!(self.scenario, 12 | 13)
             && self.sequence >= 16
             && if close_reply {
                 !self.inspect_close_reply(value.source_index)
+            } else if anonymous_reply {
+                !self.inspect_anonymous_reply(value.source_index)
             } else {
                 value.data != 2
                     || value.source_index != (-38i64) as u64
-                    || !self.close.terminal_allowed(self.sequence)
+                    || if self.scenario == 13 {
+                        !self.anonymous.terminal_allowed(self.sequence)
+                    } else {
+                        !self.close.terminal_allowed(self.sequence)
+                    }
             }
         {
             return self.completion_rejected(frame);
         }
-        if (execute_reply || retained_reply || write_reply || zero_reply || close_reply)
+        if (execute_reply
+            || retained_reply
+            || write_reply
+            || zero_reply
+            || close_reply
+            || anonymous_reply)
             && self.deliveries[self.delivery_index].staged
         {
             return self.completion_rejected(frame);
@@ -1344,6 +1365,7 @@ impl runtime {
             && !write_reply
             && !zero_reply
             && !close_reply
+            && !anonymous_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1375,7 +1397,9 @@ impl runtime {
             if value.data == 2
                 && self.execution.has_loader_mapping()
                 && (!self.execution.loader_mapping_resumed()
-                    || if self.scenario == 12 {
+                    || if self.scenario == 13 {
+                        !self.anonymous.terminal_allowed(self.sequence)
+                    } else if self.scenario == 12 {
                         !self.close.terminal_allowed(self.sequence)
                     } else if self.scenario == 11 {
                         !self.mapping_zero.terminal_allowed(self.sequence)
@@ -1394,12 +1418,17 @@ impl runtime {
             None
         };
         if value.data == 2 {
-            if !self.file_proof_complete || !matches!(self.scenario, 0 | 8..=12) {
+            if !self.file_proof_complete || !matches!(self.scenario, 0 | 8..=13) {
                 fail("loader_terminal_phase");
             }
             self.capture_service_report();
-            if self.scenario == 12 && !self.close.terminal_report_valid(&self.service_report) {
+            if self.scenario == 12
+                && !close_reply::closed_report_valid(&self.service_report, 12, 17, 16)
+            {
                 fail("loader_close_terminal_report");
+            }
+            if self.scenario == 13 {
+                self.capture_anonymous_copy();
             }
             if !self.clear_native_buffer(true) {
                 fail("loader_native_buffer_retained");
@@ -1427,6 +1456,7 @@ impl runtime {
         if prepared.transition().task() != self.identities[0]
             || prepared.transition().context() != scheduler_context::saved
             || (close_reply && !self.close.prepared_matches(prepared.authorization()))
+            || (anonymous_reply && !self.anonymous.prepared_matches(prepared.authorization()))
         {
             fail("loader_reply_task");
         }
@@ -1445,7 +1475,18 @@ impl runtime {
         }
         // The complete destination readback uses the same admission. No new
         // fallible authority operation follows its first write.
-        if zero_reply {
+        if anonymous_reply {
+            anonymous_reply::commit(
+                &mut self.execution,
+                &mut self.circles,
+                prepared,
+                self.file_binding,
+                self.incarnation,
+                &self.mapping_zero.ready,
+                (&mut self.copy_scratch, &mut self.mapping_readback),
+                &mut self.anonymous,
+            );
+        } else if zero_reply {
             let request = self.mapping_zero.request.unwrap();
             memory::with_frame_allocator(|allocator| {
                 self.execution
@@ -1527,7 +1568,12 @@ impl runtime {
         if value.data == 0 {
             let expected = returned_frame(before, value.source_index);
             unsafe {
-                if !execute_reply && !retained_reply && !write_reply && !zero_reply {
+                if !execute_reply
+                    && !retained_reply
+                    && !write_reply
+                    && !zero_reply
+                    && !anonymous_reply
+                {
                     (*caller_frame).accumulator = value.source_index;
                 }
                 (*frame).accumulator = 0;
@@ -1622,7 +1668,11 @@ fn initialize(
     // reference exists. Address-sensitive CPU/launch owners stay fixed after
     // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(circle_table::new_loader_runtime());
+        ptr::addr_of_mut!((*pointer).circles).write(if scenario == 13 {
+            circle_table::new_loader_anonymous_runtime()
+        } else {
+            circle_table::new_loader_runtime()
+        });
         ptr::addr_of_mut!((*pointer).tasks).write(task_table::new());
         ptr::addr_of_mut!((*pointer).scheduler).write(scheduler_table::new(3).unwrap());
         ptr::addr_of_mut!((*pointer).execution).write(owned_execution_group::new());
@@ -1649,6 +1699,7 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).mapping_write).write(write_observation::default());
         ptr::addr_of_mut!((*pointer).mapping_zero).write(zero_observation::default());
         ptr::addr_of_mut!((*pointer).close).write(close_observation::default());
+        ptr::addr_of_mut!((*pointer).anonymous).write(anonymous_observation::default());
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).execute_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_correlations), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).fault_frame), 0, 1);
@@ -1956,7 +2007,7 @@ fn enter_lifetime() -> bool {
     // SAFETY: Terminal bootstrap continuation retains all task mappings.
     unsafe { state.tls.finish() }.unwrap_or_else(|e| fail(e.reason()));
     let scenario = state.scenario;
-    let mapping_scenario = matches!(scenario, 0 | 7 | 8..=12);
+    let mapping_scenario = matches!(scenario, 0 | 7 | 8..=13);
     let qualified = !(state.raw_calls != state.caller_returns + 1
         || state.raw_calls > boundary_capacity as u64
         || state.next_sequence != state.raw_calls + 1
@@ -1973,6 +2024,7 @@ fn enter_lifetime() -> bool {
         || !state.mapping_write.qualified(scenario)
         || !state.mapping_zero.qualified(scenario)
         || !state.close.qualified(state)
+        || !state.anonymous.qualified(state)
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
         || state.execution.loader_mapping_resumed() != mapping_scenario
@@ -2006,8 +2058,8 @@ fn enter_lifetime() -> bool {
                     || delivery.committed
                         != !(index == state.delivery_index && matches!(scenario, 1 | 3 | 5))
             })
-        || state.fault_vector != if matches!(scenario, 0 | 8..=12) { 0 } else { 6 }
-        || state.expected_fault != !matches!(scenario, 0 | 8..=12)
+        || state.fault_vector != if matches!(scenario, 0 | 8..=13) { 0 } else { 6 }
+        || state.expected_fault != !matches!(scenario, 0 | 8..=13)
         || !state.native_buffer_cleared
         || state.started != [true; 3]);
     if !state.tls.storage_is_cleared()
@@ -2031,6 +2083,7 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     // state and dispatch withdrawal were verified. This is a fresh allocator
     // borrow and all retained BSS owners remain at their original addresses.
     let state = unsafe { &mut *storage.0.get().cast::<runtime>() };
+    state.finish_anonymous(allocator);
     state.inspect_execute_terminal(allocator);
     state.inspect_write_terminal(allocator);
     state.inspect_zero_terminal(allocator);
@@ -2260,6 +2313,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.anonymous.committed {
+            state
+                .anonymous
+                .observe_next(sequence, state.reply_correlations[sequence as usize - 1]);
         } else if state.close.committed {
             state.close.observe_next(
                 sequence,
@@ -2382,6 +2439,12 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             if state.selected == 2 && state.started[2] =>
         {
             reply = state.mapping_zero_call(value);
+            frame
+        }
+        anomalous_veil_protocol::anonymous_mapping::anonymous_mapping_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.anonymous_mapping_call(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -2689,7 +2752,7 @@ pub(super) fn run() -> ! {
             .write(native_plan::decode(bytes).unwrap_or_else(|_| fail("loader_plan")));
         &*plan_storage.0.get().cast::<native_plan>()
     };
-    for scenario in 0..13 {
+    for scenario in 0..14 {
         let initial = memory::with_frame_allocator(|allocator| {
             let initial = allocator.accounting();
             prepare_lifetime(allocator, plan, initial, scenario);
@@ -2792,11 +2855,12 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
             emit_frame(&mut serial, &state.reply_frames[index][0]);
             let _ = write!(serial, r#"","frame_after_hex":""#);
             emit_frame(&mut serial, &state.reply_frames[index][1]);
-            if (matches!(scenario, 8..=12) && matches!(boundary.sequence, 11 | 12))
-                || (matches!(scenario, 9..=12) && boundary.sequence == 13)
-                || (matches!(scenario, 10..=12) && boundary.sequence == 14)
-                || (matches!(scenario, 11 | 12) && boundary.sequence == 15)
-                || (scenario == 12 && boundary.sequence == 16)
+            if (matches!(scenario, 8..=13) && matches!(boundary.sequence, 11..=13))
+                || (matches!(scenario, 9..=13) && boundary.sequence == 13)
+                || (matches!(scenario, 10..=13) && boundary.sequence == 14)
+                || (matches!(scenario, 11..=13) && boundary.sequence == 15)
+                || (matches!(scenario, 12 | 13) && boundary.sequence == 16)
+                || (scenario == 13 && boundary.sequence == anonymous_reply::sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {
@@ -2934,13 +2998,14 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     mapping_write::emit(state, &mut serial);
     mapping_zero::emit(state, &mut serial);
     close_reply::emit(state, &mut serial);
+    anonymous_reply::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,
         scenario,
         state.fault_vector,
         state.fault_ip,
-        if matches!(scenario, 0 | 8..=12) {
+        if matches!(scenario, 0 | 8..=13) {
             state.raw_calls
         } else {
             state.fault_sequence

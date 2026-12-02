@@ -58,11 +58,11 @@ pub(super) fn words<const N: usize>(
     }))
 }
 
-fn physical_frame(value: u64) -> u64 {
+pub(super) fn physical_frame(value: u64) -> u64 {
     value & address_mask
 }
 
-fn verify_leases(ranges: &[(u64, u64)]) -> Result<(), String> {
+pub(super) fn verify_leases(ranges: &[(u64, u64)]) -> Result<(), String> {
     for (index, (base, length)) in ranges.iter().copied().enumerate() {
         check(
             base != 0
@@ -227,7 +227,10 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        matches!((flow.raw_calls(), flow.replies.len()), (16, 15) | (17, 16)),
+        matches!(
+            (flow.raw_calls(), flow.replies.len()),
+            (16, 15) | (17, 16) | (18, 17)
+        ),
         "anonymous lifetime lacks the unanswered post-return request",
     )?;
     verify_return(&flow.boundaries[14], mapping_boundary(flow)?, file)?;

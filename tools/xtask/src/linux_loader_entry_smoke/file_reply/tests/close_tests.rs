@@ -18,7 +18,7 @@ fn step(records: &[structured_record], name: &str, sequence: Option<u64>) -> usi
         .unwrap()
 }
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -175,7 +175,7 @@ fn close_is_required_and_pinned_anonymous_request_stays_unanswered() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 454);
     let verify = |records: &[structured_record]| {
-        super::verify(&transcript(records), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(records), &plan, &source, &file, faults, 13)
     };
     verify(&records).unwrap();
     let start = step(&records, events[8], None);
@@ -215,13 +215,13 @@ fn close_binds_descriptor_state_frame_seals_and_mapping_paths() {
     evidence.remove("scenario");
     let mut anonymous = records[step(&records, zero::event, None)].clone();
     anonymous.remove("scenario");
-    close::verify(&evidence, &anonymous, &flow).unwrap();
+    close::verify(&evidence, &anonymous, &flow, 12).unwrap();
 
     for field in evidence.keys() {
         let mut changed = evidence.clone();
         changed.remove(field);
         assert!(
-            close::verify(&changed, &anonymous, &flow).is_err(),
+            close::verify(&changed, &anonymous, &flow, 12).is_err(),
             "{field}"
         );
     }
@@ -242,20 +242,20 @@ fn close_binds_descriptor_state_frame_seals_and_mapping_paths() {
         let mut changed = evidence.clone();
         string(&mut changed, field, &value);
         assert!(
-            close::verify(&changed, &anonymous, &flow).is_err(),
+            close::verify(&changed, &anonymous, &flow, 12).is_err(),
             "{field}"
         );
     }
     let mut before = zero::words::<24>(&evidence, close::event, "paths_before_hex").unwrap();
     before[7] |= 1 << 6;
     string(&mut evidence, "paths_before_hex", &word_hex(&before));
-    assert!(close::verify(&evidence, &anonymous, &flow).is_err());
+    assert!(close::verify(&evidence, &anonymous, &flow, 12).is_err());
     string(&mut anonymous, "paths_terminal_hex", &word_hex(&before));
-    close::verify(&evidence, &anonymous, &flow).unwrap();
+    close::verify(&evidence, &anonymous, &flow, 12).unwrap();
     before[3] |= 1 << 6;
     before[7] ^= 0x1000;
     string(&mut evidence, "paths_before_hex", &word_hex(&before));
-    assert!(close::verify(&evidence, &anonymous, &flow).is_err());
+    assert!(close::verify(&evidence, &anonymous, &flow, 12).is_err());
 
     let mut terminal_service = records[step(&records, service_event, None)].clone();
     terminal_service.remove("scenario");

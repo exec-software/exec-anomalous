@@ -13,7 +13,7 @@ const anonymous_permissions: paging::page_permissions = paging::page_permissions
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct owners<'a> {
+pub(in crate::arch::x86_64) struct owners<'a> {
     pub caller: &'a staged_mapping,
     pub primary: &'a pdpt_graft,
     pub primary_mapping: &'a staged_mapping,
@@ -26,7 +26,10 @@ impl owners<'_> {
         require_inactive(self.caller, self.anonymous, memory)
     }
 
-    fn verify_leases(self, allocator: &frame_allocator<'_>) -> Result<(), graft_error> {
+    pub(in crate::arch::x86_64) fn verify_leases(
+        self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), graft_error> {
         for owner in [self.caller, self.primary_mapping, self.anonymous] {
             owner
                 .verify_ownership(allocator)
@@ -37,13 +40,13 @@ impl owners<'_> {
     }
 }
 
-pub(super) enum copy_origin {
+pub(in crate::arch::x86_64) enum copy_origin {
     current_caller,
     suspended_under(u64),
 }
 
 #[must_use = "retain both grafts and all owners until withdrawal and invalidation succeed"]
-pub(super) struct anonymous_graft {
+pub(in crate::arch::x86_64) struct anonymous_graft {
     window: core::ops::Range<u64>,
     caller_tables: physical_range,
     primary_edge: u64,
@@ -55,6 +58,10 @@ pub(super) struct anonymous_graft {
 }
 
 impl anonymous_graft {
+    pub(in crate::arch::x86_64) const fn phase(&self) -> graft_phase {
+        self.phase
+    }
+
     /// Bind a fully populated RW/NX candidate built with a verified clear.
     /// No table changes here. Only an empty sibling PDPT slot is eligible.
     ///
@@ -62,7 +69,7 @@ impl anonymous_graft {
     /// Retain every owner and its ledger, the independent physical alias,
     /// and an inactive caller under exclusive execution control. If the
     /// primary has replacement backing, its additional leases stay retained.
-    pub(super) unsafe fn prepare(
+    pub(in crate::arch::x86_64) unsafe fn prepare(
         owners: owners<'_>,
         allocator: &frame_allocator<'_>,
         memory: &mut impl mapping_memory,
@@ -242,7 +249,7 @@ impl anonymous_graft {
     /// # Safety
     /// Same ownership as prepare. All possible callers are blocked. The outer
     /// runtime owner is fenced before the first store, including if it fails.
-    pub(super) unsafe fn publish(
+    pub(in crate::arch::x86_64) unsafe fn publish(
         &mut self,
         owners: owners<'_>,
         allocator: &frame_allocator<'_>,
@@ -268,7 +275,7 @@ impl anonymous_graft {
     /// # Safety
     /// The exact caller and root remain blocked until its separate prepared
     /// scheduler reply commits. This operation acquires no selection authority.
-    pub(super) unsafe fn admit_hardware_use(
+    pub(in crate::arch::x86_64) unsafe fn admit_hardware_use(
         &mut self,
         owners: owners<'_>,
         allocator: &frame_allocator<'_>,
@@ -288,7 +295,7 @@ impl anonymous_graft {
     /// # Safety
     /// The activation owner proves the pending scheduler reply committed and
     /// preserves every admitted allocator binding and supervisor mapping.
-    pub(super) unsafe fn verify_selection(
+    pub(in crate::arch::x86_64) unsafe fn verify_selection(
         &self,
         owners: owners<'_>,
         memory: &mut impl mapping_memory,
@@ -302,9 +309,72 @@ impl anonymous_graft {
     }
 
     /// # Safety
+    /// All owner bindings and inactive roots remain held under the same
+    /// exclusion interval as `verify_selection` or terminal withdrawal.
+    pub(in crate::arch::x86_64) unsafe fn observe_parent(
+        &self,
+        owners: owners<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<u64, graft_error> {
+        owners.independent_root(memory)?;
+        let edge = self.verify_identity(owners)?;
+        // SAFETY: This is the exact independently identified live caller slot.
+        unsafe { memory.read_entry(edge.table, edge.slot) }
+            .ok_or(graft_error::mapping(mapping_error::read_failed))
+    }
+
+    /// # Safety
+    /// All inputs satisfy selection verification. The supplied pages belong to
+    /// the prepared anonymous extent and have no other backing owner.
+    pub(in crate::arch::x86_64) unsafe fn observe_two_pages(
+        &self,
+        owners: owners<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 2], graft_error> {
+        if self.window.end - self.window.start != 2 * page_size {
+            return Err(graft_error::invalid_geometry);
+        }
+        // SAFETY: The same excluded owners remain live through path observation.
+        unsafe { self.verify_selection(owners, memory) }?;
+        let mut paths = [[0; 4]; 2];
+        for (page, path) in paths.iter_mut().enumerate() {
+            let address = self.window.start + page as u64 * page_size;
+            let indexes = paging::indexes(address);
+            for (word, (mapping, level, prefix, slot)) in path.iter_mut().zip([
+                (owners.caller, table_level::root, 0, indexes.pml4),
+                (
+                    owners.caller,
+                    table_level::directory_pointer,
+                    0,
+                    self.edge.slot,
+                ),
+                (
+                    owners.anonymous,
+                    table_level::directory,
+                    address >> 30,
+                    indexes.directory,
+                ),
+                (
+                    owners.anonymous,
+                    table_level::leaf,
+                    address >> 21,
+                    indexes.table,
+                ),
+            ]) {
+                let node = table_index(mapping, level, prefix)?;
+                let table = mapping.table_address(node).map_err(graft_error::mapping)?;
+                // SAFETY: Read only the validated tables derived from retained owners.
+                *word = unsafe { memory.read_entry(table, slot) }
+                    .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+            }
+        }
+        Ok(paths)
+    }
+
+    /// # Safety
     /// The caller and every saved continuation are fenced and all owned roots
     /// are inactive. No storage may be reclaimed until invalidation completes.
-    pub(super) unsafe fn detach(
+    pub(in crate::arch::x86_64) unsafe fn detach(
         &mut self,
         owners: owners<'_>,
         memory: &mut impl mapping_memory,
@@ -342,7 +412,7 @@ impl anonymous_graft {
     /// # Safety
     /// The execution owner has invalidated all externally reachable and cached
     /// translations after detach, and every potential consumer stays fenced.
-    pub(super) unsafe fn confirm_invalidation(
+    pub(in crate::arch::x86_64) unsafe fn confirm_invalidation(
         &mut self,
         owners: owners<'_>,
         memory: &mut impl mapping_memory,
@@ -361,7 +431,7 @@ impl anonymous_graft {
     /// # Safety
     /// Current-root mode, caller authority and all owner lifetimes are already
     /// proven. Hold them exclusively until every checked physical span is used.
-    pub(super) unsafe fn preflight_user_copy<'a>(
+    pub(in crate::arch::x86_64) unsafe fn preflight_user_copy<'a>(
         &'a self,
         owners: owners<'a>,
         memory: &mut impl mapping_memory,

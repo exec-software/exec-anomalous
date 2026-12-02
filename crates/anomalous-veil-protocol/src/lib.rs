@@ -26,6 +26,9 @@ pub mod source_read;
 pub mod source_mapping;
 
 #[cfg(feature = "source-mapping")]
+pub mod anonymous_mapping;
+
+#[cfg(feature = "source-mapping")]
 pub mod source_mapping_lifetime;
 
 #[cfg(all(

@@ -405,6 +405,20 @@ pub(in crate::arch::x86_64) struct zero_backing_leases {
     )
 ))]
 impl zero_backing_leases {
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(in crate::arch::x86_64) fn verify_additional_owner(
+        &self,
+        original: &staged_mapping,
+        additional: &staged_mapping,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), zero_backing_error> {
+        let (_, fresh, snapshot) = self.verified_ranges(original, allocator)?;
+        Self::disjoint_mapping(additional, fresh, snapshot)
+    }
+
     fn verified_ranges(
         &self,
         original: &staged_mapping,

@@ -3,6 +3,9 @@
 //! subtree. This remains a removable proof with explicit per-request budgets.
 
 use super::*;
+use anomalous_veil_protocol::anonymous_mapping::{
+    anonymous_mapping_call, anonymous_mapping_operation,
+};
 use anomalous_veil_protocol::file_service::{
     client_identity, descriptor_handle, file_error, file_metadata, file_service, file_snapshot,
     immutable_file_source, namespace, namespace_entry, publication, publication_result,
@@ -10,9 +13,9 @@ use anomalous_veil_protocol::file_service::{
 };
 use anomalous_veil_protocol::stage_operation;
 use anomalous_veil_protocol::{
-    loader_execute_policy, loader_mapping_policy, loader_readonly_policy, loader_writable_policy,
-    loader_zero_policy, source_mapping, source_mapping_execute, source_mapping_lifetime,
-    source_mapping_write, source_mapping_zero,
+    loader_anonymous_policy, loader_execute_policy, loader_mapping_policy, loader_readonly_policy,
+    loader_writable_policy, loader_zero_policy, source_mapping, source_mapping_execute,
+    source_mapping_lifetime, source_mapping_write, source_mapping_zero,
 };
 
 const context_operation: u64 = 24;
@@ -435,6 +438,7 @@ fn mapping_lifetime_reply(operation: u64, arguments: [u64; 6], expected: (u64, u
     assert_eq!((reply.status, reply.value, reply.auxiliary), expected);
 }
 
+#[inline(never)]
 fn mapping_completion_refusal(sequence: u64, result: u64) {
     mapping_lifetime_reply(
         complete_operation,
@@ -611,10 +615,15 @@ fn mapping_call(
         preserved &= unsafe { ptr::read_volatile(source_buffer().add(index)) } == 0;
     }
     fill_source_buffer(0);
-    check_source_buffer(0, 0);
-    check_source_canaries(0);
+    check_mapping_scratch();
     assert!(preserved, "mapping request buffer changed");
     reply
+}
+
+#[inline(never)]
+fn check_mapping_scratch() {
+    check_source_buffer(0, 0);
+    check_source_canaries(0);
 }
 
 struct staged_mapping {
@@ -754,8 +763,7 @@ fn complete_staged_mapping(
     mapping_completion_refusal(sequence, mapping.base + source_mapping::page_size);
     assert!(caller_context::query(sequence) == before.context);
     file.preserved_report(sequence, before.context.words[9], &before.report);
-    check_source_buffer(0, 0);
-    check_source_canaries(0);
+    check_mapping_scratch();
     assert_eq!(
         complete(sequence, mapping.base, 0, 0),
         publication_result::committed
@@ -764,13 +772,53 @@ fn complete_staged_mapping(
     let (next, context) = next_mapping_invocation(sequence, &before.context);
     mapping_completion_refusal(sequence, mapping.base);
     let pending_report = file.next_report(next.sequence(), sequence, &before.report);
-    check_source_buffer(0, 0);
-    check_source_canaries(0);
+    check_mapping_scratch();
     mapping_boundary {
         request: next,
         context,
         report: pending_report,
     }
+}
+
+#[inline(never)]
+fn complete_anonymous_mapping(current: invocation, context: &caller_context) -> invocation {
+    let intent = loader_anonymous_policy::anonymous_mapping(current, context.words[9]).unwrap();
+    let sequence = intent.sequence();
+    let length = intent.byte_length();
+    let arguments = anonymous_mapping_call::arguments_for(sequence, length);
+    mapping_completion_refusal(sequence, 0);
+    let reply = call(anonymous_mapping_operation, arguments);
+    let base = reply.value;
+    assert!(
+        reply.status == native_status::ok as u64
+            && reply.auxiliary == length
+            && base != 0
+            && base.is_multiple_of(source_mapping::page_size)
+            && base <= source_mapping::user_address_limit - length
+    );
+    mapping_lifetime_reply(
+        anonymous_mapping_operation,
+        arguments,
+        (native_status::invalid as u64, 0, 0),
+    );
+    mapping_completion_refusal(sequence, base + source_mapping::page_size);
+    assert!(caller_context::query(sequence) == *context);
+    assert!(complete(sequence, base, 0, 0) == publication_result::committed);
+    next_mapping_invocation(sequence, context).0
+}
+
+#[inline(never)]
+fn publish_closed_report(
+    service: &file_service<'_, 2, native_source>,
+    owner: client_identity,
+    mode: u64,
+    sequence: u64,
+    acknowledged: u64,
+) {
+    let pending = report(service, owner, None, mode, sequence, acknowledged);
+    assert!(pending[4..] == [16, 0, 0, 0, u64::MAX, 0]);
+    check_mapping_scratch();
+    write_report(pending);
 }
 
 #[inline(never)]
@@ -783,15 +831,17 @@ fn close_mapping_file(
 ) -> ! {
     let sequence = before.request.sequence();
     let fd = before.request.arguments()[0] as u32;
+    let mode = before.report[1];
     assert!(
-        sequence == 16
+        matches!(mode, 12 | 13)
+            && sequence == 16
             && before.request.number() == 3
             && fd == 3
             && handle.fd() == fd
             && handle.generation() == 1
             && before.context.sequence() == sequence
             && before.context.words[9] == 15
-            && before.report[1..] == [12, 16, 15, 10, 1, 3, 1, 832, 0]
+            && before.report[2..] == [16, 15, 10, 1, 3, 1, 832, 0]
     );
     let verify_open = |service: &file_service<'_, 2, native_source>| {
         mapping_file {
@@ -799,7 +849,7 @@ fn close_mapping_file(
             owner,
             handle,
             snapshot,
-            mode: 12,
+            mode,
         }
         .preserved_report(sequence, 15, &before.report);
     };
@@ -824,12 +874,13 @@ fn close_mapping_file(
         service.file(owner, handle),
         Err(file_error::stale_handle)
     ));
-    let (next, _) = next_mapping_invocation(sequence, &before.context);
-    let pending = report(service, owner, None, 12, next.sequence(), sequence);
-    assert!(pending[4..] == [16, 0, 0, 0, u64::MAX, 0]);
-    check_source_buffer(0, 0);
-    check_source_canaries(0);
-    write_report(pending);
+    let (mut next, context) = next_mapping_invocation(sequence, &before.context);
+    publish_closed_report(service, owner, mode, next.sequence(), sequence);
+    if mode == 13 {
+        let mapping_sequence = next.sequence();
+        next = complete_anonymous_mapping(next, &context);
+        publish_closed_report(service, owner, mode, next.sequence(), mapping_sequence);
+    }
     retire(next.sequence());
 }
 
@@ -1132,7 +1183,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7..=12)
+                if matches!(mode, 0 | 7..=13)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -1163,9 +1214,9 @@ pub(super) fn run(
                     (current, _) = next_mapping_invocation(acknowledged, &initial);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
                     // The original scenarios stop at this new boundary.
-                    // Scenarios 8 through 12 select the observed Linux RX request.
+                    // Scenarios 8 through 13 select the observed Linux RX request.
                     let after = file.next_report(current.sequence(), acknowledged, &before);
-                    if matches!(mode, 8..=12) {
+                    if matches!(mode, 8..=13) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1205,7 +1256,7 @@ pub(super) fn run(
                         acknowledged = current.sequence();
                         (current, context) = next_mapping_invocation(acknowledged, &initial);
                         let next = file.next_report(current.sequence(), acknowledged, &before);
-                        if matches!(mode, 9..=12) {
+                        if matches!(mode, 9..=13) {
                             assert_eq!(acknowledged, execute.sequence());
                             // Retain the actual RO invocation across its delayed
                             // acknowledgement, before request() replaces current.
@@ -1229,8 +1280,7 @@ pub(super) fn run(
                             );
                             assert!(caller_context::query(current.sequence()) == context);
                             assert!(file.report(current.sequence(), acknowledged) == next);
-                            check_source_buffer(0, 0);
-                            check_source_canaries(0);
+                            check_mapping_scratch();
                             // Userspace selects the exact Linux result. The
                             // ordinary native completion independently binds
                             // fresh authority and revalidates the whole retained
@@ -1247,9 +1297,8 @@ pub(super) fn run(
                             mapping_completion_refusal(acknowledged, result);
                             let terminal =
                                 file.next_report(current.sequence(), acknowledged, &before);
-                            check_source_buffer(0, 0);
-                            check_source_canaries(0);
-                            if matches!(mode, 10..=12) {
+                            check_mapping_scratch();
+                            if matches!(mode, 10..=13) {
                                 let writable_invocation = current;
                                 let writable_history =
                                     loader_writable_policy::writable_mapping_history::new(
@@ -1289,7 +1338,7 @@ pub(super) fn run(
                                         bytes: writable.byte_length(),
                                     },
                                 );
-                                if matches!(mode, 11 | 12) {
+                                if matches!(mode, 11..=13) {
                                     let zero = loader_zero_policy::zero_backed_mapping(
                                         after_write.request,
                                         retained,
@@ -1327,7 +1376,7 @@ pub(super) fn run(
                                             bytes: zero.rounded_byte_length(),
                                         },
                                     );
-                                    if mode == 12 {
+                                    if matches!(mode, 12 | 13) {
                                         let selected = file.handle;
                                         close_mapping_file(
                                             &mut service,
