@@ -47,22 +47,19 @@ mint authority.
 
 Antimatter is the official editor, and Ny is the official language direction
 for Anomalous and HAG. Native ABI proofs establish execution, ownership and
-task-bound services. The first real application target is the existing Linux
-Antimatter build running through Anomalous's ELF/Linux compatibility backend,
-as clarified in [ADR 0073](docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md).
-Antimatter retains its Electron/React/CodeMirror frontend; a native frontend
-rewrite or Reliquary conversion is not a prerequisite. The bounded independent
-Rust editor remains a native regression baseline. Linux executable loading must
-be accompanied by the runtime, syscall, file, process and desktop environment
-the application requires. Compare the actual application with the same Linux
-build on the host outside the VM. Windows and macOS comparisons come later.
-Software rendering can precede HAG acceleration.
+task-bound services. The first application target is Antimatter Next running
+on the native Anomalous ABI through NIL. Reuse its Matrix application and
+existing renderer. Adapt the runtime services and desktop host to Anomalous,
+and compare the application with its Linux build on the host.
+[ADR 0131](docs/adr/0131-prioritize-native-antimatter-next.md) records the
+milestone and preserves the Linux loader checkpoint. Use the native application
+as the reference when qualifying its Linux ELF bundle. Windows and macOS
+comparisons come later. Software rendering can precede HAG acceleration.
 
 [ADR 0045](docs/adr/0045-select-native-antimatter-ny-and-hag-direction.md)
 accepts the product direction. Existing verified Rust remains authoritative
 until independently qualified replacements meet each component's requirements.
-This direction does not establish Linux Antimatter compatibility, a freestanding
-Ny runtime or HAG readiness. The
+Native NIL execution and HAG acceleration have separate qualification gates. The
 [Native Antimatter Direction Log](notebook/Development/2026-10-03%20Native%20Antimatter%20Direction%20Log.md)
 records the current source evidence and planned progression.
 

@@ -4,16 +4,20 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — kernel foundations, then Linux Antimatter
+## Current selected sequence — native Antimatter Next, then Linux ELF
 
-**Current product Milestone 1 is the existing Linux Antimatter application
-running, rendering and receiving input inside Anomalous.**
-[ADR 0073](adr/0073-run-linux-antimatter-through-the-linux-veil.md) supersedes the
-native frontend port expectation. Start with ordinary Linux executables and
-their unchanged interpreter/libraries; progress to Electron and the real
-Antimatter bundle. Native proofs remain the ownership/service baseline; Windows
-and macOS follow Linux. A fixed ABI fixture does not meet the application
-milestone. The numbered milestones farther below retain historical names.
+**Product Milestone 1 is Antimatter Next running, rendering and receiving
+input inside Anomalous through the native ABI and NIL.**
+[ADR 0131](adr/0131-prioritize-native-antimatter-next.md) defines the native
+milestone and subsequent comparison with its Linux ELF build. Qualify the
+native interpreter, connect the actual application and renderer, and test a
+workspace edit and save through native services.
+
+### Paused Linux ELF work
+
+The [pause checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
+records the branch, commit and first pending request. The numbered milestones
+farther below retain historical names.
 
 [ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
 image and startup planning; accepted

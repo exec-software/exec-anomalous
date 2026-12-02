@@ -1,5 +1,13 @@
 # Native execution and compatibility readiness
 
+## Active target — Antimatter Next on native Anomalous
+
+[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
+NIL application on the native ABI and preserves the current Linux ELF
+checkpoint. Native source delivery and semantic admission are qualified for
+bounded editions. The interpreter candidate is host-only pending the
+unchanged Matrix execution corpus.
+
 ## Pinned Linux loader task ID registration (2026-12-02)
 
 [ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
@@ -698,11 +706,11 @@ exit remain separate gates.
 
 ## Existing Linux execution evidence
 
-Current product direction (2026-10-07):
-[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selects the
-existing Linux Antimatter build through the Linux veil. No native Antimatter
-frontend port is required. The dated readiness audit below records prerequisites;
-its narrow native/ELF proofs do not establish ordinary Linux binary support.
+Historical product direction (2026-10-07):
+[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selected the
+existing Linux Antimatter build through the Linux veil. Its loader and
+Linux personality prerequisites inform the Antimatter Next ELF comparison in
+[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md).
 
 [ADR 0074](../adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
 opt-in, allocation-free Linux ELF64 multi-segment/PIE planning and initial-stack

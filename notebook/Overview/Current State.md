@@ -8,14 +8,28 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — task ID registration
+## Current integration — Antimatter Next on the native ABI
+
+[ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md)
+selects Antimatter Next as the first native application milestone. Build the
+NIL runtime and the services its Matrix application needs on the Anomalous ABI.
+Use the working Linux Antimatter Next bundle as the application reference and
+use the native build as the reference when Linux ELF work resumes.
+
+## Paused Linux ELF checkpoint — task ID registration
+
+Resume the Linux backend from `codex/linux-loader-tid-reply` at
+`92599dcdf9720e95fe0031102ce71abbc8e5275c`. The pinned
+`/usr/bin/true` interpreter has received 19 replies. Request 20 is
+x86-64 syscall 273, `set_robust_list(0x140001460, 24)`, at
+`0x60014f7c` with FS at `0x140001180`. The interpreter has yet to
+return from that call, enter the application or reach Linux exit.
 
 [ADR 0130](../../docs/adr/0130-return-the-pinned-linux-loader-tid.md)
 returns TID 1 for `set_tid_address(0x140001450)` at sequence 19. The
-registered word is zero at the reply, and the interpreter stores 1
-before reaching `set_robust_list(0x140001460, 24)` with FS still set.
-The proof keeps request 20 pending during supervised retirement and
-withdraws the registration before reclaiming the private backing.
+registered word is zero at the reply, and the interpreter stores 1.
+The proof retires the pending request and withdraws the registration
+before reclaiming the private backing.
 
 ## Previous Linux checkpoint — loader FS update
 
