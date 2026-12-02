@@ -1,5 +1,13 @@
 # Native execution and compatibility readiness
 
+## Disjoint anonymous placement model (2026-12-02)
+
+[ADR 0127](../adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies detached
+placement and a two-owner page-table composition in the host model. The
+geometry excludes both mapped and reserved addresses, and the new backing
+has its own data and table leases. The Linux policy recognizes the exact 8 KiB
+request after the descriptor close. Request 17 is still pending in the guest.
+
 ## Pinned Linux loader descriptor close (2026-11-27)
 
 [ADR 0126](../adr/0126-return-the-pinned-linux-loader-close.md)

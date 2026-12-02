@@ -33,6 +33,18 @@ pub(super) struct runtime_budget {
     pub table_frames: usize,
 }
 
+impl runtime_budget {
+    fn validate(self) -> Result<(), runtime_plan_error> {
+        if self.virtual_pages == 0
+            || self.data_pages == 0
+            || !(1..=table_frame_capacity).contains(&self.table_frames)
+        {
+            return Err(runtime_plan_error::invalid_budget);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum runtime_plan_error {
     invalid_extent,
@@ -41,6 +53,10 @@ pub(super) enum runtime_plan_error {
     virtual_budget_exhausted,
     existing_mapping_collision,
     existing_reservation_collision,
+    #[cfg(test)]
+    invalid_placement_window,
+    #[cfg(test)]
+    placement_exhausted,
     mapping(plan_error),
 }
 
@@ -97,6 +113,72 @@ pub(super) struct runtime_plan {
 }
 
 impl runtime_plan {
+    /// Choose the lowest collision-free extent in a caller-bounded search
+    /// window, then check the cost of constructing its fully backed RW/NX plan.
+    /// The search excludes the original plan and all retained runtime extents,
+    /// including tails with no page-table entries. The returned plan is
+    /// detached. Publication must recheck all live owners and the target edge.
+    #[cfg(test)]
+    pub(super) fn place_anonymous(
+        existing: &mapping_plan,
+        retained: &[runtime_geometry],
+        window: core::ops::Range<u64>,
+        byte_length: u64,
+        budget: runtime_budget,
+    ) -> Result<Self, runtime_plan_error> {
+        budget.validate()?;
+        if window.start == 0
+            || window.start >= window.end
+            || window.end > user_address_limit
+            || !window.start.is_multiple_of(page_size)
+            || !window.end.is_multiple_of(page_size)
+        {
+            return Err(runtime_plan_error::invalid_placement_window);
+        }
+        let rounded_length = rounded_bytes(byte_length)
+            .filter(|length| *length != 0)
+            .ok_or(runtime_plan_error::invalid_extent)?;
+        if rounded_length / page_size > budget.virtual_pages {
+            return Err(runtime_plan_error::virtual_budget_exhausted);
+        }
+        let mut start = window.start;
+        while let Some(end) = start
+            .checked_add(rounded_length)
+            .filter(|end| *end <= window.end)
+        {
+            // Each skipped extent intersects this candidate. A later start
+            // still before its end intersects it too, since the length is fixed.
+            let blocking_end = existing
+                .regions()
+                .map(|region| region.extent())
+                .chain(existing.reservations().copied())
+                .map(|extent| (extent.start(), extent.end()))
+                .chain(retained.iter().map(|extent| (extent.start(), extent.end())))
+                .filter(|&(left, right)| left < end && start < right)
+                .map(|(_, right)| right)
+                .max();
+            if let Some(next) = blocking_end {
+                start = next;
+                continue;
+            }
+            return Self::new(
+                existing,
+                runtime_request {
+                    virtual_address: start,
+                    byte_length,
+                    populated_byte_length: rounded_length,
+                    permissions: page_permissions {
+                        user: true,
+                        writable: true,
+                        executable: false,
+                    },
+                },
+                budget,
+            );
+        }
+        Err(runtime_plan_error::placement_exhausted)
+    }
+
     /// Reject collisions over the complete rounded extent, including the
     /// unpopulated tail. Existing reservations are exclusions in their entirety.
     /// No existing owner, plan, allocator or address space is changed here.
@@ -108,12 +190,7 @@ impl runtime_plan {
         request: runtime_request,
         budget: runtime_budget,
     ) -> Result<Self, runtime_plan_error> {
-        if budget.virtual_pages == 0
-            || budget.data_pages == 0
-            || !(1..=table_frame_capacity).contains(&budget.table_frames)
-        {
-            return Err(runtime_plan_error::invalid_budget);
-        }
+        budget.validate()?;
         let start = request.virtual_address;
         if start == 0 || !start.is_multiple_of(page_size) || request.byte_length == 0 {
             return Err(runtime_plan_error::invalid_extent);

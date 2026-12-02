@@ -504,6 +504,162 @@ fn all_absent_tail_pages_remain_owned_against_mappings_and_reservations() {
 }
 
 #[test]
+fn anonymous_placement_skips_mappings_guards_and_the_full_retained_extent() {
+    let existing = existing_at(
+        base + 3 * page_size,
+        1,
+        &[
+            reserved_request {
+                virtual_address: base + 4 * page_size,
+                page_count: 2,
+            },
+            reserved_request {
+                virtual_address: base + page_size,
+                page_count: 1,
+            },
+        ],
+    );
+    let prior = runtime_plan::new(
+        &existing,
+        runtime_request {
+            virtual_address: base + 6 * page_size,
+            ..request(3 * page_size, page_size)
+        },
+        budget(),
+    )
+    .unwrap();
+    let exact = runtime_budget {
+        virtual_pages: 2,
+        data_pages: 2,
+        table_frames: 4,
+    };
+    for start in [base, base + 7 * page_size] {
+        let plan = runtime_plan::place_anonymous(
+            &existing,
+            &[prior.geometry()],
+            start..base + 11 * page_size,
+            2 * page_size - 1,
+            exact,
+        )
+        .unwrap();
+        let geometry = plan.geometry();
+        assert_eq!(geometry.start(), base + 9 * page_size);
+        assert_eq!(geometry.end(), base + 11 * page_size);
+        assert_eq!(geometry.populated_end(), geometry.end());
+        assert_eq!(geometry.byte_length(), 2 * page_size - 1);
+        assert_eq!(geometry.populated_byte_length(), 2 * page_size);
+        assert_eq!(
+            geometry.permissions(),
+            page_permissions {
+                user: true,
+                writable: true,
+                executable: false,
+            }
+        );
+        assert_eq!(plan.mapping().reservations().count(), 0);
+        assert_eq!(plan.mapping().data_pages(), 2);
+        assert_eq!(plan.mapping().tables().len(), 4);
+    }
+    assert_eq!(
+        runtime_plan::place_anonymous(
+            &existing,
+            &[prior.geometry()],
+            base..base + 10 * page_size,
+            2 * page_size,
+            exact,
+        ),
+        Err(runtime_plan_error::placement_exhausted)
+    );
+}
+
+#[test]
+fn anonymous_placement_checks_window_rounding_and_budgets() {
+    let existing = existing();
+    for window in [
+        0..2 * page_size,
+        base..base,
+        base + 1..base + 2 * page_size,
+        base..base + page_size + 1,
+        user_address_limit - page_size..user_address_limit + page_size,
+    ] {
+        assert_eq!(
+            runtime_plan::place_anonymous(&existing, &[], window, page_size, budget()),
+            Err(runtime_plan_error::invalid_placement_window)
+        );
+    }
+    let window = user_address_limit - 2 * page_size..user_address_limit;
+    let place = |length, budget| {
+        runtime_plan::place_anonymous(&existing, &[], window.clone(), length, budget)
+    };
+    for length in [0, u64::MAX] {
+        assert_eq!(
+            place(length, budget()),
+            Err(runtime_plan_error::invalid_extent)
+        );
+    }
+    assert_eq!(
+        place(2 * page_size + 1, budget()),
+        Err(runtime_plan_error::placement_exhausted)
+    );
+    let plan = place(2 * page_size, budget()).unwrap();
+    assert_eq!(plan.geometry().start(), window.start);
+    assert_eq!(plan.geometry().end(), window.end);
+    for short_budget in [
+        runtime_budget {
+            virtual_pages: 1,
+            ..budget()
+        },
+        runtime_budget {
+            data_pages: 1,
+            ..budget()
+        },
+        runtime_budget {
+            table_frames: 3,
+            ..budget()
+        },
+    ] {
+        assert!(place(2 * page_size, short_budget).is_err());
+    }
+    let zero_pages = runtime_budget {
+        virtual_pages: 0,
+        ..budget()
+    };
+    assert_eq!(
+        place(2 * page_size, zero_pages),
+        Err(runtime_plan_error::invalid_budget)
+    );
+}
+
+#[test]
+fn anonymous_placement_checks_table_cost_at_the_selected_address() {
+    let boundary = 0x20_0000;
+    let window_end = boundary + 2 * page_size;
+    let exact = runtime_budget {
+        virtual_pages: 2,
+        data_pages: 2,
+        table_frames: 4,
+    };
+    let existing = existing();
+    assert_eq!(
+        runtime_plan::place_anonymous(
+            &existing,
+            &[],
+            boundary - page_size..window_end,
+            2 * page_size,
+            exact,
+        ),
+        Err(runtime_plan_error::mapping(
+            plan_error::table_budget_exhausted
+        )),
+    );
+    let plan =
+        runtime_plan::place_anonymous(&existing, &[], boundary..window_end, 2 * page_size, exact)
+            .unwrap();
+    assert_eq!(plan.geometry().start(), boundary);
+    assert_eq!(plan.mapping().tables().len(), 4);
+}
+
+#[test]
 fn invalid_geometry_permissions_and_budgets_cannot_create_a_candidate() {
     for (address, length, populated) in [
         (0, 4096, 4096),

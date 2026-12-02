@@ -6,6 +6,9 @@ use crate::arch::x86_64::paging::page_permissions;
 use crate::boot_omen::memory_region;
 use std::{vec, vec::Vec};
 
+#[path = "anonymous/tests.rs"]
+mod anonymous_tests;
+
 const frames: usize = 128;
 const other_root: u64 = frames as u64 * page_size;
 const original_base: u64 = 0x400000;

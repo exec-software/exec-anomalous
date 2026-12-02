@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-11-27
+date: 2026-12-02
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -8,7 +8,15 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux checkpoint — loader descriptor close
+## Current Linux checkpoint — disjoint anonymous placement
+
+[ADR 0127](../../docs/adr/0127-plan-a-disjoint-anonymous-mapping.md)
+models a separate anonymous owner next to the live libc owner. Placement
+checks the entire reserved extent, including unbacked pages. The host model
+checks both page-table trees, checked-copy routing, and cleanup of the second
+owner while preserving the first. The loader still holds request 17 pending.
+
+## Previous Linux checkpoint — loader descriptor close
 
 [ADR 0126](../../docs/adr/0126-return-the-pinned-linux-loader-close.md)
 returns zero for `close(3)` at sequence 16. The exact descriptor is removed

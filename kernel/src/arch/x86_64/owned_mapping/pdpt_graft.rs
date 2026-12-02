@@ -13,6 +13,13 @@ const window_end: u64 = window_base + (1 << 30);
 const parent_slot: usize = 4;
 const accessed: u64 = 1 << 5;
 
+struct directory_edge {
+    table: u64,
+    slot: usize,
+    entry: u64,
+    permitted: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::arch::x86_64) enum graft_phase {
     prepared,
@@ -707,6 +714,15 @@ impl pdpt_graft {
         actual & !self.external_runtime_bits() == self.directory_entry
     }
 
+    fn external_edge(&self) -> directory_edge {
+        directory_edge {
+            table: self.parent_table,
+            slot: parent_slot,
+            entry: self.directory_entry,
+            permitted: self.external_runtime_bits(),
+        }
+    }
+
     fn candidate_runtime_bits(
         &self,
         candidate: &staged_mapping,
@@ -900,38 +916,17 @@ impl pdpt_graft {
         allow_pending: bool,
     ) -> Result<u64, graft_error> {
         self.validate_identity(caller, candidate)?;
-        caller
-            .verify_lease_geometry()
-            .map_err(graft_error::mapping)?;
         // SAFETY: Both complete owners and the authenticated current-root mode
         // remain retained; geometry is checked independently of actual entries.
         unsafe { self.verify_candidate(candidate, memory, allow_pending) }?;
-        for index in 0..caller.table_count() {
-            let table = caller.table_address(index).map_err(graft_error::mapping)?;
-            for slot in 0..entries_per_table {
-                let external = published && table == self.parent_table && slot == parent_slot;
-                let expected = if external {
-                    self.directory_entry
-                } else {
-                    caller
-                        .expected_entry(index, slot)
-                        .map_err(graft_error::mapping)?
-                };
-                let permitted = if external {
-                    self.external_runtime_bits()
-                } else {
-                    caller.permitted_runtime_bits(index, expected)
-                };
-                // SAFETY: Only retained caller-owned table pages are read; the
-                // one external edge is fixed by the authenticated graft receipt.
-                let actual = unsafe { memory.read_entry(table, slot) }
-                    .ok_or(graft_error::mapping(mapping_error::read_failed))?;
-                if actual & !permitted != expected {
-                    return Err(graft_error::mapping(mapping_error::entry_mismatch));
-                }
-            }
-        }
-        caller.root_address().ok_or(graft_error::owner_mismatch)
+        let external = self.external_edge();
+        let edges = if published {
+            core::slice::from_ref(&external)
+        } else {
+            &[]
+        };
+        // SAFETY: The exact edge has been authenticated against both owners.
+        unsafe { verify_caller_tree(caller, memory, edges) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1052,6 +1047,52 @@ impl pdpt_graft {
         }
         Ok(physical_range::new(physical, length as u64))
     }
+}
+
+/// Validate every base entry with only the independently identified external
+/// edges overlaid. An edge must name a distinct baseline-zero entry in a
+/// retained PDPT; actual PTEs never influence checked addresses or policy.
+unsafe fn verify_caller_tree(
+    caller: &staged_mapping,
+    memory: &mut impl mapping_memory,
+    edges: &[directory_edge],
+) -> Result<u64, graft_error> {
+    caller
+        .verify_lease_geometry()
+        .map_err(graft_error::mapping)?;
+    let mut matched = 0;
+    for index in 0..caller.table_count() {
+        let table = caller.table_address(index).map_err(graft_error::mapping)?;
+        for slot in 0..entries_per_table {
+            let baseline = caller
+                .expected_entry(index, slot)
+                .map_err(graft_error::mapping)?;
+            let (expected, permitted) = if let Some(edge) = edges
+                .iter()
+                .find(|edge| edge.table == table && edge.slot == slot)
+            {
+                if baseline != 0
+                    || caller.plan.tables()[index].level() != table_level::directory_pointer
+                {
+                    return Err(graft_error::invalid_geometry);
+                }
+                matched += 1;
+                (edge.entry, edge.permitted)
+            } else {
+                (baseline, caller.permitted_runtime_bits(index, baseline))
+            };
+            // SAFETY: The address derives only from the retained base lease.
+            let actual = unsafe { memory.read_entry(table, slot) }
+                .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+            if actual & !permitted != expected {
+                return Err(graft_error::mapping(mapping_error::entry_mismatch));
+            }
+        }
+    }
+    if matched != edges.len() {
+        return Err(graft_error::invalid_geometry);
+    }
+    caller.root_address().ok_or(graft_error::owner_mismatch)
 }
 
 fn table_index(
@@ -1187,5 +1228,7 @@ pub(in crate::arch::x86_64) use write::retained_content_view;
 ))]
 mod zero;
 
+#[cfg(test)]
+mod anonymous;
 #[cfg(test)]
 mod tests;
