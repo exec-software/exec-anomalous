@@ -109,7 +109,8 @@ pub struct execution {
     pub outcome: Result<i64, error>,
     pub statistics: statistics,
     pub edition_identity: [u8; 32],
-    /// Physical edition line at return/refusal, or zero for invalid limits.
+    /// The physical line for text and the encoded source line for binary.
+    /// Zero means no diagnostic line is available.
     pub line: usize,
 }
 

@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded binary NIL v3 execution (2026-12-03)
+
+[ADR 0139](../adr/0139-qualify-bounded-binary-nil-v3-execution.md) adds
+host profile 22. Authored Matrix and Ny v3 editions match their text
+twins and the pinned VM on return values and all console bytes. Their
+production envelopes bind the original binary, main intent and required
+console service. Both retained Antimatter Next editions exceed the
+64 KiB execution cap. See the
+[Binary NIL v3 Execution Log](../../notebook/Development/2026-12-03%20Binary%20NIL%20v3%20Execution%20Log.md).
+
 ## Antimatter binary NIL v3 inventory (2026-12-03)
 
 [ADR 0138](../adr/0138-inspect-antimatter-binary-nil-v3.md) qualifies a

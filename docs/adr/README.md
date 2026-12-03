@@ -142,3 +142,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0136: Qualify bounded choice record fields](0136-qualify-bounded-choice-record-fields.md) — Accepted experimental host profile 20 for canonical Option and Result values, typed payloads and decoded text equality.
 - [0137: Qualify bounded binary NIL v5](0137-qualify-bounded-binary-nil-v5.md) — Accepted experimental host profile 21 for exact binary admission, shared v3/v5 framing, and source-debug parity.
 - [0138: Inspect Antimatter binary NIL v3](0138-inspect-antimatter-binary-nil-v3.md) — Accepted bounded host inspection of the v3 package's types, instructions and service operands.
+- [0139: Qualify bounded binary NIL v3 execution](0139-qualify-bounded-binary-nil-v3-execution.md) — Accepted experimental host profile 22 for exact compiler-authored v3 editions under the console grant.
