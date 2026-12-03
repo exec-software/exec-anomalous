@@ -440,6 +440,139 @@ end class"#;
     });
 }
 
+#[test]
+fn disjoint_base_views_share_one_object_with_separate_fields_and_dispatch() {
+    with_storage(|| {
+        let layouts = r#"struct sample::reader
+    level: i64
+end struct
+struct sample::tagged
+    tag: String
+end struct
+struct sample::joined
+    bonus: i64
+    tag: String
+    level: i64
+end struct
+class sample::reader 0
+    method read_level sample::reader::read_level "sample::reader" "i64" 1 0 0
+end class
+class sample::tagged 0
+    method tag_of sample::tagged::tag_of "sample::tagged" "text" 0 0 0
+end class
+class sample::joined 0
+    base sample::reader
+    base sample::tagged
+    method read_level sample::joined::read_level "sample::joined" "i64" 1 0 0
+    method identity sample::joined::identity "sample::joined" "text" 0 0 0
+end class"#;
+        let mut methods = helper(
+            "sample::reader::read_level",
+            "(self: sample::reader)",
+            "i64",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nGET_FIELD level\nRET",
+        );
+        methods.push_str(&helper(
+            "sample::tagged::tag_of",
+            "(self: sample::tagged)",
+            "text",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nGET_FIELD tag\nRET",
+        ));
+        methods.push_str(&helper(
+            "sample::joined::read_level",
+            "(self: sample::joined)",
+            "i64",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nGET_FIELD level\n\
+             LOAD_LOCAL self\nGET_FIELD bonus\nADD i64\nRET",
+        ));
+        methods.push_str(&helper(
+            "sample::joined::identity",
+            "(self: sample::joined)",
+            "text",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nCALL_METHOD sample::joined tag_of 1\nRET",
+        ));
+        let edition = source_with_layouts(
+            "NEW_STRUCT sample::joined\nPUSH_CONST 40\nSET_FIELD bonus\nSTORE_LOCAL full\n\
+             LOAD_LOCAL full\nCLASS_UPCAST sample::reader\nSTORE_LOCAL first\n\
+             LOAD_LOCAL full\nCLASS_UPCAST sample::tagged\nSTORE_LOCAL second\n\
+             LOAD_LOCAL first\nPUSH_CONST 9\nSET_FIELD level\nPOP\n\
+             LOAD_LOCAL second\nPUSH_CONST_STR S0\nPUSH_CONST_STR S1\nSTR_CONCAT\nSET_FIELD tag\nPOP\n\
+             LOAD_LOCAL first\nCALL_METHOD sample::reader read_level 1\nCALL println 1\n\
+             LOAD_LOCAL full\nCALL_METHOD sample::joined identity 1\nCALL println 1\n\
+             LOAD_LOCAL second\nCALL_METHOD sample::tagged tag_of 1\nCALL println 1\n\
+             LOAD_LOCAL full\nGET_FIELD level\nRET",
+            &methods,
+            layouts,
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::disjoint_classes::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::disjoint_classes::admit(&image[..size], 1, &mut validation)
+                .unwrap();
+        assert_eq!(admitted.profile(), 19);
+
+        let program = admitted.program();
+        let layouts = program.record_layouts();
+        let level = layouts[0].field_ids()[0];
+        let tag = layouts[1].field_ids()[0];
+        let bonus = layouts[2].field_ids()[0];
+        let mut workspace = Box::new(execution_workspace::new());
+        let record = workspace.records.allocate(program, 2).unwrap();
+        let reader = workspace.records.upcast(program, record, 0).unwrap();
+        let tagged = workspace.records.upcast(program, record, 1).unwrap();
+        for (view, hidden) in [
+            (reader, tag),
+            (tagged, level),
+            (reader, bonus),
+            (tagged, bonus),
+        ] {
+            assert!(matches!(
+                workspace.records.get(program, view, hidden),
+                Err(error::invalid_state)
+            ));
+        }
+        for (view, other) in [(reader, 1), (tagged, 0)] {
+            assert!(matches!(
+                workspace.records.upcast(program, view, other),
+                Err(error::invalid_state)
+            ));
+        }
+        assert_eq!(
+            workspace
+                .records
+                .set(program, reader, level, value::text("wrong")),
+            Err(error::invalid_state)
+        );
+        assert_eq!(
+            workspace
+                .records
+                .set(program, tagged, tag, value::integer(4)),
+            Err(error::invalid_state)
+        );
+        assert!(matches!(
+            workspace.records.get(program, record, level),
+            Ok(value::integer(0))
+        ));
+        assert!(matches!(
+            workspace.records.get(program, record, tag),
+            Err(error::record_uninitialized)
+        ));
+
+        let mut sink = recorder::default();
+        let result = execute(&admitted, limits::default(), &mut workspace, &mut sink);
+        assert_eq!(result.outcome, Ok(9));
+        assert_eq!(result.statistics.console_calls, 3);
+        assert_eq!(sink.output, b"49\nhello world\nhello world\n");
+        assert_cleared(&workspace);
+    });
+}
+
 fn run(edition: &[u8], ceiling: u64, budget: limits, sink: &mut recorder) -> execution {
     let mut validation = Box::new(validation_workspace::new());
     let mut image = vec![0; maximum_image_bytes];
