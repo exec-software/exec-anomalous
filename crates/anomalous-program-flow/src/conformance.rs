@@ -313,6 +313,22 @@ pub fn validate_binary_v3_text_bytes<'a, 'w>(
     )
 }
 
+/// Validate bounded v3 immutable integer and text arrays under an explicit ceiling.
+pub fn validate_binary_v3_immutable_arrays<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_immutable_arrays,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

@@ -385,23 +385,46 @@ fn integer_text_conformance_checks_the_value_kind_under_a_zero_ceiling() {
     });
 }
 
-fn text_bytes_edition(body: &[(&str, &[&str])]) -> Vec<u8> {
-    let mut functions = Vec::from(1u32.to_le_bytes());
+fn annotated_v3_edition(
+    body: &[(&str, &[&str])],
+    intent: &str,
+    helper: Option<(&str, &str)>,
+) -> Vec<u8> {
+    let mut functions = Vec::from((1 + u32::from(helper.is_some())).to_le_bytes());
     string(&mut functions, "main");
     functions.extend([0; 8]); // No parameters or generic parameters.
     string(&mut functions, "i64");
     functions.extend([0; 8]); // No flags or declaration line.
     functions.extend(1u32.to_le_bytes());
-    string(&mut functions, "@ai_context(\"Check text bytes\")");
+    string(&mut functions, intent);
     let body_length = body.len() as u32;
     functions.extend(body_length.to_le_bytes());
     for &(opcode, args) in body {
         instruction(&mut functions, opcode, args, 11);
     }
+    if let Some((parameter, result)) = helper {
+        // A declared two-argument function returns its array unchanged.
+        string(&mut functions, "array__push");
+        functions.extend(2u32.to_le_bytes());
+        string(&mut functions, parameter);
+        string(&mut functions, "index: i64");
+        functions.extend(0u32.to_le_bytes()); // No generic parameters.
+        string(&mut functions, result);
+        functions.extend([0; 12]); // No flags, declaration line or annotations.
+        functions.extend(4u32.to_le_bytes());
+        instruction(&mut functions, "STORE_LOCAL", &["index"], 12);
+        instruction(&mut functions, "STORE_LOCAL", &["values"], 12);
+        instruction(&mut functions, "LOAD_LOCAL", &["values"], 13);
+        instruction(&mut functions, "RET", &[], 13);
+    }
     let mut constants = Vec::from(1u32.to_le_bytes());
     string(&mut constants, "S0");
     string(&mut constants, "é");
     framed_edition(version::v3, &functions, &constants, body_length)
+}
+
+fn text_bytes_edition(body: &[(&str, &[&str])]) -> Vec<u8> {
+    annotated_v3_edition(body, "@ai_context(\"Check text bytes\")", None)
 }
 
 #[test]
@@ -486,5 +509,196 @@ fn text_byte_operations_validate_the_receiver_and_signed_index_kinds() {
                 Some(error::syntax)
             );
         }
+    });
+}
+
+#[test]
+fn immutable_array_admission_binds_the_wire_edition_and_requires_no_grant() {
+    use binary_v3::{immutable_arrays, text_bytes};
+
+    checked(|| {
+        let mut body = vec![("PUSH_CONST", &["42"][..]); crate::maximum_array_literal_values];
+        let maximum = std::format!("{}", crate::maximum_array_literal_values);
+        let literal = [maximum.as_str(), "i64"];
+        body.extend([
+            ("NEW_ARRAY_LITERAL", &literal[..]),
+            ("PUSH_CONST", &["0"]),
+            ("CALL", &["array__push", "2"]),
+            ("LEN", &[]),
+            ("POP", &[]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("NEW_ARRAY_LITERAL", &["1", "text"]),
+            ("PUSH_CONST", &["0"]),
+            ("GET_INDEX", &[]),
+            ("STRLEN", &[]),
+            ("RET", &[]),
+        ]);
+        let edition = annotated_v3_edition(
+            &body,
+            "@ai_context(\"Read arrays\")",
+            Some(("values: array<i64>", "array<i64>")),
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        assert_eq!(
+            text_bytes::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::unsupported)
+        );
+        assert_eq!(
+            immutable_arrays::encode(
+                &binary_edition(version::v5, true),
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::version)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length = immutable_arrays::encode(
+            &edition,
+            &mut image,
+            &mut scratch,
+            &mut validation_workspace::new(),
+        )
+        .unwrap();
+        let package = &image[..length];
+        assert_eq!(
+            text_bytes::admit(
+                package,
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new(),
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let mut workspace = validation_workspace::new();
+        let witness =
+            immutable_arrays::admit(package, 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 25);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Read arrays");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let instructions = &witness.program().instructions()[crate::maximum_array_literal_values..];
+        assert_eq!(
+            instructions[0].operation,
+            operation::array_literal {
+                count: crate::maximum_array_literal_values,
+                element: crate::kind::integer,
+            }
+        );
+        assert_eq!(instructions[2].operation, operation::call(1));
+        assert_eq!(instructions[3].operation, operation::array_len);
+        assert_eq!(instructions[8].operation, operation::array_get);
+        assert_eq!(instructions[8].line, 11);
+        assert_eq!(instructions[9].operation, operation::text_byte_length);
+    });
+}
+
+#[test]
+fn immutable_array_admission_checks_the_exact_wire_forms_and_array_kinds() {
+    use binary_v3::immutable_arrays;
+
+    checked(|| {
+        let over_maximum = std::format!("{}", crate::maximum_array_literal_values + 1);
+        let invalid: &[(&str, &[&str], error)] = &[
+            (
+                "NEW_ARRAY_LITERAL",
+                &[over_maximum.as_str(), "i64"],
+                error::limit,
+            ),
+            ("NEW_ARRAY_LITERAL", &["-1", "i64"], error::syntax),
+            ("NEW_ARRAY_LITERAL", &["0", "i32"], error::unsupported),
+            ("NEW_ARRAY_LITERAL", &["0", "u8"], error::unsupported),
+            ("NEW_ARRAY_LITERAL", &["0"], error::syntax),
+            ("NEW_ARRAY_LITERAL", &["1", "text"], error::syntax),
+            ("LEN", &["i64"], error::syntax),
+            ("LEN", &[], error::syntax),
+            ("GET_INDEX", &["i64"], error::syntax),
+            ("SET_INDEX", &[], error::unsupported),
+            ("ALLOC", &["i64"], error::unsupported),
+            ("FREE", &[], error::unsupported),
+        ];
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut encode = |edition: &[u8]| {
+            immutable_arrays::encode(
+                edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            )
+        };
+        let intent = "@ai_context(\"Check array forms\")";
+        for &(opcode, args, expected) in invalid {
+            let body = [("PUSH_CONST", &["0"][..]), (opcode, args), ("RET", &[])];
+            let edition = annotated_v3_edition(&body, intent, None);
+            assert_eq!(encode(&edition), Err(expected), "{opcode} {args:?}");
+        }
+        let body = [
+            ("NEW_ARRAY_LITERAL", &["0", "text"][..]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("GET_INDEX", &[]),
+            ("POP", &[]),
+            ("PUSH_CONST", &["0"]),
+            ("RET", &[]),
+        ];
+        let edition = annotated_v3_edition(&body, intent, None);
+        assert_eq!(encode(&edition), Err(error::syntax));
+        let body = [("PUSH_CONST", &["0"][..]), ("RET", &[])];
+        for signature in [
+            ("values: array<i32>", "array<i64>"),
+            ("values: array<array<i64>>", "array<i64>"),
+            ("values: array<i64>", "array<i32>"),
+            ("values: array<i64>", "array< i64 >"),
+        ] {
+            let edition = annotated_v3_edition(&body, intent, Some(signature));
+            assert_eq!(encode(&edition), Err(error::syntax), "{signature:?}");
+        }
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[test]
+fn immutable_array_admission_keeps_the_undeclared_push_fallback_closed() {
+    use binary_v3::immutable_arrays;
+
+    checked(|| {
+        let edition = annotated_v3_edition(
+            &[
+                ("NEW_ARRAY_LITERAL", &["0", "i64"]),
+                ("PUSH_CONST", &["42"]),
+                ("CALL", &["array__push", "2"]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            "@ai_context(\"Check array append resolution\")",
+            None,
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            immutable_arrays::encode(&edition, &mut image, &mut scratch, &mut workspace),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let decoded =
+            super::lowering::lower(&edition, &mut scratch, profile::v3_immutable_arrays).unwrap();
+        let mut text_workspace = validation_workspace::new();
+        let length = choice_records::encode(decoded, &mut image, &mut text_workspace).unwrap();
+        let witness = choice_records::admit(&image[..length], 0, &mut text_workspace).unwrap();
+        assert_eq!(
+            witness.program().instructions()[2].operation,
+            operation::array_push
+        );
     });
 }

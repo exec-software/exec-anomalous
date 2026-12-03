@@ -113,6 +113,13 @@ fn lower_records(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), erro
     rows.finish()
 }
 
+fn signature_kind(kind: &str, profile: profile) -> Result<(), error> {
+    if profile == profile::v3_immutable_arrays && matches!(kind, "array<i64>" | "array<text>") {
+        return Ok(());
+    }
+    record_identifier(kind)
+}
+
 fn lower_functions(
     mut rows: cursor<'_>,
     mut debug: Option<cursor<'_>>,
@@ -135,11 +142,11 @@ fn lower_functions(
             let (left, right) = rows.string()?.split_once(':').ok_or(error::syntax)?;
             (*name, *kind) = (trim(left), trim(right));
             identifier(name)?;
-            record_identifier(kind)?;
+            signature_kind(kind, profile)?;
         }
         empty_table(&mut rows)?; // Only closed serialized functions can execute.
         let result = rows.string()?;
-        record_identifier(result)?;
+        signature_kind(result, profile)?;
         if rows.u32()? != 0 {
             return Err(error::unsupported); // Inline and test metadata are outside this profile.
         }
@@ -227,7 +234,7 @@ fn lower_annotations(
             text.put(format_args!("{annotation}\n"))?;
             Ok(None)
         }
-        1 if profile == profile::v3_text_bytes && name == "nil__std__text__byte_at" => {
+        1 if profile.text_byte_ops() && name == "nil__std__text__byte_at" => {
             if parameters != [("s", "text"), ("index", "i64")]
                 || result != "i64"
                 || rows.string()? != "@intrinsic(\"text.byte_at\")"
@@ -373,13 +380,13 @@ fn lower_instruction(
         "INTEROP_CALL" if profile.integer_text_ops() => {
             lower_interop_call(rows, text, count, profile)?;
         }
-        "STRLEN" if profile == profile::v3_text_bytes => {
+        "STRLEN" if profile.text_byte_ops() => {
             if count != 0 {
                 return Err(error::syntax);
             }
             text.put(format_args!("    STRLEN"))?;
         }
-        _ => lower_standard_instruction(rows, text, opcode, count)?,
+        _ => lower_standard_instruction(rows, text, opcode, count, profile)?,
     }
     let source_line = line(rows)?;
     if source_line != 0 {
@@ -393,6 +400,7 @@ fn lower_standard_instruction(
     text: &mut writer<'_>,
     opcode: &str,
     count: u32,
+    profile: profile,
 ) -> Result<(), error> {
     let exact_count = match opcode {
         "CMP_EQ" | "CMP_NE" | "CMP_LT" | "CMP_LE" | "CMP_GT" | "CMP_GE" | "NOT" | "STR_CONCAT"
@@ -402,6 +410,8 @@ fn lower_standard_instruction(
         | "SUB" | "MUL" | "DIV" | "MOD" | "BIT_AND" | "BIT_OR" | "BIT_XOR" | "SHL" | "SHR"
         | "NEW_STRUCT" | "GET_FIELD" | "SET_FIELD" | "LABEL" | "JMP" | "JMP_IF" | "JMP_IF_NOT" => 1,
         "CALL" => 2,
+        "NEW_ARRAY_LITERAL" if profile == profile::v3_immutable_arrays => 2,
+        "LEN" | "GET_INDEX" if profile == profile::v3_immutable_arrays => 0,
         _ => return Err(error::unsupported),
     };
     if count != exact_count {
@@ -448,7 +458,7 @@ fn lower_interop_call(
             // explicit CAST i32 in the wire stream narrows the integer.
             text.put(format_args!("    CAST text"))
         }
-        ["intrinsic", "text.byte_at", "2", "i64"] if profile == profile::v3_text_bytes => text.put(
+        ["intrinsic", "text.byte_at", "2", "i64"] if profile.text_byte_ops() => text.put(
             format_args!("    INTEROP_CALL intrinsic text.byte_at 2 i64"),
         ),
         _ => Err(error::unsupported),

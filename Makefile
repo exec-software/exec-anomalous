@@ -389,6 +389,7 @@ check:
 	python3 scripts/program_binary_v3_execution_proof.py --self-test
 	python3 scripts/program_binary_v3_integer_text_proof.py --self-test
 	python3 scripts/program_binary_v3_text_bytes_proof.py --self-test
+	python3 scripts/program_binary_v3_immutable_arrays_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

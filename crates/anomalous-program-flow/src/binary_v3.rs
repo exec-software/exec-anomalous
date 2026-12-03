@@ -10,6 +10,9 @@ use crate::{error, identifier, sha256, unsigned};
 mod admission;
 mod instructions;
 
+/// Profile-25 v3 admission with immutable integer and text arrays.
+pub mod immutable_arrays;
+
 /// Profile-23 v3 admission with bounded integer-to-text interop.
 pub mod integer_text;
 

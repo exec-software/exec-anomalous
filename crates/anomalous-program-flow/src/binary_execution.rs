@@ -19,6 +19,7 @@ pub(super) enum profile {
     v3,
     v3_integer_text,
     v3_text_bytes,
+    v3_immutable_arrays,
 }
 
 impl profile {
@@ -28,18 +29,28 @@ impl profile {
             Self::v3 => 22,
             Self::v3_integer_text => 23,
             Self::v3_text_bytes => 24,
+            Self::v3_immutable_arrays => 25,
         }
     }
 
     const fn wire_version(self) -> version {
         match self {
             Self::v5 => version::v5,
-            Self::v3 | Self::v3_integer_text | Self::v3_text_bytes => version::v3,
+            Self::v3 | Self::v3_integer_text | Self::v3_text_bytes | Self::v3_immutable_arrays => {
+                version::v3
+            }
         }
     }
 
     const fn integer_text_ops(self) -> bool {
-        matches!(self, Self::v3_integer_text | Self::v3_text_bytes)
+        matches!(
+            self,
+            Self::v3_integer_text | Self::v3_text_bytes | Self::v3_immutable_arrays
+        )
+    }
+
+    const fn text_byte_ops(self) -> bool {
+        matches!(self, Self::v3_text_bytes | Self::v3_immutable_arrays)
     }
 }
 
@@ -105,6 +116,7 @@ pub(super) fn parse<'a>(
         purpose,
         match profile {
             profile::v3_text_bytes => edition_syntax::binary_text_bytes,
+            profile::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
             _ => edition_syntax::binary,
         },
     )
