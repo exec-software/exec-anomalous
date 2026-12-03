@@ -28,7 +28,7 @@ pub const maximum_text_bytes: usize = 65536;
 /// Array and buffer descriptors and backing cells are charged for the run.
 pub const maximum_arrays: usize = 128;
 pub const maximum_array_elements: usize = 1024;
-/// Mutable records retain descriptors and typed integer/record fields for a run.
+/// Mutable records retain descriptors and typed fields for one run.
 pub const maximum_records: usize = 128;
 pub const maximum_record_fields: usize = 1024;
 
@@ -105,7 +105,7 @@ pub struct execution_workspace<'a> {
     line: usize,
     text: text_arena,
     arrays: array_arena<'a>,
-    records: record_arena,
+    records: record_arena<'a>,
     globals: [Option<i64>; maximum_global_slots],
 }
 
@@ -548,13 +548,10 @@ impl<'a> execution_workspace<'a> {
                 operation::generated_fallthrough => return Err(error::generated_fallthrough),
                 operation::console { newline } | operation::builtin_console { newline } => {
                     let item = self.pop()?;
+                    let builtin =
+                        matches!(instruction.operation, operation::builtin_console { .. });
                     match item {
-                        value::float(bits)
-                            if matches!(
-                                instruction.operation,
-                                operation::builtin_console { .. }
-                            ) =>
-                        {
+                        value::float(bits) if builtin => {
                             let decimal = float_console::format(bits)?;
                             publish_decoded_console(
                                 decimal.bytes(),
@@ -566,6 +563,15 @@ impl<'a> execution_workspace<'a> {
                                 sink,
                             )?;
                         }
+                        value::boolean(flag) if builtin => publish_decoded_console(
+                            if flag { b"1" } else { b"0" },
+                            newline,
+                            identity,
+                            granted,
+                            budget.output_bytes,
+                            &mut self.stats,
+                            sink,
+                        )?,
                         value::boolean(_)
                         | value::byte(_)
                         | value::float(_)

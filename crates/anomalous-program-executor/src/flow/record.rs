@@ -1,7 +1,7 @@
 //! Shared nominal records. Handles alias typed fields for one execution;
 //! returning from a function does not reclaim or duplicate a record.
 
-use super::{error, kind, maximum_record_fields, maximum_records, program, value};
+use super::{error, kind, maximum_record_fields, maximum_records, program, text_span, value};
 
 #[derive(Clone, Copy)]
 pub(super) struct record_handle {
@@ -15,12 +15,14 @@ impl record_handle {
     }
 }
 
-/// Child references are handles, never embedded records. Forward references and
-/// cycles need no recursive allocation, traversal, drop or reclamation.
+/// Child records and computed text retain run-local handles. Literal text
+/// keeps the immutable edition borrow. No field duplicates its backing.
 #[derive(Clone, Copy)]
-enum field_cell {
+enum field_cell<'a> {
     integer(i64),
     record(record_handle),
+    text(&'a str),
+    computed_text(text_span),
     uninitialized,
 }
 
@@ -31,14 +33,14 @@ struct descriptor {
     layout: u8,
 }
 
-pub(super) struct record_arena {
+pub(super) struct record_arena<'a> {
     descriptors: [Option<descriptor>; maximum_records],
-    fields: [field_cell; maximum_record_fields],
+    fields: [field_cell<'a>; maximum_record_fields],
     used: usize,
     count: usize,
 }
 
-impl record_arena {
+impl<'a> record_arena<'a> {
     pub(super) const fn new() -> Self {
         Self {
             descriptors: [None; maximum_records],
@@ -67,7 +69,7 @@ impl record_arena {
         let length = declaration.field_ids().len();
         if declaration.field_kinds().len() != length
             || declaration.field_kinds().iter().any(|field| match field {
-                kind::integer => false,
+                kind::integer | kind::text => false,
                 kind::record(child) => program.record_layouts().get(usize::from(*child)).is_none(),
                 _ => true,
             })
@@ -149,7 +151,7 @@ impl record_arena {
         Ok((descriptor.start + offset, expected))
     }
 
-    pub(super) fn get<'a>(
+    pub(super) fn get(
         &self,
         program: &program<'_>,
         handle: record_handle,
@@ -162,7 +164,11 @@ impl record_arena {
                 self.validate_handle(program, child)?;
                 Ok(value::record(child))
             }
-            (field_cell::uninitialized, kind::record(_)) => Err(error::record_uninitialized),
+            (field_cell::text(escaped), kind::text) => Ok(value::text(escaped)),
+            (field_cell::computed_text(span), kind::text) => Ok(value::computed_text(span)),
+            (field_cell::uninitialized, kind::record(_) | kind::text) => {
+                Err(error::record_uninitialized)
+            }
             _ => Err(error::invalid_state),
         }
     }
@@ -172,7 +178,7 @@ impl record_arena {
         program: &program<'_>,
         handle: record_handle,
         field: u8,
-        item: value<'_>,
+        item: value<'a>,
     ) -> Result<(), error> {
         let (address, expected) = self.address(program, handle, field)?;
         let cell = match (item, expected) {
@@ -181,10 +187,11 @@ impl record_arena {
                 self.validate_handle(program, child)?;
                 field_cell::record(child)
             }
+            (value::text(escaped), kind::text) => field_cell::text(escaped),
+            (value::computed_text(span), kind::text) => field_cell::computed_text(span),
             _ => return Err(error::invalid_state),
         };
-        // Validate receiver, field, exact child layout and live child identity
-        // before mutation. A copied handle preserves the same shared child.
+        // Validate the exact field type and any child identity before mutation.
         self.fields[address] = cell;
         Ok(())
     }

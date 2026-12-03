@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-15 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-16 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -51,6 +51,7 @@ enum parse_profile {
     hygienic_locals,
     indexed_storage,
     boolean_control,
+    cross_book,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +88,7 @@ impl parse_profile {
             Self::hygienic_locals => hygienic_locals::derivation_profile,
             Self::indexed_storage => indexed_storage::derivation_profile,
             Self::boolean_control => boolean_control::derivation_profile,
+            Self::cross_book => cross_book::derivation_profile,
         }
     }
 
@@ -106,6 +108,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -124,6 +127,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -141,6 +145,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -157,6 +162,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -172,6 +178,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -186,6 +193,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -199,6 +207,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -210,6 +219,7 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
@@ -220,18 +230,25 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
     }
 
     const fn hygienic_local_forms(self) -> bool {
         matches!(
             self,
-            Self::hygienic_locals | Self::indexed_storage | Self::boolean_control
+            Self::hygienic_locals
+                | Self::indexed_storage
+                | Self::boolean_control
+                | Self::cross_book
         )
     }
 
     const fn indexed_storage_forms(self) -> bool {
-        matches!(self, Self::indexed_storage | Self::boolean_control)
+        matches!(
+            self,
+            Self::indexed_storage | Self::boolean_control | Self::cross_book
+        )
     }
 
     const fn source_debug_forms(self) -> bool {
@@ -243,7 +260,12 @@ impl parse_profile {
                 | Self::hygienic_locals
                 | Self::indexed_storage
                 | Self::boolean_control
+                | Self::cross_book
         )
+    }
+
+    const fn boolean_control_forms(self) -> bool {
+        matches!(self, Self::boolean_control | Self::cross_book)
     }
 }
 
@@ -436,6 +458,9 @@ pub mod indexed_storage;
 
 /// Explicit profile-15 boolean control, normalized local joins and f64 builtin output.
 pub mod boolean_control;
+
+/// Explicit profile-16 text fields, concrete class markers and boolean builtin output.
+pub mod cross_book;
 
 /// Raw host language checks, deliberately separate from manifest admission.
 #[cfg(feature = "host_conformance")]
@@ -794,7 +819,7 @@ impl local_type {
     fn merge(self, incoming: Self, profile: parse_profile) -> Result<Self, error> {
         if self == incoming {
             Ok(self)
-        } else if profile == parse_profile::boolean_control
+        } else if profile.boolean_control_forms()
             && self.boolean_integer_member()
             && incoming.boolean_integer_member()
         {
@@ -854,9 +879,7 @@ impl flow_state {
     }
     fn truth(&mut self, profile: parse_profile) -> Result<(), error> {
         let value = self.pop()?;
-        if value != kind::integer
-            && !(profile == parse_profile::boolean_control && value == kind::boolean)
-        {
+        if value != kind::integer && !(profile.boolean_control_forms() && value == kind::boolean) {
             return Err(error::syntax);
         }
         Ok(())
@@ -967,12 +990,21 @@ impl<'a> validation_workspace<'a> {
         let mut pending_context: Option<&'a str> = None;
         let mut active: Option<usize> = None;
         let mut active_record: Option<usize> = None;
+        let mut active_class = false;
+        let mut marked_classes = [false; maximum_record_layouts];
         let mut enum_section = false;
         let mut active_enum: Option<usize> = None;
         let mut pending_debug: Option<&'a str> = None;
         for (line_number, raw) in lines {
             let line = trim(raw);
             if line.is_empty() {
+                continue;
+            }
+            if active_class {
+                if line != "end class" {
+                    return Err(error::unsupported);
+                }
+                active_class = false;
                 continue;
             }
             if profile.source_debug_forms() && source_debug::is_record(line) {
@@ -1139,6 +1171,33 @@ impl<'a> validation_workspace<'a> {
                 active_record = Some(index);
                 continue;
             }
+            if let Some(header) = line
+                .strip_prefix("class ")
+                .filter(|_| profile == parse_profile::cross_book)
+            {
+                if !records || declaration || self.plan.function_count != 0 {
+                    return Err(error::syntax);
+                }
+                if pending_context.is_some() {
+                    return Err(error::intent);
+                }
+                // The compiler emits a plain nominal name and an abstract
+                // flag. In this subset the existing layout carries identity.
+                let name = header.strip_suffix(" 0").ok_or(error::unsupported)?;
+                record_identifier(name)?;
+                let index = self
+                    .plan
+                    .record_layouts()
+                    .iter()
+                    .position(|layout| layout.name == name)
+                    .ok_or(error::unsupported)?;
+                if marked_classes[index] {
+                    return Err(error::syntax);
+                }
+                marked_classes[index] = true;
+                active_class = true;
+                continue;
+            }
             if let Some(name) = line.strip_prefix("enum ").filter(|_| profile.enum_forms()) {
                 if !enum_section || declaration || self.plan.function_count != 0 {
                     return Err(error::syntax);
@@ -1186,7 +1245,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::limit);
                 }
                 if index == 0 && profile.nested_record_forms() {
-                    self.resolve_record_fields()?;
+                    self.resolve_record_fields(profile)?;
                 }
                 let mut function = parse_function(
                     header,
@@ -1309,6 +1368,7 @@ impl<'a> validation_workspace<'a> {
         if !module
             || active.is_some()
             || active_record.is_some()
+            || active_class
             || active_enum.is_some()
             || pending_debug.is_some()
             || declaration
@@ -1656,13 +1716,15 @@ impl<'a> validation_workspace<'a> {
         Ok(index as u8)
     }
 
-    fn resolve_record_fields(&mut self) -> Result<(), error> {
+    fn resolve_record_fields(&mut self, profile: parse_profile) -> Result<(), error> {
         let mut declaration = 0;
         for owner in 0..self.plan.record_count {
             for field in 0..self.plan.records[owner].field_count {
                 let name = self.record_field_types[declaration];
                 let value = if name == "i64" {
                     kind::integer
+                } else if name == "String" && profile == parse_profile::cross_book {
+                    kind::text
                 } else {
                     let target = self
                         .plan
@@ -1755,7 +1817,7 @@ impl<'a> validation_workspace<'a> {
                             if count != 1 {
                                 return Err(error::unsupported);
                             }
-                            if profile == parse_profile::boolean_control {
+                            if profile.boolean_control_forms() {
                                 operation::builtin_console { newline }
                             } else {
                                 operation::console { newline }
@@ -2103,7 +2165,10 @@ impl<'a> validation_workspace<'a> {
                         }
                     }
                     operation::builtin_console { .. } => {
-                        if !matches!(state.pop()?, kind::integer | kind::text | kind::float) {
+                        let value = state.pop()?;
+                        if !matches!(value, kind::integer | kind::text | kind::float)
+                            && !(profile == parse_profile::cross_book && value == kind::boolean)
+                        {
                             return Err(error::syntax);
                         }
                     }
@@ -2747,3 +2812,6 @@ mod indexed_storage_tests;
 
 #[cfg(test)]
 mod boolean_control_tests;
+
+#[cfg(test)]
+mod cross_book_tests;

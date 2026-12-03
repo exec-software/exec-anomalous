@@ -20,7 +20,13 @@ The SDK-built native vessel now passes delivered session input from Ny to
 Matrix after yielding, then submits the reply through the native console
 rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
-records the measured artifact and the next interpreter checkpoint.
+records the measured artifact and Linux application reference.
+
+[ADR 0132](../../docs/adr/0132-qualify-bounded-cross-book-extension.md)
+advances the host interpreter to 22 of 45 Matrix corpus invocations and 16
+of 38 roots. The unchanged `cross-book-extension.matrix` edition returns
+zero and matches all 27 console bytes. See the
+[Cross-book Extension Log](../Development/2026-12-02%20Cross-book%20Extension%20Log.md).
 
 ## Paused Linux ELF checkpoint — task ID registration
 
@@ -165,7 +171,7 @@ neighbours. The [Pinned Executable Mapping Log](../Development/2026-11-21%20Pinn
 records the proof, the 33 passing jobs, and the separate application CPU
 fixture's TCG limitation reproduced on the starting commit.
 
-## Current host checkpoint — boolean control and floating-point console output
+## Previous host checkpoint — boolean control and floating-point console output
 
 [ADR 0119](../../docs/adr/0119-add-boolean-control-and-float-console.md)
 adds host profile 15 for boolean branches, `NOT`, and checked
