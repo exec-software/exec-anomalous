@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-24 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-25 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -72,13 +72,23 @@ enum edition_syntax {
     binary,
     #[cfg(not(target_os = "none"))]
     binary_text_bytes,
+    #[cfg(not(target_os = "none"))]
+    binary_immutable_arrays,
 }
 
 impl edition_syntax {
     const fn text_byte_ops(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_bytes => true,
+            Self::binary_text_bytes | Self::binary_immutable_arrays => true,
+            _ => false,
+        }
+    }
+
+    const fn immutable_arrays(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_immutable_arrays => true,
             _ => false,
         }
     }
@@ -1632,7 +1642,7 @@ impl<'a> validation_workspace<'a> {
             // as dispatch metadata.
             self.plan.classes.reset();
         }
-        self.resolve(profile)?;
+        self.resolve(profile, syntax)?;
         self.validate_flow(profile)
     }
 
@@ -1934,7 +1944,12 @@ impl<'a> validation_workspace<'a> {
             line: match (syntax, source_line) {
                 (edition_syntax::text, _) => physical_line,
                 #[cfg(not(target_os = "none"))]
-                (edition_syntax::binary | edition_syntax::binary_text_bytes, line) => line,
+                (
+                    edition_syntax::binary
+                    | edition_syntax::binary_text_bytes
+                    | edition_syntax::binary_immutable_arrays,
+                    line,
+                ) => line,
             },
         };
         self.plan.instruction_count += 1;
@@ -2111,7 +2126,7 @@ impl<'a> validation_workspace<'a> {
         Ok(())
     }
 
-    fn resolve(&mut self, profile: parse_profile) -> Result<(), error> {
+    fn resolve(&mut self, profile: parse_profile, syntax: edition_syntax) -> Result<(), error> {
         for index in 0..self.plan.function_count {
             let key = self.plan.functions[index].signature_types;
             let arity = self.plan.functions[index].parameter_count;
@@ -2192,7 +2207,10 @@ impl<'a> validation_workspace<'a> {
                             } else {
                                 operation::console { newline }
                             }
-                        } else if profile.indexed_storage_forms() && name == "array__push" {
+                        } else if profile.indexed_storage_forms()
+                            && !syntax.immutable_arrays()
+                            && name == "array__push"
+                        {
                             if count != 2 {
                                 return Err(error::unsupported);
                             }

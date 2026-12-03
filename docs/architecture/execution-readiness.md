@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 immutable arrays (2026-12-03)
+
+[ADR 0142](../adr/0142-qualify-bounded-v3-immutable-arrays.md) adds host
+profile 25 for immutable `i64` and `text` array literals, length and
+index reads. The compiler and wire fixtures match the pinned VM's
+default bounds behavior with zero service grants. The profile accepts
+exact array helper signatures and verifies the calls with the existing
+typed storage. See the
+[NIL Immutable Arrays Log](../../notebook/Development/2026-12-03%20NIL%20Immutable%20Arrays%20Log.md).
+
 ## Bounded v3 text byte reads (2026-12-03)
 
 [ADR 0141](../adr/0141-qualify-bounded-v3-text-byte-reads.md) adds host

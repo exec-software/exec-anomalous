@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0142](../../docs/adr/0142-qualify-bounded-v3-immutable-arrays.md)
+qualifies immutable integer and text arrays in bounded binary v3.
+Compiler and wire fixtures match the pinned VM with zero grants. The
+Antimatter desktop and server contain 7 and 61 matching encoded
+literal sites. See the
+[NIL Immutable Arrays Log](../Development/2026-12-03%20NIL%20Immutable%20Arrays%20Log.md).
+
 [ADR 0141](../../docs/adr/0141-qualify-bounded-v3-text-byte-reads.md)
 qualifies read-only byte indexing and length for bounded v3 editions.
 Both host admission paths match the pinned VM with no service grants.
