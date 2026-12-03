@@ -78,6 +78,122 @@ fn assert_cleared(workspace: &execution_workspace<'_>) {
             .all(|frame| frame.locals.iter().all(Option::is_none))
     );
 }
+
+const surface_layout: &str = "struct tour::surface\n label: String\n count: i64\nend struct\nclass tour::surface 0\nend class";
+
+#[test]
+fn cross_book_text_fields_share_record_aliases_without_replacing_existing_text_values() {
+    with_storage(|| {
+        let edition = source_with_layouts(
+            "NEW_STRUCT tour::surface\nSTORE_LOCAL original\nLOAD_LOCAL original\nSTORE_LOCAL alias\n\
+             LOAD_LOCAL alias\nPUSH_CONST_STR S0\nSET_FIELD label\nPOP\n\
+             LOAD_LOCAL original\nGET_FIELD label\nSTORE_LOCAL literal\n\
+             LOAD_LOCAL alias\nLOAD_LOCAL literal\nPUSH_CONST_STR S1\nSTR_CONCAT\nSET_FIELD label\nPOP\n\
+             LOAD_LOCAL original\nGET_FIELD label\nSTORE_LOCAL computed\n\
+             LOAD_LOCAL original\nPUSH_CONST_STR S1\nSET_FIELD label\nPOP\n\
+             LOAD_LOCAL literal\nCALL console__write 1\nLOAD_LOCAL computed\nCALL println 1\n\
+             LOAD_LOCAL alias\nGET_FIELD label\nCALL println 1\n\
+             PUSH_CONST 0\nCAST bool\nCALL console__write 1\nPUSH_CONST 1\nCAST bool\nCALL println 1\n\
+             LOAD_LOCAL alias\nGET_FIELD count\nRET",
+            "",
+            surface_layout,
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::cross_book::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::cross_book::admit(&image[..size], 1, &mut validation).unwrap();
+        assert_eq!(admitted.profile(), 16);
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let result = execute(&admitted, limits::default(), &mut workspace, &mut sink);
+        assert_eq!(result.outcome, Ok(0));
+        assert_eq!(sink.output, b"hello hello world\nworld\n01\n");
+        assert_eq!(result.statistics.console_calls, 5);
+        assert_eq!(result.statistics.output_bytes, sink.output.len());
+        assert!(
+            sink.identities
+                .iter()
+                .all(|identity| *identity == sha256(edition.as_bytes()))
+        );
+        assert_cleared(&workspace);
+    });
+}
+
+#[test]
+fn cross_book_unset_text_faults_and_wrong_field_types_cannot_mutate_cells() {
+    with_storage(|| {
+        let edition = source_with_layouts(
+            "PUSH_CONST_STR S1\nCALL println 1\nNEW_STRUCT tour::surface\nGET_FIELD label\nCALL println 1\nPUSH_CONST 0\nRET",
+            "",
+            surface_layout,
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::cross_book::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::cross_book::admit(&image[..size], 1, &mut validation).unwrap();
+        let program = admitted.program();
+        let layout = &program.record_layouts()[0];
+        let [label, count] = layout.field_ids() else {
+            panic!("text and integer fields expected")
+        };
+        let mut workspace = Box::new(execution_workspace::new());
+        let record = workspace.records.allocate(program, 0).unwrap();
+        assert_eq!(
+            workspace
+                .records
+                .set(program, record, *label, value::integer(7)),
+            Err(error::invalid_state)
+        );
+        assert!(matches!(
+            workspace.records.get(program, record, *label),
+            Err(error::record_uninitialized)
+        ));
+        workspace
+            .records
+            .set(program, record, *label, value::text("retained"))
+            .unwrap();
+        assert_eq!(
+            workspace
+                .records
+                .set(program, record, *label, value::boolean(true)),
+            Err(error::invalid_state)
+        );
+        assert_eq!(
+            workspace
+                .records
+                .set(program, record, *count, value::text("invalid")),
+            Err(error::invalid_state)
+        );
+        assert!(matches!(
+            workspace.records.get(program, record, *label),
+            Ok(value::text("retained"))
+        ));
+        assert!(matches!(
+            workspace.records.get(program, record, *count),
+            Ok(value::integer(0))
+        ));
+
+        let mut sink = recorder::default();
+        let result = execute(&admitted, limits::default(), &mut workspace, &mut sink);
+        assert_eq!(result.outcome, Err(error::record_uninitialized));
+        assert_eq!(result.statistics.console_calls, 1);
+        assert_eq!(sink.output, b"world\n");
+        assert_cleared(&workspace);
+    });
+}
+
 fn run(edition: &[u8], ceiling: u64, budget: limits, sink: &mut recorder) -> execution {
     let mut validation = Box::new(validation_workspace::new());
     let mut image = vec![0; maximum_image_bytes];

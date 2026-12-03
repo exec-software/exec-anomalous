@@ -14,6 +14,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded cross-book extension (2026-12-02)
+
+[ADR 0132](../adr/0132-qualify-bounded-cross-book-extension.md) adds host
+profile 16. The complete `cross-book-extension.matrix` edition matches
+the pinned VM on its signed result and all 27 console bytes. It uses typed
+text record fields, an empty concrete class marker bound to the same nominal
+layout and boolean builtin console output. Raw corpus coverage reaches
+22 of 45 invocations and 16 of 38 roots. Production admission still
+refuses all 45 corpus inputs. The
+[Cross-book Extension Log](../../notebook/Development/2026-12-02%20Cross-book%20Extension%20Log.md)
+records the evidence and interpreter limits.
+
 ## Pinned Linux loader task ID registration (2026-12-02)
 
 [ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
