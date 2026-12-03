@@ -88,7 +88,7 @@ impl text_arena {
         Ok(text_span { start, length })
     }
 
-    fn length(&self, item: value<'_>) -> Result<usize, error> {
+    pub(super) fn length(&self, item: value<'_>) -> Result<usize, error> {
         match item {
             value::integer(_)
             | value::boolean(_)
@@ -107,6 +107,33 @@ impl text_arena {
                 })?;
                 Ok(length)
             }
+        }
+    }
+
+    pub(super) fn byte_at(&self, item: value<'_>, index: i64) -> Result<i64, error> {
+        let index = usize::try_from(index).ok();
+        match item {
+            value::computed_text(span) => {
+                let bytes = self.bytes(span)?;
+                Ok(index
+                    .and_then(|index| bytes.get(index).copied())
+                    .map_or(-1, i64::from))
+            }
+            value::text(escaped) => {
+                let Some(mut index) = index else {
+                    return Ok(-1);
+                };
+                let mut encoded = [0; 4];
+                for ch in escaped_text::new(escaped) {
+                    let bytes = ch?.encode_utf8(&mut encoded).as_bytes();
+                    if let Some(&byte) = bytes.get(index) {
+                        return Ok(i64::from(byte));
+                    }
+                    index -= bytes.len();
+                }
+                Ok(-1)
+            }
+            _ => Err(error::invalid_state),
         }
     }
 

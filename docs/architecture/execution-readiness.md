@@ -14,6 +14,14 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 text byte reads (2026-12-03)
+
+[ADR 0141](../adr/0141-qualify-bounded-v3-text-byte-reads.md) adds host
+profile 24 for `text.byte_at` and `STRLEN`. The compiler-authored Ny
+fixture and the wire proof match the pinned VM on decoded byte lengths,
+multibyte positions and out-of-range results under a zero service ceiling.
+See the [NIL Text Byte Reads Log](../../notebook/Development/2026-12-03%20NIL%20Text%20Byte%20Reads%20Log.md).
+
 ## Bounded v3 integer-to-text interop (2026-12-03)
 
 [ADR 0140](../adr/0140-qualify-bounded-v3-integer-text-interop.md) adds host

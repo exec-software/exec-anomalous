@@ -42,10 +42,15 @@ fn binary_edition(format: version, authored: bool) -> Vec<u8> {
     ] {
         instruction(&mut functions, opcode, args, source_line);
     }
-    framed_edition(format, &functions, 4)
+    framed_edition(format, &functions, &[0; 4], 4)
 }
 
-fn framed_edition(format: version, functions: &[u8], body_length: u32) -> Vec<u8> {
+fn framed_edition(
+    format: version,
+    functions: &[u8],
+    constants: &[u8],
+    body_length: u32,
+) -> Vec<u8> {
     let empty = 0u32.to_le_bytes();
     let mut debug = Vec::from(1u32.to_le_bytes());
     debug.extend(body_length.to_le_bytes());
@@ -59,7 +64,7 @@ fn framed_edition(format: version, functions: &[u8], body_length: u32) -> Vec<u8
     let mut sections: Vec<(u32, &[u8])> = vec![
         (1, &[0; 8]),
         (2, functions),
-        (3, &empty),
+        (3, constants),
         (4, &empty),
         (5, &module),
     ];
@@ -313,7 +318,7 @@ fn integer_text_edition(intermediate_cast: Option<&str>) -> Vec<u8> {
     instruction(&mut functions, "POP", &[], 14);
     instruction(&mut functions, "PUSH_CONST", &["3"], 14);
     instruction(&mut functions, "RET", &[], 14);
-    framed_edition(version::v3, &functions, body_length)
+    framed_edition(version::v3, &functions, &[0; 4], body_length)
 }
 
 #[test]
@@ -377,5 +382,109 @@ fn integer_text_conformance_checks_the_value_kind_under_a_zero_ceiling() {
         assert_eq!(witness.identity(), sha256(&valid));
         assert_eq!(witness.required_services(), 0);
         assert_eq!(witness.granted_services(), 0);
+    });
+}
+
+fn text_bytes_edition(body: &[(&str, &[&str])]) -> Vec<u8> {
+    let mut functions = Vec::from(1u32.to_le_bytes());
+    string(&mut functions, "main");
+    functions.extend([0; 8]); // No parameters or generic parameters.
+    string(&mut functions, "i64");
+    functions.extend([0; 8]); // No flags or declaration line.
+    functions.extend(1u32.to_le_bytes());
+    string(&mut functions, "@ai_context(\"Check text bytes\")");
+    let body_length = body.len() as u32;
+    functions.extend(body_length.to_le_bytes());
+    for &(opcode, args) in body {
+        instruction(&mut functions, opcode, args, 11);
+    }
+    let mut constants = Vec::from(1u32.to_le_bytes());
+    string(&mut constants, "S0");
+    string(&mut constants, "é");
+    framed_edition(version::v3, &functions, &constants, body_length)
+}
+
+#[test]
+fn text_byte_operations_bind_the_wire_edition_and_require_no_grant() {
+    use binary_v3::{integer_text, text_bytes};
+
+    checked(|| {
+        let edition = text_bytes_edition(&[
+            ("PUSH_CONST_STR", &["S0"]),
+            ("STRLEN", &[]),
+            ("POP", &[]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("PUSH_CONST", &["1"]),
+            ("INTEROP_CALL", &["intrinsic", "text.byte_at", "2", "i64"]),
+            ("RET", &[]),
+        ]);
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut prior_scratch = vec![0; maximum_decoded_bytes];
+        let mut prior_admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut build_scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            integer_text::encode(&edition, &mut image, &mut prior_scratch, &mut workspace),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length =
+            text_bytes::encode(&edition, &mut image, &mut build_scratch, &mut workspace).unwrap();
+        let package = &image[..length];
+        assert_eq!(
+            integer_text::admit(package, 0, &mut prior_admit_scratch, &mut workspace).err(),
+            Some(error::profile)
+        );
+        let witness = text_bytes::admit(package, 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 24);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let instructions = witness.program().instructions();
+        assert_eq!(instructions[1].operation, operation::text_byte_length);
+        assert_eq!(instructions[5].operation, operation::text_byte_at);
+        assert_eq!(instructions[1].line, 11);
+        assert_eq!(instructions[5].line, 11);
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let decoded =
+            super::lowering::lower(&edition, &mut scratch, profile::v3_text_bytes).unwrap();
+        let decoded = core::str::from_utf8(decoded).unwrap();
+        // Check byte_at even after removing the earlier unsupported STRLEN.
+        let without_length = decoded.replace("    STRLEN ; line 11\n", "");
+        let mut text_workspace = validation_workspace::new();
+        let mut text_image = vec![0; crate::maximum_image_bytes];
+        for edition in [decoded, &without_length] {
+            assert_eq!(
+                choice_records::encode(edition.as_bytes(), &mut text_image, &mut text_workspace),
+                Err(error::unsupported)
+            );
+        }
+    });
+}
+
+#[cfg(feature = "host_conformance")]
+#[test]
+fn text_byte_operations_validate_the_receiver_and_signed_index_kinds() {
+    use crate::conformance::validate_binary_v3_text_bytes;
+
+    checked(|| {
+        let extra_index = [
+            ("PUSH_CONST_STR", &["S0"][..]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("INTEROP_CALL", &["intrinsic", "text.byte_at", "2", "i64"]),
+            ("RET", &[]),
+        ];
+        let non_text = [("PUSH_CONST", &["2"][..]), ("STRLEN", &[]), ("RET", &[])];
+        for body in [&extra_index[..], &non_text[..]] {
+            let edition = text_bytes_edition(body);
+            let mut scratch = vec![0; maximum_decoded_bytes];
+            let mut workspace = validation_workspace::new();
+            assert_eq!(
+                validate_binary_v3_text_bytes(&edition, 0, &mut scratch, &mut workspace).err(),
+                Some(error::syntax)
+            );
+        }
     });
 }

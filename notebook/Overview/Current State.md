@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0141](../../docs/adr/0141-qualify-bounded-v3-text-byte-reads.md)
+qualifies read-only byte indexing and length for bounded v3 editions.
+Both host admission paths match the pinned VM with no service grants.
+The Antimatter server contains 77 calls to the qualified byte-at wrapper
+and 168 encoded `STRLEN` instructions. See the
+[NIL Text Byte Reads Log](../Development/2026-12-03%20NIL%20Text%20Byte%20Reads%20Log.md).
+
 [ADR 0140](../../docs/adr/0140-qualify-bounded-v3-integer-text-interop.md)
 qualifies the four pure integer-to-text interop forms in both Antimatter
 Next editions. Authored Ny and wire-level v3 fixtures match the pinned

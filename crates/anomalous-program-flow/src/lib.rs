@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-23 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-24 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -66,10 +66,22 @@ enum validation_purpose {
 }
 
 #[derive(Clone, Copy)]
-enum line_origin {
+enum edition_syntax {
     text,
     #[cfg(not(target_os = "none"))]
-    binary_source,
+    binary,
+    #[cfg(not(target_os = "none"))]
+    binary_text_bytes,
+}
+
+impl edition_syntax {
+    const fn text_byte_ops(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_text_bytes => true,
+            _ => false,
+        }
+    }
 }
 
 impl validation_purpose {
@@ -641,6 +653,10 @@ pub enum operation {
     scalar_cast(scalar_cast),
     text(usize),
     concat,
+    /// Consume text and an integer index to read one decoded byte, or return -1.
+    text_byte_at,
+    /// Consume text and return its decoded byte length.
+    text_byte_length,
     /// The element is always scalar `integer` or `text` in a validated plan.
     array_literal {
         count: usize,
@@ -1145,15 +1161,15 @@ impl<'a> validation_workspace<'a> {
         profile: parse_profile,
         purpose: validation_purpose,
     ) -> Result<(), error> {
-        self.parse_with_lines(edition, profile, purpose, line_origin::text)
+        self.parse_with_syntax(edition, profile, purpose, edition_syntax::text)
     }
 
-    fn parse_with_lines(
+    fn parse_with_syntax(
         &mut self,
         edition: &'a [u8],
         profile: parse_profile,
         purpose: validation_purpose,
-        origin: line_origin,
+        syntax: edition_syntax,
     ) -> Result<(), error> {
         self.reset();
         if edition.is_empty() || edition.len() > maximum_edition_bytes {
@@ -1333,7 +1349,7 @@ impl<'a> validation_workspace<'a> {
                     active = None;
                 } else {
                     let pc = self.plan.instruction_count;
-                    self.parse_instruction(owner, line, line_number + 1, profile, origin)?;
+                    self.parse_instruction(owner, line, line_number + 1, profile, syntax)?;
                     self.plan.source_debug_lines[pc] = pending_debug.take();
                 }
                 continue;
@@ -1656,7 +1672,7 @@ impl<'a> validation_workspace<'a> {
         line: &'a str,
         physical_line: usize,
         profile: parse_profile,
-        origin: line_origin,
+        syntax: edition_syntax,
     ) -> Result<(), error> {
         let pc = self.plan.instruction_count;
         if pc == maximum_instructions {
@@ -1733,6 +1749,10 @@ impl<'a> validation_workspace<'a> {
                 width: "i64",
             },
             ["STR_CONCAT"] if profile.text_forms() => operation::concat,
+            ["STRLEN"] if syntax.text_byte_ops() => operation::text_byte_length,
+            ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"] if syntax.text_byte_ops() => {
+                operation::text_byte_at
+            }
             ["NEW_ARRAY_LITERAL", count, element] if profile.array_forms() => {
                 let count = unsigned(count)?;
                 if count > maximum_array_literal_values {
@@ -1911,10 +1931,10 @@ impl<'a> validation_workspace<'a> {
         }
         self.plan.instructions[pc] = instruction {
             operation,
-            line: match (origin, source_line) {
-                (line_origin::text, _) => physical_line,
+            line: match (syntax, source_line) {
+                (edition_syntax::text, _) => physical_line,
                 #[cfg(not(target_os = "none"))]
-                (line_origin::binary_source, line) => line,
+                (edition_syntax::binary | edition_syntax::binary_text_bytes, line) => line,
             },
         };
         self.plan.instruction_count += 1;
@@ -2441,6 +2461,15 @@ impl<'a> validation_workspace<'a> {
                             return Err(error::syntax);
                         }
                         state.push(kind::text)?;
+                    }
+                    op @ (operation::text_byte_at | operation::text_byte_length) => {
+                        if op == operation::text_byte_at {
+                            state.integer()?;
+                        }
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::integer)?;
                     }
                     operation::array_literal { count, element } => {
                         let base = state.depth.checked_sub(count).ok_or(error::syntax)?;

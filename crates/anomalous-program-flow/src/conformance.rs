@@ -297,6 +297,22 @@ pub fn validate_binary_v3_integer_text<'a, 'w>(
     )
 }
 
+/// Validate bounded v3 text byte reads and length under a caller-owned effect ceiling.
+pub fn validate_binary_v3_text_bytes<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_text_bytes,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

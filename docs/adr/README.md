@@ -144,3 +144,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0138: Inspect Antimatter binary NIL v3](0138-inspect-antimatter-binary-nil-v3.md) — Accepted bounded host inspection of the v3 package's types, instructions and service operands.
 - [0139: Qualify bounded binary NIL v3 execution](0139-qualify-bounded-binary-nil-v3-execution.md) — Accepted experimental host profile 22 for exact compiler-authored v3 editions under the console grant.
 - [0140: Qualify bounded v3 integer-to-text interop](0140-qualify-bounded-v3-integer-text-interop.md) — Accepted experimental host profile 23 for the four exact runtime integer formatting forms found in Antimatter Next.
+- [0141: Qualify bounded v3 text byte reads](0141-qualify-bounded-v3-text-byte-reads.md) — Accepted experimental host profile 24 for byte indexing and length of decoded text.
