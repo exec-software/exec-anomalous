@@ -1,5 +1,7 @@
 module anomalous_ny_vessel
 
+import anomalous.vessel_reply
+
 # A Ny vessel that issues its own rites, and now hears an answer to one.
 #
 # The console write and the input read are symbols the Anomalous half of this
@@ -15,10 +17,8 @@ module anomalous_ny_vessel
 # speaks a second time if the first write committed what it sent, so the
 # vessel is acting on the ABI rather than merely crossing it.
 #
-# The third write is the one that needed a second operation: the text in it
-# came from outside the vessel. Ny asks for a line, is given one it could not
-# have contained, composes an answer around it in the region, and speaks that.
-# Data now travels into Ny through a rite and back out through another.
+# Ny reads a line it could not have contained, then calls a Matrix paragraph
+# to compose the answer in the same region. Ny submits that answer as a rite.
 #
 # One run of this vessel is meant to fail. The host asks for it through a cell
 # rather than a rite, and the vessel answers by exhausting the region on
@@ -79,14 +79,13 @@ fn main() -> i64
         return 8
     end if
     let heard: text = anomalous_rite_input_read()
-    # Yield here, holding a pointer the kernel gave us and nothing else. The
-    # answer below is composed afterwards out of text obtained before.
+    # Hold the delivered pointer across the yield and pass it to Matrix only
+    # after Ny resumes.
     let yields: i64 = anomalous_rite_yield()
     if yields != 1 then
         return 6
     end if
-    let preface: text = "ny heard: "
-    let answer: text = preface + heard
+    let answer: text = anomalous.vessel_reply::reply(heard)
     let spoken: i64 = anomalous_rite_console_write(answer)
     if spoken != 21 then
         return 7

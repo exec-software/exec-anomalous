@@ -847,10 +847,9 @@ unsafe fn write_mode_cell(
 
 fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(), &'static str> {
     // The committed bytes are stated as their length and their source, not
-    // echoed: the vessel's text already reached the console through the
-    // ordinary commit path. `issued_by` is the point of this vessel -- the
-    // rite came from inside Ny's own control flow, not from the entry around
-    // it -- and `from_region` separates what Ny composed from what it quoted.
+    // echoed because the vessel's text already reached the console through the
+    // ordinary commit path. Ny issues the rites, and Matrix composes the reply.
+    // The region flag identifies text allocated in the runtime arena.
     for index in 0..context.mode.call_count() {
         let observation = &context.observations[index];
         let phase =
@@ -860,12 +859,18 @@ fn emit_outcomes(serial: &mut serial_port, context: &vessel_context) -> Result<(
             gate_phase::first_console_write
             | gate_phase::second_console_write
             | gate_phase::third_console_write => {
+                let composed_by = if phase == gate_phase::third_console_write {
+                    "matrix"
+                } else {
+                    "ny"
+                };
                 let _ = writeln!(
                     serial,
-                    r#"{{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"ny","issued_by":"ny","from_region":{},"carries_delivery":{}}}"#,
+                    r#"{{"schema":1,"event":"kernel.ny_vessel.console.committed","level":"info","sequence":{},"status":"{}","bytes":{},"composed_by":"{}","issued_by":"ny","from_region":{},"carries_delivery":{}}}"#,
                     observation.sequence,
                     status,
                     phase.text().ok_or("ny_vessel_phase_has_no_text")?.len(),
+                    composed_by,
                     phase.composed_in_region(),
                     phase.carries_delivery()
                 );
@@ -1818,7 +1823,7 @@ fn complete_admitted(
                 .map_err(|_| "ny_vessel_console_utf8_invalid")?;
             // Every write must be printable and must fit the fixture's copy.
             // Beyond that the two kinds differ: the vessel's own messages are
-            // required to be exactly what Ny was expected to produce, while
+            // required to match the expected payload byte for byte, while
             // the runtime's failure message is upstream's prose and is
             // required only to be bounded and to name its cause. Pinning its
             // bytes here would pin a string this repository does not own.
