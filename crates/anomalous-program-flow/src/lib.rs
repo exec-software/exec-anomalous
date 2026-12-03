@@ -590,6 +590,10 @@ pub mod binary_v5;
 #[cfg(not(target_os = "none"))]
 mod binary_framing;
 
+/// Bounded host inspection of NIL v3 declarations and instruction operands.
+#[cfg(not(target_os = "none"))]
+pub mod binary_v3;
+
 mod class_dispatch;
 pub use class_dispatch::method_target;
 

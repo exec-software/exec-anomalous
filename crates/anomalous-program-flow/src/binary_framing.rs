@@ -128,6 +128,10 @@ impl<'a> cursor<'a> {
         self.position
     }
 
+    pub fn consumed_since(&self, start: usize) -> Result<&'a [u8], error> {
+        self.data.get(start..self.position).ok_or(error::layout)
+    }
+
     pub fn take(&mut self, count: usize) -> Result<&'a [u8], error> {
         let end = self.position.checked_add(count).ok_or(error::layout)?;
         let value = self.data.get(self.position..end).ok_or(error::layout)?;
