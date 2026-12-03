@@ -10,6 +10,9 @@ use crate::{error, identifier, sha256, unsigned};
 mod admission;
 mod instructions;
 
+/// Profile-23 v3 admission with bounded integer-to-text interop.
+pub mod integer_text;
+
 pub use admission::{admit, derivation_profile, encode, maximum_decoded_bytes};
 
 #[cfg(test)]

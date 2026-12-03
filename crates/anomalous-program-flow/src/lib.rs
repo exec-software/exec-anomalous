@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-22 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-23 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -593,7 +593,7 @@ mod binary_framing;
 #[cfg(not(target_os = "none"))]
 mod binary_execution;
 
-/// Bounded host inspection and explicit profile-22 binary NIL v3 admission.
+/// Bounded host inspection and explicit binary NIL v3 admission.
 #[cfg(not(target_os = "none"))]
 pub mod binary_v3;
 

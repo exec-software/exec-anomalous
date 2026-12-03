@@ -2,12 +2,23 @@ extern crate std;
 
 use super::*;
 use crate::tests::checked;
-use crate::{authority, binary_v3, binary_v5, choice_records, image_header_bytes, sha256};
+use crate::{
+    authority, binary_v3, binary_v5, choice_records, image_header_bytes, operation, sha256,
+};
 use std::{vec, vec::Vec};
 
 fn string(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend((value.len() as u32).to_le_bytes());
     bytes.extend(value.as_bytes());
+}
+
+fn instruction(bytes: &mut Vec<u8>, opcode: &str, args: &[&str], line: u32) {
+    string(bytes, opcode);
+    bytes.extend((args.len() as u32).to_le_bytes());
+    for arg in args {
+        string(bytes, arg);
+    }
+    bytes.extend(line.to_le_bytes());
 }
 
 fn binary_edition(format: version, authored: bool) -> Vec<u8> {
@@ -29,16 +40,16 @@ fn binary_edition(format: version, authored: bool) -> Vec<u8> {
         ("PUSH_CONST", &["3"][..], 14),
         ("RET", &[][..], 14),
     ] {
-        string(&mut functions, opcode);
-        functions.extend((args.len() as u32).to_le_bytes());
-        for arg in args {
-            string(&mut functions, arg);
-        }
-        functions.extend(source_line.to_le_bytes());
+        instruction(&mut functions, opcode, args, source_line);
     }
+    framed_edition(format, &functions, 4)
+}
+
+fn framed_edition(format: version, functions: &[u8], body_length: u32) -> Vec<u8> {
+    let empty = 0u32.to_le_bytes();
     let mut debug = Vec::from(1u32.to_le_bytes());
-    debug.extend(4u32.to_le_bytes());
-    for _ in 0..4 {
+    debug.extend(body_length.to_le_bytes());
+    for _ in 0..body_length {
         string(&mut debug, "example.matrix");
         debug.extend(empty);
     }
@@ -47,7 +58,7 @@ fn binary_edition(format: version, authored: bool) -> Vec<u8> {
     module.extend(empty);
     let mut sections: Vec<(u32, &[u8])> = vec![
         (1, &[0; 8]),
-        (2, &functions),
+        (2, functions),
         (3, &empty),
         (4, &empty),
         (5, &module),
@@ -196,7 +207,11 @@ fn wire_versions_and_admission_tags_are_bound_to_each_other() {
                 Some(error::profile)
             );
 
-            let forged_tag = derivation_profile(other).to_le_bytes();
+            let forged_tag = match other {
+                version::v3 => binary_v3::derivation_profile,
+                version::v5 => binary_v5::derivation_profile,
+            }
+            .to_le_bytes();
             image[12..16].copy_from_slice(&forged_tag);
             image[image_header_bytes + 12..image_header_bytes + 16].copy_from_slice(&forged_tag);
             assert_eq!(
@@ -269,5 +284,98 @@ fn raw_v3_checks_bind_identity_and_authority_without_requiring_main_intent() {
         assert_eq!(witness.intent(), None);
         assert_eq!(witness.required_services(), authority::console_write);
         assert_eq!(witness.granted_services(), authority::console_write);
+    });
+}
+
+fn integer_text_edition(intermediate_cast: Option<&str>) -> Vec<u8> {
+    let mut functions = Vec::from(1u32.to_le_bytes());
+    string(&mut functions, "main");
+    functions.extend([0; 8]); // No parameters or generic parameters.
+    string(&mut functions, "i64");
+    functions.extend([0; 8]); // No flags or declaration line.
+    functions.extend(1u32.to_le_bytes());
+    string(
+        &mut functions,
+        "@ai_context(\"Check pure runtime conversion\")",
+    );
+    let body_length = 5 + u32::from(intermediate_cast.is_some());
+    functions.extend(body_length.to_le_bytes());
+    instruction(&mut functions, "PUSH_CONST", &["2147483648"], 12);
+    if let Some(kind) = intermediate_cast {
+        instruction(&mut functions, "CAST", &[kind], 12);
+    }
+    instruction(
+        &mut functions,
+        "INTEROP_CALL",
+        &["runtime", "_int_to_string", "1", "text", "i32"],
+        13,
+    );
+    instruction(&mut functions, "POP", &[], 14);
+    instruction(&mut functions, "PUSH_CONST", &["3"], 14);
+    instruction(&mut functions, "RET", &[], 14);
+    framed_edition(version::v3, &functions, body_length)
+}
+
+#[test]
+fn integer_text_admission_binds_original_wire_bytes_without_an_effect_grant() {
+    use binary_v3::integer_text;
+
+    checked(|| {
+        let edition = integer_text_edition(None);
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        assert_eq!(
+            encode_edition(version::v3, &edition, &mut image, maximum_decoded_bytes),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let mut build_scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        let length =
+            integer_text::encode(&edition, &mut image, &mut build_scratch, &mut workspace).unwrap();
+        let package = &image[..length];
+        assert_eq!(
+            admission_error(version::v3, package, 0),
+            Some(error::profile)
+        );
+        assert_eq!(
+            admission_error(version::v5, package, 0),
+            Some(error::profile)
+        );
+        let witness = integer_text::admit(package, 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 23);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Check pure runtime conversion");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let conversion = &witness.program().instructions()[1];
+        assert_eq!(conversion.line, 13);
+        assert!(matches!(conversion.operation, operation::integer_text));
+    });
+}
+
+#[cfg(feature = "host_conformance")]
+#[test]
+fn integer_text_conformance_checks_the_value_kind_under_a_zero_ceiling() {
+    use crate::conformance::validate_binary_v3_integer_text;
+
+    checked(|| {
+        let valid = integer_text_edition(Some("i32"));
+        let invalid = integer_text_edition(Some("bool"));
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut invalid_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            validate_binary_v3_integer_text(&invalid, 0, &mut invalid_scratch, &mut workspace)
+                .err(),
+            Some(error::syntax)
+        );
+        let witness =
+            validate_binary_v3_integer_text(&valid, 0, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 23);
+        assert_eq!(witness.identity(), sha256(&valid));
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
     });
 }

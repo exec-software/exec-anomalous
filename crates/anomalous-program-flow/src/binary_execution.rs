@@ -13,10 +13,27 @@ mod admission_tests;
 
 pub const maximum_decoded_bytes: usize = maximum_edition_bytes;
 
-pub(super) const fn derivation_profile(format: version) -> u32 {
-    match format {
-        version::v3 => 22,
-        version::v5 => 21,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum profile {
+    v5,
+    v3,
+    v3_integer_text,
+}
+
+impl profile {
+    pub(super) const fn derivation_profile(self) -> u32 {
+        match self {
+            Self::v5 => 21,
+            Self::v3 => 22,
+            Self::v3_integer_text => 23,
+        }
+    }
+
+    const fn wire_version(self) -> version {
+        match self {
+            Self::v5 => version::v5,
+            Self::v3 | Self::v3_integer_text => version::v3,
+        }
     }
 }
 
@@ -25,17 +42,22 @@ pub(super) fn encode<'a>(
     output: &mut [u8],
     scratch: &'a mut [u8],
     workspace: &mut validation_workspace<'a>,
-    format: version,
+    profile: profile,
 ) -> Result<usize, error> {
     workspace.reset();
     parse(
         edition,
         scratch,
         workspace,
-        format,
+        profile,
         validation_purpose::production,
     )?;
-    encode_plan(edition, output, &workspace.plan, derivation_profile(format))
+    encode_plan(
+        edition,
+        output,
+        &workspace.plan,
+        profile.derivation_profile(),
+    )
 }
 
 pub(super) fn admit<'a, 'w>(
@@ -43,19 +65,19 @@ pub(super) fn admit<'a, 'w>(
     ceiling: u64,
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
-    format: version,
+    profile: profile,
 ) -> Result<admitted_program<'a, 'w>, error> {
     admit_with(
         image,
         ceiling,
         workspace,
-        derivation_profile(format),
+        profile.derivation_profile(),
         |workspace, edition| {
             parse(
                 edition,
                 scratch,
                 workspace,
-                format,
+                profile,
                 validation_purpose::production,
             )
         },
@@ -66,11 +88,11 @@ pub(super) fn parse<'a>(
     edition: &[u8],
     scratch: &'a mut [u8],
     workspace: &mut validation_workspace<'a>,
-    format: version,
+    profile: profile,
     purpose: validation_purpose,
 ) -> Result<(), error> {
     let capacity = scratch.len().min(maximum_decoded_bytes);
-    let decoded = lowering::lower(edition, &mut scratch[..capacity], format)?;
+    let decoded = lowering::lower(edition, &mut scratch[..capacity], profile)?;
     workspace.parse_with_lines(
         decoded,
         parse_profile::choice_records,

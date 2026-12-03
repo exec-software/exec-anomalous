@@ -1,11 +1,11 @@
 //! Profile 22 admits the bounded executable subset of binary NIL v3.
 
-use crate::binary_framing::version;
+use crate::binary_execution::profile;
 use crate::{admitted_program, binary_execution, error, validation_workspace};
 
 pub use crate::binary_execution::maximum_decoded_bytes;
 
-pub const derivation_profile: u32 = binary_execution::derivation_profile(version::v3);
+pub const derivation_profile: u32 = profile::v3.derivation_profile();
 
 /// Derive a package for the original binary edition after complete validation.
 /// Scratch storage is borrowed for as long as the workspace may retain the plan.
@@ -15,7 +15,7 @@ pub fn encode<'a>(
     scratch: &'a mut [u8],
     workspace: &mut validation_workspace<'a>,
 ) -> Result<usize, error> {
-    binary_execution::encode(edition, output, scratch, workspace, version::v3)
+    binary_execution::encode(edition, output, scratch, workspace, profile::v3)
 }
 
 /// Recheck the original packaged binary against its manifest and trusted ceiling.
@@ -26,5 +26,5 @@ pub fn admit<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<admitted_program<'a, 'w>, error> {
-    binary_execution::admit(image, ceiling, scratch, workspace, version::v3)
+    binary_execution::admit(image, ceiling, scratch, workspace, profile::v3)
 }

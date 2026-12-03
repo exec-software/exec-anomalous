@@ -5,9 +5,9 @@
 //! Whole-artifact syntax, references, CFG, authority and resource checks remain
 //! mandatory. This API neither accepts nor emits a production envelope.
 
+use super::binary_execution::{self, profile as binary_profile};
 use super::{
-    authority, binary_execution, binary_framing::version, error, parse_profile, program, sha256,
-    validation_purpose, validation_workspace,
+    authority, error, parse_profile, program, sha256, validation_purpose, validation_workspace,
 };
 
 /// Evidence of bounded raw language validation for a host experiment.
@@ -267,7 +267,7 @@ pub fn validate_binary_v5<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<checked_edition<'a, 'w>, error> {
-    validate_binary(edition, ceiling, scratch, workspace, version::v5)
+    validate_binary(edition, ceiling, scratch, workspace, binary_profile::v5)
 }
 
 /// Validate the bounded executable subset of binary NIL v3 using caller-owned decoding storage.
@@ -278,7 +278,23 @@ pub fn validate_binary_v3<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<checked_edition<'a, 'w>, error> {
-    validate_binary(edition, ceiling, scratch, workspace, version::v3)
+    validate_binary(edition, ceiling, scratch, workspace, binary_profile::v3)
+}
+
+/// Validate bounded v3 integer-to-text interop under a caller-owned effect ceiling.
+pub fn validate_binary_v3_integer_text<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_integer_text,
+    )
 }
 
 fn validate_binary<'a, 'w>(
@@ -286,19 +302,19 @@ fn validate_binary<'a, 'w>(
     ceiling: u64,
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
-    format: version,
+    profile: binary_profile,
 ) -> Result<checked_edition<'a, 'w>, error> {
     validate_with(
         edition,
         ceiling,
         workspace,
-        binary_execution::derivation_profile(format),
+        profile.derivation_profile(),
         |workspace, edition| {
             binary_execution::parse(
                 edition,
                 scratch,
                 workspace,
-                format,
+                profile,
                 validation_purpose::conformance,
             )
         },
