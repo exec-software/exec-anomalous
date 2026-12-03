@@ -125,6 +125,34 @@ fn unicode_and_escape_boundaries_are_decoded_once() {
 }
 
 #[test]
+fn byte_reads_and_lengths_do_not_consume_text_storage() {
+    with_storage(|| {
+        let literal = value::text(r#"é\n✓🦀\b\\\""#);
+        let decoded = "é\n✓🦀\\b\\\"".as_bytes();
+        let mut arena = Box::new(text_arena::new());
+        let computed = arena.concatenate(literal, value::text("")).unwrap();
+        let empty = arena.concatenate(value::text(""), value::text("")).unwrap();
+        let before = arena.storage.to_vec();
+
+        for item in [literal, value::computed_text(computed)] {
+            assert_eq!(arena.length(item), Ok(decoded.len()));
+            for (index, &byte) in decoded.iter().enumerate() {
+                assert_eq!(arena.byte_at(item, index as i64), Ok(i64::from(byte)));
+            }
+            for index in [i64::MIN, -1, decoded.len() as i64, i64::MAX] {
+                assert_eq!(arena.byte_at(item, index), Ok(-1));
+            }
+        }
+        for item in [value::text(""), value::computed_text(empty)] {
+            assert_eq!(arena.length(item), Ok(0));
+            assert_eq!(arena.byte_at(item, 0), Ok(-1));
+        }
+        assert_eq!(arena.used, decoded.len());
+        assert_eq!(arena.storage.as_slice(), before);
+    });
+}
+
+#[test]
 fn empty_computed_output_is_a_noop_except_for_requested_newline() {
     with_storage(|| {
         let edition = source(

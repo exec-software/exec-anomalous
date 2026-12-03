@@ -13,6 +13,9 @@ mod instructions;
 /// Profile-23 v3 admission with bounded integer-to-text interop.
 pub mod integer_text;
 
+/// Profile-24 v3 admission with read-only text byte operations.
+pub mod text_bytes;
+
 pub use admission::{admit, derivation_profile, encode, maximum_decoded_bytes};
 
 #[cfg(test)]

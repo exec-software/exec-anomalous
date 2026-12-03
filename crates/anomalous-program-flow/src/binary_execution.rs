@@ -2,7 +2,7 @@
 
 use super::binary_framing::version;
 use super::{
-    admit_with, admitted_program, encode_plan, error, line_origin, maximum_edition_bytes,
+    admit_with, admitted_program, edition_syntax, encode_plan, error, maximum_edition_bytes,
     parse_profile, validation_purpose, validation_workspace,
 };
 
@@ -18,6 +18,7 @@ pub(super) enum profile {
     v5,
     v3,
     v3_integer_text,
+    v3_text_bytes,
 }
 
 impl profile {
@@ -26,14 +27,19 @@ impl profile {
             Self::v5 => 21,
             Self::v3 => 22,
             Self::v3_integer_text => 23,
+            Self::v3_text_bytes => 24,
         }
     }
 
     const fn wire_version(self) -> version {
         match self {
             Self::v5 => version::v5,
-            Self::v3 | Self::v3_integer_text => version::v3,
+            Self::v3 | Self::v3_integer_text | Self::v3_text_bytes => version::v3,
         }
+    }
+
+    const fn integer_text_ops(self) -> bool {
+        matches!(self, Self::v3_integer_text | Self::v3_text_bytes)
     }
 }
 
@@ -93,10 +99,13 @@ pub(super) fn parse<'a>(
 ) -> Result<(), error> {
     let capacity = scratch.len().min(maximum_decoded_bytes);
     let decoded = lowering::lower(edition, &mut scratch[..capacity], profile)?;
-    workspace.parse_with_lines(
+    workspace.parse_with_syntax(
         decoded,
         parse_profile::choice_records,
         purpose,
-        line_origin::binary_source,
+        match profile {
+            profile::v3_text_bytes => edition_syntax::binary_text_bytes,
+            _ => edition_syntax::binary,
+        },
     )
 }

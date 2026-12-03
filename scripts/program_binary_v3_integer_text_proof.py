@@ -40,10 +40,10 @@ def wire_string(value):
     return word(len(data)) + data
 
 
-def binary_edition(instructions, constants=()):
+def binary_edition(instructions, constants=(), *, intent="Check exact runtime integer formatting"):
     function = (
         word(1) + wire_string("main") + word(0) + word(0) + wire_string("i64")
-        + word(0) + word(1) + word(1) + wire_string('@ai_context("Check exact runtime integer formatting")')
+        + word(0) + word(1) + word(1) + wire_string(f'@ai_context("{intent}")')
         + word(len(instructions))
     )
     for opcode, *operands in instructions:

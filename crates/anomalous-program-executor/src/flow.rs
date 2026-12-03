@@ -355,6 +355,17 @@ impl<'a> execution_workspace<'a> {
                     let span = self.text.integer(number)?;
                     self.push(value::computed_text(span))?;
                 }
+                operation::text_byte_at => {
+                    let index = self.integer()?;
+                    let item = self.pop()?;
+                    self.push(value::integer(self.text.byte_at(item, index)?))?;
+                }
+                operation::text_byte_length => {
+                    let item = self.pop()?;
+                    let length =
+                        i64::try_from(self.text.length(item)?).map_err(|_| error::text_limit)?;
+                    self.push(value::integer(length))?;
+                }
                 operation::global_load(index) => {
                     let number = self
                         .globals

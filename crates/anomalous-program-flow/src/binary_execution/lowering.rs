@@ -167,7 +167,7 @@ fn lower_functions(
         }
         text.put(format_args!(" -> {result}:\n"))?;
         let body_length = bounded_count(&mut rows, maximum_instructions)?;
-        if wrapper.is_some() && body_length != 7 {
+        if wrapper.is_some_and(|wrapper| body_length != wrapper.body_length()) {
             return Err(error::unsupported);
         }
         if let Some(debug) = debug.as_mut()
@@ -186,12 +186,8 @@ fn lower_functions(
             }
             lower_instruction(&mut rows, text, profile)?;
         }
-        if let Some((target, width)) = wrapper {
-            verify_integer_text_wrapper(
-                cursor::new(rows.consumed_since(body_start)?),
-                target,
-                width,
-            )?;
+        if let Some(wrapper) = wrapper {
+            wrapper.verify(cursor::new(rows.consumed_since(body_start)?))?;
         }
         text.put(format_args!("end function\n"))?;
     }
@@ -209,7 +205,7 @@ fn lower_annotations(
     name: &str,
     parameters: &[(&str, &str)],
     result: &str,
-) -> Result<Option<(&'static str, &'static str)>, error> {
+) -> Result<Option<compiler_wrapper>, error> {
     match rows.u32()? {
         0 => Ok(None),
         1 if name == "main" => {
@@ -231,7 +227,16 @@ fn lower_annotations(
             text.put(format_args!("{annotation}\n"))?;
             Ok(None)
         }
-        1 if profile == profile::v3_integer_text => {
+        1 if profile == profile::v3_text_bytes && name == "nil__std__text__byte_at" => {
+            if parameters != [("s", "text"), ("index", "i64")]
+                || result != "i64"
+                || rows.string()? != "@intrinsic(\"text.byte_at\")"
+            {
+                return Err(error::unsupported);
+            }
+            Ok(Some(compiler_wrapper::text_byte_at))
+        }
+        1 if profile.integer_text_ops() => {
             let (target, width) = match name {
                 "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
                 "nil__std__text___int64_to_string" => ("_int64_to_string", "i64"),
@@ -245,27 +250,63 @@ fn lower_annotations(
             }
             // This marker describes a pinned compiler wrapper. The complete
             // body must match before the decoded plan can leave this decoder.
-            Ok(Some((target, width)))
+            Ok(Some(compiler_wrapper::integer_text { target, width }))
         }
         _ => Err(error::unsupported),
     }
 }
 
-fn verify_integer_text_wrapper(
-    mut rows: cursor<'_>,
-    target: &str,
-    width: &str,
-) -> Result<(), error> {
-    let interop = ["runtime", target, "1", "text", width];
-    for (opcode, args) in [
-        ("STORE_LOCAL", &["n"][..]),
-        ("LOAD_LOCAL", &["n"]),
-        ("CAST", &[width]),
-        ("STORE_LOCAL", &["n"]),
-        ("LOAD_LOCAL", &["n"]),
-        ("INTEROP_CALL", &interop),
-        ("RET", &[]),
-    ] {
+#[derive(Clone, Copy)]
+enum compiler_wrapper {
+    integer_text {
+        target: &'static str,
+        width: &'static str,
+    },
+    text_byte_at,
+}
+
+impl compiler_wrapper {
+    fn body_length(self) -> usize {
+        match self {
+            Self::integer_text { .. } => 7,
+            Self::text_byte_at => 9,
+        }
+    }
+
+    fn verify(self, rows: cursor<'_>) -> Result<(), error> {
+        match self {
+            Self::integer_text { target, width } => verify_wrapper(
+                rows,
+                &[
+                    ("STORE_LOCAL", &["n"]),
+                    ("LOAD_LOCAL", &["n"]),
+                    ("CAST", &[width]),
+                    ("STORE_LOCAL", &["n"]),
+                    ("LOAD_LOCAL", &["n"]),
+                    ("INTEROP_CALL", &["runtime", target, "1", "text", width]),
+                    ("RET", &[]),
+                ],
+            ),
+            Self::text_byte_at => verify_wrapper(
+                rows,
+                &[
+                    ("STORE_LOCAL", &["index"]),
+                    ("STORE_LOCAL", &["s"]),
+                    ("LOAD_LOCAL", &["index"]),
+                    ("CAST", &["i64"]),
+                    ("STORE_LOCAL", &["index"]),
+                    ("LOAD_LOCAL", &["s"]),
+                    ("LOAD_LOCAL", &["index"]),
+                    ("INTEROP_CALL", &["intrinsic", "text.byte_at", "2", "i64"]),
+                    ("RET", &[]),
+                ],
+            ),
+        }
+    }
+}
+
+fn verify_wrapper(mut rows: cursor<'_>, body: &[(&str, &[&str])]) -> Result<(), error> {
+    for &(opcode, args) in body {
         if rows.string()? != opcode || rows.u32()? as usize != args.len() {
             return Err(error::unsupported);
         }
@@ -328,10 +369,17 @@ fn lower_instruction(
 ) -> Result<(), error> {
     let opcode = rows.string()?;
     let count = rows.u32()?;
-    if opcode == "INTEROP_CALL" && profile == profile::v3_integer_text {
-        lower_integer_text_call(rows, text, count)?;
-    } else {
-        lower_standard_instruction(rows, text, opcode, count)?;
+    match opcode {
+        "INTEROP_CALL" if profile.integer_text_ops() => {
+            lower_interop_call(rows, text, count, profile)?;
+        }
+        "STRLEN" if profile == profile::v3_text_bytes => {
+            if count != 0 {
+                return Err(error::syntax);
+            }
+            text.put(format_args!("    STRLEN"))?;
+        }
+        _ => lower_standard_instruction(rows, text, opcode, count)?,
     }
     let source_line = line(rows)?;
     if source_line != 0 {
@@ -377,10 +425,11 @@ fn lower_standard_instruction(
     Ok(())
 }
 
-fn lower_integer_text_call(
+fn lower_interop_call(
     rows: &mut cursor<'_>,
     text: &mut writer<'_>,
     count: u32,
+    profile: profile,
 ) -> Result<(), error> {
     if !matches!(count, 4 | 5) {
         return Err(error::syntax);
@@ -399,6 +448,9 @@ fn lower_integer_text_call(
             // explicit CAST i32 in the wire stream narrows the integer.
             text.put(format_args!("    CAST text"))
         }
+        ["intrinsic", "text.byte_at", "2", "i64"] if profile == profile::v3_text_bytes => text.put(
+            format_args!("    INTEROP_CALL intrinsic text.byte_at 2 i64"),
+        ),
         _ => Err(error::unsupported),
     }
 }
@@ -567,30 +619,24 @@ mod tests {
 
     fn wrapper_function(
         name: &str,
-        parameter: &str,
+        parameters: &[&str],
         result: &str,
         marker: &str,
-        call: &[&str],
+        body: &[(&str, &[&str])],
     ) -> Vec<u8> {
         let mut bytes = Vec::from(1u32.to_le_bytes());
         put_string(&mut bytes, name);
-        bytes.extend(1u32.to_le_bytes());
-        put_string(&mut bytes, parameter);
+        bytes.extend((parameters.len() as u32).to_le_bytes());
+        for parameter in parameters {
+            put_string(&mut bytes, parameter);
+        }
         bytes.extend([0; 4]); // No generic parameters.
         put_string(&mut bytes, result);
         bytes.extend([0; 8]); // No flags or declaration line.
         bytes.extend(1u32.to_le_bytes());
         put_string(&mut bytes, marker);
-        bytes.extend(7u32.to_le_bytes());
-        for (opcode, args) in [
-            ("STORE_LOCAL", &["n"][..]),
-            ("LOAD_LOCAL", &["n"]),
-            ("CAST", &["i32"]),
-            ("STORE_LOCAL", &["n"]),
-            ("LOAD_LOCAL", &["n"]),
-            ("INTEROP_CALL", call),
-            ("RET", &[]),
-        ] {
+        bytes.extend((body.len() as u32).to_le_bytes());
+        for &(opcode, args) in body {
             bytes.extend(instruction(opcode, args, 19));
         }
         bytes
@@ -602,7 +648,24 @@ mod tests {
         let parameter = "n: i32";
         let marker = "@interop(\"runtime\")";
         let call = ["runtime", "_int_to_string", "1", "text", "i32"];
-        let valid = wrapper_function(name, parameter, "text", marker, &call);
+        let wrapper = |name, parameter, result, marker, call| {
+            wrapper_function(
+                name,
+                &[parameter],
+                result,
+                marker,
+                &[
+                    ("STORE_LOCAL", &["n"]),
+                    ("LOAD_LOCAL", &["n"]),
+                    ("CAST", &["i32"]),
+                    ("STORE_LOCAL", &["n"]),
+                    ("LOAD_LOCAL", &["n"]),
+                    ("INTEROP_CALL", call),
+                    ("RET", &[]),
+                ],
+            )
+        };
+        let valid = wrapper(name, parameter, "text", marker, &call);
         let mut scratch = [0; 512];
         let mut text = writer {
             scratch: &mut scratch,
@@ -621,12 +684,12 @@ mod tests {
         assert!(!decoded.contains(marker));
 
         for bytes in [
-            wrapper_function("other", parameter, "text", marker, &call),
-            wrapper_function(name, "n: i64", "text", marker, &call),
-            wrapper_function(name, parameter, "i64", marker, &call),
-            wrapper_function(name, parameter, "text", "@interop(\"host\")", &call),
-            wrapper_function(name, parameter, "text", marker, &call[..4]),
-            wrapper_function(
+            wrapper("other", parameter, "text", marker, &call),
+            wrapper(name, "n: i64", "text", marker, &call),
+            wrapper(name, parameter, "i64", marker, &call),
+            wrapper(name, parameter, "text", "@interop(\"host\")", &call),
+            wrapper(name, parameter, "text", marker, &call[..4]),
+            wrapper(
                 name,
                 parameter,
                 "text",
@@ -642,6 +705,106 @@ mod tests {
                     &mut text,
                     profile::v3_integer_text
                 ),
+                Err(error::unsupported)
+            );
+        }
+    }
+
+    #[test]
+    fn text_byte_ops_require_exact_wire_records_and_the_selected_profile() {
+        let mut scratch = [0; 96];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        for (opcode, args, expected) in [
+            ("STRLEN", &[][..], "    STRLEN ; line 7\n"),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "text.byte_at", "2", "i64"],
+                "    INTEROP_CALL intrinsic text.byte_at 2 i64 ; line 7\n",
+            ),
+        ] {
+            let data = instruction(opcode, args, 7);
+            for profile in [profile::v5, profile::v3, profile::v3_integer_text] {
+                assert_eq!(
+                    lower_instruction(&mut cursor::new(&data), &mut text, profile),
+                    Err(error::unsupported)
+                );
+            }
+            let mut rows = cursor::new(&data);
+            lower_instruction(&mut rows, &mut text, profile::v3_text_bytes).unwrap();
+            rows.finish().unwrap();
+            assert_eq!(&text.scratch[..text.length], expected.as_bytes());
+            text.length = 0;
+        }
+        for (opcode, args, failure) in [
+            ("STRLEN", &["extra"][..], error::syntax),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "text.byte_at", "1", "i64"],
+                error::unsupported,
+            ),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "text.byte_at", "2", "text"],
+                error::unsupported,
+            ),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "text.byte_at", "2", "i64", "i64"],
+                error::unsupported,
+            ),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "text.from_byte", "1", "text"],
+                error::unsupported,
+            ),
+        ] {
+            let data = instruction(opcode, args, 0);
+            assert_eq!(
+                lower_instruction(&mut cursor::new(&data), &mut text, profile::v3_text_bytes),
+                Err(failure)
+            );
+        }
+    }
+
+    #[test]
+    fn passive_byte_at_marker_requires_the_exact_compiler_wrapper() {
+        let name = "nil__std__text__byte_at";
+        let marker = "@intrinsic(\"text.byte_at\")";
+        let parameters = ["s: text", "index: i64"];
+        let mut body: [(&str, &[&str]); 9] = [
+            ("STORE_LOCAL", &["index"]),
+            ("STORE_LOCAL", &["s"]),
+            ("LOAD_LOCAL", &["index"]),
+            ("CAST", &["i64"]),
+            ("STORE_LOCAL", &["index"]),
+            ("LOAD_LOCAL", &["s"]),
+            ("LOAD_LOCAL", &["index"]),
+            ("INTEROP_CALL", &["intrinsic", "text.byte_at", "2", "i64"]),
+            ("RET", &[]),
+        ];
+        let mut scratch = [0; 512];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        let good = wrapper_function(name, &parameters, "i64", marker, &body);
+        lower_functions(cursor::new(&good), None, &mut text, profile::v3_text_bytes).unwrap();
+        let decoded = core::str::from_utf8(&text.scratch[..text.length]).unwrap();
+        assert!(decoded.contains("    INTEROP_CALL intrinsic text.byte_at 2 i64 ; line 19\n"));
+        assert!(!decoded.contains(marker));
+
+        let bad_signature =
+            wrapper_function(name, &["s: text", "index: i32"], "i64", marker, &body);
+        let bad_marker = wrapper_function(name, &parameters, "i64", "@interop(\"runtime\")", &body);
+        body[3] = ("CAST", &["i32"]);
+        let bad_cast = wrapper_function(name, &parameters, "i64", marker, &body);
+        for data in [&bad_signature, &bad_marker, &bad_cast] {
+            text.length = 0;
+            assert_eq!(
+                lower_functions(cursor::new(data), None, &mut text, profile::v3_text_bytes),
                 Err(error::unsupported)
             );
         }
