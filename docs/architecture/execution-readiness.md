@@ -14,6 +14,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded cross-language dispatch (2026-12-02)
+
+[ADR 0133](../adr/0133-qualify-bounded-cross-language-dispatch.md) adds
+host profile 17. The unchanged `cross-language.matrix` edition dispatches
+through a Matrix base view to a Ny override with the same dynamic object.
+The signed result and 33 console bytes match the pinned VM. Raw coverage
+reaches 23 of 45 invocations and 17 of 38 roots. All 45 unmodified corpus
+inputs still refuse production admission. The
+[Cross-language Dispatch Log](../../notebook/Development/2026-12-02%20Cross-language%20Dispatch%20Log.md)
+records the dispatch and authority checks.
+
 ## Bounded cross-book extension (2026-12-02)
 
 [ADR 0132](../adr/0132-qualify-bounded-cross-book-extension.md) adds host

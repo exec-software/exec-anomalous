@@ -194,6 +194,149 @@ fn cross_book_unset_text_faults_and_wrong_field_types_cannot_mutate_cells() {
     });
 }
 
+fn dispatch_source(body: &str) -> String {
+    let layouts = "struct sample::base\n    x: i64\nend struct\n\
+                   struct sample::derived\n    bonus: i64\n    x: i64\nend struct\n\
+                   struct sample::holder\n    saved: sample::base\nend struct\n\
+                   class sample::base 0\n    method sample sample::base::sample \"sample::base\" \"i64\" 1 0 1 \"i64\"\nend class\n\
+                   class sample::derived 0\n    base sample::base\n    method sample sample::derived::sample \"sample::derived\" \"i64\" 1 0 1 \"i64\"\nend class";
+    let mut methods = helper(
+        "sample::base::sample",
+        "(self: sample::base, raw: i64)",
+        "i64",
+        "STORE_LOCAL raw\nSTORE_LOCAL self\nLOAD_LOCAL raw\nLOAD_LOCAL self\nGET_FIELD x\nADD i64\nRET",
+    );
+    methods.push_str(&helper(
+        "sample::derived::sample",
+        "(self: sample::derived, raw: i64)",
+        "i64",
+        "STORE_LOCAL raw\nSTORE_LOCAL self\nLOAD_LOCAL self\nLOAD_LOCAL raw\nSET_FIELD x\nPOP\n\
+         LOAD_LOCAL raw\nLOAD_LOCAL self\nGET_FIELD bonus\nADD i64\nRET",
+    ));
+    source_with_layouts(body, &methods, layouts)
+}
+
+#[test]
+fn ancestor_view_dispatches_to_the_override_and_keeps_shared_fields() {
+    with_storage(|| {
+        let edition = dispatch_source(
+            "NEW_STRUCT sample::derived\nPUSH_CONST 7\nSET_FIELD bonus\nSTORE_LOCAL full\n\
+             LOAD_LOCAL full\nCLASS_UPCAST sample::base\nSTORE_LOCAL base_view\n\
+             LOAD_LOCAL base_view\nPUSH_CONST 3\nSET_FIELD x\nPOP\n\
+             NEW_STRUCT sample::holder\nLOAD_LOCAL base_view\nSET_FIELD saved\nSTORE_LOCAL holder\n\
+             PUSH_CONST 100\nLOAD_LOCAL holder\nGET_FIELD saved\nPUSH_CONST 5\n\
+             CALL_METHOD sample::base sample 2\nADD i64\nCALL println 1\n\
+             LOAD_LOCAL full\nGET_FIELD bonus\nCALL println 1\n\
+             LOAD_LOCAL full\nGET_FIELD x\nCALL println 1\n\
+             NEW_STRUCT sample::base\nPUSH_CONST 5\nCALL_METHOD sample::base sample 2\nCALL println 1\nPUSH_CONST 0\nRET",
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::cross_language::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::cross_language::admit(&image[..size], 1, &mut validation)
+                .unwrap();
+        assert_eq!(admitted.profile(), 17);
+        let program = admitted.program();
+        let mut workspace = Box::new(execution_workspace::new());
+
+        let derived = workspace.records.allocate(program, 1).unwrap();
+        let bonus = program.record_layouts()[1].field_ids()[0];
+        let base = workspace.records.upcast(program, derived, 0).unwrap();
+        assert!(matches!(
+            workspace.records.upcast(program, base, 1),
+            Err(error::invalid_state)
+        ));
+        assert!(matches!(
+            workspace.records.get(program, base, bonus),
+            Err(error::invalid_state)
+        ));
+        assert!(matches!(
+            workspace.records.get(program, derived, bonus),
+            Ok(value::integer(0))
+        ));
+
+        let mut sink = recorder::default();
+        let result = execute(&admitted, limits::default(), &mut workspace, &mut sink);
+        assert_eq!(result.outcome, Ok(0));
+        assert_eq!(sink.output, b"112\n7\n5\n5\n");
+        assert_eq!(result.statistics.console_calls, 4);
+        assert!(
+            sink.identities
+                .iter()
+                .all(|identity| *identity == sha256(edition.as_bytes()))
+        );
+        assert_cleared(&workspace);
+    });
+}
+
+#[test]
+fn virtual_calls_use_the_normal_frame_and_instruction_limits() {
+    with_storage(|| {
+        let edition = dispatch_source(
+            "PUSH_CONST_STR S0\nCALL console__write 1\n\
+             NEW_STRUCT sample::derived\nCLASS_UPCAST sample::base\nPUSH_CONST 5\n\
+             CALL_METHOD sample::base sample 2\nRET",
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::cross_language::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::cross_language::admit(&image[..size], 1, &mut validation)
+                .unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        for (budget, refusal, instructions) in [
+            (
+                limits {
+                    frames: 1,
+                    ..limits::default()
+                },
+                error::frame_limit,
+                6,
+            ),
+            (
+                limits {
+                    instructions: 5,
+                    ..limits::default()
+                },
+                error::instruction_limit,
+                5,
+            ),
+        ] {
+            let mut sink = recorder::default();
+            let result = execute(&admitted, budget, &mut workspace, &mut sink);
+            assert_eq!(result.outcome, Err(refusal));
+            assert_eq!(result.statistics.instructions, instructions);
+            assert_eq!(result.statistics.console_calls, 1);
+            assert_eq!(sink.output, b"hello ");
+            assert_cleared(&workspace);
+        }
+        let mut sink = recorder::default();
+        let result = execute(
+            &admitted,
+            limits {
+                frames: 2,
+                ..limits::default()
+            },
+            &mut workspace,
+            &mut sink,
+        );
+        assert_eq!(result.outcome, Ok(5));
+        assert_eq!(sink.output, b"hello ");
+        assert_cleared(&workspace);
+    });
+}
+
 fn run(edition: &[u8], ceiling: u64, budget: limits, sink: &mut recorder) -> execution {
     let mut validation = Box::new(validation_workspace::new());
     let mut image = vec![0; maximum_image_bytes];

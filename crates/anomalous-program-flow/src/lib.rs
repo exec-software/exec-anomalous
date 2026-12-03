@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-16 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-17 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -52,6 +52,7 @@ enum parse_profile {
     indexed_storage,
     boolean_control,
     cross_book,
+    cross_language,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +90,7 @@ impl parse_profile {
             Self::indexed_storage => indexed_storage::derivation_profile,
             Self::boolean_control => boolean_control::derivation_profile,
             Self::cross_book => cross_book::derivation_profile,
+            Self::cross_language => cross_language::derivation_profile,
         }
     }
 
@@ -109,6 +111,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -128,6 +131,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -146,6 +150,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -163,6 +168,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -179,6 +185,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -194,6 +201,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -208,6 +216,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -220,6 +229,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -231,6 +241,7 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
@@ -241,13 +252,14 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
     const fn indexed_storage_forms(self) -> bool {
         matches!(
             self,
-            Self::indexed_storage | Self::boolean_control | Self::cross_book
+            Self::indexed_storage | Self::boolean_control | Self::cross_book | Self::cross_language
         )
     }
 
@@ -261,11 +273,19 @@ impl parse_profile {
                 | Self::indexed_storage
                 | Self::boolean_control
                 | Self::cross_book
+                | Self::cross_language
         )
     }
 
     const fn boolean_control_forms(self) -> bool {
-        matches!(self, Self::boolean_control | Self::cross_book)
+        matches!(
+            self,
+            Self::boolean_control | Self::cross_book | Self::cross_language
+        )
+    }
+
+    const fn cross_book_forms(self) -> bool {
+        matches!(self, Self::cross_book | Self::cross_language)
     }
 }
 
@@ -462,6 +482,12 @@ pub mod boolean_control;
 /// Explicit profile-16 text fields, concrete class markers and boolean builtin output.
 pub mod cross_book;
 
+/// Explicit profile-17 single-level inheritance and virtual method calls.
+pub mod cross_language;
+
+mod class_dispatch;
+pub use class_dispatch::method_target;
+
 /// Raw host language checks, deliberately separate from manifest admission.
 #[cfg(feature = "host_conformance")]
 pub mod conformance;
@@ -477,6 +503,7 @@ pub enum kind {
     array_text,
     /// Canonical representative function index for an exact declared signature.
     function(u8),
+    /// Exact nominal layout visible through a record or class handle.
     record(u8),
     enumeration(u8),
     /// Opaque i64 storage from ALLOC, with no source-level signature spelling.
@@ -521,6 +548,14 @@ pub enum operation {
     /// Global field-name identity; membership is proved against the receiver.
     record_get(u8),
     record_set(u8),
+    /// Replace a plain class handle's view with a checked ancestor layout.
+    class_upcast(u8),
+    method_call {
+        static_layout: u8,
+        slot: u8,
+        /// All stack operands, with the receiver below the explicit arguments.
+        arguments: usize,
+    },
     enum_new {
         layout: u8,
         variant: u8,
@@ -719,6 +754,7 @@ pub struct program<'a> {
     enumerations: [enum_layout<'a>; maximum_enum_layouts],
     enumeration_count: usize,
     declared_variant_count: usize,
+    classes: class_dispatch::class_plan<'a>,
     main: usize,
     intent: &'a str,
     authority: u64,
@@ -751,6 +787,7 @@ impl<'a> program<'a> {
             enumerations: [enum_layout::empty(); maximum_enum_layouts],
             enumeration_count: 0,
             declared_variant_count: 0,
+            classes: class_dispatch::class_plan::new(),
             main: usize::MAX,
             intent: "",
             authority: 0,
@@ -791,6 +828,21 @@ impl<'a> program<'a> {
     }
     pub fn enum_layouts(&self) -> &[enum_layout<'a>] {
         &self.enumerations[..self.enumeration_count]
+    }
+
+    /// Whether the actual class can be used through the given static view.
+    pub fn class_assignable(&self, static_layout: u8, dynamic_layout: u8) -> bool {
+        self.classes.assignable(static_layout, dynamic_layout)
+    }
+
+    /// Resolve one checked virtual slot for the receiver's actual class.
+    pub fn method_target(
+        &self,
+        static_layout: u8,
+        slot: u8,
+        dynamic_layout: u8,
+    ) -> Option<method_target> {
+        self.classes.target(static_layout, slot, dynamic_layout)
     }
 }
 
@@ -951,6 +1003,7 @@ impl<'a> validation_workspace<'a> {
         self.plan.global_count = 0;
         self.plan.enumeration_count = 0;
         self.plan.declared_variant_count = 0;
+        self.plan.classes.reset();
         self.plan.main = usize::MAX;
         self.plan.intent = "";
         self.plan.authority = 0;
@@ -990,8 +1043,9 @@ impl<'a> validation_workspace<'a> {
         let mut pending_context: Option<&'a str> = None;
         let mut active: Option<usize> = None;
         let mut active_record: Option<usize> = None;
-        let mut active_class = false;
-        let mut marked_classes = [false; maximum_record_layouts];
+        let mut active_class = None;
+        let mut methods =
+            [class_dispatch::method_declaration::empty(); class_dispatch::maximum_methods];
         let mut enum_section = false;
         let mut active_enum: Option<usize> = None;
         let mut pending_debug: Option<&'a str> = None;
@@ -1000,11 +1054,19 @@ impl<'a> validation_workspace<'a> {
             if line.is_empty() {
                 continue;
             }
-            if active_class {
-                if line != "end class" {
+            if let Some(owner) = active_class {
+                if line == "end class" {
+                    active_class = None;
+                } else if profile == parse_profile::cross_language {
+                    self.plan.classes.parse_row(
+                        owner,
+                        line,
+                        &self.plan.records[..self.plan.record_count],
+                        &mut methods,
+                    )?;
+                } else {
                     return Err(error::unsupported);
                 }
-                active_class = false;
                 continue;
             }
             if profile.source_debug_forms() && source_debug::is_record(line) {
@@ -1173,7 +1235,7 @@ impl<'a> validation_workspace<'a> {
             }
             if let Some(header) = line
                 .strip_prefix("class ")
-                .filter(|_| profile == parse_profile::cross_book)
+                .filter(|_| profile.cross_book_forms())
             {
                 if !records || declaration || self.plan.function_count != 0 {
                     return Err(error::syntax);
@@ -1185,17 +1247,9 @@ impl<'a> validation_workspace<'a> {
                 // flag. In this subset the existing layout carries identity.
                 let name = header.strip_suffix(" 0").ok_or(error::unsupported)?;
                 record_identifier(name)?;
-                let index = self
-                    .plan
-                    .record_layouts()
-                    .iter()
-                    .position(|layout| layout.name == name)
-                    .ok_or(error::unsupported)?;
-                if marked_classes[index] {
-                    return Err(error::syntax);
-                }
-                marked_classes[index] = true;
-                active_class = true;
+                let index = self.record_index(name)?;
+                self.plan.classes.register(index)?;
+                active_class = Some(index);
                 continue;
             }
             if let Some(name) = line.strip_prefix("enum ").filter(|_| profile.enum_forms()) {
@@ -1368,7 +1422,7 @@ impl<'a> validation_workspace<'a> {
         if !module
             || active.is_some()
             || active_record.is_some()
-            || active_class
+            || active_class.is_some()
             || active_enum.is_some()
             || pending_debug.is_some()
             || declaration
@@ -1380,6 +1434,18 @@ impl<'a> validation_workspace<'a> {
             || (purpose.requires_intent() && self.plan.intent.is_empty())
         {
             return Err(error::intent);
+        }
+        if profile == parse_profile::cross_language {
+            self.plan.classes.bind(
+                &self.plan.records[..self.plan.record_count],
+                &self.plan.enumerations[..self.plan.enumeration_count],
+                &self.plan.functions[..self.plan.function_count],
+                &methods,
+            )?;
+        } else {
+            // Profile 16 validates the empty markers without exposing them
+            // as dispatch metadata.
+            self.plan.classes.reset();
         }
         self.resolve(profile)?;
         self.validate_flow(profile)
@@ -1547,13 +1613,26 @@ impl<'a> validation_workspace<'a> {
             }
             ["NEW_STRUCT", name] if profile.record_forms() => {
                 nominal_identifier(name, profile)?;
-                let index = self
+                operation::record_new(self.record_index(name)?)
+            }
+            ["CLASS_UPCAST", name] if profile == parse_profile::cross_language => {
+                operation::class_upcast(self.class_reference(name)?)
+            }
+            ["CALL_METHOD", layout, method, arguments]
+                if profile == parse_profile::cross_language =>
+            {
+                let static_layout = self.class_reference(layout)?;
+                identifier(method)?;
+                let slot = self
                     .plan
-                    .record_layouts()
-                    .iter()
-                    .position(|layout| layout.name == *name)
+                    .classes
+                    .slot(static_layout, method)
                     .ok_or(error::unsupported)?;
-                operation::record_new(u8::try_from(index).map_err(|_| error::limit)?)
+                operation::method_call {
+                    static_layout,
+                    slot,
+                    arguments: unsigned(arguments)?,
+                }
             }
             [opcode @ ("GET_FIELD" | "SET_FIELD"), name] if profile.record_forms() => {
                 identifier(name)?;
@@ -1661,6 +1740,24 @@ impl<'a> validation_workspace<'a> {
         Ok(())
     }
 
+    fn record_index(&self, name: &str) -> Result<u8, error> {
+        self.plan
+            .record_layouts()
+            .iter()
+            .position(|layout| layout.name == name)
+            .map(|index| index as u8)
+            .ok_or(error::unsupported)
+    }
+
+    fn class_reference(&self, name: &str) -> Result<u8, error> {
+        record_identifier(name)?;
+        let index = self.record_index(name)?;
+        if !self.plan.classes.is_class(index) {
+            return Err(error::unsupported);
+        }
+        Ok(index)
+    }
+
     fn enum_reference(&self, name: &str, profile: parse_profile) -> Result<u8, error> {
         nominal_identifier(name, profile)?;
         self.plan
@@ -1723,7 +1820,7 @@ impl<'a> validation_workspace<'a> {
                 let name = self.record_field_types[declaration];
                 let value = if name == "i64" {
                     kind::integer
-                } else if name == "String" && profile == parse_profile::cross_book {
+                } else if name == "String" && profile.cross_book_forms() {
                     kind::text
                 } else {
                     let target = self
@@ -1838,6 +1935,20 @@ impl<'a> validation_workspace<'a> {
                             .position(|function| function.name == name)
                             .ok_or(error::unsupported)?,
                     ),
+                    operation::method_call {
+                        static_layout,
+                        slot,
+                        arguments,
+                    } => {
+                        let target = self
+                            .plan
+                            .method_target(static_layout, slot, static_layout)
+                            .ok_or(error::unsupported)?;
+                        if self.plan.functions[target.function].parameter_count != arguments {
+                            return Err(error::syntax);
+                        }
+                        old
+                    }
                     operation::jump(_) | operation::branch { .. } => {
                         let label = self.labels[..self.label_count]
                             .iter()
@@ -2053,6 +2164,15 @@ impl<'a> validation_workspace<'a> {
                             field_kind
                         })?;
                     }
+                    operation::class_upcast(target) => {
+                        let kind::record(current_view) = state.pop()? else {
+                            return Err(error::syntax);
+                        };
+                        if !self.plan.class_assignable(target, current_view) {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::record(target))?;
+                    }
                     operation::concat => {
                         if state.pop()? != kind::text || state.pop()? != kind::text {
                             return Err(error::syntax);
@@ -2167,7 +2287,7 @@ impl<'a> validation_workspace<'a> {
                     operation::builtin_console { .. } => {
                         let value = state.pop()?;
                         if !matches!(value, kind::integer | kind::text | kind::float)
-                            && !(profile == parse_profile::cross_book && value == kind::boolean)
+                            && !(profile.cross_book_forms() && value == kind::boolean)
                         {
                             return Err(error::syntax);
                         }
@@ -2176,6 +2296,24 @@ impl<'a> validation_workspace<'a> {
                     operation::call(target) => {
                         let function = &self.plan.functions[target];
                         state.call(function, function.parameter_count)?;
+                    }
+                    operation::method_call {
+                        static_layout,
+                        slot,
+                        arguments,
+                    } => {
+                        let target = self
+                            .plan
+                            .method_target(static_layout, slot, static_layout)
+                            .ok_or(error::syntax)?;
+                        let receiver = state.depth.checked_sub(arguments).ok_or(error::syntax)?;
+                        if state.stack[receiver] != kind::record(static_layout) {
+                            return Err(error::syntax);
+                        }
+                        // The body sees its declaring class, even when the
+                        // call spells a class which inherits that slot.
+                        state.stack[receiver] = kind::record(target.receiver_layout);
+                        state.call(&self.plan.functions[target.function], arguments)?;
                     }
                     operation::call_local { local, arguments } => {
                         let Some(local_type::exact(kind::function(signature))) =
@@ -2631,7 +2769,11 @@ fn parse_function<'a>(
     } else {
         (left, None)
     };
-    identifier(name)?;
+    if profile == parse_profile::cross_language && name.contains("::") {
+        record_identifier(name)?;
+    } else {
+        identifier(name)?;
+    }
     if builtin(name).is_some() {
         return Err(error::unsupported);
     }
@@ -2815,3 +2957,6 @@ mod boolean_control_tests;
 
 #[cfg(test)]
 mod cross_book_tests;
+
+#[cfg(test)]
+mod cross_language_tests;

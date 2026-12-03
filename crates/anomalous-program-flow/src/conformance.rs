@@ -222,6 +222,15 @@ pub fn validate_cross_book<'a, 'w>(
     validate_profile(edition, ceiling, workspace, parse_profile::cross_book)
 }
 
+/// Validate profile-17 concrete virtual dispatch without production admission.
+pub fn validate_cross_language<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_profile(edition, ceiling, workspace, parse_profile::cross_language)
+}
+
 fn validate_profile<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

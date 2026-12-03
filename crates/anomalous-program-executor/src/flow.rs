@@ -215,6 +215,7 @@ impl<'a> execution_workspace<'a> {
         function: usize,
         resume: usize,
         budget: limits,
+        receiver: Option<(usize, record_handle)>,
     ) -> Result<(), error> {
         let callee = program
             .functions()
@@ -228,16 +229,30 @@ impl<'a> execution_workspace<'a> {
         if self.frame_count >= budget.frames {
             return Err(error::frame_limit);
         }
-        for (item, expected) in self.values[floor..self.depth]
+        let receiver = match receiver {
+            Some((slot, handle)) if slot == floor && count > 0 => Some(value::record(handle)),
+            Some(_) => return Err(error::invalid_state),
+            None => None,
+        };
+        for (index, (item, expected)) in self.values[floor..self.depth]
             .iter()
             .zip(callee.parameter_kinds())
+            .enumerate()
         {
-            if value_kind(*item) != *expected {
+            let argument = if index == 0 {
+                receiver.unwrap_or(*item)
+            } else {
+                *item
+            };
+            if value_kind(argument) != *expected {
                 return Err(error::invalid_state);
             }
         }
-        // Argument order and values are untouched. The program's own reversed
-        // STORE_LOCAL prologue consumes them; any scalar narrowing is a CAST.
+        // The program's reversed STORE_LOCAL prologue consumes the arguments.
+        // A virtual call gives it a receiver viewed as the selected implementation.
+        if let Some(receiver) = receiver {
+            self.values[floor] = receiver;
+        }
         self.frames[self.frame_count] = frame {
             function,
             floor,
@@ -263,7 +278,7 @@ impl<'a> execution_workspace<'a> {
         {
             return Err(error::invalid_limits);
         }
-        self.call(program, program.main(), 0, budget)?;
+        self.call(program, program.main(), 0, budget, None)?;
         loop {
             let current = self.current()?;
             let function = program
@@ -383,6 +398,16 @@ impl<'a> execution_workspace<'a> {
                     }
                     let handle = self.records.allocate(program, layout)?;
                     self.push(value::record(handle))?;
+                }
+                operation::class_upcast(view) => {
+                    let slot = self.depth.checked_sub(1).ok_or(error::invalid_state)?;
+                    if slot < self.current()?.floor {
+                        return Err(error::invalid_state);
+                    }
+                    let value::record(handle) = self.values[slot] else {
+                        return Err(error::invalid_state);
+                    };
+                    self.values[slot] = value::record(self.records.upcast(program, handle, view)?);
                 }
                 operation::record_get(field) => {
                     if self.depth <= self.current()?.floor {
@@ -538,11 +563,38 @@ impl<'a> execution_workspace<'a> {
                     }
                     // Read the caller-local target before changing frames. The
                     // common call path checks operand kinds, floor and limits.
-                    self.call(program, handle.target, next, budget)?;
+                    self.call(program, handle.target, next, budget, None)?;
+                    continue;
+                }
+                operation::method_call {
+                    static_layout,
+                    slot,
+                    arguments,
+                } => {
+                    let receiver_slot = self
+                        .depth
+                        .checked_sub(arguments)
+                        .ok_or(error::invalid_state)?;
+                    if receiver_slot < self.current()?.floor || receiver_slot >= self.depth {
+                        return Err(error::invalid_state);
+                    }
+                    let value::record(handle) = self.values[receiver_slot] else {
+                        return Err(error::invalid_state);
+                    };
+                    let (target, receiver) =
+                        self.records
+                            .resolve_method(program, handle, static_layout, slot)?;
+                    self.call(
+                        program,
+                        target,
+                        next,
+                        budget,
+                        Some((receiver_slot, receiver)),
+                    )?;
                     continue;
                 }
                 operation::call(target) => {
-                    self.call(program, target, next, budget)?;
+                    self.call(program, target, next, budget, None)?;
                     continue;
                 }
                 operation::generated_fallthrough => return Err(error::generated_fallthrough),
@@ -652,12 +704,12 @@ fn value_kind(value: value<'_>) -> kind {
         value::text(_) | value::computed_text(_) => kind::text,
         value::array(handle) => handle.kind(),
         value::function(handle) => kind::function(handle.signature),
-        value::record(handle) => kind::record(handle.layout()),
+        value::record(handle) => kind::record(handle.view()),
         value::enumeration(item) => kind::enumeration(item.layout()),
     }
 }
 
-/// Execute only a validated control-flow witness (profiles 2 through 15).
+/// Execute only a validated control-flow witness.
 /// Every return, arithmetic error, policy
 /// refusal or service refusal clears the internal frame/value storage. Earlier
 /// acknowledged sink effects remain committed; there is no automatic retry.
