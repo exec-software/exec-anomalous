@@ -65,13 +65,13 @@ impl method_signature {
             )?);
         }
         signature.types[maximum_parameters - 1] =
-            signature_type_code(declaration.result, records, enumerations)?;
+            signature_type_code(declaration.result, profile, records, enumerations)?;
         for (index, spelling) in declaration.parameters[..declaration.parameter_count]
             .iter()
             .enumerate()
         {
             signature.parameters[index] = value_kind(spelling, profile, records, enumerations)?;
-            signature.types[index] = signature_type_code(spelling, records, enumerations)?;
+            signature.types[index] = signature_type_code(spelling, profile, records, enumerations)?;
         }
         Ok(signature)
     }
@@ -177,7 +177,7 @@ impl<'a> class_plan<'a> {
             if class.bases.contains(&Some(base)) {
                 return Err(error::unsupported);
             }
-            let base_limit = if profile == parse_profile::disjoint_classes {
+            let base_limit = if profile.disjoint_class_forms() {
                 maximum_direct_bases
             } else {
                 1

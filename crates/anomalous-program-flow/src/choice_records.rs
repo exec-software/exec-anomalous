@@ -1,0 +1,108 @@
+//! Profile-20 typed standard-library choices in record fields and functions.
+//!
+//! Canonical Option and Result layouts carry i64, text or exact nominal
+//! records. The compiler uses qualified schema names, short signature names,
+//! and the spelling `String` for text within a record field declaration.
+//! Typed unwrap checks the requested payload shape at execution. This profile
+//! also admits homogeneous text equality through CMP_EQ.
+
+use super::{
+    admitted_program, error, maximum_name_bytes, parse_profile, record_identifier,
+    reserved_record_name, validation_workspace,
+};
+
+pub const derivation_profile: u32 = 20;
+
+/// Validate completely before publishing any output bytes.
+pub fn encode<'a>(
+    edition: &'a [u8],
+    output: &mut [u8],
+    workspace: &mut validation_workspace<'a>,
+) -> Result<usize, error> {
+    super::encode_profile(edition, output, workspace, parse_profile::choice_records)
+}
+
+pub fn admit<'a, 'w>(
+    image: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<admitted_program<'a, 'w>, error> {
+    super::admit_profile(image, ceiling, workspace, parse_profile::choice_records)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum choice<'a> {
+    option(&'a str),
+    result(&'a str, &'a str),
+}
+
+impl<'a> choice<'a> {
+    pub(super) const fn tag(self) -> &'static str {
+        match self {
+            Self::option(_) => "Option",
+            Self::result(_, _) => "Result",
+        }
+    }
+
+    pub(super) const fn variants(self) -> [(&'static str, Option<&'a str>); 2] {
+        match self {
+            Self::option(value) => [("Some", Some(value)), ("None", None)],
+            Self::result(ok, error) => [("Ok", Some(ok)), ("Error", Some(error))],
+        }
+    }
+}
+
+pub(super) fn schema(name: &str) -> Result<Option<choice<'_>>, error> {
+    let Some(short) = name.strip_prefix("nil::std::core::") else {
+        return Ok(None);
+    };
+    let result = parse(short, false)?;
+    if result.is_some() && name.len() > maximum_name_bytes {
+        return Err(error::limit);
+    }
+    Ok(result)
+}
+
+pub(super) fn signature(name: &str) -> Result<Option<choice<'_>>, error> {
+    parse(name, false)
+}
+
+pub(super) fn field(name: &str) -> Result<Option<choice<'_>>, error> {
+    parse(name, true)
+}
+
+fn parse(name: &str, field: bool) -> Result<Option<choice<'_>>, error> {
+    let result = if let Some(value) = name.strip_prefix("Option<") {
+        choice::option(payload(
+            value.strip_suffix('>').ok_or(error::syntax)?,
+            field,
+        )?)
+    } else if let Some(values) = name.strip_prefix("Result<") {
+        let (ok, failed) = values
+            .strip_suffix('>')
+            .and_then(|inner| inner.split_once(if field { ", " } else { "," }))
+            .ok_or(error::syntax)?;
+        choice::result(payload(ok, field)?, payload(failed, field)?)
+    } else {
+        return Ok(None);
+    };
+    if name.len() > maximum_name_bytes {
+        return Err(error::limit);
+    }
+    Ok(Some(result))
+}
+
+fn payload(name: &str, field: bool) -> Result<&str, error> {
+    match name {
+        "i64" => Ok("i64"),
+        "text" if !field => Ok("text"),
+        "String" if field => Ok("text"),
+        _ => {
+            record_identifier(name)?;
+            if reserved_record_name(name) {
+                return Err(error::unsupported);
+            }
+            Ok(name)
+        }
+    }
+}

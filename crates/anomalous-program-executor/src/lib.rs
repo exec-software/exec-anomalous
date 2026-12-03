@@ -540,31 +540,56 @@ impl output_buffer {
     }
 }
 
-// Decode accepted source spelling once. Computed text never enters this path.
+struct escaped_text<'a> {
+    chars: core::str::Chars<'a>,
+    preserved_b: bool,
+}
+
+impl<'a> escaped_text<'a> {
+    fn new(escaped: &'a str) -> Self {
+        Self {
+            chars: escaped.chars(),
+            preserved_b: false,
+        }
+    }
+}
+
+impl Iterator for escaped_text<'_> {
+    type Item = Result<char, error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if core::mem::take(&mut self.preserved_b) {
+            return Some(Ok('b'));
+        }
+        let ch = self.chars.next()?;
+        if ch != '\\' {
+            return Some(Ok(ch));
+        }
+        Some(match self.chars.next() {
+            Some('n') => Ok('\n'),
+            Some('r') => Ok('\r'),
+            Some('t') => Ok('\t'),
+            Some('v') => Ok('\u{b}'),
+            Some('f') => Ok('\u{c}'),
+            Some('\\') => Ok('\\'),
+            Some('"') => Ok('"'),
+            // The pinned C++ loader preserves this unknown escape.
+            Some('b') => {
+                self.preserved_b = true;
+                Ok('\\')
+            }
+            _ => Err(error::invalid_state),
+        })
+    }
+}
+
+// Only borrowed literals need decoding. Computed text is already UTF-8.
 fn decode_text(
     escaped: &str,
     mut append: impl FnMut(&[u8]) -> Result<(), error>,
 ) -> Result<(), error> {
-    let mut chars = escaped.chars();
-    while let Some(mut ch) = chars.next() {
-        if ch == '\\' {
-            ch = match chars.next().ok_or(error::invalid_state)? {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                'v' => '\u{b}',
-                'f' => '\u{c}',
-                '\\' => '\\',
-                '"' => '"',
-                // The pinned C++ loader preserves this unknown escape.
-                'b' => {
-                    append(b"\\b")?;
-                    continue;
-                }
-                _ => return Err(error::invalid_state),
-            };
-        }
-        append(ch.encode_utf8(&mut [0; 4]).as_bytes())?;
+    for ch in escaped_text::new(escaped) {
+        append(ch?.encode_utf8(&mut [0; 4]).as_bytes())?;
     }
     Ok(())
 }

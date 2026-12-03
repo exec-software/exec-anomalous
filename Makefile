@@ -383,6 +383,7 @@ check:
 	python3 scripts/program_cross_language_proof.py --self-test
 	python3 scripts/program_class_twins_proof.py --self-test
 	python3 scripts/program_disjoint_classes_proof.py --self-test
+	python3 scripts/program_choice_records_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

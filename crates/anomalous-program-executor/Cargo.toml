@@ -79,6 +79,10 @@ required-features = ["host_conformance"]
 name = "program_disjoint_classes_conformance_probe"
 required-features = ["host_conformance"]
 
+[[example]]
+name = "program_choice_records_conformance_probe"
+required-features = ["host_conformance"]
+
 [dependencies]
 anomalous-program-manifest = { workspace = true, features = ["execution_view"] }
 anomalous-native-runtime.workspace = true

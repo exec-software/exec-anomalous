@@ -2,7 +2,7 @@
 //! bytes of this execution; locals/frames copy handles without copying owners.
 
 use super::{error, maximum_text_bytes, value};
-use crate::decode_text;
+use crate::{decode_text, escaped_text};
 
 #[derive(Clone, Copy)]
 pub(super) struct text_span {
@@ -37,6 +37,24 @@ impl text_arena {
             .get(..self.used)
             .and_then(|bytes| bytes.get(span.start..end))
             .ok_or(error::invalid_state)
+    }
+
+    pub(super) fn equal(&self, left: value<'_>, right: value<'_>) -> Result<bool, error> {
+        match (left, right) {
+            (value::text(left), value::text(right)) => {
+                equal_decoded(escaped_text::new(left), escaped_text::new(right))
+            }
+            (value::computed_text(left), value::computed_text(right)) => {
+                Ok(self.bytes(left)? == self.bytes(right)?)
+            }
+            (value::text(literal), value::computed_text(span))
+            | (value::computed_text(span), value::text(literal)) => {
+                let decoded =
+                    core::str::from_utf8(self.bytes(span)?).map_err(|_| error::invalid_state)?;
+                equal_decoded(escaped_text::new(literal), decoded.chars().map(Ok))
+            }
+            _ => Err(error::invalid_state),
+        }
     }
 
     pub(super) fn integer(&mut self, number: i64) -> Result<text_span, error> {
@@ -159,5 +177,21 @@ impl text_arena {
         }
         self.used = end;
         Ok(text_span { start, length })
+    }
+}
+
+fn equal_decoded(
+    mut left: impl Iterator<Item = Result<char, error>>,
+    mut right: impl Iterator<Item = Result<char, error>>,
+) -> Result<bool, error> {
+    loop {
+        let left = left.next().transpose()?;
+        let right = right.next().transpose()?;
+        if left != right {
+            return Ok(false);
+        }
+        if left.is_none() {
+            return Ok(true);
+        }
     }
 }

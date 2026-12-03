@@ -249,6 +249,15 @@ pub fn validate_disjoint_classes<'a, 'w>(
     validate_profile(edition, ceiling, workspace, parse_profile::disjoint_classes)
 }
 
+/// Validate profile-20 typed standard-library choices without production admission.
+pub fn validate_choice_records<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_profile(edition, ceiling, workspace, parse_profile::choice_records)
+}
+
 fn validate_profile<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

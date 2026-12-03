@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded choice record fields (2026-12-02)
+
+[ADR 0136](../adr/0136-qualify-bounded-choice-record-fields.md) adds host
+profile 20. The unchanged `stdlib-choice-in-record.matrix` edition matches
+the pinned VM on its signed result and all 69 console bytes. It stores
+canonical `Option` and `Result` variants in records, including a shared
+record payload, and compares decoded text. Raw host coverage reaches
+27 of 45 invocations across 21 of 38 roots. See the
+[Choice Record Fields Log](../../notebook/Development/2026-12-02%20Choice%20Record%20Fields%20Log.md).
+
 ## Bounded disjoint class inheritance (2026-12-02)
 
 [ADR 0135](../adr/0135-qualify-bounded-disjoint-class-inheritance.md) adds

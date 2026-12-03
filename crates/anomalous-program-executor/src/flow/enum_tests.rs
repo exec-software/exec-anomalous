@@ -285,18 +285,129 @@ fn runtime_rechecks_private_enum_identity_tag_and_payload_shape() {
             [(2, 0, None), (0, 2, None), (0, 0, Some(1)), (0, 1, None)]
         {
             assert!(matches!(
-                enum_value::new(program, layout, variant, payload),
+                enum_value::new(program, layout, variant, payload.map(value::integer)),
                 Err(error::invalid_state)
             ));
         }
-        let item = enum_value::new(program, 0, 1, Some(i64::MIN)).unwrap();
+        let item = enum_value::new(program, 0, 1, Some(value::integer(i64::MIN))).unwrap();
         assert_eq!(item.matches(program, 0, 0), Ok(false));
         assert_eq!(item.matches(program, 0, 1), Ok(true));
         assert_eq!(item.matches(program, 1, 0), Err(error::invalid_state));
         assert_eq!(item.matches(program, 0, 2), Err(error::invalid_state));
-        assert_eq!(item.unwrap(program, 1, true), Err(error::invalid_state));
-        assert_eq!(item.unwrap(program, 0, false), Err(error::enum_shape));
-        assert_eq!(item.unwrap(program, 0, true), Ok(Some(i64::MIN)));
+        assert!(matches!(
+            item.unwrap(program, 1, Some(kind::integer)),
+            Err(error::invalid_state)
+        ));
+        assert!(matches!(
+            item.unwrap(program, 0, None),
+            Err(error::enum_shape)
+        ));
+        assert!(matches!(
+            item.unwrap(program, 0, Some(kind::integer)),
+            Ok(Some(value::integer(i64::MIN)))
+        ));
+    });
+}
+
+fn run_choice(body: &str, sink: &mut recorder) -> execution {
+    let edition = format!(
+        r#"# NIL Textual Module
+module choice_test
+# String constants
+const left = "é\b"
+const right = "é\\b"
+const suffix = "!"
+const joined = "é\\b!"
+# Struct definitions
+struct sample::item
+    quantity: i64
+end struct
+struct sample::slot
+    outcome: Result<sample::item, String>
+    found: Option<i64>
+end struct
+# Enum definitions
+enum nil::std::core::Result<sample::item,text>
+    Ok: sample::item
+    Error: text
+end enum
+enum nil::std::core::Option<i64>
+    Some: i64
+    None
+end enum
+@ai_context("Exercise typed choice payloads through a record")
+# declaration_line 1
+function main -> i64:
+{body}
+end function
+"#
+    );
+    let mut validation = Box::new(validation_workspace::new());
+    let mut image = vec![0; maximum_image_bytes];
+    let size = anomalous_program_flow::choice_records::encode(
+        edition.as_bytes(),
+        &mut image,
+        &mut validation,
+    )
+    .unwrap();
+    let admitted =
+        anomalous_program_flow::choice_records::admit(&image[..size], 1, &mut validation).unwrap();
+    assert_eq!(admitted.profile(), 20);
+    let mut workspace = Box::new(execution_workspace::new());
+    let result = execute(&admitted, limits::default(), &mut workspace, sink);
+    assert_cleared(&workspace);
+    result
+}
+
+#[test]
+fn choice_fields_retain_identity_and_inline_text_across_variant_replacement() {
+    with_storage(|| {
+        let mut sink = recorder::default();
+        let result = run_choice(
+            "NEW_STRUCT sample::item\nSTORE_LOCAL item\nNEW_STRUCT sample::slot\n\
+             LOAD_LOCAL item\nNEW_VARIANT Result::Ok 1 nil::std::core::Result<sample::item,text> sample::item\nSET_FIELD outcome\n\
+             NEW_VARIANT Option::None 0 nil::std::core::Option<i64> void\nSET_FIELD found\nSTORE_LOCAL slot\n\
+             LOAD_LOCAL item\nPUSH_CONST 42\nSET_FIELD quantity\nPOP\n\
+             LOAD_LOCAL slot\nGET_FIELD outcome\nUNWRAP_VARIANT 1 nil::std::core::Result<sample::item,text> sample::item\nGET_FIELD quantity\nCALL println 1\n\
+             LOAD_LOCAL slot\nGET_FIELD found\nIS_VARIANT Option::None nil::std::core::Option<i64> void\nCALL println 1\n\
+             LOAD_LOCAL slot\nPUSH_CONST_STR left\nNEW_VARIANT Result::Error 1 nil::std::core::Result<sample::item,text> text\nSET_FIELD outcome\n\
+             GET_FIELD outcome\nUNWRAP_VARIANT 1 nil::std::core::Result<sample::item,text> text\nSTORE_LOCAL literal\n\
+             LOAD_LOCAL slot\nLOAD_LOCAL literal\nPUSH_CONST_STR suffix\nSTR_CONCAT\n\
+             NEW_VARIANT Result::Error 1 nil::std::core::Result<sample::item,text> text\nSET_FIELD outcome\n\
+             GET_FIELD outcome\nUNWRAP_VARIANT 1 nil::std::core::Result<sample::item,text> text\n\
+             PUSH_CONST_STR joined\nCMP_EQ\nCALL println 1\n\
+             LOAD_LOCAL literal\nPUSH_CONST_STR right\nCMP_EQ\nCALL println 1\n\
+             LOAD_LOCAL slot\nPUSH_CONST 7\nNEW_VARIANT Option::Some 1 nil::std::core::Option<i64> i64\nSET_FIELD found\n\
+             GET_FIELD found\nUNWRAP_VARIANT 1 nil::std::core::Option<i64> i64\nCALL println 1\nPUSH_CONST 0\nRET",
+            &mut sink,
+        );
+        assert_eq!(result.outcome, Ok(0));
+        assert_eq!(result.statistics.console_calls, 5);
+        assert_eq!(sink.output, b"42\n1\n1\n1\n7\n");
+    });
+}
+
+#[test]
+fn typed_unwrap_checks_the_resident_payload_and_unset_fields_fault() {
+    with_storage(|| {
+        for (body, expected) in [
+            (
+                "PUSH_CONST_STR left\nNEW_VARIANT Result::Error 1 nil::std::core::Result<sample::item,text> text\n\
+                 UNWRAP_VARIANT 1 nil::std::core::Result<sample::item,text> sample::item\nGET_FIELD quantity\nRET",
+                error::enum_shape,
+            ),
+            (
+                "NEW_STRUCT sample::slot\nGET_FIELD found\nUNWRAP_VARIANT 1 nil::std::core::Option<i64> i64\nRET",
+                error::record_uninitialized,
+            ),
+        ] {
+            let body = format!("PUSH_CONST 3\nCALL println 1\n{body}");
+            let mut sink = recorder::default();
+            let result = run_choice(&body, &mut sink);
+            assert_eq!(result.outcome, Err(expected));
+            assert_eq!(result.statistics.console_calls, 1);
+            assert_eq!(sink.output, b"3\n");
+        }
     });
 }
 
@@ -401,8 +512,9 @@ fn limits_service_faults_and_workspace_reuse_clear_enum_operands_and_locals() {
             (limits::default(), false, Ok(42)),
         ] {
             // Entry clearing also retires stale caller-owned workspace contents.
-            workspace.values[0] =
-                value::enumeration(enum_value::new(admitted.program(), 0, 1, Some(99)).unwrap());
+            workspace.values[0] = value::enumeration(
+                enum_value::new(admitted.program(), 0, 1, Some(value::integer(99))).unwrap(),
+            );
             workspace.frames[0].locals[0] = Some(workspace.values[0]);
             let mut sink = recorder {
                 refuse,
