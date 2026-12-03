@@ -16,6 +16,12 @@ NIL runtime and the services its Matrix application needs on the Anomalous ABI.
 Use the working Linux Antimatter Next bundle as the application reference and
 use the native build as the reference when Linux ELF work resumes.
 
+The SDK-built native vessel now passes delivered session input from Ny to
+Matrix after yielding, then submits the reply through the native console
+rite. The Linux bundle passed its relocated browser and workspace recovery
+test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
+records the measured artifact and the next interpreter checkpoint.
+
 ## Paused Linux ELF checkpoint — task ID registration
 
 Resume the Linux backend from `codex/linux-loader-tid-reply` at
@@ -590,19 +596,15 @@ is qualified above; native semantic-manifest integration and the selected Rust
 interpreter's corpus qualification remain next.
 Linux's live source-backed RX replacement remains a separate execution gate.
 
-## Selected next major slice — existing Linux Antimatter through the Linux veil
+## Historical application target — existing Linux Antimatter through the Linux veil
 
-On 2026-10-07, after trying the native reference, the user clarified that the
-application target is the existing Linux Antimatter build, shipped in its
-current Electron-based form. A native frontend or `.re` port is not expected.
+On 2026-10-07, after trying the native reference, the user selected the
+existing Linux Antimatter build in its Electron-based form.
 Accepted [ADR 0073](../../docs/adr/0073-run-linux-antimatter-through-the-linux-veil.md)
-resolves this direction. Product Milestone 1 is the actual application's launch,
-rendering and input inside Anomalous through its Linux compatibility backend.
-Native proofs remain the resource/service baseline. The next target is a small
+recorded that application milestone. ADR 0131 updates it to native Antimatter Next.
+This Linux work started with a small
 unmodified dynamically linked Linux executable, its interpreter and libc, before
-the larger process/file/display environment needed by Electron. The existing
-narrow ELF and five-syscall record-device proofs do not run general Linux apps.
-The dated native milestones below remain historical prerequisites.
+the larger process, file and display environment needed by Antimatter.
 
 The first Linux artifact slice now implements host-only multi-segment/PIE image
 planning and failure-atomic initial-stack construction under

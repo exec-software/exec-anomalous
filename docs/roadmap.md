@@ -331,15 +331,15 @@ boundaries and the source evidence. The next gates are:
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
-3. Preserve the qualified authenticated mapping prepare/cancel boundary, then
-   qualify combined mapping ownership, publication, withdrawal and exact Linux
-   replies. Follow the unchanged interpreter through the remaining mapping,
-   protection, file and TLS/libc startup services to a real small-program exit.
-   Then qualify the process, file, synchronization, signal and display services
-   needed by the selected Electron build. Preserve the native baseline.
-4. Launch the existing Linux Antimatter bundle and compare its actual interface,
-   input and open/edit/save/relaunch behavior with the same host build. Windows
-   and macOS, Reliquary framing, inference and HAG acceleration follow separately.
+3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
+   and desktop provider to the native services. Compare window, input and
+   open/edit/save/relaunch behavior with its Linux host build.
+4. Resume the pinned Linux loader at request 20. Follow the unchanged
+   interpreter through the remaining startup services to a small-program
+   exit. Qualify the services needed by the Antimatter Next Linux bundle,
+   then compare its behavior in the guest with the native application.
+   Windows and macOS, Reliquary framing, inference and HAG acceleration
+   follow separately.
 
 Permanent kernel placement, unsupported CPU/fault classes, and migration of
 legacy runtime owners remain separate gates. Rich parsers and foreign-platform

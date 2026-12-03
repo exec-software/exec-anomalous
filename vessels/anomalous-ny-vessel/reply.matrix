@@ -1,0 +1,5 @@
+book anomalous.vessel_reply
+
+public reply receives heard as text returns text begin paragraph
+    give "ny heard: " plus heard
+end paragraph

@@ -8,6 +8,12 @@ checkpoint. Native source delivery and semantic admission are qualified for
 bounded editions. The interpreter candidate is host-only pending the
 unchanged Matrix execution corpus.
 
+The opt-in native vessel compiles Ny and Matrix together, receives session
+input through the native rite ABI, yields and dispatches through Matrix before
+publishing a checked console reply. The
+[Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
+records the separate Linux application reference and guest proof.
+
 ## Pinned Linux loader task ID registration (2026-12-02)
 
 [ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
