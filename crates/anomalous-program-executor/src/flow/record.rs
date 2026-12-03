@@ -6,12 +6,14 @@ use super::{error, kind, maximum_record_fields, maximum_records, program, text_s
 #[derive(Clone, Copy)]
 pub(super) struct record_handle {
     descriptor: usize,
+    // Allocation identity stays fixed when a copied handle takes another view.
     layout: u8,
+    view: u8,
 }
 
 impl record_handle {
-    pub(super) fn layout(self) -> u8 {
-        self.layout
+    pub(super) fn view(self) -> u8 {
+        self.view
     }
 }
 
@@ -101,6 +103,7 @@ impl<'a> record_arena<'a> {
         let handle = record_handle {
             descriptor: self.count,
             layout,
+            view: layout,
         };
         self.used = end;
         self.count += 1;
@@ -123,6 +126,8 @@ impl<'a> record_arena<'a> {
             .get(usize::from(handle.layout))
             .ok_or(error::invalid_state)?;
         if descriptor.layout != handle.layout
+            || (handle.view != handle.layout
+                && !program.class_assignable(handle.view, handle.layout))
             || descriptor.length != declaration.field_ids().len()
             || descriptor
                 .start
@@ -132,6 +137,46 @@ impl<'a> record_arena<'a> {
             return Err(error::invalid_state);
         }
         Ok(descriptor)
+    }
+
+    pub(super) fn upcast(
+        &self,
+        program: &program<'_>,
+        handle: record_handle,
+        view: u8,
+    ) -> Result<record_handle, error> {
+        self.validate_handle(program, handle)?;
+        if !program.class_assignable(view, handle.view) {
+            return Err(error::invalid_state);
+        }
+        Ok(record_handle { view, ..handle })
+    }
+
+    pub(super) fn resolve_method(
+        &self,
+        program: &program<'_>,
+        handle: record_handle,
+        static_layout: u8,
+        slot: u8,
+    ) -> Result<(usize, record_handle), error> {
+        let allocation = self.validate_handle(program, handle)?;
+        if handle.view != static_layout {
+            return Err(error::invalid_state);
+        }
+        let target = program
+            .method_target(static_layout, slot, allocation.layout)
+            .ok_or(error::invalid_state)?;
+        if !program.class_assignable(target.receiver_layout, allocation.layout) {
+            return Err(error::invalid_state);
+        }
+        // Only the callee receives this implementation's view of the object.
+        Ok((
+            target.function,
+            record_handle {
+                view: target.receiver_layout,
+                ..handle
+            },
+        ))
     }
 
     fn address(
@@ -147,7 +192,19 @@ impl<'a> record_arena<'a> {
             .iter()
             .position(|declared| *declared == field)
             .ok_or(error::invalid_state)?;
-        let expected = declaration.field_kind(field).ok_or(error::invalid_state)?;
+        let expected = *declaration
+            .field_kinds()
+            .get(offset)
+            .ok_or(error::invalid_state)?;
+        if handle.view != handle.layout
+            && program
+                .record_layouts()
+                .get(usize::from(handle.view))
+                .and_then(|view| view.field_kind(field))
+                != Some(expected)
+        {
+            return Err(error::invalid_state);
+        }
         Ok((descriptor.start + offset, expected))
     }
 
@@ -160,7 +217,7 @@ impl<'a> record_arena<'a> {
         let (address, expected) = self.address(program, handle, field)?;
         match (self.fields[address], expected) {
             (field_cell::integer(number), kind::integer) => Ok(value::integer(number)),
-            (field_cell::record(child), kind::record(layout)) if child.layout == layout => {
+            (field_cell::record(child), kind::record(layout)) if child.view == layout => {
                 self.validate_handle(program, child)?;
                 Ok(value::record(child))
             }
@@ -183,7 +240,7 @@ impl<'a> record_arena<'a> {
         let (address, expected) = self.address(program, handle, field)?;
         let cell = match (item, expected) {
             (value::integer(number), kind::integer) => field_cell::integer(number),
-            (value::record(child), kind::record(layout)) if child.layout == layout => {
+            (value::record(child), kind::record(layout)) if child.view == layout => {
                 self.validate_handle(program, child)?;
                 field_cell::record(child)
             }
@@ -233,7 +290,7 @@ mod tests {
                 let other = arena.allocate(program, 2).unwrap();
                 let child_field = program.record_layouts()[0].field_ids()[0];
                 let number_field = program.record_layouts()[1].field_ids()[0];
-                for invalid in [value::integer(0), value::record(other), value::record(record_handle { descriptor: maximum_records, layout: 1 }), value::record(record_handle { descriptor: child.descriptor, layout: 2 }), value::boolean(false)] {
+                for invalid in [value::integer(0), value::record(other), value::record(record_handle { descriptor: maximum_records, ..child }), value::record(record_handle { layout: 2, ..child }), value::boolean(false)] {
                     assert_eq!(arena.set(program, parent, child_field, invalid), Err(error::invalid_state));
                     assert!(matches!(arena.get(program, parent, child_field), Err(error::record_uninitialized)));
                 }
@@ -245,7 +302,7 @@ mod tests {
                 assert_eq!(arena.set(program, child, number_field, value::record(parent)), Err(error::invalid_state));
                 assert!(matches!(arena.get(program, child, number_field), Ok(value::integer(42))));
                 assert_eq!(arena.set(program, parent, u8::MAX, value::record(child)), Err(error::invalid_state));
-                let invalid_owner = record_handle { descriptor: parent.descriptor, layout: 1 };
+                let invalid_owner = record_handle { descriptor: parent.descriptor, ..child };
                 assert_eq!(arena.set(program, invalid_owner, child_field, value::record(child)), Err(error::invalid_state));
                 assert!(matches!(arena.get(program, invalid_owner, child_field), Err(error::invalid_state)));
                 let before = (arena.count, arena.used);
