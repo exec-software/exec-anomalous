@@ -1,6 +1,6 @@
 ---
 title: "Anomalous — Current State"
-date: 2026-12-02
+date: 2026-12-03
 tags: [status, milestone, boot, kernel, memory, interrupts, input, shell, session, display, desktop, privacy, waiting, circle, ring3, scheduler, supervision, rites, x86-64]
 status: active
 domain: foundations
@@ -21,6 +21,14 @@ Matrix after yielding, then submits the reply through the native console
 rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
+
+[ADR 0137](../../docs/adr/0137-qualify-bounded-binary-nil-v5.md)
+advances host execution to 28 of 45 corpus invocations across 21 of 38 roots.
+The unchanged binary v5 source-debug fixture runs with the same output,
+return and source metadata as its text edition. The shared section reader
+also checks the Antimatter Next package's v3 containers. Its application
+editions still require semantic and resource qualification. See the
+[Binary NIL v5 Log](../Development/2026-12-03%20Binary%20NIL%20v5%20Log.md).
 
 [ADR 0136](../../docs/adr/0136-qualify-bounded-choice-record-fields.md)
 advances the host interpreter to 27 of 45 Matrix corpus invocations and 21

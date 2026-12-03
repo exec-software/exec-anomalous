@@ -14,6 +14,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded binary NIL v5 (2026-12-03)
+
+[ADR 0137](../adr/0137-qualify-bounded-binary-nil-v5.md) adds host profile 21.
+The retained 3,158-byte binary source-debug edition matches its text sibling
+and the pinned VM. It returns zero, writes `14\n` and preserves 23 debug
+locations and 17 bindings. Raw coverage reaches 28 of 45 invocations across
+21 of 38 roots. All 45 unchanged editions still refuse production admission.
+The desktop and server binaries in the Antimatter Next package pass the
+shared v3 section checks in an inspection run. Both exceed the current
+execution size limit. See the
+[Binary NIL v5 Log](../../notebook/Development/2026-12-03%20Binary%20NIL%20v5%20Log.md).
+
 ## Bounded choice record fields (2026-12-02)
 
 [ADR 0136](../adr/0136-qualify-bounded-choice-record-fields.md) adds host

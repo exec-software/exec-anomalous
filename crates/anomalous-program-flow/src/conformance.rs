@@ -258,23 +258,60 @@ pub fn validate_choice_records<'a, 'w>(
     validate_profile(edition, ceiling, workspace, parse_profile::choice_records)
 }
 
+/// Validate bounded binary NIL v5 with caller-owned decoding storage.
+/// Exact original bytes supply the identity and cannot be replaced by decoded text.
+pub fn validate_binary_v5<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    use super::binary_v5;
+
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        binary_v5::derivation_profile,
+        |workspace, edition| {
+            binary_v5::parse(edition, scratch, workspace, validation_purpose::conformance)
+        },
+    )
+}
+
 fn validate_profile<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,
     workspace: &'w mut validation_workspace<'a>,
     profile: parse_profile,
 ) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        profile.tag(),
+        |workspace, edition| workspace.parse(edition, profile, validation_purpose::conformance),
+    )
+}
+
+fn validate_with<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+    profile: u32,
+    validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
+) -> Result<checked_edition<'a, 'w>, error> {
     workspace.reset();
     if ceiling & !authority::known != 0 {
         return Err(error::ceiling);
     }
-    workspace.parse(edition, profile, validation_purpose::conformance)?;
+    validate(workspace, edition)?;
     let required = workspace.plan.authority;
     if required & !ceiling != 0 {
         return Err(error::ceiling);
     }
     Ok(checked_edition {
-        profile: profile.tag(),
+        profile,
         edition,
         identity: sha256(edition),
         required,
