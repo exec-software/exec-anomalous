@@ -52,7 +52,7 @@ enum value<'a> {
     array(array_handle),
     function(function_handle),
     record(record_handle),
-    enumeration(enum_value),
+    enumeration(enum_value<'a>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -209,6 +209,27 @@ impl<'a> execution_workspace<'a> {
         }
     }
 
+    fn unwrap_enum(
+        &mut self,
+        program: &program<'a>,
+        layout: u8,
+        payload: Option<kind>,
+    ) -> Result<(), error> {
+        if self.depth <= self.current()?.floor {
+            return Err(error::invalid_state);
+        }
+        let value::enumeration(item) = self.values[self.depth - 1] else {
+            return Err(error::invalid_state);
+        };
+        // Check the exact extraction shape before consuming an operand.
+        let payload = item.unwrap(program, layout, payload)?;
+        self.pop()?;
+        if let Some(item) = payload {
+            self.push(item)?;
+        }
+        Ok(())
+    }
+
     fn call(
         &mut self,
         program: &program<'a>,
@@ -357,8 +378,8 @@ impl<'a> execution_workspace<'a> {
                         .get(usize::from(layout))
                         .and_then(|layout| layout.variants().get(usize::from(variant)))
                         .ok_or(error::invalid_state)?;
-                    let payload = if declaration.has_payload {
-                        Some(self.integer()?)
+                    let payload = if declaration.payload_kind.is_some() {
+                        Some(self.pop()?)
                     } else {
                         None
                     };
@@ -378,19 +399,10 @@ impl<'a> execution_workspace<'a> {
                     self.push(value::integer(i64::from(matches)))?;
                 }
                 operation::enum_unwrap { layout, payload } => {
-                    if self.depth <= self.current()?.floor {
-                        return Err(error::invalid_state);
-                    }
-                    let value::enumeration(item) = self.values[self.depth - 1] else {
-                        return Err(error::invalid_state);
-                    };
-                    // Check exact shape before consuming anything. A unit value
-                    // cannot expose an older caller operand as a missing payload.
-                    let number = item.unwrap(program, layout, payload)?;
-                    self.pop()?;
-                    if let Some(number) = number {
-                        self.push(value::integer(number))?;
-                    }
+                    self.unwrap_enum(program, layout, payload.then_some(kind::integer))?
+                }
+                operation::enum_unwrap_typed { layout, payload } => {
+                    self.unwrap_enum(program, layout, payload)?
                 }
                 operation::record_new(layout) => {
                     if self.depth == maximum_values {
@@ -527,6 +539,12 @@ impl<'a> execution_workspace<'a> {
                         _ => return Err(error::invalid_state),
                     };
                     self.push(value::integer(i64::from(result)))?;
+                }
+                operation::text_equal => {
+                    let right = self.pop()?;
+                    let left = self.pop()?;
+                    let equal = self.text.equal(left, right)?;
+                    self.push(value::integer(i64::from(equal)))?;
                 }
                 operation::not => {
                     let condition = self.condition()?;

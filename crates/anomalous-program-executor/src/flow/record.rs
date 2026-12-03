@@ -1,7 +1,9 @@
 //! Shared nominal records. Handles alias typed fields for one execution;
 //! returning from a function does not reclaim or duplicate a record.
 
-use super::{error, kind, maximum_record_fields, maximum_records, program, text_span, value};
+use super::{
+    enum_value, error, kind, maximum_record_fields, maximum_records, program, text_span, value,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct record_handle {
@@ -25,6 +27,7 @@ enum field_cell<'a> {
     record(record_handle),
     text(&'a str),
     computed_text(text_span),
+    enumeration(enum_value<'a>),
     uninitialized,
 }
 
@@ -73,6 +76,9 @@ impl<'a> record_arena<'a> {
             || declaration.field_kinds().iter().any(|field| match field {
                 kind::integer | kind::text => false,
                 kind::record(child) => program.record_layouts().get(usize::from(*child)).is_none(),
+                kind::enumeration(layout) => {
+                    program.enum_layouts().get(usize::from(*layout)).is_none()
+                }
                 _ => true,
             })
         {
@@ -223,7 +229,13 @@ impl<'a> record_arena<'a> {
             }
             (field_cell::text(escaped), kind::text) => Ok(value::text(escaped)),
             (field_cell::computed_text(span), kind::text) => Ok(value::computed_text(span)),
-            (field_cell::uninitialized, kind::record(_) | kind::text) => {
+            (field_cell::enumeration(item), kind::enumeration(layout))
+                if item.layout() == layout =>
+            {
+                item.validate(program)?;
+                Ok(value::enumeration(item))
+            }
+            (field_cell::uninitialized, kind::record(_) | kind::text | kind::enumeration(_)) => {
                 Err(error::record_uninitialized)
             }
             _ => Err(error::invalid_state),
@@ -246,6 +258,10 @@ impl<'a> record_arena<'a> {
             }
             (value::text(escaped), kind::text) => field_cell::text(escaped),
             (value::computed_text(span), kind::text) => field_cell::computed_text(span),
+            (value::enumeration(item), kind::enumeration(layout)) if item.layout() == layout => {
+                item.validate(program)?;
+                field_cell::enumeration(item)
+            }
             _ => return Err(error::invalid_state),
         };
         // Validate the exact field type and any child identity before mutation.
