@@ -22,6 +22,14 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0138](../../docs/adr/0138-inspect-antimatter-binary-nil-v3.md)
+qualifies bounded host inspection of both Antimatter Next v3 editions.
+The complete reports match the pinned SDK, including 78,036 encoded
+instructions across the two editions and their full direct interop
+signatures. The inventory supplies concrete inputs for native service
+binding and application-scale verification. See the
+[Antimatter NIL v3 Inventory Log](../Development/2026-12-03%20Antimatter%20NIL%20v3%20Inventory%20Log.md).
+
 [ADR 0137](../../docs/adr/0137-qualify-bounded-binary-nil-v5.md)
 advances host execution to 28 of 45 corpus invocations across 21 of 38 roots.
 The unchanged binary v5 source-debug fixture runs with the same output,

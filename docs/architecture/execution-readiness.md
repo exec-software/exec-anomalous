@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Antimatter binary NIL v3 inventory (2026-12-03)
+
+[ADR 0138](../adr/0138-inspect-antimatter-binary-nil-v3.md) qualifies a
+bounded host inspection of the exact desktop and server editions. Both
+reports match the pinned SDK byte for byte across declarations,
+annotations, opcode counts, interop targets and full signatures. There are
+140 desktop interop sites and 185 server sites. Those static records guide
+native service binding. See the
+[Antimatter NIL v3 Inventory Log](../../notebook/Development/2026-12-03%20Antimatter%20NIL%20v3%20Inventory%20Log.md).
+
 ## Bounded binary NIL v5 (2026-12-03)
 
 [ADR 0137](../adr/0137-qualify-bounded-binary-nil-v5.md) adds host profile 21.
