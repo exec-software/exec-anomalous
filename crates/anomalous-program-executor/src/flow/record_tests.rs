@@ -337,6 +337,109 @@ fn virtual_calls_use_the_normal_frame_and_instruction_limits() {
     });
 }
 
+#[test]
+fn inherited_relay_dispatches_through_the_abstract_view_of_the_same_object() {
+    with_storage(|| {
+        let layouts = r#"struct sample::reader
+    level: i64
+end struct
+struct sample::constant_reader
+    level: i64
+end struct
+struct sample::offset_reader
+    bonus: i64
+    level: i64
+end struct
+class sample::reader 1
+    method read_level - "sample::reader" "i64" 1 1 0
+    method relay sample::reader::relay "sample::reader" "i64" 0 0 0
+end class
+class sample::constant_reader 0
+    base sample::reader
+    method read_level sample::constant_reader::read_level "sample::constant_reader" "i64" 1 0 0
+end class
+class sample::offset_reader 0
+    base sample::constant_reader
+    method read_level sample::offset_reader::read_level "sample::offset_reader" "i64" 1 0 0
+    method relay sample::offset_reader::relay "sample::offset_reader" "i64" 0 0 0
+end class"#;
+        let mut methods = helper(
+            "sample::reader::relay",
+            "(self: sample::reader)",
+            "i64",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nCALL_METHOD sample::reader read_level 1\nRET",
+        );
+        methods.push_str(&helper(
+            "sample::constant_reader::read_level",
+            "(self: sample::constant_reader)",
+            "i64",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nGET_FIELD level\nRET",
+        ));
+        methods.push_str(&helper(
+            "sample::offset_reader::read_level",
+            "(self: sample::offset_reader)",
+            "i64",
+            "STORE_LOCAL self\nLOAD_LOCAL self\nLOAD_LOCAL self\nGET_FIELD level\n\
+             LOAD_LOCAL self\nGET_FIELD bonus\nADD i64\nSET_FIELD level\nGET_FIELD level\nRET",
+        ));
+        methods.push_str(&helper(
+            "sample::offset_reader::relay",
+            "(self: sample::offset_reader)",
+            "i64",
+            "STORE_LOCAL self\nPUSH_CONST 99\nRET",
+        ));
+        let edition = source_with_layouts(
+            "PUSH_CONST_STR S0\nCALL console__write 1\nNEW_STRUCT sample::offset_reader\n\
+             PUSH_CONST 5\nSET_FIELD level\nPUSH_CONST 7\nSET_FIELD bonus\nSTORE_LOCAL full\n\
+             LOAD_LOCAL full\nCLASS_UPCAST sample::reader\nSTORE_LOCAL viewed\n\
+             LOAD_LOCAL full\nCLASS_UPCAST sample::constant_reader\n\
+             CALL_METHOD sample::constant_reader relay 1\nCALL println 1\n\
+             LOAD_LOCAL viewed\nGET_FIELD level\nCALL println 1\n\
+             LOAD_LOCAL full\nCALL_METHOD sample::offset_reader relay 1\nCALL println 1\n\
+             LOAD_LOCAL full\nGET_FIELD bonus\nRET",
+            &methods,
+            layouts,
+        );
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let size = anomalous_program_flow::class_twins::encode(
+            edition.as_bytes(),
+            &mut image,
+            &mut validation,
+        )
+        .unwrap();
+        let admitted =
+            anomalous_program_flow::class_twins::admit(&image[..size], 1, &mut validation).unwrap();
+        assert_eq!(admitted.profile(), 18);
+
+        let mut workspace = Box::new(execution_workspace::new());
+        for (frames, instructions) in [(1, 14), (2, 17)] {
+            let mut sink = recorder::default();
+            let budget = limits {
+                frames,
+                ..limits::default()
+            };
+            let result = execute(&admitted, budget, &mut workspace, &mut sink);
+            assert_eq!(result.outcome, Err(error::frame_limit));
+            assert_eq!(result.statistics.instructions, instructions);
+            assert_eq!(result.statistics.console_calls, 1);
+            assert_eq!(sink.output, b"hello ");
+            assert_cleared(&workspace);
+        }
+
+        let mut sink = recorder::default();
+        let budget = limits {
+            frames: 3,
+            ..limits::default()
+        };
+        let result = execute(&admitted, budget, &mut workspace, &mut sink);
+        assert_eq!(result.outcome, Ok(7));
+        assert_eq!(result.statistics.console_calls, 4);
+        assert_eq!(sink.output, b"hello 12\n12\n99\n");
+        assert_cleared(&workspace);
+    });
+}
+
 fn run(edition: &[u8], ceiling: u64, budget: limits, sink: &mut recorder) -> execution {
     let mut validation = Box::new(validation_workspace::new());
     let mut image = vec![0; maximum_image_bytes];

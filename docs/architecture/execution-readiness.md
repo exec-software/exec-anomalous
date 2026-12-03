@@ -14,6 +14,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded abstract class dispatch (2026-12-02)
+
+[ADR 0134](../adr/0134-qualify-bounded-abstract-class-dispatch.md) adds host
+profile 18. Both unchanged Matrix and Ny class twins match the pinned VM
+on 34 console bytes and return zero. An inherited nonvirtual relay enters
+with the declared abstract view, then dispatches through a signature-only
+slot to the concrete override. Raw host coverage reaches 25 of 45
+invocations and 19 of 38 roots. All 45 unmodified corpus inputs refuse
+production admission. The
+[Abstract Class Dispatch Log](../../notebook/Development/2026-12-02%20Abstract%20Class%20Dispatch%20Log.md)
+records the exact cases and remaining gates.
+
 ## Bounded cross-language dispatch (2026-12-02)
 
 [ADR 0133](../adr/0133-qualify-bounded-cross-language-dispatch.md) adds
