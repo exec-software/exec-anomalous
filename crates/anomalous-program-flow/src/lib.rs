@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-20 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-21 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -63,6 +63,13 @@ enum validation_purpose {
     production,
     #[cfg(feature = "host_conformance")]
     conformance,
+}
+
+#[derive(Clone, Copy)]
+enum line_origin {
+    text,
+    #[cfg(not(target_os = "none"))]
+    binary_source,
 }
 
 impl validation_purpose {
@@ -575,6 +582,13 @@ pub mod disjoint_classes;
 
 /// Explicit profile-20 typed standard-library choices in records.
 pub mod choice_records;
+
+/// Explicit profile-21 bounded binary NIL v5 admission.
+#[cfg(not(target_os = "none"))]
+pub mod binary_v5;
+
+#[cfg(not(target_os = "none"))]
+mod binary_framing;
 
 mod class_dispatch;
 pub use class_dispatch::method_target;
@@ -1124,6 +1138,16 @@ impl<'a> validation_workspace<'a> {
         profile: parse_profile,
         purpose: validation_purpose,
     ) -> Result<(), error> {
+        self.parse_with_lines(edition, profile, purpose, line_origin::text)
+    }
+
+    fn parse_with_lines(
+        &mut self,
+        edition: &'a [u8],
+        profile: parse_profile,
+        purpose: validation_purpose,
+        origin: line_origin,
+    ) -> Result<(), error> {
         self.reset();
         if edition.is_empty() || edition.len() > maximum_edition_bytes {
             return Err(error::edition);
@@ -1302,7 +1326,7 @@ impl<'a> validation_workspace<'a> {
                     active = None;
                 } else {
                     let pc = self.plan.instruction_count;
-                    self.parse_instruction(owner, line, line_number + 1, profile)?;
+                    self.parse_instruction(owner, line, line_number + 1, profile, origin)?;
                     self.plan.source_debug_lines[pc] = pending_debug.take();
                 }
                 continue;
@@ -1625,12 +1649,13 @@ impl<'a> validation_workspace<'a> {
         line: &'a str,
         physical_line: usize,
         profile: parse_profile,
+        origin: line_origin,
     ) -> Result<(), error> {
         let pc = self.plan.instruction_count;
         if pc == maximum_instructions {
             return Err(error::limit);
         }
-        let (fields, count) = instruction_fields(line, profile)?;
+        let (fields, count, source_line) = instruction_fields(line, profile)?;
         let fields = &fields[..count];
         self.references[pc] = ("", 0);
         let operation = match fields {
@@ -1879,7 +1904,11 @@ impl<'a> validation_workspace<'a> {
         }
         self.plan.instructions[pc] = instruction {
             operation,
-            line: physical_line,
+            line: match (origin, source_line) {
+                (line_origin::text, _) => physical_line,
+                #[cfg(not(target_os = "none"))]
+                (line_origin::binary_source, line) => line,
+            },
         };
         self.plan.instruction_count += 1;
         Ok(())
@@ -2662,7 +2691,16 @@ fn encode_profile<'a>(
     profile: parse_profile,
 ) -> Result<usize, error> {
     workspace.parse(edition, profile, validation_purpose::production)?;
-    let intent = workspace.plan.intent.as_bytes();
+    encode_plan(edition, output, &workspace.plan, profile.tag())
+}
+
+fn encode_plan(
+    edition: &[u8],
+    output: &mut [u8],
+    plan: &program<'_>,
+    profile: u32,
+) -> Result<usize, error> {
+    let intent = plan.intent.as_bytes();
     let manifest_length = manifest_header_bytes + intent.len();
     let edition_offset = image_header_bytes + manifest_length;
     let total = edition_offset + edition.len();
@@ -2675,7 +2713,7 @@ fn encode_profile<'a>(
     image[..8].copy_from_slice(b"ANPROG\r\n");
     put16(image, 8, 1);
     put16(image, 10, image_header_bytes as u16);
-    put32(image, 12, profile.tag());
+    put32(image, 12, profile);
     put64(image, 16, image_header_bytes as u64);
     put64(image, 24, manifest_length as u64);
     put64(image, 32, edition_offset as u64);
@@ -2685,8 +2723,8 @@ fn encode_profile<'a>(
     manifest[..8].copy_from_slice(b"ANSMAN\r\n");
     put16(manifest, 8, 1);
     put16(manifest, 10, manifest_header_bytes as u16);
-    put32(manifest, 12, profile.tag());
-    put64(manifest, 16, workspace.plan.authority);
+    put32(manifest, 12, profile);
+    put64(manifest, 16, plan.authority);
     put64(manifest, 24, edition.len() as u64);
     manifest[32..64].copy_from_slice(&identity);
     put32(manifest, 64, intent.len() as u32);
@@ -2709,6 +2747,22 @@ fn admit_profile<'a, 'w>(
     workspace: &'w mut validation_workspace<'a>,
     profile: parse_profile,
 ) -> Result<admitted_program<'a, 'w>, error> {
+    admit_with(
+        image,
+        ceiling,
+        workspace,
+        profile.tag(),
+        |workspace, edition| workspace.parse(edition, profile, validation_purpose::production),
+    )
+}
+
+fn admit_with<'a, 'w>(
+    image: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+    profile: u32,
+    validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
+) -> Result<admitted_program<'a, 'w>, error> {
     workspace.reset();
     if ceiling & !authority::known != 0 {
         return Err(error::ceiling);
@@ -2726,7 +2780,7 @@ fn admit_profile<'a, 'w>(
     if get16(image, 8) != 1 {
         return Err(error::version);
     }
-    if get32(image, 12) != profile.tag() {
+    if get32(image, 12) != profile {
         return Err(error::profile);
     }
     let manifest_length = get64(image, 24);
@@ -2754,7 +2808,7 @@ fn admit_profile<'a, 'w>(
     if get16(manifest, 8) != 1 {
         return Err(error::version);
     }
-    if get32(manifest, 12) != profile.tag() {
+    if get32(manifest, 12) != profile {
         return Err(error::profile);
     }
     if get64(manifest, 24) != edition_length
@@ -2772,7 +2826,7 @@ fn admit_profile<'a, 'w>(
     if identity.as_slice() != &manifest[32..64] {
         return Err(error::identity);
     }
-    workspace.parse(edition, profile, validation_purpose::production)?;
+    validate(workspace, edition)?;
     if required != workspace.plan.authority || intent != workspace.plan.intent {
         return Err(error::mismatch);
     }
@@ -2780,7 +2834,7 @@ fn admit_profile<'a, 'w>(
         return Err(error::ceiling);
     }
     Ok(admitted_program {
-        profile: profile.tag(),
+        profile,
         edition,
         identity,
         required,
@@ -2960,24 +3014,27 @@ fn integer_literal(value: &str, profile: parse_profile) -> Result<i64, error> {
         result.checked_neg().ok_or(error::syntax)
     }
 }
-fn debug_line(value: &str, allow_zero: bool) -> Result<(), error> {
+fn debug_line(value: &str, allow_zero: bool) -> Result<usize, error> {
     let number = unsigned(value)?;
     if number > i32::MAX as usize || (!allow_zero && number == 0) {
         return Err(error::syntax);
     }
-    Ok(())
+    Ok(number)
 }
-fn instruction_fields(line: &str, profile: parse_profile) -> Result<([&str; 6], usize), error> {
-    let body = if let Some((body, comment)) = line.split_once(';') {
-        debug_line(
+fn instruction_fields(
+    line: &str,
+    profile: parse_profile,
+) -> Result<([&str; 6], usize, usize), error> {
+    let (body, source_line) = if let Some((body, comment)) = line.split_once(';') {
+        let source_line = debug_line(
             trim(comment)
                 .strip_prefix("line ")
                 .ok_or(error::unsupported)?,
             false,
         )?;
-        trim(body)
+        (trim(body), source_line)
     } else {
-        line
+        (line, 0)
     };
     if body.bytes().any(|b| matches!(b, b'"' | b'\\')) {
         return Err(error::unsupported);
@@ -3007,7 +3064,7 @@ fn instruction_fields(line: &str, profile: parse_profile) -> Result<([&str; 6], 
             return Err(error::unsupported);
         }
     }
-    Ok((fields, count))
+    Ok((fields, count, source_line))
 }
 fn parse_function<'a>(
     header: &'a str,

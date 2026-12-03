@@ -5,7 +5,7 @@ use std::{format, string::String, vec, vec::Vec};
 
 // Validation storage is explicitly caller-owned. Host tests use an explicit
 // generous thread stack rather than relying on the test harness's small stack.
-fn checked(test: impl FnOnce() + Send + 'static) {
+pub(super) fn checked(test: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(test)

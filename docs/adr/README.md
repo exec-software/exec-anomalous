@@ -140,3 +140,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0134: Qualify bounded abstract class dispatch](0134-qualify-bounded-abstract-class-dispatch.md) — Accepted experimental host profile 18 for abstract signatures, inherited nonvirtual calls and nested virtual dispatch across two ancestry edges.
 - [0135: Qualify bounded disjoint class inheritance](0135-qualify-bounded-disjoint-class-inheritance.md) — Accepted experimental host profile 19 for two disjoint parents, shared allocations and exact inherited member lookup.
 - [0136: Qualify bounded choice record fields](0136-qualify-bounded-choice-record-fields.md) — Accepted experimental host profile 20 for canonical Option and Result values, typed payloads and decoded text equality.
+- [0137: Qualify bounded binary NIL v5](0137-qualify-bounded-binary-nil-v5.md) — Accepted experimental host profile 21 for exact binary admission, shared v3/v5 framing, and source-debug parity.
