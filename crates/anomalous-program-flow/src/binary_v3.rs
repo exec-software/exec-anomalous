@@ -1,12 +1,16 @@
-//! Walk bounded binary NIL v3 records for host inspection. An inspection
-//! produces descriptive data and never constructs a plan or admission witness.
+//! Bounded host inspection and explicit executable admission for binary NIL v3.
+//! Inspection reports descriptive data. Executable admission derives a witness
+//! from the smaller, versioned execution profile.
 
 use core::fmt;
 
 use crate::binary_framing::{cursor, framing, section, version};
 use crate::{error, identifier, sha256, unsigned};
 
+mod admission;
 mod instructions;
+
+pub use admission::{admit, derivation_profile, encode, maximum_decoded_bytes};
 
 #[cfg(test)]
 mod tests;

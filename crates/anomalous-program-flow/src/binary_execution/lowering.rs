@@ -1,4 +1,4 @@
-//! Checked lowering of the supported v5 wire records into the existing plan grammar.
+//! Checked lowering of the supported binary wire records into the existing plan grammar.
 //! Only the surrounding syntax is synthesized. Every source field is validated
 //! or quoted before it can become part of a declaration or instruction.
 
@@ -11,18 +11,27 @@ use crate::{
     maximum_record_fields, maximum_record_layouts, record_identifier, source_debug, trim,
 };
 
-pub(super) fn lower<'a>(edition: &[u8], scratch: &'a mut [u8]) -> Result<&'a [u8], error> {
+pub(super) fn lower<'a>(
+    edition: &[u8],
+    scratch: &'a mut [u8],
+    format: version,
+) -> Result<&'a [u8], error> {
     let framed = framing::parse(edition, maximum_edition_bytes)?;
-    if framed.version != version::v5 {
+    if framed.version != format {
         return Err(error::version);
     }
     if framed.annotates_types {
         return Err(error::unsupported);
     }
 
-    let mut classes = framed.section(section::classes)?;
-    empty_table(&mut classes)?;
-    classes.finish()?;
+    let debug = if format == version::v5 {
+        let mut classes = framed.section(section::classes)?;
+        empty_table(&mut classes)?;
+        classes.finish()?;
+        Some(framed.section(section::source_debug)?)
+    } else {
+        None
+    };
     let mut symbols = framed.section(section::symbols)?;
     empty_table(&mut symbols)?;
     symbols.finish()?;
@@ -39,11 +48,7 @@ pub(super) fn lower<'a>(edition: &[u8], scratch: &'a mut [u8]) -> Result<&'a [u8
     text.put(format_args!("# NIL Textual Module\nmodule {name}\n"))?;
     lower_constants(framed.section(section::constants)?, &mut text)?;
     lower_records(framed.section(section::types)?, &mut text)?;
-    lower_functions(
-        framed.section(section::functions)?,
-        framed.section(section::source_debug)?,
-        &mut text,
-    )?;
+    lower_functions(framed.section(section::functions)?, debug, &mut text)?;
     Ok(&text.scratch[..text.length])
 }
 
@@ -103,11 +108,13 @@ fn lower_records(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), erro
 
 fn lower_functions(
     mut rows: cursor<'_>,
-    mut debug: cursor<'_>,
+    mut debug: Option<cursor<'_>>,
     text: &mut writer<'_>,
 ) -> Result<(), error> {
     let count = bounded_count(&mut rows, maximum_functions)?;
-    if bounded_count(&mut debug, maximum_functions)? != count {
+    if let Some(debug) = debug.as_mut()
+        && bounded_count(debug, maximum_functions)? != count
+    {
         return Err(error::syntax);
     }
     let mut instruction_count = 0;
@@ -145,7 +152,9 @@ fn lower_functions(
         }
         text.put(format_args!(" -> {result}:\n"))?;
         let body_length = bounded_count(&mut rows, maximum_instructions)?;
-        if bounded_count(&mut debug, maximum_instructions)? != body_length {
+        if let Some(debug) = debug.as_mut()
+            && bounded_count(debug, maximum_instructions)? != body_length
+        {
             return Err(error::syntax);
         }
         instruction_count += body_length;
@@ -153,13 +162,18 @@ fn lower_functions(
             return Err(error::limit);
         }
         for index in 0..body_length {
-            lower_debug(&mut debug, text, index)?;
+            if let Some(debug) = debug.as_mut() {
+                lower_debug(debug, text, index)?;
+            }
             lower_instruction(&mut rows, text)?;
         }
         text.put(format_args!("end function\n"))?;
     }
     rows.finish()?;
-    debug.finish()
+    if let Some(debug) = debug {
+        debug.finish()?;
+    }
+    Ok(())
 }
 
 fn lower_intent(rows: &mut cursor<'_>, text: &mut writer<'_>, name: &str) -> Result<(), error> {
@@ -349,6 +363,12 @@ mod tests {
             ("PUSH_CONST", &["1\n    CONSOLE_WRITE"], error::syntax),
             ("PUSH_CONST 1", &[], error::unsupported),
             ("READ_PTR", &[], error::unsupported),
+            ("TIME_NOW", &[], error::unsupported),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "console.write", "1", "void"],
+                error::unsupported,
+            ),
         ] {
             let data = instruction(opcode, args, 0);
             let mut scratch = [0; 64];

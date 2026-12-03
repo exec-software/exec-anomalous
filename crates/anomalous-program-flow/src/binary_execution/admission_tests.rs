@@ -1,0 +1,273 @@
+extern crate std;
+
+use super::*;
+use crate::tests::checked;
+use crate::{authority, binary_v3, binary_v5, choice_records, image_header_bytes, sha256};
+use std::{vec, vec::Vec};
+
+fn string(bytes: &mut Vec<u8>, value: &str) {
+    bytes.extend((value.len() as u32).to_le_bytes());
+    bytes.extend(value.as_bytes());
+}
+
+fn binary_edition(format: version, authored: bool) -> Vec<u8> {
+    let empty = 0u32.to_le_bytes();
+    let mut functions = Vec::from(1u32.to_le_bytes());
+    string(&mut functions, "main");
+    functions.extend([0; 8]); // No parameters or generic parameters.
+    string(&mut functions, "i64");
+    functions.extend(empty); // No inline or test flags.
+    functions.extend(1u32.to_le_bytes());
+    functions.extend(u32::from(authored).to_le_bytes());
+    if authored {
+        string(&mut functions, "@ai_context(\"Check binary admission\")");
+    }
+    functions.extend(4u32.to_le_bytes());
+    for (opcode, args, source_line) in [
+        ("PUSH_CONST", &["11"][..], 13u32),
+        ("CALL", &["println", "1"][..], 13),
+        ("PUSH_CONST", &["3"][..], 14),
+        ("RET", &[][..], 14),
+    ] {
+        string(&mut functions, opcode);
+        functions.extend((args.len() as u32).to_le_bytes());
+        for arg in args {
+            string(&mut functions, arg);
+        }
+        functions.extend(source_line.to_le_bytes());
+    }
+    let mut debug = Vec::from(1u32.to_le_bytes());
+    debug.extend(4u32.to_le_bytes());
+    for _ in 0..4 {
+        string(&mut debug, "example.matrix");
+        debug.extend(empty);
+    }
+    let mut module = Vec::new();
+    string(&mut module, "root");
+    module.extend(empty);
+    let mut sections: Vec<(u32, &[u8])> = vec![
+        (1, &[0; 8]),
+        (2, &functions),
+        (3, &empty),
+        (4, &empty),
+        (5, &module),
+    ];
+    let version_number: u32 = match format {
+        version::v3 => 3,
+        version::v5 => {
+            sections.insert(1, (7, &empty));
+            sections.push((8, &debug));
+            5
+        }
+    };
+    let mut bytes = Vec::from(*b"NIL\0");
+    bytes.extend(version_number.to_le_bytes());
+    bytes.extend(empty);
+    bytes.extend((sections.len() as u32).to_le_bytes());
+    let mut offset = 16 + 20 * sections.len() as u64;
+    for &(kind, payload) in &sections {
+        let length = payload.len() as u64;
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend(offset.to_le_bytes());
+        bytes.extend(length.to_le_bytes());
+        offset += length;
+    }
+    for (_, payload) in sections {
+        bytes.extend(payload);
+    }
+    bytes
+}
+
+fn encode_edition(
+    format: version,
+    edition: &[u8],
+    image: &mut [u8],
+    capacity: usize,
+) -> Result<usize, error> {
+    let mut scratch = vec![0; capacity];
+    let mut workspace = validation_workspace::new();
+    match format {
+        version::v3 => binary_v3::encode(edition, image, &mut scratch, &mut workspace),
+        version::v5 => binary_v5::encode(edition, image, &mut scratch, &mut workspace),
+    }
+}
+
+fn admission_error(format: version, image: &[u8], ceiling: u64) -> Option<error> {
+    let mut scratch = vec![0; maximum_decoded_bytes];
+    let mut workspace = validation_workspace::new();
+    match format {
+        version::v3 => binary_v3::admit(image, ceiling, &mut scratch, &mut workspace),
+        version::v5 => binary_v5::admit(image, ceiling, &mut scratch, &mut workspace),
+    }
+    .err()
+}
+
+#[test]
+fn binary_admission_binds_the_original_edition_and_wire_source_line() {
+    checked(|| {
+        for (format, tag) in [(version::v3, 22), (version::v5, 21)] {
+            let edition = binary_edition(format, true);
+            let mut image = vec![0; crate::maximum_image_bytes];
+            let length =
+                encode_edition(format, &edition, &mut image, maximum_decoded_bytes).unwrap();
+            let image = &image[..length];
+            let mut scratch = vec![0; maximum_decoded_bytes];
+            let mut workspace = validation_workspace::new();
+            assert_eq!(
+                choice_records::admit(image, authority::known, &mut workspace).err(),
+                Some(error::profile)
+            );
+            assert_eq!(admission_error(format, image, 0), Some(error::ceiling));
+            let witness = match format {
+                version::v3 => {
+                    binary_v3::admit(image, authority::known, &mut scratch, &mut workspace)
+                }
+                version::v5 => {
+                    binary_v5::admit(image, authority::known, &mut scratch, &mut workspace)
+                }
+            }
+            .unwrap();
+            assert_eq!(witness.profile(), tag);
+            assert_eq!(witness.edition(), edition);
+            assert_eq!(witness.identity(), sha256(&edition));
+            assert_eq!(witness.intent(), "Check binary admission");
+            assert_eq!(witness.required_services(), authority::console_write);
+            assert_eq!(witness.granted_services(), authority::console_write);
+            assert_eq!(witness.program().instructions()[0].line, 13);
+            match format {
+                version::v3 => assert!(witness.program().source_debug(0).is_none()),
+                version::v5 => assert_eq!(
+                    witness.program().source_debug(0).unwrap().path().escaped(),
+                    "example.matrix"
+                ),
+            }
+        }
+    });
+}
+
+#[test]
+fn insufficient_decode_storage_cannot_publish_an_envelope() {
+    checked(|| {
+        for format in [version::v3, version::v5] {
+            let edition = binary_edition(format, true);
+            let mut image = vec![0xa5; crate::maximum_image_bytes];
+            assert_eq!(
+                encode_edition(format, &edition, &mut image, 8),
+                Err(error::output)
+            );
+            assert!(image.iter().all(|&byte| byte == 0xa5));
+        }
+    });
+}
+
+#[test]
+fn binary_admission_rejects_a_mismatch_between_manifest_and_code() {
+    checked(|| {
+        for format in [version::v3, version::v5] {
+            let edition = binary_edition(format, true);
+            let mut image = vec![0; crate::maximum_image_bytes];
+            let length =
+                encode_edition(format, &edition, &mut image, maximum_decoded_bytes).unwrap();
+            let image = &mut image[..length];
+            image[image_header_bytes + 16..image_header_bytes + 24].fill(0);
+            assert_eq!(admission_error(format, image, 0), Some(error::mismatch));
+            image[length - 1] ^= 1;
+            assert_eq!(admission_error(format, image, 0), Some(error::identity));
+        }
+    });
+}
+
+#[test]
+fn wire_versions_and_admission_tags_are_bound_to_each_other() {
+    checked(|| {
+        for (format, other) in [(version::v3, version::v5), (version::v5, version::v3)] {
+            let edition = binary_edition(format, true);
+            let mut image = vec![0xa5; crate::maximum_image_bytes];
+            assert_eq!(
+                encode_edition(other, &edition, &mut image, maximum_decoded_bytes),
+                Err(error::version)
+            );
+            assert!(image.iter().all(|&byte| byte == 0xa5));
+            let length =
+                encode_edition(format, &edition, &mut image, maximum_decoded_bytes).unwrap();
+            let image = &mut image[..length];
+            assert_eq!(
+                admission_error(other, image, authority::known),
+                Some(error::profile)
+            );
+
+            let forged_tag = derivation_profile(other).to_le_bytes();
+            image[12..16].copy_from_slice(&forged_tag);
+            image[image_header_bytes + 12..image_header_bytes + 16].copy_from_slice(&forged_tag);
+            assert_eq!(
+                admission_error(other, image, authority::known),
+                Some(error::version)
+            );
+        }
+    });
+}
+
+#[test]
+fn v3_execution_requires_authored_main_intent_and_excludes_inspection_extensions() {
+    checked(|| {
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let missing_intent = binary_edition(version::v3, false);
+        assert_eq!(
+            encode_edition(
+                version::v3,
+                &missing_intent,
+                &mut image,
+                maximum_decoded_bytes
+            ),
+            Err(error::intent)
+        );
+        let mut edition = binary_edition(version::v3, true);
+        edition[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            encode_edition(version::v3, &edition, &mut image, maximum_decoded_bytes),
+            Err(error::unsupported)
+        );
+        edition.resize(maximum_edition_bytes + 1, 0);
+        assert_eq!(
+            encode_edition(version::v3, &edition, &mut image, maximum_decoded_bytes),
+            Err(error::limit)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[cfg(feature = "host_conformance")]
+#[test]
+fn raw_v3_checks_bind_identity_and_authority_without_requiring_main_intent() {
+    use crate::conformance::{validate_binary_v3, validate_binary_v5};
+
+    checked(|| {
+        let edition = binary_edition(version::v3, false);
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut denied = vec![0; maximum_decoded_bytes];
+        let mut wrong_version = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            validate_binary_v3(&edition, 0, &mut denied, &mut workspace).err(),
+            Some(error::ceiling)
+        );
+        assert_eq!(
+            validate_binary_v5(
+                &edition,
+                authority::known,
+                &mut wrong_version,
+                &mut workspace
+            )
+            .err(),
+            Some(error::version)
+        );
+        let witness =
+            validate_binary_v3(&edition, authority::known, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 22);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), None);
+        assert_eq!(witness.required_services(), authority::console_write);
+        assert_eq!(witness.granted_services(), authority::console_write);
+    });
+}

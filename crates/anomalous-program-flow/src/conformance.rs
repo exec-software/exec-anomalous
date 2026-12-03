@@ -6,7 +6,8 @@
 //! mandatory. This API neither accepts nor emits a production envelope.
 
 use super::{
-    authority, error, parse_profile, program, sha256, validation_purpose, validation_workspace,
+    authority, binary_execution, binary_framing::version, error, parse_profile, program, sha256,
+    validation_purpose, validation_workspace,
 };
 
 /// Evidence of bounded raw language validation for a host experiment.
@@ -266,15 +267,40 @@ pub fn validate_binary_v5<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<checked_edition<'a, 'w>, error> {
-    use super::binary_v5;
+    validate_binary(edition, ceiling, scratch, workspace, version::v5)
+}
 
+/// Validate the bounded executable subset of binary NIL v3 using caller-owned decoding storage.
+/// The witness binds the original binary bytes and has no conversion to production admission.
+pub fn validate_binary_v3<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(edition, ceiling, scratch, workspace, version::v3)
+}
+
+fn validate_binary<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+    format: version,
+) -> Result<checked_edition<'a, 'w>, error> {
     validate_with(
         edition,
         ceiling,
         workspace,
-        binary_v5::derivation_profile,
+        binary_execution::derivation_profile(format),
         |workspace, edition| {
-            binary_v5::parse(edition, scratch, workspace, validation_purpose::conformance)
+            binary_execution::parse(
+                edition,
+                scratch,
+                workspace,
+                format,
+                validation_purpose::conformance,
+            )
         },
     )
 }

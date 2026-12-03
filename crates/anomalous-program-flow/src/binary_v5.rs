@@ -2,18 +2,12 @@
 //! always bind the binary edition. The decoded representation is private to
 //! validation and cannot supply a caller-authored manifest or effect grant.
 
-use super::{
-    admit_with, admitted_program, encode_plan, error, line_origin, maximum_edition_bytes,
-    parse_profile, validation_purpose, validation_workspace,
-};
+use super::binary_framing::version;
+use super::{admitted_program, binary_execution, error, validation_workspace};
 
-mod lowering;
+pub use super::binary_execution::maximum_decoded_bytes;
 
-#[cfg(test)]
-mod admission_tests;
-
-pub const derivation_profile: u32 = 21;
-pub const maximum_decoded_bytes: usize = maximum_edition_bytes;
+pub const derivation_profile: u32 = binary_execution::derivation_profile(version::v5);
 
 /// Derive a package for the original binary edition after complete validation.
 /// Scratch storage is borrowed for as long as the workspace may retain the plan.
@@ -23,9 +17,7 @@ pub fn encode<'a>(
     scratch: &'a mut [u8],
     workspace: &mut validation_workspace<'a>,
 ) -> Result<usize, error> {
-    workspace.reset();
-    parse(edition, scratch, workspace, validation_purpose::production)?;
-    encode_plan(edition, output, &workspace.plan, derivation_profile)
+    binary_execution::encode(edition, output, scratch, workspace, version::v5)
 }
 
 /// Recheck the original packaged binary against its manifest and trusted ceiling.
@@ -36,27 +28,5 @@ pub fn admit<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<admitted_program<'a, 'w>, error> {
-    admit_with(
-        image,
-        ceiling,
-        workspace,
-        derivation_profile,
-        |workspace, edition| parse(edition, scratch, workspace, validation_purpose::production),
-    )
-}
-
-pub(super) fn parse<'a>(
-    edition: &[u8],
-    scratch: &'a mut [u8],
-    workspace: &mut validation_workspace<'a>,
-    purpose: validation_purpose,
-) -> Result<(), error> {
-    let capacity = scratch.len().min(maximum_decoded_bytes);
-    let decoded = lowering::lower(edition, &mut scratch[..capacity])?;
-    workspace.parse_with_lines(
-        decoded,
-        parse_profile::choice_records,
-        purpose,
-        line_origin::binary_source,
-    )
+    binary_execution::admit(image, ceiling, scratch, workspace, version::v5)
 }

@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0139](../../docs/adr/0139-qualify-bounded-binary-nil-v3-execution.md)
+qualifies a bounded host execution path for authored Matrix and Ny v3
+editions. Both match the pinned VM and pass production admission with
+the console grant. A zero ceiling refuses both before execution. See the
+[Binary NIL v3 Execution Log](../Development/2026-12-03%20Binary%20NIL%20v3%20Execution%20Log.md).
+
 [ADR 0138](../../docs/adr/0138-inspect-antimatter-binary-nil-v3.md)
 qualifies bounded host inspection of both Antimatter Next v3 editions.
 The complete reports match the pinned SDK, including 78,036 encoded
