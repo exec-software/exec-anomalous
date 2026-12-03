@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-17 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-18 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -53,6 +53,7 @@ enum parse_profile {
     boolean_control,
     cross_book,
     cross_language,
+    class_twins,
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +92,7 @@ impl parse_profile {
             Self::boolean_control => boolean_control::derivation_profile,
             Self::cross_book => cross_book::derivation_profile,
             Self::cross_language => cross_language::derivation_profile,
+            Self::class_twins => class_twins::derivation_profile,
         }
     }
 
@@ -112,6 +114,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -132,6 +135,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -151,6 +155,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -169,6 +174,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -186,6 +192,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -202,6 +209,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -217,6 +225,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -230,6 +239,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -242,6 +252,7 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -253,13 +264,18 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
     const fn indexed_storage_forms(self) -> bool {
         matches!(
             self,
-            Self::indexed_storage | Self::boolean_control | Self::cross_book | Self::cross_language
+            Self::indexed_storage
+                | Self::boolean_control
+                | Self::cross_book
+                | Self::cross_language
+                | Self::class_twins
         )
     }
 
@@ -274,18 +290,26 @@ impl parse_profile {
                 | Self::boolean_control
                 | Self::cross_book
                 | Self::cross_language
+                | Self::class_twins
         )
     }
 
     const fn boolean_control_forms(self) -> bool {
         matches!(
             self,
-            Self::boolean_control | Self::cross_book | Self::cross_language
+            Self::boolean_control | Self::cross_book | Self::cross_language | Self::class_twins
         )
     }
 
     const fn cross_book_forms(self) -> bool {
-        matches!(self, Self::cross_book | Self::cross_language)
+        matches!(
+            self,
+            Self::cross_book | Self::cross_language | Self::class_twins
+        )
+    }
+
+    const fn class_dispatch_forms(self) -> bool {
+        matches!(self, Self::cross_language | Self::class_twins)
     }
 }
 
@@ -484,6 +508,9 @@ pub mod cross_book;
 
 /// Explicit profile-17 single-level inheritance and virtual method calls.
 pub mod cross_language;
+
+/// Explicit profile-18 abstract slots, nonvirtual methods, and transitive views.
+pub mod class_twins;
 
 mod class_dispatch;
 pub use class_dispatch::method_target;
@@ -830,12 +857,12 @@ impl<'a> program<'a> {
         &self.enumerations[..self.enumeration_count]
     }
 
-    /// Whether the actual class can be used through the given static view.
+    /// Whether the second view is the same class or a descendant of the first.
     pub fn class_assignable(&self, static_layout: u8, dynamic_layout: u8) -> bool {
         self.classes.assignable(static_layout, dynamic_layout)
     }
 
-    /// Resolve one checked virtual slot for the receiver's actual class.
+    /// Resolve one checked method body for the receiver's actual class.
     pub fn method_target(
         &self,
         static_layout: u8,
@@ -1057,10 +1084,11 @@ impl<'a> validation_workspace<'a> {
             if let Some(owner) = active_class {
                 if line == "end class" {
                     active_class = None;
-                } else if profile == parse_profile::cross_language {
+                } else if profile.class_dispatch_forms() {
                     self.plan.classes.parse_row(
                         owner,
                         line,
+                        profile,
                         &self.plan.records[..self.plan.record_count],
                         &mut methods,
                     )?;
@@ -1245,10 +1273,15 @@ impl<'a> validation_workspace<'a> {
                 }
                 // The compiler emits a plain nominal name and an abstract
                 // flag. In this subset the existing layout carries identity.
-                let name = header.strip_suffix(" 0").ok_or(error::unsupported)?;
+                let (name, flag) = header.rsplit_once(' ').ok_or(error::unsupported)?;
+                let abstract_class = match flag {
+                    "0" => false,
+                    "1" if profile == parse_profile::class_twins => true,
+                    _ => return Err(error::unsupported),
+                };
                 record_identifier(name)?;
                 let index = self.record_index(name)?;
-                self.plan.classes.register(index)?;
+                self.plan.classes.register(index, abstract_class)?;
                 active_class = Some(index);
                 continue;
             }
@@ -1435,8 +1468,9 @@ impl<'a> validation_workspace<'a> {
         {
             return Err(error::intent);
         }
-        if profile == parse_profile::cross_language {
+        if profile.class_dispatch_forms() {
             self.plan.classes.bind(
+                profile,
                 &self.plan.records[..self.plan.record_count],
                 &self.plan.enumerations[..self.plan.enumeration_count],
                 &self.plan.functions[..self.plan.function_count],
@@ -1613,14 +1647,16 @@ impl<'a> validation_workspace<'a> {
             }
             ["NEW_STRUCT", name] if profile.record_forms() => {
                 nominal_identifier(name, profile)?;
-                operation::record_new(self.record_index(name)?)
+                let index = self.record_index(name)?;
+                if self.plan.classes.is_abstract(index) {
+                    return Err(error::unsupported);
+                }
+                operation::record_new(index)
             }
-            ["CLASS_UPCAST", name] if profile == parse_profile::cross_language => {
+            ["CLASS_UPCAST", name] if profile.class_dispatch_forms() => {
                 operation::class_upcast(self.class_reference(name)?)
             }
-            ["CALL_METHOD", layout, method, arguments]
-                if profile == parse_profile::cross_language =>
-            {
+            ["CALL_METHOD", layout, method, arguments] if profile.class_dispatch_forms() => {
                 let static_layout = self.class_reference(layout)?;
                 identifier(method)?;
                 let slot = self
@@ -1940,11 +1976,12 @@ impl<'a> validation_workspace<'a> {
                         slot,
                         arguments,
                     } => {
-                        let target = self
+                        let signature = self
                             .plan
-                            .method_target(static_layout, slot, static_layout)
+                            .classes
+                            .signature(static_layout, slot)
                             .ok_or(error::unsupported)?;
-                        if self.plan.functions[target.function].parameter_count != arguments {
+                        if signature.arguments() != arguments {
                             return Err(error::syntax);
                         }
                         old
@@ -2302,18 +2339,21 @@ impl<'a> validation_workspace<'a> {
                         slot,
                         arguments,
                     } => {
-                        let target = self
+                        let signature = self
                             .plan
-                            .method_target(static_layout, slot, static_layout)
+                            .classes
+                            .signature(static_layout, slot)
                             .ok_or(error::syntax)?;
                         let receiver = state.depth.checked_sub(arguments).ok_or(error::syntax)?;
-                        if state.stack[receiver] != kind::record(static_layout) {
+                        if state.stack[receiver] != kind::record(static_layout)
+                            || state.stack[receiver + 1..state.depth] != *signature.parameters()
+                        {
                             return Err(error::syntax);
                         }
-                        // The body sees its declaring class, even when the
-                        // call spells a class which inherits that slot.
-                        state.stack[receiver] = kind::record(target.receiver_layout);
-                        state.call(&self.plan.functions[target.function], arguments)?;
+                        state.depth = receiver;
+                        if let Some(kind) = signature.return_kind {
+                            state.push(kind)?;
+                        }
                     }
                     operation::call_local { local, arguments } => {
                         let Some(local_type::exact(kind::function(signature))) =
@@ -2769,7 +2809,7 @@ fn parse_function<'a>(
     } else {
         (left, None)
     };
-    if profile == parse_profile::cross_language && name.contains("::") {
+    if profile.class_dispatch_forms() && name.contains("::") {
         record_identifier(name)?;
     } else {
         identifier(name)?;
@@ -2960,3 +3000,6 @@ mod cross_book_tests;
 
 #[cfg(test)]
 mod cross_language_tests;
+
+#[cfg(test)]
+mod class_twins_tests;

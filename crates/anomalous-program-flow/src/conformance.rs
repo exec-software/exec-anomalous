@@ -231,6 +231,15 @@ pub fn validate_cross_language<'a, 'w>(
     validate_profile(edition, ceiling, workspace, parse_profile::cross_language)
 }
 
+/// Validate profile-18 abstract and inherited method calls without admission.
+pub fn validate_class_twins<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_profile(edition, ceiling, workspace, parse_profile::class_twins)
+}
+
 fn validate_profile<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,
