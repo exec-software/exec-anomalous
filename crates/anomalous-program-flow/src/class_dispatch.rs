@@ -5,7 +5,7 @@ use super::{
 };
 
 pub(super) const maximum_methods: usize = maximum_functions;
-const maximum_ancestry_edges: usize = 2;
+const maximum_direct_bases: usize = 2;
 
 /// A validated method body and its required receiver view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,7 +16,7 @@ pub struct method_target {
 
 #[derive(Clone, Copy)]
 struct class_layout {
-    base: Option<u8>,
+    bases: [Option<u8>; maximum_direct_bases],
     abstract_class: bool,
 }
 
@@ -138,7 +138,7 @@ impl<'a> class_plan<'a> {
             return Err(error::syntax);
         }
         *entry = Some(class_layout {
-            base: None,
+            bases: [None; maximum_direct_bases],
             abstract_class,
         });
         Ok(())
@@ -174,9 +174,19 @@ impl<'a> class_plan<'a> {
             let class = self.layouts[usize::from(owner)]
                 .as_mut()
                 .ok_or(error::syntax)?;
-            if class.base.replace(base).is_some() {
+            if class.bases.contains(&Some(base)) {
                 return Err(error::unsupported);
             }
+            let base_limit = if profile == parse_profile::disjoint_classes {
+                maximum_direct_bases
+            } else {
+                1
+            };
+            let entry = class.bases[..base_limit]
+                .iter_mut()
+                .find(|entry| entry.is_none())
+                .ok_or(error::unsupported)?;
+            *entry = Some(base);
             return Ok(());
         }
         let body = line.strip_prefix("method ").ok_or(error::unsupported)?;
@@ -191,8 +201,8 @@ impl<'a> class_plan<'a> {
         let result = quoted_type(fields.next())?;
         let (virtual_method, abstract_method) = match (fields.next(), fields.next()) {
             (Some("1"), Some("0")) => (true, false),
-            (Some("0"), Some("0")) if profile == parse_profile::class_twins => (false, false),
-            (Some("1"), Some("1")) if profile == parse_profile::class_twins => (true, true),
+            (Some("0"), Some("0")) if profile.abstract_class_forms() => (false, false),
+            (Some("1"), Some("1")) if profile.abstract_class_forms() => (true, true),
             _ => return Err(error::unsupported),
         };
         let implementation = if abstract_method {
@@ -242,6 +252,65 @@ impl<'a> class_plan<'a> {
         Ok(())
     }
 
+    fn validate_inheritance(
+        &self,
+        profile: parse_profile,
+        records: &[record_layout<'a>],
+    ) -> Result<(), error> {
+        for (layout, class) in self.layouts.iter().enumerate() {
+            let Some(class) = class else {
+                continue;
+            };
+            for base in class.bases.into_iter().flatten() {
+                let parent = self.layout(base).ok_or(error::unsupported)?;
+                if parent.bases[1].is_some() {
+                    return Err(error::unsupported);
+                }
+                if let Some(root) = parent.bases[0] {
+                    let root = self.layout(root).ok_or(error::unsupported)?;
+                    // Each branch must end at a root within two edges. Any
+                    // cycle has an outgoing edge at that depth.
+                    if !profile.abstract_class_forms() || root.bases[0].is_some() {
+                        return Err(error::unsupported);
+                    }
+                }
+                let base = &records[usize::from(base)];
+                for (&field, &kind) in base.field_ids().iter().zip(base.field_kinds()) {
+                    if records[layout].field_kind(field) != Some(kind) {
+                        return Err(error::syntax);
+                    }
+                }
+            }
+            if let [Some(left), Some(right)] = class.bases {
+                let right_branch = self.branch(right);
+                if self
+                    .branch(left)
+                    .into_iter()
+                    .flatten()
+                    .any(|ancestor| right_branch.contains(&Some(ancestor)))
+                {
+                    return Err(error::unsupported);
+                }
+                let right_layout = &records[usize::from(right)];
+                if records[usize::from(left)]
+                    .field_ids()
+                    .iter()
+                    .any(|field| right_layout.field_kind(*field).is_some())
+                {
+                    return Err(error::unsupported);
+                }
+                // A name declared anywhere in a single-parent branch is
+                // visible, even if a nearer declaration shadows its slot.
+                if self.methods[..self.method_count].iter().any(|slot| {
+                    self.assignable(slot.owner, left) && self.slot(right, slot.name).is_some()
+                }) {
+                    return Err(error::unsupported);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn bind(
         &mut self,
         profile: parse_profile,
@@ -250,37 +319,7 @@ impl<'a> class_plan<'a> {
         functions: &[function<'a>],
         declarations: &[method_declaration<'a>; maximum_methods],
     ) -> Result<(), error> {
-        let edge_limit = if profile == parse_profile::class_twins {
-            maximum_ancestry_edges
-        } else {
-            1
-        };
-        for (layout, class) in self.layouts.iter().enumerate() {
-            let Some(mut class) = *class else {
-                continue;
-            };
-            let direct_base = class.base;
-            for _ in 0..edge_limit {
-                let Some(base) = class.base else {
-                    break;
-                };
-                class = self.layout(base).ok_or(error::unsupported)?;
-            }
-            // A finite chain must end at a declared root within the bound.
-            // This also rejects every cycle.
-            if class.base.is_some() {
-                return Err(error::unsupported);
-            }
-            if let Some(base) = direct_base {
-                let base = &records[usize::from(base)];
-                for (&field, &kind) in base.field_ids().iter().zip(base.field_kinds()) {
-                    if records[layout].field_kind(field) != Some(kind) {
-                        return Err(error::syntax);
-                    }
-                }
-            }
-        }
-
+        self.validate_inheritance(profile, records)?;
         let mut bound_functions = [false; maximum_functions];
         for (slot, declaration) in self.methods[..self.method_count]
             .iter_mut()
@@ -310,10 +349,14 @@ impl<'a> class_plan<'a> {
             }
         }
         for slot in &self.methods[..self.method_count] {
-            let Some(base) = self.layout(slot.owner).and_then(|class| class.base) else {
-                continue;
-            };
-            let Some(inherited) = self.slot(base, slot.name) else {
+            // Inheritance validation guarantees a name can be found in at
+            // most one parent branch.
+            let Some(inherited) = self
+                .layout(slot.owner)
+                .into_iter()
+                .flat_map(|class| class.bases.into_iter().flatten())
+                .find_map(|base| self.slot(base, slot.name))
+            else {
                 continue;
             };
             let inherited = self.methods[usize::from(inherited)];
@@ -348,16 +391,22 @@ impl<'a> class_plan<'a> {
             .map(|index| index as u8)
     }
 
+    fn branch(&self, parent: u8) -> [Option<u8>; 2] {
+        self.layout(parent)
+            .map_or([None, None], |class| [Some(parent), class.bases[0]])
+    }
+
     fn ancestry(&self, layout: u8) -> impl Iterator<Item = u8> + '_ {
-        core::iter::successors(
-            self.layout(layout).map(|class| (layout, class)),
-            |(_, class)| {
-                let base = class.base?;
-                Some((base, self.layout(base)?))
-            },
-        )
-        .take(maximum_ancestry_edges + 1)
-        .map(|(layout, _)| layout)
+        self.layout(layout).into_iter().flat_map(move |class| {
+            core::iter::once(layout).chain(
+                class
+                    .bases
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|base| self.branch(base))
+                    .flatten(),
+            )
+        })
     }
 
     pub(super) fn slot(&self, layout: u8, name: &str) -> Option<u8> {

@@ -240,6 +240,15 @@ pub fn validate_class_twins<'a, 'w>(
     validate_profile(edition, ceiling, workspace, parse_profile::class_twins)
 }
 
+/// Validate profile-19 disjoint class inheritance without production admission.
+pub fn validate_disjoint_classes<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_profile(edition, ceiling, workspace, parse_profile::disjoint_classes)
+}
+
 fn validate_profile<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

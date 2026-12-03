@@ -22,11 +22,11 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
-[ADR 0134](../../docs/adr/0134-qualify-bounded-abstract-class-dispatch.md)
-advances the host interpreter to 25 of 45 Matrix corpus invocations and 19
-of 38 roots. Both unchanged class twins reach the concrete override from
-an inherited relay through an abstract view and match all 34 console bytes.
-See the [Abstract Class Dispatch Log](../Development/2026-12-02%20Abstract%20Class%20Dispatch%20Log.md).
+[ADR 0135](../../docs/adr/0135-qualify-bounded-disjoint-class-inheritance.md)
+advances the host interpreter to 26 of 45 Matrix corpus invocations and 20
+of 38 roots. The unchanged `class-dispatch.matrix` edition uses both base
+branches and matches all 18 console bytes. See the
+[Disjoint Class Inheritance Log](../Development/2026-12-02%20Disjoint%20Class%20Inheritance%20Log.md).
 
 ## Paused Linux ELF checkpoint — task ID registration
 

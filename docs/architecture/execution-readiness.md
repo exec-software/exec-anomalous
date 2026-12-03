@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded disjoint class inheritance (2026-12-02)
+
+[ADR 0135](../adr/0135-qualify-bounded-disjoint-class-inheritance.md) adds
+host profile 19. The unchanged `class-dispatch.matrix` edition returns zero
+and matches all 18 console bytes from the pinned VM. The two-view proof
+exercises shared state, field visibility and exact method ownership.
+Raw host coverage reaches 26 of 45 invocations across 20 of 38 roots.
+All 45 unmodified corpus inputs refuse production admission. See the
+[Disjoint Class Inheritance Log](../../notebook/Development/2026-12-02%20Disjoint%20Class%20Inheritance%20Log.md).
+
 ## Bounded abstract class dispatch (2026-12-02)
 
 [ADR 0134](../adr/0134-qualify-bounded-abstract-class-dispatch.md) adds host

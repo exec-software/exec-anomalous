@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-18 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-19 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -54,6 +54,7 @@ enum parse_profile {
     cross_book,
     cross_language,
     class_twins,
+    disjoint_classes,
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +94,7 @@ impl parse_profile {
             Self::cross_book => cross_book::derivation_profile,
             Self::cross_language => cross_language::derivation_profile,
             Self::class_twins => class_twins::derivation_profile,
+            Self::disjoint_classes => disjoint_classes::derivation_profile,
         }
     }
 
@@ -115,6 +117,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -136,6 +139,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -156,6 +160,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -175,6 +180,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -193,6 +199,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -210,6 +217,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -226,6 +234,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -240,6 +249,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -253,6 +263,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -265,6 +276,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -276,6 +288,7 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
@@ -291,25 +304,37 @@ impl parse_profile {
                 | Self::cross_book
                 | Self::cross_language
                 | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
     const fn boolean_control_forms(self) -> bool {
         matches!(
             self,
-            Self::boolean_control | Self::cross_book | Self::cross_language | Self::class_twins
+            Self::boolean_control
+                | Self::cross_book
+                | Self::cross_language
+                | Self::class_twins
+                | Self::disjoint_classes
         )
     }
 
     const fn cross_book_forms(self) -> bool {
         matches!(
             self,
-            Self::cross_book | Self::cross_language | Self::class_twins
+            Self::cross_book | Self::cross_language | Self::class_twins | Self::disjoint_classes
         )
     }
 
     const fn class_dispatch_forms(self) -> bool {
-        matches!(self, Self::cross_language | Self::class_twins)
+        matches!(
+            self,
+            Self::cross_language | Self::class_twins | Self::disjoint_classes
+        )
+    }
+
+    const fn abstract_class_forms(self) -> bool {
+        matches!(self, Self::class_twins | Self::disjoint_classes)
     }
 }
 
@@ -511,6 +536,9 @@ pub mod cross_language;
 
 /// Explicit profile-18 abstract slots, nonvirtual methods, and transitive views.
 pub mod class_twins;
+
+/// Explicit profile-19 inheritance from two disjoint, unambiguous branches.
+pub mod disjoint_classes;
 
 mod class_dispatch;
 pub use class_dispatch::method_target;
@@ -1276,7 +1304,7 @@ impl<'a> validation_workspace<'a> {
                 let (name, flag) = header.rsplit_once(' ').ok_or(error::unsupported)?;
                 let abstract_class = match flag {
                     "0" => false,
-                    "1" if profile == parse_profile::class_twins => true,
+                    "1" if profile.abstract_class_forms() => true,
                     _ => return Err(error::unsupported),
                 };
                 record_identifier(name)?;
@@ -3003,3 +3031,6 @@ mod cross_language_tests;
 
 #[cfg(test)]
 mod class_twins_tests;
+
+#[cfg(test)]
+mod disjoint_classes_tests;
