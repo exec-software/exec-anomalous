@@ -2,12 +2,12 @@
 //! always bind the binary edition. The decoded representation is private to
 //! validation and cannot supply a caller-authored manifest or effect grant.
 
-use super::binary_framing::version;
+use super::binary_execution::profile;
 use super::{admitted_program, binary_execution, error, validation_workspace};
 
 pub use super::binary_execution::maximum_decoded_bytes;
 
-pub const derivation_profile: u32 = binary_execution::derivation_profile(version::v5);
+pub const derivation_profile: u32 = profile::v5.derivation_profile();
 
 /// Derive a package for the original binary edition after complete validation.
 /// Scratch storage is borrowed for as long as the workspace may retain the plan.
@@ -17,7 +17,7 @@ pub fn encode<'a>(
     scratch: &'a mut [u8],
     workspace: &mut validation_workspace<'a>,
 ) -> Result<usize, error> {
-    binary_execution::encode(edition, output, scratch, workspace, version::v5)
+    binary_execution::encode(edition, output, scratch, workspace, profile::v5)
 }
 
 /// Recheck the original packaged binary against its manifest and trusted ceiling.
@@ -28,5 +28,5 @@ pub fn admit<'a, 'w>(
     scratch: &'a mut [u8],
     workspace: &'w mut validation_workspace<'a>,
 ) -> Result<admitted_program<'a, 'w>, error> {
-    binary_execution::admit(image, ceiling, scratch, workspace, version::v5)
+    binary_execution::admit(image, ceiling, scratch, workspace, profile::v5)
 }

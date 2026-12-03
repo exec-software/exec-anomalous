@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0140](../../docs/adr/0140-qualify-bounded-v3-integer-text-interop.md)
+qualifies the four pure integer-to-text interop forms in both Antimatter
+Next editions. Authored Ny and wire-level v3 fixtures match the pinned
+VM with zero grants. An explicit i32 cast performs the narrowing.
+See the [NIL Integer-to-Text Interop Log](../Development/2026-12-03%20NIL%20Integer-to-Text%20Interop%20Log.md).
+
 [ADR 0139](../../docs/adr/0139-qualify-bounded-binary-nil-v3-execution.md)
 qualifies a bounded host execution path for authored Matrix and Ny v3
 editions. Both match the pinned VM and pass production admission with

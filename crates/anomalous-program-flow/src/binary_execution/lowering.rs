@@ -4,6 +4,7 @@
 
 use core::fmt::{self, Write};
 
+use super::profile;
 use crate::binary_framing::{cursor, framing, section, version};
 use crate::{
     error, identifier, maximum_constants, maximum_declared_record_fields, maximum_edition_bytes,
@@ -14,9 +15,10 @@ use crate::{
 pub(super) fn lower<'a>(
     edition: &[u8],
     scratch: &'a mut [u8],
-    format: version,
+    profile: profile,
 ) -> Result<&'a [u8], error> {
     let framed = framing::parse(edition, maximum_edition_bytes)?;
+    let format = profile.wire_version();
     if framed.version != format {
         return Err(error::version);
     }
@@ -48,7 +50,12 @@ pub(super) fn lower<'a>(
     text.put(format_args!("# NIL Textual Module\nmodule {name}\n"))?;
     lower_constants(framed.section(section::constants)?, &mut text)?;
     lower_records(framed.section(section::types)?, &mut text)?;
-    lower_functions(framed.section(section::functions)?, debug, &mut text)?;
+    lower_functions(
+        framed.section(section::functions)?,
+        debug,
+        &mut text,
+        profile,
+    )?;
     Ok(&text.scratch[..text.length])
 }
 
@@ -110,6 +117,7 @@ fn lower_functions(
     mut rows: cursor<'_>,
     mut debug: Option<cursor<'_>>,
     text: &mut writer<'_>,
+    profile: profile,
 ) -> Result<(), error> {
     let count = bounded_count(&mut rows, maximum_functions)?;
     if let Some(debug) = debug.as_mut()
@@ -136,7 +144,14 @@ fn lower_functions(
             return Err(error::unsupported); // Inline and test metadata are outside this profile.
         }
         let declaration_line = line(&mut rows)?;
-        lower_intent(&mut rows, text, name)?;
+        let wrapper = lower_annotations(
+            &mut rows,
+            text,
+            profile,
+            name,
+            &parameters[..parameter_count],
+            result,
+        )?;
         text.put(format_args!(
             "# declaration_line {declaration_line}\nfunction {name}"
         ))?;
@@ -152,6 +167,9 @@ fn lower_functions(
         }
         text.put(format_args!(" -> {result}:\n"))?;
         let body_length = bounded_count(&mut rows, maximum_instructions)?;
+        if wrapper.is_some() && body_length != 7 {
+            return Err(error::unsupported);
+        }
         if let Some(debug) = debug.as_mut()
             && bounded_count(debug, maximum_instructions)? != body_length
         {
@@ -161,11 +179,19 @@ fn lower_functions(
         if instruction_count > maximum_instructions {
             return Err(error::limit);
         }
+        let body_start = rows.position();
         for index in 0..body_length {
             if let Some(debug) = debug.as_mut() {
                 lower_debug(debug, text, index)?;
             }
-            lower_instruction(&mut rows, text)?;
+            lower_instruction(&mut rows, text, profile)?;
+        }
+        if let Some((target, width)) = wrapper {
+            verify_integer_text_wrapper(
+                cursor::new(rows.consumed_since(body_start)?),
+                target,
+                width,
+            )?;
         }
         text.put(format_args!("end function\n"))?;
     }
@@ -176,9 +202,16 @@ fn lower_functions(
     Ok(())
 }
 
-fn lower_intent(rows: &mut cursor<'_>, text: &mut writer<'_>, name: &str) -> Result<(), error> {
+fn lower_annotations(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    profile: profile,
+    name: &str,
+    parameters: &[(&str, &str)],
+    result: &str,
+) -> Result<Option<(&'static str, &'static str)>, error> {
     match rows.u32()? {
-        0 => Ok(()),
+        0 => Ok(None),
         1 if name == "main" => {
             let annotation = rows.string()?;
             let intent = annotation
@@ -195,10 +228,55 @@ fn lower_intent(rows: &mut cursor<'_>, text: &mut writer<'_>, name: &str) -> Res
             if intent.len() > maximum_intent_bytes {
                 return Err(error::limit);
             }
-            text.put(format_args!("{annotation}\n"))
+            text.put(format_args!("{annotation}\n"))?;
+            Ok(None)
+        }
+        1 if profile == profile::v3_integer_text => {
+            let (target, width) = match name {
+                "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
+                "nil__std__text___int64_to_string" => ("_int64_to_string", "i64"),
+                _ => return Err(error::unsupported),
+            };
+            if parameters != [("n", width)]
+                || result != "text"
+                || rows.string()? != "@interop(\"runtime\")"
+            {
+                return Err(error::unsupported);
+            }
+            // This marker describes a pinned compiler wrapper. The complete
+            // body must match before the decoded plan can leave this decoder.
+            Ok(Some((target, width)))
         }
         _ => Err(error::unsupported),
     }
+}
+
+fn verify_integer_text_wrapper(
+    mut rows: cursor<'_>,
+    target: &str,
+    width: &str,
+) -> Result<(), error> {
+    let interop = ["runtime", target, "1", "text", width];
+    for (opcode, args) in [
+        ("STORE_LOCAL", &["n"][..]),
+        ("LOAD_LOCAL", &["n"]),
+        ("CAST", &[width]),
+        ("STORE_LOCAL", &["n"]),
+        ("LOAD_LOCAL", &["n"]),
+        ("INTEROP_CALL", &interop),
+        ("RET", &[]),
+    ] {
+        if rows.string()? != opcode || rows.u32()? as usize != args.len() {
+            return Err(error::unsupported);
+        }
+        for arg in args {
+            if rows.string()? != *arg {
+                return Err(error::unsupported);
+            }
+        }
+        line(&mut rows)?;
+    }
+    rows.finish()
 }
 
 fn lower_debug(rows: &mut cursor<'_>, text: &mut writer<'_>, index: usize) -> Result<(), error> {
@@ -243,9 +321,31 @@ fn line(rows: &mut cursor<'_>) -> Result<u32, error> {
     Ok(value)
 }
 
-fn lower_instruction(rows: &mut cursor<'_>, text: &mut writer<'_>) -> Result<(), error> {
+fn lower_instruction(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    profile: profile,
+) -> Result<(), error> {
     let opcode = rows.string()?;
     let count = rows.u32()?;
+    if opcode == "INTEROP_CALL" && profile == profile::v3_integer_text {
+        lower_integer_text_call(rows, text, count)?;
+    } else {
+        lower_standard_instruction(rows, text, opcode, count)?;
+    }
+    let source_line = line(rows)?;
+    if source_line != 0 {
+        text.put(format_args!(" ; line {source_line}"))?;
+    }
+    text.put(format_args!("\n"))
+}
+
+fn lower_standard_instruction(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    opcode: &str,
+    count: u32,
+) -> Result<(), error> {
     let exact_count = match opcode {
         "CMP_EQ" | "CMP_NE" | "CMP_LT" | "CMP_LE" | "CMP_GT" | "CMP_GE" | "NOT" | "STR_CONCAT"
         | "CONSOLE_WRITE" | "CONSOLE_WRITELN" | "POP" | "NOP" | "RET" => 0,
@@ -274,11 +374,33 @@ fn lower_instruction(rows: &mut cursor<'_>, text: &mut writer<'_>) -> Result<(),
         }
         text.put(format_args!(" {value}"))?;
     }
-    let source_line = line(rows)?;
-    if source_line != 0 {
-        text.put(format_args!(" ; line {source_line}"))?;
+    Ok(())
+}
+
+fn lower_integer_text_call(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    count: u32,
+) -> Result<(), error> {
+    if !matches!(count, 4 | 5) {
+        return Err(error::syntax);
     }
-    text.put(format_args!("\n"))
+    let mut args = [""; 5];
+    let args = &mut args[..count as usize];
+    for arg in args.iter_mut() {
+        *arg = rows.string()?;
+    }
+    match &*args {
+        ["runtime", "_int_to_string", "1", "text"]
+        | ["runtime", "_int_to_string", "1", "text", "i32"]
+        | ["runtime", "_int64_to_string", "1", "text"]
+        | ["runtime", "_int64_to_string", "1", "text", "i64"] => {
+            // Both VM helpers format the supplied signed i64. Only an
+            // explicit CAST i32 in the wire stream narrows the integer.
+            text.put(format_args!("    CAST text"))
+        }
+        _ => Err(error::unsupported),
+    }
 }
 
 struct writer<'a> {
@@ -377,8 +499,150 @@ mod tests {
                 length: 0,
             };
             assert_eq!(
-                lower_instruction(&mut cursor::new(&data), &mut out),
+                lower_instruction(&mut cursor::new(&data), &mut out, profile::v3),
                 Err(error)
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_four_runtime_integer_text_records_lower_to_the_pure_cast() {
+        for args in [
+            &["runtime", "_int_to_string", "1", "text"][..],
+            &["runtime", "_int_to_string", "1", "text", "i32"],
+            &["runtime", "_int64_to_string", "1", "text"],
+            &["runtime", "_int64_to_string", "1", "text", "i64"],
+        ] {
+            let data = instruction("INTEROP_CALL", args, 19);
+            let mut scratch = [0; 64];
+            let mut out = writer {
+                scratch: &mut scratch,
+                length: 0,
+            };
+            let mut rows = cursor::new(&data);
+            lower_instruction(&mut rows, &mut out, profile::v3_integer_text).unwrap();
+            rows.finish().unwrap();
+            assert_eq!(&out.scratch[..out.length], b"    CAST text ; line 19\n");
+        }
+        for (args, expected) in [
+            (&["runtime", "_int_to_string", "1"][..], error::syntax),
+            (
+                &["runtime", "_int_to_string", "1", "text", "i32", "extra"],
+                error::syntax,
+            ),
+            (&["host", "_int_to_string", "1", "text"], error::unsupported),
+            (
+                &["runtime", "_char_from_code", "1", "text"],
+                error::unsupported,
+            ),
+            (
+                &["runtime", "_int_to_string", "01", "text"],
+                error::unsupported,
+            ),
+            (
+                &["runtime", "_int_to_string", "1", "void"],
+                error::unsupported,
+            ),
+            (
+                &["runtime", "_int_to_string", "1", "text", "i64"],
+                error::unsupported,
+            ),
+            (
+                &["runtime", "_int64_to_string", "1", "text", "i32"],
+                error::unsupported,
+            ),
+        ] {
+            let data = instruction("INTEROP_CALL", args, 0);
+            let mut scratch = [0; 64];
+            let mut out = writer {
+                scratch: &mut scratch,
+                length: 0,
+            };
+            assert_eq!(
+                lower_instruction(&mut cursor::new(&data), &mut out, profile::v3_integer_text),
+                Err(expected)
+            );
+        }
+    }
+
+    fn wrapper_function(
+        name: &str,
+        parameter: &str,
+        result: &str,
+        marker: &str,
+        call: &[&str],
+    ) -> Vec<u8> {
+        let mut bytes = Vec::from(1u32.to_le_bytes());
+        put_string(&mut bytes, name);
+        bytes.extend(1u32.to_le_bytes());
+        put_string(&mut bytes, parameter);
+        bytes.extend([0; 4]); // No generic parameters.
+        put_string(&mut bytes, result);
+        bytes.extend([0; 8]); // No flags or declaration line.
+        bytes.extend(1u32.to_le_bytes());
+        put_string(&mut bytes, marker);
+        bytes.extend(7u32.to_le_bytes());
+        for (opcode, args) in [
+            ("STORE_LOCAL", &["n"][..]),
+            ("LOAD_LOCAL", &["n"]),
+            ("CAST", &["i32"]),
+            ("STORE_LOCAL", &["n"]),
+            ("LOAD_LOCAL", &["n"]),
+            ("INTEROP_CALL", call),
+            ("RET", &[]),
+        ] {
+            bytes.extend(instruction(opcode, args, 19));
+        }
+        bytes
+    }
+
+    #[test]
+    fn passive_runtime_marker_requires_the_exact_wrapper_name_signature_and_body() {
+        let name = "nil__std__text___int_to_string";
+        let parameter = "n: i32";
+        let marker = "@interop(\"runtime\")";
+        let call = ["runtime", "_int_to_string", "1", "text", "i32"];
+        let valid = wrapper_function(name, parameter, "text", marker, &call);
+        let mut scratch = [0; 512];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        lower_functions(
+            cursor::new(&valid),
+            None,
+            &mut text,
+            profile::v3_integer_text,
+        )
+        .unwrap();
+        let decoded = core::str::from_utf8(&text.scratch[..text.length]).unwrap();
+        assert!(decoded.contains("    CAST i32 ; line 19\n"));
+        assert!(decoded.contains("    CAST text ; line 19\n"));
+        assert!(!decoded.contains(marker));
+
+        for bytes in [
+            wrapper_function("other", parameter, "text", marker, &call),
+            wrapper_function(name, "n: i64", "text", marker, &call),
+            wrapper_function(name, parameter, "i64", marker, &call),
+            wrapper_function(name, parameter, "text", "@interop(\"host\")", &call),
+            wrapper_function(name, parameter, "text", marker, &call[..4]),
+            wrapper_function(
+                name,
+                parameter,
+                "text",
+                marker,
+                &["runtime", "_int64_to_string", "1", "text", "i64"],
+            ),
+        ] {
+            text.length = 0;
+            assert_eq!(
+                lower_functions(
+                    cursor::new(&bytes),
+                    None,
+                    &mut text,
+                    profile::v3_integer_text
+                ),
+                Err(error::unsupported)
             );
         }
     }
@@ -392,7 +656,7 @@ mod tests {
                 scratch: &mut scratch,
                 length: 0,
             };
-            lower_instruction(&mut cursor::new(&data), &mut out).unwrap();
+            lower_instruction(&mut cursor::new(&data), &mut out, profile::v3).unwrap();
             assert_eq!(&out.scratch[..out.length], expected.as_bytes());
         }
     }

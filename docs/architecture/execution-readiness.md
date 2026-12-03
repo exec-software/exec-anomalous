@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 integer-to-text interop (2026-12-03)
+
+[ADR 0140](../adr/0140-qualify-bounded-v3-integer-text-interop.md) adds host
+profile 23 for the four integer-to-text call shapes found in both
+Antimatter Next binaries. The explicit runtime targets lower to the
+existing bounded formatter. The authored Ny and wire fixtures match the
+pinned VM with zero service grants, including full-width formatting and
+explicit i32 narrowing. See the
+[NIL Integer-to-Text Interop Log](../../notebook/Development/2026-12-03%20NIL%20Integer-to-Text%20Interop%20Log.md).
+
 ## Bounded binary NIL v3 execution (2026-12-03)
 
 [ADR 0139](../adr/0139-qualify-bounded-binary-nil-v3-execution.md) adds
