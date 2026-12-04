@@ -6,15 +6,17 @@
 //! A task launched with a program to run rather than a document to edit.
 //!
 //! The launch is an `ANPG` descriptor: a bounded arena range, an edition to
-//! run, an optional console, and `granted_services` as a ceiling. There is no
-//! interpreter yet, so this runs no edition. What it proves is the part that
-//! has to be true first -- that the launch contract survives the boundary
-//! intact, and that a task cannot talk itself into authority the launch did
-//! not grant.
+//! run, an optional console, and `granted_services` as a ceiling. This task
+//! reads the textual NIL edition the kernel mapped into its arena, parses the
+//! small instruction subset it contains, and executes `main`.
 //!
-//! The proof is written where the kernel can read it. A task can only exit,
-//! so an assertion here would be indistinguishable from any other fault;
-//! instead the grant this task actually received is copied into the head of
+//! Console writes are bridged through gate operation 1: the task copies each
+//! string to a scratch buffer in the arena and calls the gate with the buffer's
+//! address and length. The kernel validates the address against the arena
+//! lease, reads the bytes through its physical alias, and forwards them to the
+//! serial port.
+//!
+//! As before, the grant this task actually received is copied into the head of
 //! its arena and the kernel compares it against what it granted.
 
 use anomalous_native_runtime::{
@@ -26,6 +28,8 @@ use core::{
     ptr,
 };
 
+mod edition_interpreter;
+
 global_asm!(include_str!("entry.S"), options(att_syntax));
 
 /// The arena offset the kernel reads the proof record back from, and the
@@ -33,6 +37,13 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 /// it was given, before it has had a chance to do anything else.
 pub const proof_offset: usize = 0;
 pub const proof_words: usize = 6;
+
+/// Where the kernel wrote the edition text in the arena.
+pub const edition_offset: usize = 8192;
+
+/// Where the task stages console output for the kernel gate to read.
+pub const console_buffer_offset: usize = 12288;
+pub const console_buffer_size: usize = 1024;
 
 #[repr(C)]
 struct call_record {
@@ -50,10 +61,10 @@ unsafe extern "C" {
     fn anomalous_native_program_client_call(record: *mut call_record);
 }
 
-fn call(operation: u64, channel: u64, pointer: u64, length: usize, sequence: u64) -> call_record {
+fn call(operation: u64, pointer: u64, length: usize, sequence: u64) -> call_record {
     let mut record = call_record {
         operation,
-        channel,
+        channel: 0,
         pointer,
         length: length as u64,
         sequence,
@@ -69,8 +80,30 @@ fn call(operation: u64, channel: u64, pointer: u64, length: usize, sequence: u64
 }
 
 fn exit() -> ! {
-    call(5, 0, 0, 0, 0);
+    call(5, 0, 0, 0);
     panic!("terminal exit returned");
+}
+
+/// Adapter that matches the interpreter's callback signature.
+fn console_write_fn(arena_base: u64, text: &str) {
+    console_write(arena_base, text.as_bytes());
+}
+
+/// Write text to the console via gate operation 1.
+///
+/// The task copies the text into its arena scratch buffer, then calls the
+/// gate with the buffer's address and length. The kernel validates the
+/// address against the arena lease and reads the bytes through its physical
+/// alias.
+fn console_write(arena_base: u64, text: &[u8]) {
+    let buffer_addr = arena_base + console_buffer_offset as u64;
+    // SAFETY: The buffer is within the arena, which this task owns.
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(buffer_addr as *mut u8, console_buffer_size) };
+    let len = text.len().min(console_buffer_size);
+    buffer[..len].copy_from_slice(&text[..len]);
+    // Call the gate with the buffer address and length.
+    call(1, buffer_addr, len, 1);
 }
 
 /// What this task may reach, as the launch stated it.
@@ -139,9 +172,10 @@ extern "C" fn anomalous_native_program_client_run(pointer: *const u8, length: us
             startup.arena_length() as usize,
         )
     };
-    // Observe every byte before writing one. A launch that reused a previous
-    // task's arena would show here, and nowhere else.
-    for byte in storage.iter() {
+    // Observe every byte before writing one -- but only the region the kernel
+    // left untouched. The edition text occupies the arena from `edition_offset`
+    // upward, so only the bytes before that need to be zero.
+    for byte in storage[..edition_offset].iter() {
         // SAFETY: Complete retained readable arena; volatile prevents elision.
         assert_eq!(unsafe { ptr::read_volatile(byte) }, 0);
     }
@@ -153,6 +187,24 @@ extern "C" fn anomalous_native_program_client_run(pointer: *const u8, length: us
         startup.arena_base() + proof_offset as u64
     );
     record_grant(&startup, console, record);
+
+    // If a console was granted, run the edition interpreter.
+    if console.is_some() {
+        // Read the edition text from the arena at the known offset.
+        let edition_bytes = &storage[edition_offset..];
+        // Find the null terminator or use the full remaining length.
+        let edition_len = edition_bytes
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(edition_bytes.len());
+        let edition = &edition_bytes[..edition_len];
+
+        // Run the interpreter.
+        let mut interpreter =
+            edition_interpreter::edition_interpreter::new(edition, startup.arena_base());
+        let _ = interpreter.run(console_write_fn);
+    }
+
     exit();
 }
 
