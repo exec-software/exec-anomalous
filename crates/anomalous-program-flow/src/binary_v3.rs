@@ -13,6 +13,9 @@ mod instructions;
 /// Profile-28 v3 admission with byte-preserving substring.
 pub mod byte_substring;
 
+/// Profile-29 v3 admission with the bounded SSE event Option.
+pub mod event_option;
+
 /// Profile-25 v3 admission with immutable integer and text arrays.
 pub mod immutable_arrays;
 

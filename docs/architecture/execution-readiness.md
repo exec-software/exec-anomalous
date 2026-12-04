@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 SSE event Option (2026-12-04)
+
+[ADR 0146](../adr/0146-qualify-bounded-v3-sse-event-option.md) adds host
+profile 29 for the event Option returned by Antimatter's SSE
+`dispatch-event` function. The original Matrix helper matches the
+pinned VM with zero grants, including empty dispatch, typed event
+data, and decoder reset. See the
+[NIL SSE Event Option Log](../../notebook/Development/2026-12-04%20NIL%20SSE%20Event%20Option%20Log.md).
+
 ## Bounded v3 byte substring (2026-12-04)
 
 [ADR 0145](../adr/0145-qualify-bounded-v3-byte-substring.md) adds host

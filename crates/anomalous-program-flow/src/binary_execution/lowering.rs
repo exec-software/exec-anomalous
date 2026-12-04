@@ -12,6 +12,8 @@ use crate::{
     maximum_record_fields, maximum_record_layouts, record_identifier, source_debug, trim,
 };
 
+mod event_option;
+
 pub(super) fn lower<'a>(
     edition: &[u8],
     scratch: &'a mut [u8],
@@ -94,10 +96,16 @@ fn lower_records(
 ) -> Result<(), error> {
     let count = bounded_count(&mut rows, maximum_record_layouts)?;
     let mut total_fields = 0;
+    let mut alias_records = [false; event_option::aliases.len()];
     text.put(format_args!("# Struct definitions\n"))?;
     for _ in 0..count {
         let name = rows.string()?;
         record_identifier(name)?;
+        if profile.event_option()
+            && let Some(index) = event_option::alias_index(name)
+        {
+            alias_records[index] = true;
+        }
         let field_count = bounded_count(&mut rows, maximum_record_fields)?;
         total_fields += field_count;
         if total_fields > maximum_declared_record_fields {
@@ -115,15 +123,23 @@ fn lower_records(
         }
         text.put(format_args!("end struct\n"))?;
     }
-    empty_table(&mut rows)?; // Enum definitions are outside this profile.
+    if profile.event_option() {
+        event_option::lower_schema(&mut rows, text, alias_records)?;
+    } else {
+        empty_table(&mut rows)?;
+    }
     rows.finish()
 }
 
-fn signature_kind(kind: &str, profile: profile) -> Result<(), error> {
-    if profile.array_ops() && matches!(kind, "array<i64>" | "array<text>") {
-        return Ok(());
+fn signature_kind(kind: &str, profile: profile) -> Result<&str, error> {
+    if profile.event_option() && kind == event_option::schema {
+        return Ok(event_option::signature);
     }
-    record_identifier(kind)
+    if profile.array_ops() && matches!(kind, "array<i64>" | "array<text>") {
+        return Ok(kind);
+    }
+    record_identifier(kind)?;
+    Ok(kind)
 }
 
 fn lower_functions(
@@ -146,13 +162,12 @@ fn lower_functions(
         let mut parameters = [("", ""); maximum_parameters];
         for (name, kind) in &mut parameters[..parameter_count] {
             let (left, right) = rows.string()?.split_once(':').ok_or(error::syntax)?;
-            (*name, *kind) = (trim(left), trim(right));
-            identifier(name)?;
-            signature_kind(kind, profile)?;
+            let left = trim(left);
+            identifier(left)?;
+            (*name, *kind) = (left, signature_kind(trim(right), profile)?);
         }
         empty_table(&mut rows)?; // Only closed serialized functions can execute.
-        let result = rows.string()?;
-        signature_kind(result, profile)?;
+        let result = signature_kind(rows.string()?, profile)?;
         if rows.u32()? != 0 {
             return Err(error::unsupported); // Inline and test metadata are outside this profile.
         }
@@ -392,6 +407,9 @@ fn lower_instruction(
             }
             text.put(format_args!("    STRLEN"))?;
         }
+        "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
+            event_option::lower_instruction(rows, text, opcode, count)?;
+        }
         _ => lower_standard_instruction(rows, text, opcode, count, profile)?,
     }
     let source_line = line(rows)?;
@@ -542,6 +560,156 @@ mod tests {
         }
         data.extend(line.to_le_bytes());
         data
+    }
+
+    #[test]
+    fn event_option_lowering_validates_alias_rows_before_coalescing() {
+        let event = "nilweb::http::sse::sse_event";
+        let canonical = event_option::schema;
+        let [standalone, application] = event_option::aliases;
+        let decode = |records: &[&str], enums: &[(&str, &str)]| {
+            let mut data = Vec::from((records.len() as u32).to_le_bytes());
+            for record in records {
+                put_string(&mut data, record);
+                data.extend(0u32.to_le_bytes());
+            }
+            data.extend((enums.len() as u32).to_le_bytes());
+            for (name, payload) in enums {
+                put_string(&mut data, name);
+                data.extend(2u32.to_le_bytes());
+                for field in ["Some", payload, "None", ""] {
+                    put_string(&mut data, field);
+                }
+            }
+            let mut scratch = [0; 512];
+            let mut text = writer {
+                scratch: &mut scratch,
+                length: 0,
+            };
+            lower_records(cursor::new(&data), &mut text, profile::v3_event_option)?;
+            Ok(std::string::String::from_utf8(text.scratch[..text.length].to_vec()).unwrap())
+        };
+        for enums in [
+            &[(canonical, event)][..],
+            &[(canonical, event), (standalone, event), (standalone, event)],
+            &[
+                (canonical, event),
+                (application, event),
+                (application, event),
+            ],
+        ] {
+            let output = decode(&[], enums).unwrap();
+            assert_eq!(
+                output,
+                std::format!(
+                    "# Struct definitions\n# Enum definitions\nenum {canonical}\n    Some: {event}\n    None\nend enum\n"
+                )
+            );
+        }
+        for (records, enums, failure) in [
+            (
+                &[standalone][..],
+                &[(canonical, event), (standalone, event)][..],
+                error::syntax,
+            ),
+            (
+                &[],
+                &[(canonical, event), (canonical, event)],
+                error::syntax,
+            ),
+            (&[], &[(standalone, event)], error::syntax),
+            (
+                &[],
+                &[(canonical, event), (standalone, "i64")],
+                error::syntax,
+            ),
+            (
+                &[],
+                &[
+                    (canonical, event),
+                    (standalone, event),
+                    (application, event),
+                ],
+                error::syntax,
+            ),
+            (
+                &[],
+                &[(canonical, event), ("other::Option_alias", event)],
+                error::unsupported,
+            ),
+        ] {
+            assert_eq!(decode(records, enums), Err(failure));
+        }
+    }
+
+    #[test]
+    fn event_option_variant_lowering_preserves_exact_operand_boundaries() {
+        let schema = event_option::schema;
+        let event = "nilweb::http::sse::sse_event";
+        let mut scratch = [0; 256];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        for (opcode, args, failure) in [
+            (
+                "NEW_VARIANT",
+                &["Option::Some", "1", schema, event][..],
+                Ok(()),
+            ),
+            ("IS_VARIANT", &["Option::None", schema, "void"], Ok(())),
+            ("UNWRAP_VARIANT", &["1", schema, event], Ok(())),
+            ("UNWRAP_VARIANT", &["0", schema, "void"], Err(error::syntax)),
+            (
+                "NEW_VARIANT",
+                &["Option::Some", "01", schema, event],
+                Err(error::syntax),
+            ),
+            (
+                "NEW_VARIANT",
+                &["Option::None", "1", schema, event],
+                Err(error::syntax),
+            ),
+            (
+                "IS_VARIANT",
+                &["Option::Some", schema, "void"],
+                Err(error::syntax),
+            ),
+            ("IS_VARIANT", &["Option::Some"], Err(error::syntax)),
+            (
+                "IS_VARIANT",
+                &["Result::Ok", schema, event],
+                Err(error::unsupported),
+            ),
+            (
+                "IS_VARIANT",
+                &["Option::Some", event_option::signature, event],
+                Err(error::unsupported),
+            ),
+        ] {
+            let data = instruction(opcode, args, 7);
+            let mut rows = cursor::new(&data);
+            assert_eq!(
+                lower_instruction(&mut rows, &mut text, profile::v3_event_option),
+                failure
+            );
+            if failure.is_ok() {
+                rows.finish().unwrap();
+                assert_eq!(
+                    &text.scratch[..text.length],
+                    std::format!("    {opcode} {} ; line 7\n", args.join(" ")).as_bytes()
+                );
+            }
+            text.length = 0;
+            assert_eq!(
+                lower_instruction(
+                    &mut cursor::new(&data),
+                    &mut text,
+                    profile::v3_byte_substring
+                ),
+                Err(error::unsupported)
+            );
+        }
     }
 
     #[test]

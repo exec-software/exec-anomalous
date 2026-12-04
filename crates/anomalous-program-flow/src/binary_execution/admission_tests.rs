@@ -1369,3 +1369,187 @@ fn byte_substring_admission_prefers_local_and_declared_targets() {
         );
     });
 }
+
+const sse_event: &str = "nilweb::http::sse::sse_event";
+const sse_event_option: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
+const sse_event_option_alias: &str = "nilweb::http::sse::Option_nilweb__http__sse__sse_event_";
+
+fn sse_event_option_edition(
+    enumerations: &[(&str, &str)],
+    body: &[(&str, &[&str])],
+    helper: Option<(&str, &str, &str)>,
+) -> Vec<u8> {
+    let mut types = Vec::from(2u32.to_le_bytes());
+    for name in [sse_event, "unrelated"] {
+        string(&mut types, name);
+        types.extend(3u32.to_le_bytes());
+        for field in ["name", "data", "last_event_id"] {
+            string(&mut types, field);
+            string(&mut types, "text");
+        }
+    }
+    types.extend((enumerations.len() as u32).to_le_bytes());
+    for &(name, payload) in enumerations {
+        string(&mut types, name);
+        types.extend(2u32.to_le_bytes());
+        string(&mut types, "Some");
+        string(&mut types, payload);
+        string(&mut types, "None");
+        string(&mut types, "");
+    }
+    annotated_v3_edition_with_types(
+        body,
+        "@ai_context(\"Check SSE event Option\")",
+        helper,
+        &types,
+    )
+}
+
+#[test]
+fn event_option_admission_resolves_exact_choices_and_binds_wire_identity() {
+    use crate::kind;
+    use binary_v3::{byte_substring, event_option};
+
+    checked(|| {
+        let edition = sse_event_option_edition(
+            &[
+                (sse_event_option, sse_event),
+                (sse_event_option_alias, sse_event),
+                (sse_event_option_alias, sse_event),
+            ],
+            &[
+                (
+                    "NEW_VARIANT",
+                    &["Option::None", "0", sse_event_option, "void"],
+                ),
+                ("IS_VARIANT", &["Option::None", sse_event_option, "void"]),
+                ("POP", &[]),
+                ("NEW_STRUCT", &[sse_event]),
+                (
+                    "NEW_VARIANT",
+                    &["Option::Some", "1", sse_event_option, sse_event],
+                ),
+                ("PUSH_CONST", &["0"]),
+                ("CALL", &["round_trip", "2"]),
+                ("UNWRAP_VARIANT", &["1", sse_event_option, sse_event]),
+                ("POP", &[]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            Some((
+                "round_trip",
+                "values: nil::std::core::Option<nilweb::http::sse::sse_event>",
+                sse_event_option,
+            )),
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            byte_substring::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new()
+            ),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length =
+            event_option::encode(&edition, &mut image, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(
+            byte_substring::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new()
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let witness =
+            event_option::admit(&image[..length], 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 29);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Check SSE event Option");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+
+        let program = witness.program();
+        let [layout] = program.enum_layouts() else {
+            panic!("the verified aliases must map to one layout");
+        };
+        assert_eq!(layout.name, sse_event_option);
+        let [some, none] = layout.variants() else {
+            panic!("the canonical layout must have two variants");
+        };
+        assert_eq!(
+            (some.name, some.payload_kind),
+            ("Some", Some(kind::record(0)))
+        );
+        assert_eq!((none.name, none.payload_kind), ("None", None));
+        assert_eq!(
+            program.functions()[1].parameter_kinds(),
+            &[kind::enumeration(0), kind::integer]
+        );
+        assert_eq!(
+            program.functions()[1].return_kind,
+            Some(kind::enumeration(0))
+        );
+        assert_eq!(
+            program.instructions()[7].operation,
+            operation::enum_unwrap_typed {
+                layout: 0,
+                payload: Some(kind::record(0))
+            }
+        );
+        assert_eq!(program.instructions()[7].line, 11);
+    });
+}
+
+#[test]
+fn event_option_admission_checks_the_nominal_payload_and_alias_shape() {
+    use binary_v3::event_option;
+
+    checked(|| {
+        let wrong_payload = sse_event_option_edition(
+            &[(sse_event_option, sse_event)],
+            &[
+                ("NEW_STRUCT", &["unrelated"]),
+                (
+                    "NEW_VARIANT",
+                    &["Option::Some", "1", sse_event_option, sse_event],
+                ),
+                ("POP", &[]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            None,
+        );
+        let wrong_alias = sse_event_option_edition(
+            &[
+                (sse_event_option, sse_event),
+                (sse_event_option_alias, sse_event),
+                (sse_event_option_alias, "unrelated"),
+            ],
+            &[("PUSH_CONST", &["0"]), ("RET", &[])],
+            None,
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        for edition in [&wrong_payload, &wrong_alias] {
+            assert_eq!(
+                event_option::encode(
+                    edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::syntax)
+            );
+            assert!(image.iter().all(|&byte| byte == 0xa5));
+        }
+    });
+}
