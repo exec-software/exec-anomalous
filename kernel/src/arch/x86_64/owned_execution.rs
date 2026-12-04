@@ -653,6 +653,39 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         unsafe { self.access.read_word(address) }
     }
 
+    /// Controller write to the arena, used before launch to place the edition.
+    #[cfg(any(
+        feature = "mixed_workspace_test",
+        all(
+            feature = "native_runtime_test",
+            any(
+                not(feature = "elf_application_test"),
+                all(
+                    any(feature = "elf_document_test", feature = "native_relaunch_test"),
+                    not(feature = "linux_application_test")
+                )
+            )
+        )
+    ))]
+    pub(super) fn write_arena(
+        &mut self,
+        index: usize,
+        offset: u64,
+        value: u64,
+    ) -> Result<(), &'static str> {
+        self.arena_extent(index).ok_or("owned_arena_extent")?;
+        let address = self
+            .word_address(index, 2, offset)
+            .ok_or("owned_arena_extent")?;
+        // SAFETY: Sole BSP, IF clear, task not yet running: no concurrent user
+        // access to this arena lease.
+        if unsafe { self.access.write_word(address, value) } {
+            Ok(())
+        } else {
+            Err("owned_arena_write")
+        }
+    }
+
     /// Whole-region observation for the shared-service isolation proof. This is
     /// privileged controller evidence, not a user-copy or cross-task capability.
     #[cfg(all(feature = "shared_veil_test", not(feature = "linux_tls_test")))]

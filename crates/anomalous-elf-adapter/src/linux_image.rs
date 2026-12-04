@@ -1425,4 +1425,123 @@ mod tests {
         assert_eq!(load.zero_fill(), load.mapped());
         assert_eq!(load.zero_tail(), load.memory());
     }
+
+    fn read_real_elf(path: &str) -> Vec<u8> {
+        std::fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"))
+    }
+
+    fn real_budget() -> limits {
+        limits {
+            image_bytes: 1 << 30,
+            program_headers: 64,
+            load_segments: 16,
+            mapped_pages: 1 << 20,
+        }
+    }
+
+    #[test]
+    fn parses_real_dynamically_linked_pie_from_system() {
+        // /bin/echo is a dynamically-linked PIE: PT_INTERP, PT_DYNAMIC,
+        // PT_GNU_RELRO, PT_GNU_STACK, PT_GNU_EH_FRAME, PT_GNU_PROPERTY.
+        let path = "/bin/echo";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let bytes = read_real_elf(path);
+        let img =
+            image::parse(&bytes, real_budget()).unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
+        assert!(img.load_count() >= 2, "PIE has at least two LOAD segments");
+        assert!(
+            img.interp().is_some(),
+            "dynamically linked binary must carry an interpreter"
+        );
+        assert!(
+            img.header(pt_gnu_stack).is_some(),
+            "PIE must have a GNU_STACK segment"
+        );
+        assert!(
+            img.header(pt_gnu_relro).is_some(),
+            "PIE must have a GNU_RELRO segment"
+        );
+        assert!(
+            img.header(pt_gnu_eh_frame).is_some(),
+            "PIE must have a GNU_EH_FRAME segment"
+        );
+        assert!(
+            img.header(pt_gnu_property).is_some(),
+            "PIE must have a GNU_PROPERTY segment"
+        );
+    }
+
+    #[test]
+    fn parses_real_dynamically_linked_binary_and_produces_valid_plan() {
+        let path = "/bin/true";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let bytes = read_real_elf(path);
+        let img =
+            image::parse(&bytes, real_budget()).unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
+        let role = if img.elf_type() == elf_type::shared {
+            image_role::shared_object
+        } else {
+            image_role::executable
+        };
+        // PIEs load above page 0 at a bias that is a multiple of the
+        // required alignment. Use a canonical ASLR-friendly base.
+        let load_bias = 0x5555_5555_4000;
+        let plan = img
+            .plan(load_bias, role)
+            .unwrap_or_else(|e| panic!("plan {path}: {e:?}"));
+        // A real PIE has at least two load segments.
+        let loads: Vec<_> = plan.loads().collect();
+        assert!(loads.len() >= 2);
+        // The interpreter path must start with '/'.
+        if let Some(interp) = plan.interp() {
+            assert!(!interp.is_empty());
+            assert_eq!(interp[0], b'/');
+        }
+    }
+
+    #[test]
+    fn parses_real_statically_linked_binary() {
+        // /usr/bin/gh is statically linked: no PT_INTERP.
+        let path = "/usr/bin/gh";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let bytes = read_real_elf(path);
+        let img =
+            image::parse(&bytes, real_budget()).unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
+        assert!(img.load_count() >= 1);
+        assert!(
+            img.interp().is_none(),
+            "statically linked binary should not carry an interpreter"
+        );
+    }
+
+    #[test]
+    fn parses_7zip_binary_if_available() {
+        let candidates = ["/usr/lib/7zip/7za", "/usr/bin/7za", "/usr/lib/7zip/7z"];
+        let path = candidates.iter().find(|p| std::path::Path::new(p).exists());
+        if path.is_none() {
+            return;
+        }
+        let path = path.unwrap();
+        let bytes = read_real_elf(path);
+        let img =
+            image::parse(&bytes, real_budget()).unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
+        assert!(
+            img.interp().is_some(),
+            "7zip is a dynamically linked PIE and must carry an interpreter"
+        );
+        let loads: Vec<_> = img
+            .program_headers()
+            .filter(|h| h.kind == pt_load)
+            .collect();
+        assert!(
+            loads.len() >= 2,
+            "7zip must have at least two LOAD segments"
+        );
+    }
 }
