@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 text-array append (2026-12-03)
+
+[ADR 0143](../adr/0143-qualify-bounded-v3-text-array-append.md) adds host
+profile 26 for the exact text-array append calls in the Antimatter
+server's Matrix `join-parts` helper. The SDK-compiled helper and wire
+fixtures match the pinned VM at a zero service ceiling. Shared handles
+observe append across relocation, and capacity exhaustion returns a
+structured fault. See the
+[NIL Text Array Append Log](../../notebook/Development/2026-12-03%20NIL%20Text%20Array%20Append%20Log.md).
+
 ## Bounded v3 immutable arrays (2026-12-03)
 
 [ADR 0142](../adr/0142-qualify-bounded-v3-immutable-arrays.md) adds host

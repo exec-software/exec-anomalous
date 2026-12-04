@@ -16,6 +16,9 @@ pub mod immutable_arrays;
 /// Profile-23 v3 admission with bounded integer-to-text interop.
 pub mod integer_text;
 
+/// Profile-26 v3 admission with bounded text-array append.
+pub mod text_array_append;
+
 /// Profile-24 v3 admission with read-only text byte operations.
 pub mod text_bytes;
 
