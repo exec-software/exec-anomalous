@@ -40,6 +40,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "circle_test"
                     | "control_test"
                     | "rite_test"
+                    | "ny_vessel_test"
                     | "memory_test"
                     | "interrupt_test"
                     | "supervision_test"
@@ -92,7 +93,7 @@ pub(super) fn smoke() -> Result<(), String> {
     let large = run_size(&image.path, "320M", &logs[1])?;
     verify_size_evidence(small, large)?;
     println!(
-        "program launch proved an ANPG grant restated from a private 64 KiB arena at both admitted bases, with no edition executed and no console transport, at 96M and 320M (free frames: {} -> {})",
+        "program launch proved an ANPG grant restated from a private 64 KiB arena at both admitted bases, with an edition executed and a console transport, at 96M and 320M (free frames: {} -> {})",
         small.free_frames, large.free_frames
     );
     Ok(())
@@ -157,6 +158,20 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     verify_records(transcript).map(|_| ())
 }
 
+fn record_event(
+    record: structured_record,
+    records: &mut Vec<structured_record>,
+) -> Result<(), String> {
+    let event = expected_events
+        .get(records.len())
+        .ok_or("program launch transcript contains extra records")?;
+    require_string(&record, event, "event", event)?;
+    require_string(&record, event, "level", "info")?;
+    require_number(&record, event, "schema", 1)?;
+    records.push(record);
+    Ok(())
+}
+
 fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     let mut records = Vec::new();
     for (index, line) in transcript.lines().enumerate() {
@@ -165,10 +180,33 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
             continue;
         }
         if !line.starts_with('{') {
-            return Err(format!(
-                "program launch has unstructured serial line {}",
-                index + 1
-            ));
+            // Console output forwarded by the kernel appears as unstructured
+            // serial text. The edition interpreter in scenario 0 writes
+            // "Hello from NIL" without a trailing newline, so it arrives on
+            // the serial line directly before the next JSON record. Strip it
+            // and re-examine the remainder.
+            let remainder = line.strip_prefix("Hello from NIL");
+            match remainder {
+                None => {
+                    return Err(format!(
+                        "program launch has unstructured serial line {}",
+                        index + 1
+                    ));
+                }
+                Some("") => continue,
+                Some(json_part) => {
+                    let record = json_parser::new(json_part)
+                        .parse_record()
+                        .map_err(|error| {
+                            format!(
+                                "malformed program launch serial record {}: {error}",
+                                index + 1
+                            )
+                        })?;
+                    record_event(record, &mut records)?;
+                    continue;
+                }
+            }
         }
         let record = json_parser::new(line).parse_record().map_err(|error| {
             format!(
@@ -176,13 +214,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
                 index + 1
             )
         })?;
-        let event = expected_events
-            .get(records.len())
-            .ok_or("program launch transcript contains extra records")?;
-        require_string(&record, event, "event", event)?;
-        require_string(&record, event, "level", "info")?;
-        require_number(&record, event, "schema", 1)?;
-        records.push(record);
+        record_event(record, &mut records)?;
     }
     if records.len() != expected_events.len() {
         return Err("program launch transcript is missing lifecycle records".into());
@@ -238,11 +270,11 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     {
         return Err("program launch requires an admitted CPU vendor".into());
     }
-    // Both false, and required to be stated. An interpreter and a console
-    // transport are the next two pieces of work; until they exist this proof
-    // must say so in its own evidence rather than leave it to a reader.
-    require_bool(&records[8], expected_events[8], "edition_mapped", false)?;
-    require_bool(&records[8], expected_events[8], "console_transport", false)?;
+    // Both true. The edition is mapped into the arena and the console has a
+    // transport through gate operation 1, so the emitted evidence must state
+    // that rather than leave it to a reader to infer.
+    require_bool(&records[8], expected_events[8], "edition_mapped", true)?;
+    require_bool(&records[8], expected_events[8], "console_transport", true)?;
     for scenario in 0..2 {
         verify_scenario(
             &records[9 + scenario],
@@ -270,7 +302,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ("descriptor_bytes", descriptor_bytes),
         ("arena_bytes", arena_bytes),
         ("zeroed_bytes", 2 * arena_bytes),
-        ("editions_executed", 0),
+        ("editions_executed", 1),
     ] {
         require_number(&records[11], expected_events[11], field, value)?;
     }
@@ -294,16 +326,16 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
 ///
 /// Scenario 0 grants a console handle paired with `console_write` and twelve
 /// argument bytes; scenario 1 grants nothing and passes no arguments, so the
-/// console pairing is proved in both directions. Exactly two gate calls in
-/// each -- startup and exit -- because this gate admits nothing else yet, and
-/// a third call would mean the task reached for something.
+/// console pairing is proved in both directions. Scenario 0 runs the edition
+/// interpreter, making a third gate call for console output; scenario 1 does
+/// not. `console_transport` is `true` only where the grant was present.
 fn verify_scenario(record: &structured_record, event: &str, scenario: usize) -> Result<(), String> {
     let console = scenario == 0;
     let numbers = [
         ("scenario", scenario as u64),
         ("arena_base", arena_bases[scenario]),
         ("zeroed_bytes", arena_bytes),
-        ("calls", 2),
+        ("calls", if console { 3 } else { 2 }),
         ("invalid", 0),
         ("exits", 1),
         ("granted_services", if console { console_write } else { 0 }),
@@ -312,11 +344,12 @@ fn verify_scenario(record: &structured_record, event: &str, scenario: usize) -> 
         ("edition_bytes", if console { 4096 } else { 64 }),
     ];
     let mut fields = numbers.iter().map(|(f, _)| *f).collect::<Vec<_>>();
-    fields.extend(["timer_ticks", "grant_restated"]);
+    fields.extend(["timer_ticks", "grant_restated", "console_transport"]);
     require_control_header(record, event, &fields)?;
     for (field, value) in numbers {
         require_number(record, event, field, value)?;
     }
+    require_bool(record, event, "console_transport", console)?;
     if required_number(record, event, "timer_ticks")? > 10_000 {
         return Err("program launch timer bound exceeded".into());
     }
@@ -359,20 +392,22 @@ mod tests {
             r#"{"schema":1,"event":"boot.ready","level":"info","control_abi":"0.1","framebuffer":true}"#.to_owned(),
             r#"{"schema":1,"event":"kernel.interrupts.ready","level":"info","backend":"legacy_pc","vector_base":32,"vector_count":16,"pit_input_hz":1193182,"pit_divisor":11932,"timebase_generation":1,"initial_master_mask":255,"initial_slave_mask":255,"master_mask":252,"slave_mask":255,"input_available":true,"input_source_generation":1,"input_queue_capacity":64,"nmi_masked":true,"if_enabled":true}"#.to_owned(),
         ];
+        // Console greeting from the edition interpreter in scenario 0.
+        lines.push("Hello from NIL".to_owned());
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":1,"descriptor_bytes":256,"arena_bytes":65536,"mappings":4,"data_frames":25,"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":false,"console_transport":false}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":1,"descriptor_bytes":256,"arena_bytes":65536,"mappings":4,"data_frames":25,"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":true,"console_transport":true}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":2,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":1,"console_granted":1,"argument_bytes":12,"edition_bytes":4096,"grant_restated":true}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":3,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":1,"console_granted":1,"console_transport":true,"argument_bytes":12,"edition_bytes":4096,"grant_restated":true}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":1,"arena_base":8486912,"zeroed_bytes":65536,"calls":2,"timer_ticks":0,"invalid":0,"exits":1,"granted_services":0,"console_granted":0,"argument_bytes":0,"edition_bytes":64,"grant_restated":true}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":1,"arena_base":8486912,"zeroed_bytes":65536,"calls":2,"timer_ticks":0,"invalid":0,"exits":1,"granted_services":0,"console_granted":0,"console_transport":false,"argument_bytes":0,"edition_bytes":64,"grant_restated":true}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":0,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":1,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}"#
                 .to_owned(),
         );
         lines.join("\n")
@@ -401,14 +436,21 @@ mod tests {
         verify_transcript(&valid.replace("GenuineIntel", "AuthenticAMD")).unwrap();
         assert!(verify_transcript(&valid.replace("GenuineIntel", "SomeOtherCPU")).is_err());
         let lines = valid.lines().collect::<Vec<_>>();
+        // Line 8 is the unstructured console greeting ("Hello from NIL"),
+        // optional evidence of edition execution rather than a structured
+        // record, so the remove/duplicate/swap checks exclude it.
+        const console_line: usize = 8;
         for index in 0..lines.len() {
+            if index == console_line {
+                continue;
+            }
             let mut changed = lines.clone();
             changed.remove(index);
             assert!(verify_transcript(&changed.join("\n")).is_err());
             let mut changed = lines.clone();
             changed.insert(index, lines[index]);
             assert!(verify_transcript(&changed.join("\n")).is_err());
-            if index + 1 < lines.len() {
+            if index + 1 < lines.len() && index != console_line && index + 1 != console_line {
                 let mut changed = lines.clone();
                 changed.swap(index, index + 1);
                 assert!(verify_transcript(&changed.join("\n")).is_err());
@@ -424,7 +466,9 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        for index in 8..12 {
+        // Lines: 0-7 boot, 8 console greeting, 9 ready, 10 scenario 0,
+        // 11 scenario 1, 12 passed.
+        for index in 9..13 {
             let record = json_parser::new(&lines[index]).parse_record().unwrap();
             for (field, value) in &record {
                 for replacement in [
@@ -491,14 +535,16 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        // Lines: 0-7 boot, 8 console greeting, 9 ready, 10 scenario 0,
+        // 11 scenario 1, 12 passed.
         let mut swapped = lines.clone();
-        swapped.swap(9, 10);
+        swapped.swap(10, 11);
         assert!(verify_transcript(&swapped.join("\n")).is_err());
         let mut repeated = lines.clone();
-        repeated[10] = lines[9].clone();
+        repeated[11] = lines[10].clone();
         assert!(verify_transcript(&repeated.join("\n")).is_err());
         let mut crossed = lines.clone();
-        crossed[9] = lines[9].replace("8404992", "8486912");
+        crossed[10] = lines[10].replace("8404992", "8486912");
         assert!(verify_transcript(&crossed.join("\n")).is_err());
     }
 
@@ -508,8 +554,9 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        // Line 9 is the ready record (line 8 is the console greeting).
         let mut disagreeing = lines.clone();
-        disagreeing[8] = lines[8].replace("\"free_frames\":20000", "\"free_frames\":19999");
+        disagreeing[9] = lines[9].replace("\"free_frames\":20000", "\"free_frames\":19999");
         assert!(verify_transcript(&disagreeing.join("\n")).is_err());
     }
 

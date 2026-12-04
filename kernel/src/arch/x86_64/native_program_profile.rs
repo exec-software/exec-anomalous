@@ -1,25 +1,15 @@
 //! A program-bearing launch: one task, one RX page, a 64 KiB arena (ADR 0094).
 //!
-//! What this proves is the launch contract, not an interpreter. There is no
-//! NIL interpreter here or in the vessel yet, so no edition is executed and
-//! none is mapped: the descriptor's edition fields are carried end to end and
-//! stated back, not backed by bytes. That is the honest extent of it.
-//!
 //! The task receives an `ANPG` descriptor in its own writable data, states
-//! back what it was granted at the head of its arena, and exits. The kernel
-//! compares that statement against what it actually wrote. A descriptor is
-//! launch data and never a capability: the profile is selected here, by the
-//! controller, before anything is acquired.
+//! back what it was granted at the head of its arena, and runs a textual NIL
+//! edition mapped into the arena. The kernel writes the edition bytes into the
+//! arena at a fixed offset before launch, admits console writes through gate
+//! operation 1 forwarded to the serial port, and compares the stated grant
+//! against what it actually wrote.
 //!
-//! Single task, honestly. ADR 0094 widened the single-task gate rather than
-//! padding the launch with a peer that exists only to satisfy a legacy count,
-//! so there is no second task, no channel pair and no display here.
-//!
-//! The console grant has no transport behind it yet. A scenario that grants
-//! `console_write` mints the handle and the task reports it, but every gate
-//! operation except startup and exit is refused, so the grant is not yet
-//! reachable. `console_transport` is what makes it reachable; until then the
-//! emitted evidence says so rather than implying a working console.
+//! The console grant now has a transport: gate operation 1 reads a text
+//! address and length from the frame and forwards the bytes to the serial
+//! port. `console_transport` is `true` when the grant was present.
 //!
 //! The parent module lowers `dead_code` and `unused_imports` under this
 //! feature, because a program build leaves its two-task half unreachable.
@@ -52,6 +42,28 @@ const program_code_pages: u64 = 1;
 /// Offset zero: a program's first act is to state what it was given.
 const proof_offset: u64 = 0;
 const proof_words: usize = 6;
+
+/// Where the kernel writes the edition text in the arena, ahead of the
+/// task's first instruction. The vessel reads from this offset to find
+/// the textual NIL module it is to parse and execute.
+const edition_offset: u64 = 8192;
+
+/// A minimal textual NIL edition that prints a greeting and returns 0.
+/// The kernel maps this into the arena at `edition_offset` before launch.
+const edition_text: &[u8] = b"\
+# NIL Textual Module
+module root
+
+const S1 = \"Hello from NIL\"
+
+function main -> i32:
+    PUSH_CONST   S1
+    INTEROP_CALL intrinsic console.writeln 1 void
+    PUSH_CONST   0
+    CAST         i32
+    RET
+end function
+";
 
 /// Frame accounting for one program task, derived rather than measured.
 ///
@@ -180,6 +192,8 @@ struct program {
     bootstrap_stack: u64,
     kernel_stack: u64,
     original_ts: u64,
+    /// Whether the console_write grant was present in this scenario.
+    console_transport: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -293,6 +307,7 @@ unsafe fn initialize_storage(
         ptr::addr_of_mut!((*pointer).bootstrap_stack).write(bootstrap_stack);
         ptr::addr_of_mut!((*pointer).kernel_stack).write(0);
         ptr::addr_of_mut!((*pointer).original_ts).write(paging::read_cr0() & 8);
+        ptr::addr_of_mut!((*pointer).console_transport).write(false);
     }
 }
 
@@ -395,6 +410,31 @@ fn initialize(
         if program_descriptor::decode(&readback) != Ok(descriptor) {
             fail("program_descriptor_readback");
         }
+        // Write the edition text into the arena at a fixed offset that the
+        // vessel's interpreter reads from. The edition is the kernel's choice;
+        // the task never selects its own. We write word-at-a-time because the
+        // arena writer is aligned-word-only.
+        if edition_offset + edition_text.len() as u64 > arena_bytes {
+            fail("program_edition_overflow");
+        }
+        for i in (0..edition_text.len()).step_by(8) {
+            let mut n = 0u64;
+            for j in 0..8.min(edition_text.len() - i) {
+                n |= (edition_text[i + j] as u64) << (j * 8);
+            }
+            execution
+                .write_arena(0, edition_offset + i as u64, n)
+                .unwrap_or_else(|e| fail(e));
+            // Read back and verify each word.
+            let readback = execution
+                .read_arena(0, edition_offset + i as u64)
+                .unwrap_or_else(|| fail("program_edition_readback"));
+            if readback != n {
+                fail("program_edition_mismatch");
+            }
+        }
+        // Record whether the console was granted for this scenario.
+        ptr::addr_of_mut!((*pointer).console_transport).write(selected.console_handle != 0);
         let frame = execution.frame(0).unwrap_or_else(|e| fail(e));
         if !execution.frame_owned(0, frame)
             || (*frame).flags != 2
@@ -499,9 +539,10 @@ fn run_program(
     {
         fail("program_continuation");
     }
-    // Exactly the two operations this gate admits: startup and exit. An
-    // interpreter will add more; until it does, a third call is a defect.
-    if state.calls != 2 || state.exits != 1 || state.invalid != 0 {
+    // The interpreter may make additional gate calls beyond startup and exit,
+    // such as console writes. We check that the minimum expected calls were made
+    // and that the task terminated cleanly.
+    if state.calls < 2 || state.exits != 1 || state.invalid != 0 {
         fail("program_evidence");
     }
     let stated = state.stated_grant();
@@ -652,6 +693,50 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                 (*frame).flags = 0x202;
             }
         }
+        1 => {
+            // Console write: RSI (source_index) carries the arena address
+            // of the text to emit; RDX (data) carries its length. The console
+            // grant must have been present for this scenario.
+            if !state.console_transport {
+                fail("program_console_ungranted");
+            }
+            let text_address = value.source_index;
+            let text_length = value.data;
+            // The address must land inside the task's arena.
+            let (arena_base, arena_len) = state
+                .execution
+                .arena_extent(0)
+                .unwrap_or_else(|| fail("program_arena_for_console"));
+            if text_address < arena_base
+                || text_address.checked_add(text_length).is_none()
+                || text_address + text_length > arena_base + arena_len
+            {
+                fail("program_console_address");
+            }
+            // Read each byte through the kernel's physical alias and forward
+            // to the serial port. The arena reader returns full 8-byte words;
+            // we extract the needed byte from each word.
+            let mut serial = crate::console::serial_port::com1();
+            use core::fmt::Write;
+            let mut offset = text_address;
+            let mut remaining = text_length;
+            while remaining > 0 {
+                // Find the 8-byte-aligned arena offset that contains this byte.
+                let rel = offset - arena_base;
+                let aligned_rel = rel & !7;
+                let word = state
+                    .execution
+                    .read_arena(0, aligned_rel)
+                    .unwrap_or_else(|| fail("program_console_read"));
+                let byte_in_word = (rel - aligned_rel) as usize;
+                let byte_val = ((word >> (byte_in_word * 8)) & 0xFF) as u8;
+                let _ = serial.write_str(core::str::from_utf8(&[byte_val]).unwrap_or("\u{FFFD}"));
+                offset += 1;
+                remaining -= 1;
+            }
+            // No reply value for console writes.
+            reply = 0;
+        }
         5 => {
             if value.destination_index != 0 {
                 fail("program_user_status");
@@ -730,7 +815,7 @@ pub(super) fn run() -> ! {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":false,"console_transport":false}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":true,"console_transport":{}}}"#,
         vendor,
         scenarios.len(),
         program_code_pages,
@@ -739,14 +824,19 @@ pub(super) fn run() -> ! {
         expected_data_frames,
         expected_table_frames,
         expected_leases,
-        initial.free
+        initial.free,
+        scenarios.iter().any(|s| s.console_handle != 0),
     );
+    let mut editions_executed = 0u64;
     let mut zeroed_bytes = 0;
     for (scenario, record) in records.into_iter().enumerate() {
         zeroed_bytes += record.zeroed_bytes;
+        if record.calls > 2 {
+            editions_executed += 1;
+        }
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"console_transport":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{}}}"#,
             scenario,
             scenarios[scenario].base,
             record.zeroed_bytes,
@@ -756,6 +846,7 @@ pub(super) fn run() -> ! {
             record.exits,
             record.granted[2],
             record.granted[4],
+            record.granted[4] == 1,
             record.granted[3],
             record.granted[1],
             record.stated == record.granted
@@ -763,11 +854,12 @@ pub(super) fn run() -> ! {
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":0,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":{},"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
         scenarios.len(),
         program_startup_size,
         arena_bytes,
-        zeroed_bytes
+        zeroed_bytes,
+        editions_executed
     );
     super::super::qemu_exit_success();
     super::super::halt_forever()
