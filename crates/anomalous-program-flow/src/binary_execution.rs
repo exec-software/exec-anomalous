@@ -25,6 +25,7 @@ pub(super) enum profile {
     v3_byte_substring,
     v3_event_option,
     v3_text_from_byte,
+    v3_sse_process_line,
 }
 
 impl profile {
@@ -40,6 +41,7 @@ impl profile {
             Self::v3_byte_substring => 28,
             Self::v3_event_option => 29,
             Self::v3_text_from_byte => 30,
+            Self::v3_sse_process_line => 31,
         }
     }
 
@@ -54,7 +56,8 @@ impl profile {
             | Self::v3_typed_record_fields
             | Self::v3_byte_substring
             | Self::v3_event_option
-            | Self::v3_text_from_byte => version::v3,
+            | Self::v3_text_from_byte
+            | Self::v3_sse_process_line => version::v3,
         }
     }
 
@@ -69,6 +72,7 @@ impl profile {
                 | Self::v3_byte_substring
                 | Self::v3_event_option
                 | Self::v3_text_from_byte
+                | Self::v3_sse_process_line
         )
     }
 
@@ -82,6 +86,7 @@ impl profile {
                 | Self::v3_byte_substring
                 | Self::v3_event_option
                 | Self::v3_text_from_byte
+                | Self::v3_sse_process_line
         )
     }
 
@@ -94,11 +99,19 @@ impl profile {
                 | Self::v3_byte_substring
                 | Self::v3_event_option
                 | Self::v3_text_from_byte
+                | Self::v3_sse_process_line
         )
     }
 
     const fn event_option(self) -> bool {
-        matches!(self, Self::v3_event_option | Self::v3_text_from_byte)
+        matches!(
+            self,
+            Self::v3_event_option | Self::v3_text_from_byte | Self::v3_sse_process_line
+        )
+    }
+
+    const fn sse_process_line(self) -> bool {
+        matches!(self, Self::v3_sse_process_line)
     }
 
     const fn edition_syntax(self) -> edition_syntax {
@@ -111,6 +124,7 @@ impl profile {
                 edition_syntax::binary_byte_substring
             }
             Self::v3_text_from_byte => edition_syntax::binary_text_from_byte,
+            Self::v3_sse_process_line => edition_syntax::binary_sse_process_line,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }

@@ -22,6 +22,9 @@ pub mod immutable_arrays;
 /// Profile-23 v3 admission with bounded integer-to-text interop.
 pub mod integer_text;
 
+/// Profile-31 v3 admission with the bounded SSE process-line Result.
+pub mod sse_process_line;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 

@@ -14,6 +14,14 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 SSE process-line (2026-12-04)
+
+[ADR 0148](../adr/0148-qualify-bounded-v3-sse-process-line.md) adds
+host profile 31 for Antimatter's SSE line parser. Its nested Result
+preserves the optional event record or error text. Both host paths
+match the pinned VM at a zero service ceiling. See the
+[NIL SSE Process Line Log](../../notebook/Development/2026-12-04%20NIL%20SSE%20Process%20Line%20Log.md).
+
 ## Bounded v3 text from byte (2026-12-04)
 
 [ADR 0147](../adr/0147-qualify-bounded-v3-text-from-byte.md) adds host

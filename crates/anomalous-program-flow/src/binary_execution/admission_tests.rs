@@ -1627,3 +1627,130 @@ fn event_option_admission_checks_the_nominal_payload_and_alias_shape() {
         }
     });
 }
+
+const wire_sse_result: &str =
+    "nil::std::core::Result<nil::std::core::Option<nilweb::http::sse::sse_event,text>>";
+const wire_sse_parameter: &str =
+    "values: nil::std::core::Result<nil::std::core::Option<nilweb::http::sse::sse_event,text>>";
+
+#[test]
+fn sse_result_admission_checks_nested_payload_and_exact_signature() {
+    use crate::kind;
+    use binary_v3::{sse_process_line, text_from_byte};
+
+    checked(|| {
+        let body: &[(&str, &[&str])] = &[
+            ("NEW_VARIANT", &["Option::None", "0"]),
+            ("NEW_VARIANT", &["Result::Ok", "1"]),
+            ("PUSH_CONST", &["0"]),
+            ("CALL", &["round_trip", "2"]),
+            ("STORE_LOCAL", &["result"]),
+            ("LOAD_LOCAL", &["result"]),
+            ("IS_VARIANT", &["Result::Ok"]),
+            ("JMP_IF_NOT", &["done"]),
+            ("LOAD_LOCAL", &["result"]),
+            ("UNWRAP_VARIANT", &["1"]),
+            ("IS_VARIANT", &["Option::None"]),
+            ("POP", &[]),
+            ("LABEL", &["done"]),
+            ("PUSH_CONST", &["0"]),
+            ("RET", &[]),
+        ];
+        let signature = Some(("round_trip", wire_sse_parameter, wire_sse_result));
+        let edition = sse_event_option_edition(&[(sse_event_option, sse_event)], body, signature);
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            text_from_byte::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new()
+            ),
+            Err(error::syntax)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let mut wrong_body = body.to_vec();
+        wrong_body[0] = ("PUSH_CONST", &["1"]);
+        let wrong_payload =
+            sse_event_option_edition(&[(sse_event_option, sse_event)], &wrong_body, signature);
+        assert_eq!(
+            sse_process_line::encode(
+                &wrong_payload,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new()
+            ),
+            Err(error::syntax)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length =
+            sse_process_line::encode(&edition, &mut image, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(
+            text_from_byte::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new()
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let witness =
+            sse_process_line::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(witness.profile(), 31);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+
+        let program = witness.program();
+        let [option, result] = program.enum_layouts() else {
+            panic!("expected the event Option and one synthetic Result");
+        };
+        assert_eq!(option.name, sse_event_option);
+        assert_eq!(result.name, choice_records::sse_result_schema);
+        let [ok, failed] = result.variants() else {
+            panic!("expected exactly the Ok and Error variants");
+        };
+        assert_eq!(
+            (ok.name, ok.payload_kind),
+            ("Ok", Some(kind::enumeration(0)))
+        );
+        assert_eq!(
+            (failed.name, failed.payload_kind),
+            ("Error", Some(kind::text))
+        );
+        assert_eq!(
+            program.functions()[1].parameter_kinds(),
+            &[kind::enumeration(1), kind::integer]
+        );
+        assert_eq!(
+            program.functions()[1].return_kind,
+            Some(kind::enumeration(1))
+        );
+        assert_eq!(
+            program.instructions()[9].operation,
+            operation::enum_unwrap_typed {
+                layout: 1,
+                payload: Some(kind::enumeration(0)),
+            }
+        );
+        assert_eq!(program.instructions()[9].line, 11);
+    });
+}
+
+#[test]
+fn sse_result_schema_and_signature_stay_outside_the_text_choice_profile() {
+    assert_eq!(
+        choice_records::schema(choice_records::sse_result_schema, false),
+        Err(error::syntax)
+    );
+    assert_eq!(
+        choice_records::signature(choice_records::sse_result_signature, false),
+        Err(error::syntax)
+    );
+}

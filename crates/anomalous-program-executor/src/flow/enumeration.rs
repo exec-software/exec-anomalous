@@ -1,5 +1,6 @@
-//! Immutable nominal enum values. Payloads retain literal borrows and existing
-//! text or record handles inline in bounded operands, locals and record cells.
+//! Immutable nominal enum values in bounded operands, locals and record cells.
+//! A nested option retains one extra tag and shares the same inline payload
+//! slot for its terminal record handle.
 
 use super::{error, kind, program, record_handle, text_span, value, value_kind};
 
@@ -12,9 +13,26 @@ enum enum_payload<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct enum_value<'a> {
+struct enum_tag {
     layout: u8,
     variant: u8,
+}
+
+impl enum_tag {
+    fn payload_kind(self, program: &program<'_>) -> Result<Option<kind>, error> {
+        program
+            .enum_layouts()
+            .get(usize::from(self.layout))
+            .and_then(|layout| layout.variants().get(usize::from(self.variant)))
+            .map(|variant| variant.payload_kind)
+            .ok_or(error::invalid_state)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct enum_value<'a> {
+    tag: enum_tag,
+    nested: Option<enum_tag>,
     payload: Option<enum_payload<'a>>,
 }
 
@@ -25,40 +43,58 @@ impl<'a> enum_value<'a> {
         variant: u8,
         payload: Option<value<'a>>,
     ) -> Result<Self, error> {
+        let item = Self::pack(enum_tag { layout, variant }, payload)?;
+        item.validate(program)?;
+        Ok(item)
+    }
+
+    fn pack(tag: enum_tag, payload: Option<value<'a>>) -> Result<Self, error> {
+        let mut nested = None;
         let payload = match payload {
             None => None,
             Some(value::integer(number)) => Some(enum_payload::integer(number)),
             Some(value::text(escaped)) => Some(enum_payload::text(escaped)),
             Some(value::computed_text(span)) => Some(enum_payload::computed_text(span)),
             Some(value::record(handle)) => Some(enum_payload::record(handle)),
+            Some(value::enumeration(item)) if item.nested.is_none() => {
+                nested = Some(item.tag);
+                item.payload
+            }
             Some(_) => return Err(error::invalid_state),
         };
-        let item = Self {
-            layout,
-            variant,
+        Ok(Self {
+            tag,
+            nested,
             payload,
-        };
-        item.validate(program)?;
-        Ok(item)
+        })
     }
 
     pub(super) const fn layout(self) -> u8 {
-        self.layout
+        self.tag.layout
     }
 
     pub(super) fn validate(self, program: &program<'_>) -> Result<Option<value<'a>>, error> {
-        let declared = program
-            .enum_layouts()
-            .get(usize::from(self.layout))
-            .and_then(|layout| layout.variants().get(usize::from(self.variant)))
-            .ok_or(error::invalid_state)?;
-        let payload = self.payload.map(|payload| match payload {
+        let leaf = self.payload.map(|payload| match payload {
             enum_payload::integer(number) => value::integer(number),
             enum_payload::text(escaped) => value::text(escaped),
             enum_payload::computed_text(span) => value::computed_text(span),
             enum_payload::record(handle) => value::record(handle),
         });
-        if declared.payload_kind != payload.map(value_kind) {
+        let payload = if let Some(tag) = self.nested {
+            if !matches!(leaf, None | Some(value::record(_)))
+                || tag.payload_kind(program)? != leaf.map(value_kind)
+            {
+                return Err(error::invalid_state);
+            }
+            Some(value::enumeration(Self {
+                tag,
+                nested: None,
+                payload: self.payload,
+            }))
+        } else {
+            leaf
+        };
+        if self.tag.payload_kind(program)? != payload.map(value_kind) {
             return Err(error::invalid_state);
         }
         Ok(payload)
@@ -71,16 +107,11 @@ impl<'a> enum_value<'a> {
         variant: u8,
     ) -> Result<bool, error> {
         self.validate(program)?;
-        if self.layout != layout
-            || program
-                .enum_layouts()
-                .get(usize::from(layout))
-                .and_then(|layout| layout.variants().get(usize::from(variant)))
-                .is_none()
-        {
+        if self.layout() != layout {
             return Err(error::invalid_state);
         }
-        Ok(self.variant == variant)
+        enum_tag { layout, variant }.payload_kind(program)?;
+        Ok(self.tag.variant == variant)
     }
 
     pub(super) fn unwrap(
@@ -90,7 +121,7 @@ impl<'a> enum_value<'a> {
         expected: Option<kind>,
     ) -> Result<Option<value<'a>>, error> {
         let payload = self.validate(program)?;
-        if self.layout != layout {
+        if self.layout() != layout {
             return Err(error::invalid_state);
         }
         // Nominal CFG joins deliberately retain all variants of this enum.
@@ -99,5 +130,42 @@ impl<'a> enum_value<'a> {
             return Err(error::enum_shape);
         }
         Ok(payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packing_a_second_nested_enum_refuses_instead_of_discarding_the_inner_tag() {
+        let unit = enum_value::pack(
+            enum_tag {
+                layout: 0,
+                variant: 1,
+            },
+            None,
+        )
+        .unwrap();
+        let nested = enum_value::pack(
+            enum_tag {
+                layout: 1,
+                variant: 0,
+            },
+            Some(value::enumeration(unit)),
+        )
+        .unwrap();
+        let stored = nested.nested.unwrap();
+        assert_eq!((stored.layout, stored.variant), (0, 1));
+        assert!(matches!(
+            enum_value::pack(
+                enum_tag {
+                    layout: 2,
+                    variant: 0,
+                },
+                Some(value::enumeration(nested)),
+            ),
+            Err(error::invalid_state)
+        ));
     }
 }
