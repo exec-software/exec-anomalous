@@ -21,6 +21,7 @@ pub(super) enum profile {
     v3_text_bytes,
     v3_immutable_arrays,
     v3_text_array_append,
+    v3_typed_record_fields,
 }
 
 impl profile {
@@ -32,6 +33,7 @@ impl profile {
             Self::v3_text_bytes => 24,
             Self::v3_immutable_arrays => 25,
             Self::v3_text_array_append => 26,
+            Self::v3_typed_record_fields => 27,
         }
     }
 
@@ -42,7 +44,8 @@ impl profile {
             | Self::v3_integer_text
             | Self::v3_text_bytes
             | Self::v3_immutable_arrays
-            | Self::v3_text_array_append => version::v3,
+            | Self::v3_text_array_append
+            | Self::v3_typed_record_fields => version::v3,
         }
     }
 
@@ -53,18 +56,35 @@ impl profile {
                 | Self::v3_text_bytes
                 | Self::v3_immutable_arrays
                 | Self::v3_text_array_append
+                | Self::v3_typed_record_fields
         )
     }
 
     const fn text_byte_ops(self) -> bool {
         matches!(
             self,
-            Self::v3_text_bytes | Self::v3_immutable_arrays | Self::v3_text_array_append
+            Self::v3_text_bytes
+                | Self::v3_immutable_arrays
+                | Self::v3_text_array_append
+                | Self::v3_typed_record_fields
         )
     }
 
     const fn array_ops(self) -> bool {
-        matches!(self, Self::v3_immutable_arrays | Self::v3_text_array_append)
+        matches!(
+            self,
+            Self::v3_immutable_arrays | Self::v3_text_array_append | Self::v3_typed_record_fields
+        )
+    }
+
+    const fn edition_syntax(self) -> edition_syntax {
+        match self {
+            Self::v3_text_bytes => edition_syntax::binary_text_bytes,
+            Self::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
+            Self::v3_text_array_append => edition_syntax::binary_text_array_append,
+            Self::v3_typed_record_fields => edition_syntax::binary_typed_record_fields,
+            Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
+        }
     }
 }
 
@@ -128,11 +148,6 @@ pub(super) fn parse<'a>(
         decoded,
         parse_profile::choice_records,
         purpose,
-        match profile {
-            profile::v3_text_bytes => edition_syntax::binary_text_bytes,
-            profile::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
-            profile::v3_text_array_append => edition_syntax::binary_text_array_append,
-            _ => edition_syntax::binary,
-        },
+        profile.edition_syntax(),
     )
 }

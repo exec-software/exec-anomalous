@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 typed record fields (2026-12-03)
+
+[ADR 0144](../adr/0144-qualify-bounded-v3-typed-record-fields.md) adds
+host profile 27 for the text, boolean and text-array fields of
+Antimatter's SSE decoder. The original Matrix constructor, UTF-8 byte
+transition, fragment join and reset match the pinned VM in a bounded
+fixture at zero grants. Both original array aliases and replacement
+fields are observable through the expected handles. See the
+[NIL Typed Record Fields Log](../../notebook/Development/2026-12-03%20NIL%20Typed%20Record%20Fields%20Log.md).
+
 ## Bounded v3 text-array append (2026-12-03)
 
 [ADR 0143](../adr/0143-qualify-bounded-v3-text-array-append.md) adds host

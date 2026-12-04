@@ -22,6 +22,9 @@ pub mod text_array_append;
 /// Profile-24 v3 admission with read-only text byte operations.
 pub mod text_bytes;
 
+/// Profile-27 v3 admission with typed record fields.
+pub mod typed_record_fields;
+
 pub use admission::{admit, derivation_profile, encode, maximum_decoded_bytes};
 
 #[cfg(test)]
