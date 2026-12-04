@@ -51,6 +51,16 @@ fn framed_edition(
     constants: &[u8],
     body_length: u32,
 ) -> Vec<u8> {
+    framed_edition_with_types(format, &[0; 8], functions, constants, body_length)
+}
+
+fn framed_edition_with_types(
+    format: version,
+    types: &[u8],
+    functions: &[u8],
+    constants: &[u8],
+    body_length: u32,
+) -> Vec<u8> {
     let empty = 0u32.to_le_bytes();
     let mut debug = Vec::from(1u32.to_le_bytes());
     debug.extend(body_length.to_le_bytes());
@@ -62,7 +72,7 @@ fn framed_edition(
     string(&mut module, "root");
     module.extend(empty);
     let mut sections: Vec<(u32, &[u8])> = vec![
-        (1, &[0; 8]),
+        (1, types),
         (2, functions),
         (3, constants),
         (4, &empty),
@@ -390,6 +400,15 @@ fn annotated_v3_edition(
     intent: &str,
     helper: Option<(&str, &str)>,
 ) -> Vec<u8> {
+    annotated_v3_edition_with_types(body, intent, helper, &[0; 8])
+}
+
+fn annotated_v3_edition_with_types(
+    body: &[(&str, &[&str])],
+    intent: &str,
+    helper: Option<(&str, &str)>,
+    types: &[u8],
+) -> Vec<u8> {
     let mut functions = Vec::from((1 + u32::from(helper.is_some())).to_le_bytes());
     string(&mut functions, "main");
     functions.extend([0; 8]); // No parameters or generic parameters.
@@ -403,7 +422,7 @@ fn annotated_v3_edition(
         instruction(&mut functions, opcode, args, 11);
     }
     if let Some((parameter, result)) = helper {
-        // A declared two-argument function returns its array unchanged.
+        // A declared two-argument function returns its first argument unchanged.
         string(&mut functions, "array__push");
         functions.extend(2u32.to_le_bytes());
         string(&mut functions, parameter);
@@ -420,7 +439,7 @@ fn annotated_v3_edition(
     let mut constants = Vec::from(1u32.to_le_bytes());
     string(&mut constants, "S0");
     string(&mut constants, "é");
-    framed_edition(version::v3, &functions, &constants, body_length)
+    framed_edition_with_types(version::v3, types, &functions, &constants, body_length)
 }
 
 fn text_bytes_edition(body: &[(&str, &[&str])]) -> Vec<u8> {
@@ -864,5 +883,296 @@ fn text_array_append_admission_preserves_local_and_declared_resolution() {
             witness.program().instructions()[2].operation,
             operation::call(1)
         );
+    });
+}
+
+fn typed_record_edition(
+    layouts: &[(&str, &[(&str, &str)])],
+    body: &[(&str, &[&str])],
+    helper: Option<(&str, &str)>,
+) -> Vec<u8> {
+    let mut types = Vec::from((layouts.len() as u32).to_le_bytes());
+    for &(name, fields) in layouts {
+        string(&mut types, name);
+        types.extend((fields.len() as u32).to_le_bytes());
+        for &(field, kind) in fields {
+            string(&mut types, field);
+            string(&mut types, kind);
+        }
+    }
+    types.extend([0; 4]); // No enums.
+    annotated_v3_edition_with_types(body, "@ai_context(\"Check typed fields\")", helper, &types)
+}
+
+#[test]
+fn typed_record_fields_admission_binds_exact_nominal_and_field_kinds() {
+    use crate::kind;
+    use binary_v3::{text_array_append, typed_record_fields};
+
+    checked(|| {
+        let body: &[(&str, &[&str])] = &[
+            ("NEW_STRUCT", &["pkg::decoder"]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("SET_FIELD", &["label"]),
+            ("PUSH_CONST", &["1"]),
+            ("CAST", &["bool"]),
+            ("SET_FIELD", &["open"]),
+            ("NEW_ARRAY_LITERAL", &["0", "text"]),
+            ("SET_FIELD", &["parts"]),
+            ("NEW_STRUCT", &["pkg::text"]),
+            ("SET_FIELD", &["record"]),
+            ("PUSH_CONST", &["0"]),
+            ("CALL", &["array__push", "2"]),
+            ("GET_FIELD", &["count"]),
+            ("RET", &[]),
+        ];
+        let decoder: &[(&str, &str)] = &[
+            ("count", "i64"),
+            ("label", "text"),
+            ("open", "bool"),
+            ("parts", "array<text>"),
+            ("record", "pkg::text"),
+            ("legacy", "String"),
+            ("wire_parts", "array<String>"),
+        ];
+        let edition = typed_record_edition(
+            &[("pkg::decoder", decoder), ("pkg::text", &[])],
+            body,
+            Some(("values: pkg::decoder", "pkg::decoder")),
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        assert_eq!(
+            text_array_append::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new()
+            ),
+            Err(error::syntax)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length = typed_record_fields::encode(
+            &edition,
+            &mut image,
+            &mut scratch,
+            &mut validation_workspace::new(),
+        )
+        .unwrap();
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        assert_eq!(
+            text_array_append::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new()
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let mut workspace = validation_workspace::new();
+        let witness =
+            typed_record_fields::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(witness.profile(), 27);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Check typed fields");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        assert_eq!(
+            witness.program().record_layouts()[0].field_kinds(),
+            &[
+                kind::integer,
+                kind::text,
+                kind::boolean,
+                kind::array_text,
+                kind::record(1),
+                kind::text,
+                kind::array_text,
+            ]
+        );
+        let helper = &witness.program().functions()[1];
+        assert_eq!(helper.parameter_kinds(), &[kind::record(0), kind::integer]);
+        assert_eq!(helper.return_kind, Some(kind::record(0)));
+        assert_eq!(
+            witness.program().instructions()[11].operation,
+            operation::call(1)
+        );
+        assert_eq!(witness.program().instructions()[11].line, 11);
+    });
+}
+
+#[test]
+fn typed_record_fields_admission_rejects_ambiguous_and_noncanonical_declarations() {
+    use binary_v3::{text_array_append, typed_record_fields};
+
+    checked(|| {
+        let body: &[(&str, &[&str])] = &[("PUSH_CONST", &["0"]), ("RET", &[])];
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        for field in ["text", "bool"] {
+            let edition = typed_record_edition(&[("decoder", &[("field", field)])], body, None);
+            assert_eq!(
+                text_array_append::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::unsupported),
+                "{field}"
+            );
+        }
+        for name in ["text", "TEXT", "bool", "Bool"] {
+            let edition = typed_record_edition(&[(name, &[])], body, None);
+            assert_eq!(
+                typed_record_fields::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::unsupported),
+                "{name}"
+            );
+        }
+        for (field, reason) in [
+            ("array<i64>", error::syntax),
+            ("array< text >", error::syntax),
+            ("array<array<text>>", error::syntax),
+            ("any", error::unsupported),
+            ("u8", error::unsupported),
+        ] {
+            let edition = typed_record_edition(&[("decoder", &[("field", field)])], body, None);
+            assert_eq!(
+                typed_record_fields::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(reason),
+                "{field}"
+            );
+        }
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[test]
+fn typed_record_fields_admission_checks_reachable_writes_and_nominal_calls() {
+    use binary_v3::typed_record_fields;
+
+    checked(|| {
+        let layouts: &[(&str, &[(&str, &str)])] = &[
+            (
+                "alpha",
+                &[
+                    ("text_item", "text"),
+                    ("flag", "bool"),
+                    ("items", "array<text>"),
+                ],
+            ),
+            ("beta", &[("other", "text")]),
+        ];
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        for (field, value) in [
+            ("text_item", ("PUSH_CONST", &["0"][..])),
+            ("flag", ("PUSH_CONST", &["1"][..])),
+            ("items", ("NEW_ARRAY_LITERAL", &["0", "i64"][..])),
+        ] {
+            let edition = typed_record_edition(
+                layouts,
+                &[
+                    ("NEW_STRUCT", &["alpha"]),
+                    value,
+                    ("SET_FIELD", &[field]),
+                    ("POP", &[]),
+                    ("PUSH_CONST", &["0"]),
+                    ("RET", &[]),
+                ],
+                None,
+            );
+            assert_eq!(
+                typed_record_fields::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::syntax),
+                "{field}"
+            );
+        }
+        let wrong_receiver = typed_record_edition(
+            layouts,
+            &[
+                ("NEW_STRUCT", &["beta"]),
+                ("PUSH_CONST_STR", &["S0"]),
+                ("SET_FIELD", &["text_item"]),
+                ("POP", &[]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            None,
+        );
+        let wrong_call = typed_record_edition(
+            layouts,
+            &[
+                ("NEW_STRUCT", &["beta"]),
+                ("PUSH_CONST", &["0"]),
+                ("CALL", &["array__push", "2"]),
+                ("POP", &[]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            Some(("values: alpha", "alpha")),
+        );
+        for edition in [&wrong_receiver, &wrong_call] {
+            assert_eq!(
+                typed_record_fields::encode(
+                    edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::syntax)
+            );
+        }
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[test]
+fn typed_record_fields_admit_uninitialized_reads_for_runtime_checks() {
+    use binary_v3::typed_record_fields;
+
+    checked(|| {
+        let mut image = vec![0; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        for field_type in ["text", "bool", "array<text>", "array<String>"] {
+            let edition = typed_record_edition(
+                &[("decoder", &[("item", field_type)])],
+                &[
+                    ("NEW_STRUCT", &["decoder"]),
+                    ("GET_FIELD", &["item"]),
+                    ("POP", &[]),
+                    ("PUSH_CONST", &["0"]),
+                    ("RET", &[]),
+                ],
+                None,
+            );
+            assert!(
+                typed_record_fields::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                )
+                .is_ok()
+            );
+        }
     });
 }

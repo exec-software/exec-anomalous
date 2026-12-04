@@ -345,6 +345,22 @@ pub fn validate_binary_v3_text_array_append<'a, 'w>(
     )
 }
 
+/// Validate bounded v3 typed record fields under an explicit service ceiling.
+pub fn validate_binary_v3_typed_record_fields<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_typed_record_fields,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

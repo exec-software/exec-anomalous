@@ -2,7 +2,8 @@
 //! returning from a function does not reclaim or duplicate a record.
 
 use super::{
-    enum_value, error, kind, maximum_record_fields, maximum_records, program, text_span, value,
+    array_handle, enum_value, error, kind, maximum_record_fields, maximum_records, program,
+    text_span, value,
 };
 
 #[derive(Clone, Copy)]
@@ -19,14 +20,16 @@ impl record_handle {
     }
 }
 
-/// Child records and computed text retain run-local handles. Literal text
-/// keeps the immutable edition borrow. No field duplicates its backing.
+/// Child records, text arrays and computed text retain run-local handles.
+/// Literal text keeps the immutable edition borrow. No field duplicates its backing.
 #[derive(Clone, Copy)]
 enum field_cell<'a> {
     integer(i64),
+    boolean(bool),
     record(record_handle),
     text(&'a str),
     computed_text(text_span),
+    text_array(array_handle),
     enumeration(enum_value<'a>),
     uninitialized,
 }
@@ -74,7 +77,7 @@ impl<'a> record_arena<'a> {
         let length = declaration.field_ids().len();
         if declaration.field_kinds().len() != length
             || declaration.field_kinds().iter().any(|field| match field {
-                kind::integer | kind::text => false,
+                kind::integer | kind::boolean | kind::text | kind::array_text => false,
                 kind::record(child) => program.record_layouts().get(usize::from(*child)).is_none(),
                 kind::enumeration(layout) => {
                     program.enum_layouts().get(usize::from(*layout)).is_none()
@@ -223,21 +226,32 @@ impl<'a> record_arena<'a> {
         let (address, expected) = self.address(program, handle, field)?;
         match (self.fields[address], expected) {
             (field_cell::integer(number), kind::integer) => Ok(value::integer(number)),
+            (field_cell::boolean(flag), kind::boolean) => Ok(value::boolean(flag)),
             (field_cell::record(child), kind::record(layout)) if child.view == layout => {
                 self.validate_handle(program, child)?;
                 Ok(value::record(child))
             }
             (field_cell::text(escaped), kind::text) => Ok(value::text(escaped)),
             (field_cell::computed_text(span), kind::text) => Ok(value::computed_text(span)),
+            (field_cell::text_array(handle), kind::array_text)
+                if handle.kind() == kind::array_text =>
+            {
+                Ok(value::array(handle))
+            }
             (field_cell::enumeration(item), kind::enumeration(layout))
                 if item.layout() == layout =>
             {
                 item.validate(program)?;
                 Ok(value::enumeration(item))
             }
-            (field_cell::uninitialized, kind::record(_) | kind::text | kind::enumeration(_)) => {
-                Err(error::record_uninitialized)
-            }
+            (
+                field_cell::uninitialized,
+                kind::record(_)
+                | kind::text
+                | kind::boolean
+                | kind::array_text
+                | kind::enumeration(_),
+            ) => Err(error::record_uninitialized),
             _ => Err(error::invalid_state),
         }
     }
@@ -252,12 +266,16 @@ impl<'a> record_arena<'a> {
         let (address, expected) = self.address(program, handle, field)?;
         let cell = match (item, expected) {
             (value::integer(number), kind::integer) => field_cell::integer(number),
+            (value::boolean(flag), kind::boolean) => field_cell::boolean(flag),
             (value::record(child), kind::record(layout)) if child.view == layout => {
                 self.validate_handle(program, child)?;
                 field_cell::record(child)
             }
             (value::text(escaped), kind::text) => field_cell::text(escaped),
             (value::computed_text(span), kind::text) => field_cell::computed_text(span),
+            (value::array(handle), kind::array_text) if handle.kind() == kind::array_text => {
+                field_cell::text_array(handle)
+            }
             (value::enumeration(item), kind::enumeration(layout)) if item.layout() == layout => {
                 item.validate(program)?;
                 field_cell::enumeration(item)

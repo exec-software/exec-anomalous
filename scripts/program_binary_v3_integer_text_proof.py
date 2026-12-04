@@ -40,7 +40,7 @@ def wire_string(value):
     return word(len(data)) + data
 
 
-def binary_edition(instructions, constants=(), *, intent="Check exact runtime integer formatting"):
+def binary_edition(instructions, constants=(), *, intent="Check exact runtime integer formatting", records=()):
     function = (
         word(1) + wire_string("main") + word(0) + word(0) + wire_string("i64")
         + word(0) + word(1) + word(1) + wire_string(f'@ai_context("{intent}")')
@@ -52,7 +52,12 @@ def binary_edition(instructions, constants=(), *, intent="Check exact runtime in
     string_table = word(len(constants)) + b"".join(
         wire_string(f"S{index}") + wire_string(value) for index, value in enumerate(constants)
     )
-    sections = (word(0) * 2, function, string_table, word(0), wire_string("root") + word(0))
+    types = word(len(records))
+    for name, fields in records:
+        types += wire_string(name) + word(len(fields))
+        types += b"".join(wire_string(field) + wire_string(kind) for field, kind in fields)
+    types += word(0)
+    sections = (types, function, string_table, word(0), wire_string("root") + word(0))
     offset = len(v3_header) + len(sections) * 20
     header = bytearray(v3_header)
     for tag, section in enumerate(sections, 1):

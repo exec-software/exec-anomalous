@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-26 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-27 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -76,6 +76,8 @@ enum edition_syntax {
     binary_immutable_arrays,
     #[cfg(not(target_os = "none"))]
     binary_text_array_append,
+    #[cfg(not(target_os = "none"))]
+    binary_typed_record_fields,
 }
 
 impl edition_syntax {
@@ -84,7 +86,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_text_bytes
             | Self::binary_immutable_arrays
-            | Self::binary_text_array_append => true,
+            | Self::binary_text_array_append
+            | Self::binary_typed_record_fields => true,
             _ => false,
         }
     }
@@ -94,8 +97,24 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_immutable_arrays => None,
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_array_append => Some(operation::array_push_text),
+            Self::binary_text_array_append | Self::binary_typed_record_fields => {
+                Some(operation::array_push_text)
+            }
             _ => Some(operation::array_push),
+        }
+    }
+
+    fn typed_record_field(self, field: &str) -> Option<kind> {
+        match (self, field) {
+            #[cfg(not(target_os = "none"))]
+            (Self::binary_typed_record_fields, "text") => Some(kind::text),
+            #[cfg(not(target_os = "none"))]
+            (Self::binary_typed_record_fields, "bool") => Some(kind::boolean),
+            #[cfg(not(target_os = "none"))]
+            (Self::binary_typed_record_fields, "array<text>" | "array<String>") => {
+                Some(kind::array_text)
+            }
+            _ => None,
         }
     }
 }
@@ -1306,6 +1325,7 @@ impl<'a> validation_workspace<'a> {
                         return Err(error::unsupported);
                     }
                     if profile.nested_record_forms()
+                        && syntax.typed_record_field(field_type).is_none()
                         && !(profile.choice_record_forms()
                             && choice_records::field(field_type)?.is_some())
                     {
@@ -1501,7 +1521,7 @@ impl<'a> validation_workspace<'a> {
                 }
                 if index == 0 && profile.nested_record_forms() {
                     self.resolve_choice_variants()?;
-                    self.resolve_record_fields(profile)?;
+                    self.resolve_record_fields(profile, syntax)?;
                 }
                 let mut function = parse_function(
                     header,
@@ -1956,7 +1976,8 @@ impl<'a> validation_workspace<'a> {
                     edition_syntax::binary
                     | edition_syntax::binary_text_bytes
                     | edition_syntax::binary_immutable_arrays
-                    | edition_syntax::binary_text_array_append,
+                    | edition_syntax::binary_text_array_append
+                    | edition_syntax::binary_typed_record_fields,
                     line,
                 ) => line,
             },
@@ -2100,13 +2121,19 @@ impl<'a> validation_workspace<'a> {
         Ok(())
     }
 
-    fn resolve_record_fields(&mut self, profile: parse_profile) -> Result<(), error> {
+    fn resolve_record_fields(
+        &mut self,
+        profile: parse_profile,
+        syntax: edition_syntax,
+    ) -> Result<(), error> {
         let mut declaration = 0;
         for owner in 0..self.plan.record_count {
             for field in 0..self.plan.records[owner].field_count {
                 let name = self.record_field_types[declaration];
                 let value = if name == "i64" {
                     kind::integer
+                } else if let Some(value) = syntax.typed_record_field(name) {
+                    value
                 } else if name == "String" && profile.cross_book_forms() {
                     kind::text
                 } else if profile.choice_record_forms()

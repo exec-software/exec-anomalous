@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0144](../../docs/adr/0144-qualify-bounded-v3-typed-record-fields.md)
+qualifies the SSE decoder's typed record fields in binary v3. The
+original Matrix constructor, UTF-8 byte transition, join and reset
+match the pinned VM with zero grants. See the
+[NIL Typed Record Fields Log](../Development/2026-12-03%20NIL%20Typed%20Record%20Fields%20Log.md).
+
 [ADR 0143](../../docs/adr/0143-qualify-bounded-v3-text-array-append.md)
 qualifies bounded text-array append in binary v3. The original Matrix
 `join-parts` helper from Antimatter's server and the independent wire

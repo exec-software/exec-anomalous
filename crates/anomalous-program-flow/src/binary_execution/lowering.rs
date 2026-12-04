@@ -49,7 +49,7 @@ pub(super) fn lower<'a>(
     let mut text = writer { scratch, length: 0 };
     text.put(format_args!("# NIL Textual Module\nmodule {name}\n"))?;
     lower_constants(framed.section(section::constants)?, &mut text)?;
-    lower_records(framed.section(section::types)?, &mut text)?;
+    lower_records(framed.section(section::types)?, &mut text, profile)?;
     lower_functions(
         framed.section(section::functions)?,
         debug,
@@ -87,7 +87,11 @@ fn lower_constants(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), er
     rows.finish()
 }
 
-fn lower_records(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), error> {
+fn lower_records(
+    mut rows: cursor<'_>,
+    text: &mut writer<'_>,
+    profile: profile,
+) -> Result<(), error> {
     let count = bounded_count(&mut rows, maximum_record_layouts)?;
     let mut total_fields = 0;
     text.put(format_args!("# Struct definitions\n"))?;
@@ -104,7 +108,9 @@ fn lower_records(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), erro
             let field = rows.string()?;
             let kind = rows.string()?;
             identifier(field)?;
-            record_identifier(kind)?;
+            if profile.edition_syntax().typed_record_field(kind).is_none() {
+                record_identifier(kind)?;
+            }
             text.put(format_args!("    {field}: {kind}\n"))?;
         }
         text.put(format_args!("end struct\n"))?;
