@@ -1,7 +1,7 @@
 use super::{
-    enum_layout, error, function, identifier, kind, maximum_functions, maximum_parameters,
-    maximum_record_layouts, parse_profile, record_identifier, record_layout, signature_type_code,
-    unsigned, value_kind,
+    edition_syntax, enum_layout, error, function, identifier, kind, maximum_functions,
+    maximum_parameters, maximum_record_layouts, parse_profile, record_identifier, record_layout,
+    signature_type_code, unsigned, value_kind,
 };
 
 pub(super) const maximum_methods: usize = maximum_functions;
@@ -54,24 +54,28 @@ impl method_signature {
         records: &[record_layout<'_>],
         enumerations: &[enum_layout<'_>],
     ) -> Result<Self, error> {
+        let syntax = edition_syntax::text;
         let mut signature = Self::empty();
         signature.parameter_count = declaration.parameter_count;
         if declaration.result != "void" {
             signature.return_kind = Some(value_kind(
                 declaration.result,
                 profile,
+                syntax,
                 records,
                 enumerations,
             )?);
         }
         signature.types[maximum_parameters - 1] =
-            signature_type_code(declaration.result, profile, records, enumerations)?;
+            signature_type_code(declaration.result, profile, syntax, records, enumerations)?;
         for (index, spelling) in declaration.parameters[..declaration.parameter_count]
             .iter()
             .enumerate()
         {
-            signature.parameters[index] = value_kind(spelling, profile, records, enumerations)?;
-            signature.types[index] = signature_type_code(spelling, profile, records, enumerations)?;
+            signature.parameters[index] =
+                value_kind(spelling, profile, syntax, records, enumerations)?;
+            signature.types[index] =
+                signature_type_code(spelling, profile, syntax, records, enumerations)?;
         }
         Ok(signature)
     }

@@ -2,7 +2,7 @@
 
 use super::{bounded_count, cursor, error, writer};
 
-const event: &str = "nilweb::http::sse::sse_event";
+pub(super) const event: &str = "nilweb::http::sse::sse_event";
 pub(super) const schema: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 pub(super) const signature: &str = "Option<nilweb::http::sse::sse_event>";
 pub(super) const aliases: [&str; 2] = [

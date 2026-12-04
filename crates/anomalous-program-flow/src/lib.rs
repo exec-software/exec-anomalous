@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-30 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-31 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -82,6 +82,8 @@ enum edition_syntax {
     binary_byte_substring,
     #[cfg(not(target_os = "none"))]
     binary_text_from_byte,
+    #[cfg(not(target_os = "none"))]
+    binary_sse_process_line,
 }
 
 impl edition_syntax {
@@ -93,7 +95,8 @@ impl edition_syntax {
             | Self::binary_text_array_append
             | Self::binary_typed_record_fields
             | Self::binary_byte_substring
-            | Self::binary_text_from_byte => true,
+            | Self::binary_text_from_byte
+            | Self::binary_sse_process_line => true,
             _ => false,
         }
     }
@@ -106,7 +109,8 @@ impl edition_syntax {
             Self::binary_text_array_append
             | Self::binary_typed_record_fields
             | Self::binary_byte_substring
-            | Self::binary_text_from_byte => Some(operation::array_push_text),
+            | Self::binary_text_from_byte
+            | Self::binary_sse_process_line => Some(operation::array_push_text),
             _ => Some(operation::array_push),
         }
     }
@@ -117,21 +121,24 @@ impl edition_syntax {
             (
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
-                | Self::binary_text_from_byte,
+                | Self::binary_text_from_byte
+                | Self::binary_sse_process_line,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
             (
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
-                | Self::binary_text_from_byte,
+                | Self::binary_text_from_byte
+                | Self::binary_sse_process_line,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
             (
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
-                | Self::binary_text_from_byte,
+                | Self::binary_text_from_byte
+                | Self::binary_sse_process_line,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -141,7 +148,9 @@ impl edition_syntax {
     const fn byte_substring(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_byte_substring | Self::binary_text_from_byte => true,
+            Self::binary_byte_substring
+            | Self::binary_text_from_byte
+            | Self::binary_sse_process_line => true,
             _ => false,
         }
     }
@@ -149,7 +158,15 @@ impl edition_syntax {
     const fn text_from_byte(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_from_byte => true,
+            Self::binary_text_from_byte | Self::binary_sse_process_line => true,
+            _ => false,
+        }
+    }
+
+    const fn sse_process_line(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_sse_process_line => true,
             _ => false,
         }
     }
@@ -1450,8 +1467,8 @@ impl<'a> validation_workspace<'a> {
                 let base = nominal_identifier(name, profile)?;
                 if reserved_record_name(base)
                     || (profile.choice_record_forms()
-                        && (choice_records::signature(name)?.is_some()
-                            || choice_records::schema(name)?.is_some()))
+                        && (choice_records::signature(name, syntax.sse_process_line())?.is_some()
+                            || choice_records::schema(name, syntax.sse_process_line())?.is_some()))
                 {
                     return Err(error::unsupported);
                 }
@@ -1510,7 +1527,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::syntax);
                 }
                 let choice = if profile.choice_record_forms() {
-                    choice_records::schema(name)?
+                    choice_records::schema(name, syntax.sse_process_line())?
                 } else {
                     None
                 };
@@ -1566,6 +1583,7 @@ impl<'a> validation_workspace<'a> {
                 let mut function = parse_function(
                     header,
                     profile,
+                    syntax,
                     self.plan.record_layouts(),
                     self.plan.enum_layouts(),
                 )?;
@@ -1756,7 +1774,7 @@ impl<'a> validation_workspace<'a> {
         if pc == maximum_instructions {
             return Err(error::limit);
         }
-        let (fields, count, source_line) = instruction_fields(line, profile)?;
+        let (fields, count, source_line) = instruction_fields(line, profile, syntax)?;
         let fields = &fields[..count];
         self.references[pc] = ("", 0);
         let operation = match fields {
@@ -1859,18 +1877,21 @@ impl<'a> validation_workspace<'a> {
                 operation::function(0)
             }
             ["NEW_VARIANT", tag, count, name, payload] if profile.enum_forms() => {
-                let (layout, payload) = self.enum_operation_layout(name, payload, profile)?;
+                let (layout, payload) =
+                    self.enum_operation_layout(name, payload, profile, syntax)?;
                 enum_arity(count, payload.is_some())?;
-                let variant = self.enum_variant_reference(tag, layout, payload, profile)?;
+                let variant = self.enum_variant_reference(tag, layout, payload, profile, syntax)?;
                 operation::enum_new { layout, variant }
             }
             ["IS_VARIANT", tag, name, payload] if profile.enum_forms() => {
-                let (layout, payload) = self.enum_operation_layout(name, payload, profile)?;
-                let variant = self.enum_variant_reference(tag, layout, payload, profile)?;
+                let (layout, payload) =
+                    self.enum_operation_layout(name, payload, profile, syntax)?;
+                let variant = self.enum_variant_reference(tag, layout, payload, profile, syntax)?;
                 operation::enum_is { layout, variant }
             }
             ["UNWRAP_VARIANT", count, name, payload] if profile.enum_forms() => {
-                let (layout, payload) = self.enum_operation_layout(name, payload, profile)?;
+                let (layout, payload) =
+                    self.enum_operation_layout(name, payload, profile, syntax)?;
                 enum_arity(count, payload.is_some())?;
                 let declared = &self.plan.enumerations[usize::from(layout)];
                 if !declared
@@ -2024,7 +2045,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_text_array_append
                     | edition_syntax::binary_typed_record_fields
                     | edition_syntax::binary_byte_substring
-                    | edition_syntax::binary_text_from_byte,
+                    | edition_syntax::binary_text_from_byte
+                    | edition_syntax::binary_sse_process_line,
                     line,
                 ) => line,
             },
@@ -2051,8 +2073,15 @@ impl<'a> validation_workspace<'a> {
         Ok(index)
     }
 
-    fn enum_reference(&self, name: &str, profile: parse_profile) -> Result<u8, error> {
-        if !(profile.choice_record_forms() && choice_records::schema(name)?.is_some()) {
+    fn enum_reference(
+        &self,
+        name: &str,
+        profile: parse_profile,
+        syntax: edition_syntax,
+    ) -> Result<u8, error> {
+        if !(profile.choice_record_forms()
+            && choice_records::schema(name, syntax.sse_process_line())?.is_some())
+        {
             nominal_identifier(name, profile)?;
         }
         self.plan
@@ -2068,25 +2097,28 @@ impl<'a> validation_workspace<'a> {
         name: &str,
         payload: &str,
         profile: parse_profile,
+        syntax: edition_syntax,
     ) -> Result<(u8, Option<kind>), error> {
         if profile.choice_record_forms()
-            && let Some(choice) = choice_records::schema(name)?
+            && let Some(choice) = choice_records::schema(name, syntax.sse_process_line())?
         {
-            let layout = self.enum_reference(name, profile)?;
-            let declared = choice
+            let layout = self.enum_reference(name, profile, syntax)?;
+            let (variant, _) = choice
                 .variants()
                 .into_iter()
                 .find(|(_, kind)| kind.unwrap_or("void") == payload)
-                .ok_or(error::unsupported)?
-                .1;
-            return Ok((
-                layout,
-                choice_payload_kind(declared, self.plan.record_layouts())?,
-            ));
+                .ok_or(error::unsupported)?;
+            let kind = self.plan.enumerations[usize::from(layout)]
+                .variants()
+                .iter()
+                .find(|declared| declared.name == variant)
+                .ok_or(error::syntax)?
+                .payload_kind;
+            return Ok((layout, kind));
         }
         let payload = enum_payload(payload)?;
         Ok((
-            self.enum_reference(name, profile)?,
+            self.enum_reference(name, profile, syntax)?,
             payload.then_some(kind::integer),
         ))
     }
@@ -2097,6 +2129,7 @@ impl<'a> validation_workspace<'a> {
         layout: u8,
         payload: Option<kind>,
         profile: parse_profile,
+        syntax: edition_syntax,
     ) -> Result<u8, error> {
         if profile.nested_record_forms() && tag.len() > maximum_name_bytes {
             return Err(error::limit);
@@ -2137,7 +2170,7 @@ impl<'a> validation_workspace<'a> {
             }
             return Ok(index as u8);
         }
-        let declared = self.enum_reference(name, profile)?;
+        let declared = self.enum_reference(name, profile, syntax)?;
         let declaration = &self.plan.enumerations[usize::from(declared)];
         let index = declaration
             .variants()
@@ -2152,6 +2185,14 @@ impl<'a> validation_workspace<'a> {
 
     fn resolve_choice_variants(&mut self) -> Result<(), error> {
         let records = &self.plan.records[..self.plan.record_count];
+        let sse_option = self
+            .plan
+            .enum_layouts()
+            .iter()
+            .position(|layout| {
+                layout.choice == Some(choice_records::choice::option(choice_records::sse_event))
+            })
+            .map(|index| kind::enumeration(index as u8));
         for layout in &mut self.plan.enumerations[..self.plan.enumeration_count] {
             let Some(choice) = layout.choice else {
                 continue;
@@ -2162,7 +2203,7 @@ impl<'a> validation_workspace<'a> {
                     .iter()
                     .find(|(name, _)| *name == variant.name)
                     .ok_or(error::syntax)?;
-                variant.payload_kind = choice_payload_kind(*payload, records)?;
+                variant.payload_kind = choice_payload_kind(*payload, records, sse_option)?;
             }
         }
         Ok(())
@@ -3065,6 +3106,7 @@ fn width(value: &str) -> Result<&'static str, error> {
 fn value_kind(
     value: &str,
     profile: parse_profile,
+    syntax: edition_syntax,
     records: &[record_layout<'_>],
     enumerations: &[enum_layout<'_>],
 ) -> Result<kind, error> {
@@ -3080,7 +3122,7 @@ fn value_kind(
             if let Some(index) = records.iter().position(|record| record.name == value) {
                 Ok(kind::record(index as u8))
             } else {
-                enum_signature_index(value, profile, enumerations)?
+                enum_signature_index(value, profile, syntax, enumerations)?
                     .map(|index| kind::enumeration(index as u8))
                     .ok_or(error::unsupported)
             }
@@ -3178,6 +3220,7 @@ fn debug_line(value: &str, allow_zero: bool) -> Result<usize, error> {
 fn instruction_fields(
     line: &str,
     profile: parse_profile,
+    syntax: edition_syntax,
 ) -> Result<([&str; 6], usize, usize), error> {
     let (body, source_line) = if let Some((body, comment)) = line.split_once(';') {
         let source_line = debug_line(
@@ -3213,7 +3256,7 @@ fn instruction_fields(
         };
         if !profile.choice_record_forms()
             || choice_operand != Some(index)
-            || choice_records::schema(field)?.is_none()
+            || choice_records::schema(field, syntax.sse_process_line())?.is_none()
         {
             return Err(error::unsupported);
         }
@@ -3223,6 +3266,7 @@ fn instruction_fields(
 fn parse_function<'a>(
     header: &'a str,
     profile: parse_profile,
+    syntax: edition_syntax,
     records: &[record_layout<'a>],
     enumerations: &[enum_layout<'a>],
 ) -> Result<function<'a>, error> {
@@ -3232,12 +3276,12 @@ fn parse_function<'a>(
     function.return_kind = if result == "void" {
         None
     } else {
-        Some(value_kind(result, profile, records, enumerations)?)
+        Some(value_kind(result, profile, syntax, records, enumerations)?)
     };
     // Fixed exact type codes preserve i32/i64 and each nominal record/enum identity.
     // Arity is compared separately so unused parameter bytes cannot alias types.
     function.signature_types[maximum_parameters] =
-        signature_type_code(result, profile, records, enumerations)?;
+        signature_type_code(result, profile, syntax, records, enumerations)?;
     let (name, arguments) = if let Some((name, rest)) = left.split_once('(') {
         (name, Some(rest.strip_suffix(')').ok_or(error::syntax)?))
     } else {
@@ -3253,16 +3297,16 @@ fn parse_function<'a>(
     }
     function.name = name;
     if let Some(arguments) = arguments.filter(|s| !s.is_empty()) {
-        let mut inside_type = false;
+        let mut type_depth = 0usize;
         for argument in arguments.split(|character| {
             if profile.choice_record_forms() {
                 match character {
-                    '<' => inside_type = true,
-                    '>' => inside_type = false,
+                    '<' if type_depth == 0 || syntax.sse_process_line() => type_depth += 1,
+                    '>' => type_depth = type_depth.saturating_sub(1),
                     _ => {}
                 }
             }
-            character == ',' && !inside_type
+            character == ',' && type_depth == 0
         }) {
             if function.parameter_count == maximum_parameters {
                 return Err(error::limit);
@@ -3277,9 +3321,9 @@ fn parse_function<'a>(
             }
             function.parameter_names[function.parameter_count] = name;
             function.parameters[function.parameter_count] =
-                value_kind(trim(kind), profile, records, enumerations)?;
+                value_kind(trim(kind), profile, syntax, records, enumerations)?;
             function.signature_types[function.parameter_count] =
-                signature_type_code(trim(kind), profile, records, enumerations)?;
+                signature_type_code(trim(kind), profile, syntax, records, enumerations)?;
             function.parameter_count += 1;
         }
     }
@@ -3288,6 +3332,7 @@ fn parse_function<'a>(
 fn signature_type_code(
     value: &str,
     profile: parse_profile,
+    syntax: edition_syntax,
     records: &[record_layout<'_>],
     enumerations: &[enum_layout<'_>],
 ) -> Result<u8, error> {
@@ -3306,7 +3351,7 @@ fn signature_type_code(
             if let Some(index) = records.iter().position(|record| record.name == value) {
                 Ok(6 + index as u8)
             } else {
-                enum_signature_index(value, profile, enumerations)?
+                enum_signature_index(value, profile, syntax, enumerations)?
                     .map(|index| 6 + maximum_record_layouts as u8 + index as u8)
                     .ok_or(error::unsupported)
             }
@@ -3316,10 +3361,11 @@ fn signature_type_code(
 fn enum_signature_index(
     name: &str,
     profile: parse_profile,
+    syntax: edition_syntax,
     enumerations: &[enum_layout<'_>],
 ) -> Result<Option<usize>, error> {
     let choice = if profile.choice_record_forms() {
-        choice_records::signature(name)?
+        choice_records::signature(name, syntax.sse_process_line())?
     } else {
         None
     };
@@ -3331,11 +3377,15 @@ fn enum_signature_index(
 fn choice_payload_kind(
     value: Option<&str>,
     records: &[record_layout<'_>],
+    sse_option: Option<kind>,
 ) -> Result<Option<kind>, error> {
     match value {
         None => Ok(None),
         Some("i64") => Ok(Some(kind::integer)),
         Some("text") => Ok(Some(kind::text)),
+        Some(choice_records::sse_option_signature) => {
+            sse_option.map(Some).ok_or(error::unsupported)
+        }
         Some(name) => records
             .iter()
             .position(|record| record.name == name)

@@ -40,16 +40,24 @@ def wire_string(value):
     return word(len(data)) + data
 
 
-def binary_edition(instructions, constants=(), *, intent="Check exact runtime integer formatting",
-                   records=(), enumerations=()):
-    function = (
-        word(1) + wire_string("main") + word(0) + word(0) + wire_string("i64")
-        + word(0) + word(1) + word(1) + wire_string(f'@ai_context("{intent}")')
-        + word(len(instructions))
+def function_row(name, result, instructions, *, annotations=()):
+    row = (
+        wire_string(name) + word(0) + word(0) + wire_string(result)
+        + word(0) + word(1) + word(len(annotations))
+        + b"".join(wire_string(annotation) for annotation in annotations) + word(len(instructions))
     )
     for opcode, *operands in instructions:
-        function += wire_string(opcode) + word(len(operands))
-        function += b"".join(wire_string(value) for value in operands) + word(1)
+        row += wire_string(opcode) + word(len(operands))
+        row += b"".join(wire_string(value) for value in operands) + word(1)
+    return row
+
+
+def binary_edition(instructions, constants=(), *, intent="Check exact runtime integer formatting",
+                   records=(), enumerations=(), helpers=()):
+    functions = (word(len(helpers) + 1) + function_row(
+        "main", "i64", instructions, annotations=(f'@ai_context("{intent}")',),
+    ))
+    functions += b"".join(function_row(*helper) for helper in helpers)
     string_table = word(len(constants)) + b"".join(
         wire_string(f"S{index}") + wire_string(value) for index, value in enumerate(constants)
     )
@@ -61,7 +69,7 @@ def binary_edition(instructions, constants=(), *, intent="Check exact runtime in
     for name, variants in enumerations:
         types += wire_string(name) + word(len(variants))
         types += b"".join(wire_string(tag) + wire_string(payload) for tag, payload in variants)
-    sections = (types, function, string_table, word(0), wire_string("root") + word(0))
+    sections = (types, functions, string_table, word(0), wire_string("root") + word(0))
     offset = len(v3_header) + len(sections) * 20
     header = bytearray(v3_header)
     for tag, section in enumerate(sections, 1):

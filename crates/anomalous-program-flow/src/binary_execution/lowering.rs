@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod event_option;
+mod sse_process_line;
 
 pub(super) fn lower<'a>(
     edition: &[u8],
@@ -132,6 +133,9 @@ fn lower_records(
 }
 
 fn signature_kind(kind: &str, profile: profile) -> Result<&str, error> {
+    if profile.sse_process_line() && kind == sse_process_line::wire_result {
+        return Ok(crate::choice_records::sse_result_signature);
+    }
     if profile.event_option() && kind == event_option::schema {
         return Ok(event_option::signature);
     }
@@ -155,6 +159,8 @@ fn lower_functions(
         return Err(error::syntax);
     }
     let mut instruction_count = 0;
+    let definitions_end = text.length;
+    let mut has_sse_result = false;
     for _ in 0..count {
         let name = rows.string()?;
         record_identifier(name)?;
@@ -168,6 +174,10 @@ fn lower_functions(
         }
         empty_table(&mut rows)?; // Only closed serialized functions can execute.
         let result = signature_kind(rows.string()?, profile)?;
+        has_sse_result |= result == crate::choice_records::sse_result_signature
+            || parameters[..parameter_count]
+                .iter()
+                .any(|(_, kind)| *kind == crate::choice_records::sse_result_signature);
         if rows.u32()? != 0 {
             return Err(error::unsupported); // Inline and test metadata are outside this profile.
         }
@@ -208,11 +218,19 @@ fn lower_functions(
             return Err(error::limit);
         }
         let body_start = rows.position();
+        let mut history = [0; 4];
         for index in 0..body_length {
             if let Some(debug) = debug.as_mut() {
                 lower_debug(debug, text, index)?;
             }
-            lower_instruction(&mut rows, text, profile)?;
+            let slot = index % history.len();
+            let preceding = if profile.sse_process_line() && index >= history.len() {
+                rows.consumed_since(history[slot])?
+            } else {
+                &[]
+            };
+            history[slot] = rows.position();
+            lower_instruction_with_history(&mut rows, text, profile, preceding)?;
         }
         if let Some(wrapper) = wrapper {
             wrapper.verify(cursor::new(rows.consumed_since(body_start)?))?;
@@ -222,6 +240,9 @@ fn lower_functions(
     rows.finish()?;
     if let Some(debug) = debug {
         debug.finish()?;
+    }
+    if has_sse_result {
+        sse_process_line::insert_schema(text, definitions_end)?;
     }
     Ok(())
 }
@@ -412,13 +433,46 @@ fn line(rows: &mut cursor<'_>) -> Result<u32, error> {
     Ok(value)
 }
 
+#[cfg(test)]
 fn lower_instruction(
     rows: &mut cursor<'_>,
     text: &mut writer<'_>,
     profile: profile,
 ) -> Result<(), error> {
+    lower_instruction_with_history(rows, text, profile, &[])
+}
+
+fn lower_instruction_with_history(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    profile: profile,
+    preceding: &[u8],
+) -> Result<(), error> {
     let opcode = rows.string()?;
     let count = rows.u32()?;
+    let source_line = if profile.sse_process_line()
+        && matches!(
+            (opcode, count),
+            ("NEW_VARIANT", 2) | ("IS_VARIANT" | "UNWRAP_VARIANT", 1)
+        ) {
+        sse_process_line::lower_instruction(rows, text, opcode, preceding)?
+    } else {
+        lower_instruction_operands(rows, text, profile, opcode, count)?;
+        line(rows)?
+    };
+    if source_line != 0 {
+        text.put(format_args!(" ; line {source_line}"))?;
+    }
+    text.put(format_args!("\n"))
+}
+
+fn lower_instruction_operands(
+    rows: &mut cursor<'_>,
+    text: &mut writer<'_>,
+    profile: profile,
+    opcode: &str,
+    count: u32,
+) -> Result<(), error> {
     match opcode {
         "INTEROP_CALL" if profile.integer_text_ops() => {
             lower_interop_call(rows, text, count, profile)?;
@@ -434,11 +488,7 @@ fn lower_instruction(
         }
         _ => lower_standard_instruction(rows, text, opcode, count, profile)?,
     }
-    let source_line = line(rows)?;
-    if source_line != 0 {
-        text.put(format_args!(" ; line {source_line}"))?;
-    }
-    text.put(format_args!("\n"))
+    Ok(())
 }
 
 fn lower_standard_instruction(
@@ -739,6 +789,85 @@ mod tests {
                 Err(error::unsupported)
             );
         }
+    }
+
+    #[test]
+    fn erased_unwrap_requires_the_compiler_same_local_guard() {
+        let data = instruction("UNWRAP_VARIANT", &["1"], 19);
+        let mut scratch = [0; 256];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        for (tag, branch, reload, reload_line, expected_payload) in [
+            (
+                "Result::Ok",
+                "JMP_IF_NOT",
+                "$ny.temp.match_target.0",
+                19,
+                Some(crate::choice_records::sse_option_signature),
+            ),
+            (
+                "Result::Error",
+                "JMP_IF_NOT",
+                "$ny.temp.match_target.0",
+                19,
+                Some("text"),
+            ),
+            (
+                "Option::None",
+                "JMP_IF_NOT",
+                "$ny.temp.match_target.0",
+                19,
+                None,
+            ),
+            (
+                "Result::Ok",
+                "JMP_IF_NOT",
+                "$ny.temp.match_target.1",
+                19,
+                None,
+            ),
+            (
+                "Result::Ok",
+                "JMP_IF_NOT",
+                "$ny.temp.match_target.0",
+                20,
+                None,
+            ),
+            ("Result::Ok", "JMP_IF", "$ny.temp.match_target.0", 19, None),
+        ] {
+            let mut preceding = instruction("LOAD_LOCAL", &["$ny.temp.match_target.0"], 19);
+            preceding.extend(instruction("IS_VARIANT", &[tag], 19));
+            preceding.extend(instruction(branch, &["failed"], 19));
+            preceding.extend(instruction("LOAD_LOCAL", &[reload], reload_line));
+            text.length = 0;
+            let result = lower_instruction_with_history(
+                &mut cursor::new(&data),
+                &mut text,
+                profile::v3_sse_process_line,
+                &preceding,
+            );
+            if let Some(payload) = expected_payload {
+                result.unwrap();
+                let schema = crate::choice_records::sse_result_schema;
+                assert_eq!(
+                    &text.scratch[..text.length],
+                    std::format!("    UNWRAP_VARIANT 1 {schema} {payload} ; line 19\n").as_bytes(),
+                );
+            } else {
+                assert_eq!(result, Err(error::unsupported));
+                assert_eq!(text.length, 0);
+            }
+        }
+        assert_eq!(
+            lower_instruction(
+                &mut cursor::new(&data),
+                &mut text,
+                profile::v3_sse_process_line,
+            ),
+            Err(error::unsupported)
+        );
     }
 
     #[test]
