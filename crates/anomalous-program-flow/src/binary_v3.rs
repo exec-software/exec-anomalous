@@ -10,6 +10,9 @@ use crate::{error, identifier, sha256, unsigned};
 mod admission;
 mod instructions;
 
+/// Profile-28 v3 admission with byte-preserving substring.
+pub mod byte_substring;
+
 /// Profile-25 v3 admission with immutable integer and text arrays.
 pub mod immutable_arrays;
 

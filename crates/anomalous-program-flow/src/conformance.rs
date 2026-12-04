@@ -361,6 +361,22 @@ pub fn validate_binary_v3_typed_record_fields<'a, 'w>(
     )
 }
 
+/// Validate bounded v3 byte-preserving substring under an explicit service ceiling.
+pub fn validate_binary_v3_byte_substring<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_byte_substring,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

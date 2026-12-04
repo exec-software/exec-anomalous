@@ -1,4 +1,4 @@
-//! Immutable decoded computed-text storage. Handles refer only to committed
+//! Immutable decoded text byte storage. Handles refer only to committed
 //! bytes of this execution; locals/frames copy handles without copying owners.
 
 use super::{error, maximum_text_bytes, value};
@@ -49,9 +49,16 @@ impl text_arena {
             }
             (value::text(literal), value::computed_text(span))
             | (value::computed_text(span), value::text(literal)) => {
-                let decoded =
-                    core::str::from_utf8(self.bytes(span)?).map_err(|_| error::invalid_state)?;
-                equal_decoded(escaped_text::new(literal), decoded.chars().map(Ok))
+                let mut bytes = self.bytes(span)?;
+                for ch in escaped_text::new(literal) {
+                    let mut encoded = [0; 4];
+                    let Some(rest) = bytes.strip_prefix(ch?.encode_utf8(&mut encoded).as_bytes())
+                    else {
+                        return Ok(false);
+                    };
+                    bytes = rest;
+                }
+                Ok(bytes.is_empty())
             }
             _ => Err(error::invalid_state),
         }
@@ -132,6 +139,61 @@ impl text_arena {
                     index -= bytes.len();
                 }
                 Ok(-1)
+            }
+            _ => Err(error::invalid_state),
+        }
+    }
+
+    pub(super) fn substring(
+        &mut self,
+        item: value<'_>,
+        start: i64,
+        length: i64,
+    ) -> Result<text_span, error> {
+        let available = self.length(item)?;
+        // The pinned VM clamps signed byte bounds before taking the slice.
+        // Clamp the length against the remaining bytes without adding i64s.
+        let offset = usize::try_from(start.max(0))
+            .unwrap_or(usize::MAX)
+            .min(available);
+        let length = usize::try_from(length.max(0))
+            .unwrap_or(usize::MAX)
+            .min(available - offset);
+        match item {
+            value::computed_text(span) => {
+                // length() validated the full committed span. A subspan
+                // aliases immutable bytes for the rest of this execution.
+                Ok(text_span {
+                    start: span.start + offset,
+                    length,
+                })
+            }
+            value::text(escaped) => {
+                let start = self.used;
+                let end = start
+                    .checked_add(length)
+                    .filter(|end| *end <= self.storage.len())
+                    .ok_or(error::text_limit)?;
+                if length > 0 {
+                    let mut skip = offset;
+                    let mut cursor = start;
+                    let result = decode_text(escaped, |bytes| {
+                        let skipped = skip.min(bytes.len());
+                        skip -= skipped;
+                        let bytes = &bytes[skipped..];
+                        let count = bytes.len().min(end - cursor);
+                        let next = cursor + count;
+                        self.storage[cursor..next].copy_from_slice(&bytes[..count]);
+                        cursor = next;
+                        Ok(())
+                    });
+                    if result.is_err() || cursor != end {
+                        self.storage[start..end].fill(0);
+                        return Err(error::invalid_state);
+                    }
+                }
+                self.used = end;
+                Ok(text_span { start, length })
             }
             _ => Err(error::invalid_state),
         }
@@ -220,5 +282,74 @@ fn equal_decoded(
         if left.is_none() {
             return Ok(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substring_preserves_raw_bytes_across_decoding_and_rejoining() {
+        let mut arena = text_arena::new();
+        let literal = value::text(r"\né🙂");
+        let left = arena.substring(literal, 1, 1).unwrap();
+        let right = arena.substring(literal, 2, i64::MAX).unwrap();
+        assert_eq!(arena.bytes(left), Ok(&[0xc3][..]));
+        assert_eq!(arena.bytes(right), Ok(&[0xa9, 0xf0, 0x9f, 0x99, 0x82][..]));
+        assert_eq!(arena.byte_at(value::computed_text(right), 0), Ok(0xa9));
+        assert_eq!(arena.byte_at(value::computed_text(right), 5), Ok(-1));
+        assert_eq!(arena.length(value::computed_text(right)), Ok(5));
+        assert_eq!(
+            arena.equal(value::text("é"), value::computed_text(left)),
+            Ok(false)
+        );
+        assert_eq!(
+            arena.equal(value::computed_text(right), value::text("🙂")),
+            Ok(false)
+        );
+
+        let joined = arena
+            .concatenate(value::computed_text(left), value::computed_text(right))
+            .unwrap();
+        assert_eq!(
+            arena.equal(value::computed_text(joined), value::text("é🙂")),
+            Ok(true)
+        );
+        assert_eq!(arena.used, 12);
+    }
+
+    #[test]
+    fn substring_clamps_signed_bounds_and_preflights_only_new_bytes() {
+        let mut arena = text_arena::new();
+        let literal = value::text(r"a\né");
+        let original = arena.substring(literal, i64::MIN, i64::MAX).unwrap();
+        assert_eq!(arena.bytes(original), Ok("a\né".as_bytes()));
+        for (start, length) in [(0, i64::MIN), (4, i64::MAX), (i64::MAX, 1)] {
+            let empty = arena.substring(literal, start, length).unwrap();
+            assert_eq!(arena.bytes(empty), Ok(&[][..]));
+        }
+        assert_eq!(arena.used, 4);
+
+        arena.used = maximum_text_bytes - 1;
+        assert!(matches!(
+            arena.substring(literal, 2, 2),
+            Err(error::text_limit)
+        ));
+        assert_eq!(arena.used, maximum_text_bytes - 1);
+        assert_eq!(arena.storage[arena.used], 0);
+        let final_byte = arena.substring(literal, 3, 1).unwrap();
+        assert_eq!(arena.bytes(final_byte), Ok(&[0xa9][..]));
+        let alias = arena
+            .substring(value::computed_text(original), 3, i64::MAX)
+            .unwrap();
+        assert_eq!(
+            arena.equal(
+                value::computed_text(alias),
+                value::computed_text(final_byte)
+            ),
+            Ok(true)
+        );
+        assert_eq!(arena.used, maximum_text_bytes);
     }
 }

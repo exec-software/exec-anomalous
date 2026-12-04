@@ -366,6 +366,13 @@ impl<'a> execution_workspace<'a> {
                         i64::try_from(self.text.length(item)?).map_err(|_| error::text_limit)?;
                     self.push(value::integer(length))?;
                 }
+                operation::text_substring => {
+                    let length = self.integer()?;
+                    let start = self.integer()?;
+                    let item = self.pop()?;
+                    let span = self.text.substring(item, start, length)?;
+                    self.push(value::computed_text(span))?;
+                }
                 operation::global_load(index) => {
                     let number = self
                         .globals

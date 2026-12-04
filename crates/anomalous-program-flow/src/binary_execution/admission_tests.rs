@@ -400,13 +400,18 @@ fn annotated_v3_edition(
     intent: &str,
     helper: Option<(&str, &str)>,
 ) -> Vec<u8> {
-    annotated_v3_edition_with_types(body, intent, helper, &[0; 8])
+    annotated_v3_edition_with_types(
+        body,
+        intent,
+        helper.map(|(parameter, result)| ("array__push", parameter, result)),
+        &[0; 8],
+    )
 }
 
 fn annotated_v3_edition_with_types(
     body: &[(&str, &[&str])],
     intent: &str,
-    helper: Option<(&str, &str)>,
+    helper: Option<(&str, &str, &str)>,
     types: &[u8],
 ) -> Vec<u8> {
     let mut functions = Vec::from((1 + u32::from(helper.is_some())).to_le_bytes());
@@ -421,9 +426,9 @@ fn annotated_v3_edition_with_types(
     for &(opcode, args) in body {
         instruction(&mut functions, opcode, args, 11);
     }
-    if let Some((parameter, result)) = helper {
+    if let Some((name, parameter, result)) = helper {
         // A declared two-argument function returns its first argument unchanged.
-        string(&mut functions, "array__push");
+        string(&mut functions, name);
         functions.extend(2u32.to_le_bytes());
         string(&mut functions, parameter);
         string(&mut functions, "index: i64");
@@ -901,7 +906,12 @@ fn typed_record_edition(
         }
     }
     types.extend([0; 4]); // No enums.
-    annotated_v3_edition_with_types(body, "@ai_context(\"Check typed fields\")", helper, &types)
+    annotated_v3_edition_with_types(
+        body,
+        "@ai_context(\"Check typed fields\")",
+        helper.map(|(parameter, result)| ("array__push", parameter, result)),
+        &types,
+    )
 }
 
 #[test]
@@ -1174,5 +1184,188 @@ fn typed_record_fields_admit_uninitialized_reads_for_runtime_checks() {
                 .is_ok()
             );
         }
+    });
+}
+
+#[test]
+fn byte_substring_admission_preserves_wire_identity_and_requires_no_grant() {
+    use binary_v3::{byte_substring, typed_record_fields};
+
+    checked(|| {
+        let edition = text_bytes_edition(&[
+            ("PUSH_CONST_STR", &["S0"]),
+            ("PUSH_CONST", &["0"]),
+            ("PUSH_CONST", &["1"]),
+            ("CALL", &["String__substr", "3"]),
+            ("STRLEN", &[]),
+            ("RET", &[]),
+        ]);
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            typed_record_fields::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length =
+            byte_substring::encode(&edition, &mut image, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(
+            typed_record_fields::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new(),
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let witness =
+            byte_substring::admit(&image[..length], 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 28);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Check text bytes");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let substring = witness.program().instructions()[3];
+        assert_eq!(substring.operation, operation::text_substring);
+        assert_eq!(substring.line, 11);
+    });
+}
+
+#[test]
+fn byte_substring_admission_checks_exact_call_and_operand_kinds() {
+    use binary_v3::byte_substring;
+
+    checked(|| {
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut encode = |body: &[(&str, &[&str])]| {
+            byte_substring::encode(
+                &text_bytes_edition(body),
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            )
+        };
+        let operands: [(&str, &[&str]); 3] = [
+            ("PUSH_CONST_STR", &["S0"]),
+            ("PUSH_CONST", &["0"]),
+            ("PUSH_CONST", &["1"]),
+        ];
+        for (position, wrong) in [
+            ("PUSH_CONST", &["0"][..]),
+            ("PUSH_CONST_STR", &["S0"][..]),
+            ("PUSH_CONST_STR", &["S0"][..]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut body = [
+                operands[0],
+                operands[1],
+                operands[2],
+                ("CALL", &["String__substr", "3"]),
+                ("STRLEN", &[]),
+                ("RET", &[]),
+            ];
+            body[position] = wrong;
+            assert_eq!(encode(&body), Err(error::syntax), "{position}");
+        }
+        for target in [
+            &["String__substr", "2"][..],
+            &["String__substr", "4"][..],
+            &["String__substring", "3"][..],
+            &["string__substr", "3"][..],
+        ] {
+            assert_eq!(
+                encode(&[("PUSH_CONST", &["0"]), ("RET", &[]), ("CALL", target)]),
+                Err(error::unsupported),
+                "{target:?}"
+            );
+        }
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[test]
+fn byte_substring_admission_prefers_local_and_declared_targets() {
+    use binary_v3::byte_substring;
+
+    checked(|| {
+        let shadowed = text_bytes_edition(&[
+            ("PUSH_CONST", &["0"]),
+            ("STORE_LOCAL", &["String__substr"]),
+            ("PUSH_CONST_STR", &["S0"]),
+            ("PUSH_CONST", &["0"]),
+            ("PUSH_CONST", &["1"]),
+            ("CALL", &["String__substr", "3"]),
+            ("STRLEN", &[]),
+            ("RET", &[]),
+        ]);
+        let mut image = vec![0; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            byte_substring::encode(
+                &shadowed,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::syntax)
+        );
+        let helper = Some(("String__substr", "values: text", "text"));
+        let intent = "@ai_context(\"Resolve substring\")";
+        let wrong_arity = annotated_v3_edition_with_types(
+            &[
+                ("PUSH_CONST_STR", &["S0"]),
+                ("PUSH_CONST", &["1"]),
+                ("PUSH_CONST", &["1"]),
+                ("CALL", &["String__substr", "3"]),
+                ("STRLEN", &[]),
+                ("RET", &[]),
+            ],
+            intent,
+            helper,
+            &[0; 8],
+        );
+        assert_eq!(
+            byte_substring::encode(
+                &wrong_arity,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::syntax)
+        );
+        let declared = annotated_v3_edition_with_types(
+            &[
+                ("PUSH_CONST_STR", &["S0"]),
+                ("PUSH_CONST", &["1"]),
+                ("CALL", &["String__substr", "2"]),
+                ("STRLEN", &[]),
+                ("RET", &[]),
+            ],
+            intent,
+            helper,
+            &[0; 8],
+        );
+        let length =
+            byte_substring::encode(&declared, &mut image, &mut scratch, &mut workspace).unwrap();
+        let witness =
+            byte_substring::admit(&image[..length], 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(
+            witness.program().instructions()[2].operation,
+            operation::call(1)
+        );
     });
 }

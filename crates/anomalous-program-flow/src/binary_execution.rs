@@ -22,6 +22,7 @@ pub(super) enum profile {
     v3_immutable_arrays,
     v3_text_array_append,
     v3_typed_record_fields,
+    v3_byte_substring,
 }
 
 impl profile {
@@ -34,6 +35,7 @@ impl profile {
             Self::v3_immutable_arrays => 25,
             Self::v3_text_array_append => 26,
             Self::v3_typed_record_fields => 27,
+            Self::v3_byte_substring => 28,
         }
     }
 
@@ -45,7 +47,8 @@ impl profile {
             | Self::v3_text_bytes
             | Self::v3_immutable_arrays
             | Self::v3_text_array_append
-            | Self::v3_typed_record_fields => version::v3,
+            | Self::v3_typed_record_fields
+            | Self::v3_byte_substring => version::v3,
         }
     }
 
@@ -57,6 +60,7 @@ impl profile {
                 | Self::v3_immutable_arrays
                 | Self::v3_text_array_append
                 | Self::v3_typed_record_fields
+                | Self::v3_byte_substring
         )
     }
 
@@ -67,13 +71,17 @@ impl profile {
                 | Self::v3_immutable_arrays
                 | Self::v3_text_array_append
                 | Self::v3_typed_record_fields
+                | Self::v3_byte_substring
         )
     }
 
     const fn array_ops(self) -> bool {
         matches!(
             self,
-            Self::v3_immutable_arrays | Self::v3_text_array_append | Self::v3_typed_record_fields
+            Self::v3_immutable_arrays
+                | Self::v3_text_array_append
+                | Self::v3_typed_record_fields
+                | Self::v3_byte_substring
         )
     }
 
@@ -83,6 +91,7 @@ impl profile {
             Self::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
             Self::v3_text_array_append => edition_syntax::binary_text_array_append,
             Self::v3_typed_record_fields => edition_syntax::binary_typed_record_fields,
+            Self::v3_byte_substring => edition_syntax::binary_byte_substring,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }
