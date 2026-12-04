@@ -114,7 +114,7 @@ fn lower_records(mut rows: cursor<'_>, text: &mut writer<'_>) -> Result<(), erro
 }
 
 fn signature_kind(kind: &str, profile: profile) -> Result<(), error> {
-    if profile == profile::v3_immutable_arrays && matches!(kind, "array<i64>" | "array<text>") {
+    if profile.array_ops() && matches!(kind, "array<i64>" | "array<text>") {
         return Ok(());
     }
     record_identifier(kind)
@@ -410,8 +410,8 @@ fn lower_standard_instruction(
         | "SUB" | "MUL" | "DIV" | "MOD" | "BIT_AND" | "BIT_OR" | "BIT_XOR" | "SHL" | "SHR"
         | "NEW_STRUCT" | "GET_FIELD" | "SET_FIELD" | "LABEL" | "JMP" | "JMP_IF" | "JMP_IF_NOT" => 1,
         "CALL" => 2,
-        "NEW_ARRAY_LITERAL" if profile == profile::v3_immutable_arrays => 2,
-        "LEN" | "GET_INDEX" if profile == profile::v3_immutable_arrays => 0,
+        "NEW_ARRAY_LITERAL" if profile.array_ops() => 2,
+        "LEN" | "GET_INDEX" if profile.array_ops() => 0,
         _ => return Err(error::unsupported),
     };
     if count != exact_count {

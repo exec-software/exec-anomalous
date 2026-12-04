@@ -702,3 +702,167 @@ fn immutable_array_admission_keeps_the_undeclared_push_fallback_closed() {
         );
     });
 }
+
+#[test]
+fn text_array_append_admission_binds_the_edition_and_grants_no_service() {
+    use binary_v3::{immutable_arrays, text_array_append};
+
+    checked(|| {
+        let edition = annotated_v3_edition(
+            &[
+                ("NEW_ARRAY_LITERAL", &["0", "text"]),
+                ("STORE_LOCAL", &["parts"]),
+                ("LOAD_LOCAL", &["parts"]),
+                ("PUSH_CONST_STR", &["S0"]),
+                ("CALL", &["array__push", "2"]),
+                ("LOAD_LOCAL", &["parts"]),
+                ("LEN", &[]),
+                ("RET", &[]),
+            ],
+            "@ai_context(\"Append text\")",
+            None,
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            immutable_arrays::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length =
+            text_array_append::encode(&edition, &mut image, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(
+            immutable_arrays::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new(),
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let witness =
+            text_array_append::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(witness.profile(), 26);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Append text");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let append = witness.program().instructions()[4];
+        assert_eq!(append.operation, operation::array_push_text);
+        assert_eq!(append.line, 11);
+    });
+}
+
+#[test]
+fn text_array_append_admission_checks_reachable_operand_types_and_exact_call_arity() {
+    use binary_v3::text_array_append;
+
+    checked(|| {
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut encode = |body: &[(&str, &[&str])]| {
+            let edition = annotated_v3_edition(body, "@ai_context(\"Check append\")", None);
+            text_array_append::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            )
+        };
+        for (receiver, value) in [
+            ("i64", ("PUSH_CONST", &["42"][..])),
+            ("i64", ("PUSH_CONST_STR", &["S0"][..])),
+            ("text", ("PUSH_CONST", &["42"][..])),
+        ] {
+            assert_eq!(
+                encode(&[
+                    ("NEW_ARRAY_LITERAL", &["0", receiver]),
+                    value,
+                    ("CALL", &["array__push", "2"]),
+                    ("PUSH_CONST", &["0"]),
+                    ("RET", &[]),
+                ]),
+                Err(error::syntax),
+                "{receiver} {value:?}"
+            );
+        }
+        for operation in [
+            ("CALL", &["array__push", "1"][..]),
+            ("CALL", &["array__push", "3"][..]),
+            ("SET_INDEX", &[][..]),
+            ("ALLOC", &["i64"][..]),
+        ] {
+            assert_eq!(
+                encode(&[("PUSH_CONST", &["0"]), ("RET", &[]), operation]),
+                Err(error::unsupported),
+                "{operation:?}"
+            );
+        }
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+    });
+}
+
+#[test]
+fn text_array_append_admission_preserves_local_and_declared_resolution() {
+    use binary_v3::text_array_append;
+
+    checked(|| {
+        let intent = "@ai_context(\"Resolve append\")";
+        let shadowed = annotated_v3_edition(
+            &[
+                ("PUSH_CONST", &["0"]),
+                ("STORE_LOCAL", &["array__push"]),
+                ("NEW_ARRAY_LITERAL", &["0", "text"]),
+                ("PUSH_CONST_STR", &["S0"]),
+                ("CALL", &["array__push", "2"]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            intent,
+            None,
+        );
+        let declared = annotated_v3_edition(
+            &[
+                ("NEW_ARRAY_LITERAL", &["0", "text"]),
+                ("PUSH_CONST", &["0"]),
+                ("CALL", &["array__push", "2"]),
+                ("LEN", &[]),
+                ("RET", &[]),
+            ],
+            intent,
+            Some(("values: array<text>", "array<text>")),
+        );
+        let mut image = vec![0; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            text_array_append::encode(
+                &shadowed,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new(),
+            ),
+            Err(error::syntax)
+        );
+        let length =
+            text_array_append::encode(&declared, &mut image, &mut scratch, &mut workspace).unwrap();
+        let witness =
+            text_array_append::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(
+            witness.program().instructions()[2].operation,
+            operation::call(1)
+        );
+    });
+}

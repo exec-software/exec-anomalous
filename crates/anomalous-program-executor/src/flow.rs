@@ -489,12 +489,17 @@ impl<'a> execution_workspace<'a> {
                     };
                     self.arrays.set(handle, index, number)?;
                 }
-                operation::array_push => {
-                    let number = self.integer()?;
+                op @ (operation::array_push | operation::array_push_text) => {
+                    let item = self.pop()?;
                     let value::array(handle) = self.pop()? else {
                         return Err(error::invalid_state);
                     };
-                    self.arrays.append(handle, number)?;
+                    let element = if op == operation::array_push {
+                        kind::integer
+                    } else {
+                        kind::text
+                    };
+                    self.arrays.append(handle, item, element)?;
                 }
                 operation::buffer_alloc => {
                     let count = self.integer()?;

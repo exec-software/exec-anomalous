@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-25 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-26 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -74,22 +74,28 @@ enum edition_syntax {
     binary_text_bytes,
     #[cfg(not(target_os = "none"))]
     binary_immutable_arrays,
+    #[cfg(not(target_os = "none"))]
+    binary_text_array_append,
 }
 
 impl edition_syntax {
     const fn text_byte_ops(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_bytes | Self::binary_immutable_arrays => true,
+            Self::binary_text_bytes
+            | Self::binary_immutable_arrays
+            | Self::binary_text_array_append => true,
             _ => false,
         }
     }
 
-    const fn immutable_arrays(self) -> bool {
+    const fn array_push(self) -> Option<operation> {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_immutable_arrays => true,
-            _ => false,
+            Self::binary_immutable_arrays => None,
+            #[cfg(not(target_os = "none"))]
+            Self::binary_text_array_append => Some(operation::array_push_text),
+            _ => Some(operation::array_push),
         }
     }
 }
@@ -678,6 +684,8 @@ pub enum operation {
     array_set,
     /// Consume an integer array and integer value; mutate the shared array.
     array_push,
+    /// Consume a text array and text value; append to the shared array.
+    array_push_text,
     /// Consume an explicit integer count and produce an opaque integer buffer.
     buffer_alloc,
     /// Consume an opaque integer buffer; aliases are checked by the executor.
@@ -1947,7 +1955,8 @@ impl<'a> validation_workspace<'a> {
                 (
                     edition_syntax::binary
                     | edition_syntax::binary_text_bytes
-                    | edition_syntax::binary_immutable_arrays,
+                    | edition_syntax::binary_immutable_arrays
+                    | edition_syntax::binary_text_array_append,
                     line,
                 ) => line,
             },
@@ -2208,13 +2217,10 @@ impl<'a> validation_workspace<'a> {
                                 operation::console { newline }
                             }
                         } else if profile.indexed_storage_forms()
-                            && !syntax.immutable_arrays()
                             && name == "array__push"
+                            && count == 2
                         {
-                            if count != 2 {
-                                return Err(error::unsupported);
-                            }
-                            operation::array_push
+                            syntax.array_push().ok_or(error::unsupported)?
                         } else {
                             return Err(error::unsupported);
                         }
@@ -2529,6 +2535,11 @@ impl<'a> validation_workspace<'a> {
                     operation::array_push => {
                         state.integer()?;
                         if state.pop()? != kind::array_integer {
+                            return Err(error::syntax);
+                        }
+                    }
+                    operation::array_push_text => {
+                        if state.pop()? != kind::text || state.pop()? != kind::array_text {
                             return Err(error::syntax);
                         }
                     }

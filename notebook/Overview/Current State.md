@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0143](../../docs/adr/0143-qualify-bounded-v3-text-array-append.md)
+qualifies bounded text-array append in binary v3. The original Matrix
+`join-parts` helper from Antimatter's server and the independent wire
+fixture match the pinned VM with zero grants. See the
+[NIL Text Array Append Log](../Development/2026-12-03%20NIL%20Text%20Array%20Append%20Log.md).
+
 [ADR 0142](../../docs/adr/0142-qualify-bounded-v3-immutable-arrays.md)
 qualifies immutable integer and text arrays in bounded binary v3.
 Compiler and wire fixtures match the pinned VM with zero grants. The

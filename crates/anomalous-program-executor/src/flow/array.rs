@@ -26,6 +26,16 @@ enum storage_kind {
     integer_buffer,
 }
 
+impl storage_kind {
+    fn for_array(element: kind) -> Result<Self, error> {
+        match element {
+            kind::integer => Ok(Self::integer_array),
+            kind::text => Ok(Self::text_array),
+            _ => Err(error::invalid_state),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct descriptor {
     start: usize,
@@ -69,11 +79,7 @@ impl<'a> array_arena<'a> {
         items: &[value<'a>],
         element: kind,
     ) -> Result<array_handle, error> {
-        let storage = match element {
-            kind::integer => storage_kind::integer_array,
-            kind::text => storage_kind::text_array,
-            _ => return Err(error::invalid_state),
-        };
+        let storage = storage_kind::for_array(element)?;
         if items.iter().any(|item| value_kind(*item) != element) {
             return Err(error::invalid_state);
         }
@@ -172,8 +178,13 @@ impl<'a> array_arena<'a> {
         Ok(())
     }
 
-    pub(super) fn append(&mut self, handle: array_handle, number: i64) -> Result<(), error> {
-        if handle.storage != storage_kind::integer_array {
+    pub(super) fn append(
+        &mut self,
+        handle: array_handle,
+        item: value<'a>,
+        element: kind,
+    ) -> Result<(), error> {
+        if handle.storage != storage_kind::for_array(element)? || value_kind(item) != element {
             return Err(error::invalid_state);
         }
         let mut descriptor = self.descriptor(handle)?;
@@ -189,7 +200,7 @@ impl<'a> array_arena<'a> {
             self.elements[old].fill(value::integer(0));
             descriptor.start = self.used;
         }
-        self.elements[end - 1] = value::integer(number);
+        self.elements[end - 1] = item;
         descriptor.length += 1;
         self.descriptors[handle.descriptor] = Some(descriptor);
         self.used = end;
@@ -224,6 +235,7 @@ impl<'a> array_arena<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::text::text_arena;
 
     fn number(arena: &array_arena<'_>, handle: array_handle, index: i64) -> i64 {
         let value::integer(number) = arena.get(handle, index).unwrap() else {
@@ -242,7 +254,9 @@ mod tests {
         let neighbor = arena
             .allocate(&[value::integer(91)], kind::integer)
             .unwrap();
-        arena.append(first, 23).unwrap();
+        arena
+            .append(first, value::integer(23), kind::integer)
+            .unwrap();
         assert_eq!(arena.length(alias), Ok(2));
         assert_eq!(number(&arena, alias, 0), 17);
         assert_eq!(number(&arena, alias, 1), 23);
@@ -251,7 +265,9 @@ mod tests {
         assert_eq!(arena.used, 4);
 
         arena.set(alias, 1, 42).unwrap();
-        arena.append(first, 9).unwrap();
+        arena
+            .append(first, value::integer(9), kind::integer)
+            .unwrap();
         assert_eq!(arena.used, 5);
         assert_eq!(number(&arena, first, 1), 42);
         assert_eq!(number(&arena, first, 2), 9);
@@ -266,15 +282,115 @@ mod tests {
         let buffer = arena.allocate_buffer(1020).unwrap();
         // There is room to append two tail cells, but moving this extent
         // needs three cells and cannot consume any of the remaining capacity.
-        assert_eq!(arena.append(array, 11), Err(error::array_limit));
+        assert_eq!(
+            arena.append(array, value::integer(11), kind::integer),
+            Err(error::array_limit)
+        );
         assert_eq!(arena.used, 1022);
         assert_eq!(arena.length(array), Ok(2));
         assert_eq!(number(&arena, array, 1), 73);
         assert_eq!(number(&arena, buffer, 0), 0);
         let tail = arena.allocate(&[value::integer(7)], kind::integer).unwrap();
-        assert_eq!(arena.append(tail, 8), Ok(()));
-        assert_eq!(arena.append(tail, 9), Err(error::array_limit));
+        assert_eq!(arena.append(tail, value::integer(8), kind::integer), Ok(()));
+        assert_eq!(
+            arena.append(tail, value::integer(9), kind::integer),
+            Err(error::array_limit)
+        );
         assert_eq!(number(&arena, tail, 1), 8);
+    }
+
+    #[test]
+    fn relocated_text_array_retains_aliases_and_computed_text() {
+        let mut arena = array_arena::new();
+        let mut text = text_arena::new();
+        let original = text
+            .concatenate(value::text("root"), value::text("🌱"))
+            .unwrap();
+        let first = arena
+            .allocate(&[value::computed_text(original)], kind::text)
+            .unwrap();
+        let alias = first;
+        let neighbor = arena
+            .allocate(&[value::text("neighbor")], kind::text)
+            .unwrap();
+        let appended = text
+            .concatenate(value::text("snow"), value::text("❄"))
+            .unwrap();
+        arena
+            .append(first, value::computed_text(appended), kind::text)
+            .unwrap();
+        assert_eq!(arena.length(alias), Ok(2));
+        assert_eq!(arena.used, 4);
+        assert!(matches!(arena.elements[0], value::integer(0)));
+        assert!(matches!(
+            arena.get(neighbor, 0),
+            Ok(value::text("neighbor"))
+        ));
+        assert_eq!(
+            text.equal(arena.get(alias, 0).unwrap(), value::text("root🌱")),
+            Ok(true)
+        );
+        assert_eq!(
+            text.equal(arena.get(alias, 1).unwrap(), value::text("snow❄")),
+            Ok(true)
+        );
+
+        arena
+            .append(alias, value::text("tail"), kind::text)
+            .unwrap();
+        assert_eq!(arena.used, 5);
+        assert!(matches!(arena.get(first, 2), Ok(value::text("tail"))));
+        assert!(matches!(arena.get(first, 3), Ok(value::text(""))));
+    }
+
+    #[test]
+    fn rejected_text_append_keeps_values_and_capacity() {
+        let mut arena = array_arena::new();
+        let array = arena
+            .allocate(&[value::text("first"), value::text("second")], kind::text)
+            .unwrap();
+        let integer = arena
+            .allocate(&[value::integer(17)], kind::integer)
+            .unwrap();
+        let buffer = arena
+            .allocate_buffer((maximum_array_elements - 5) as i64)
+            .unwrap();
+        assert_eq!(
+            arena.append(array, value::text("wrong operation"), kind::integer),
+            Err(error::invalid_state)
+        );
+        assert_eq!(
+            arena.append(array, value::integer(21), kind::text),
+            Err(error::invalid_state)
+        );
+        for target in [integer, buffer] {
+            assert_eq!(
+                arena.append(target, value::text("wrong array"), kind::text),
+                Err(error::invalid_state)
+            );
+        }
+        assert_eq!(
+            arena.append(array, value::text("needs three cells"), kind::text),
+            Err(error::array_limit)
+        );
+        assert_eq!(arena.length(array), Ok(2));
+        assert!(matches!(arena.get(array, 0), Ok(value::text("first"))));
+        assert!(matches!(arena.get(array, 1), Ok(value::text("second"))));
+        assert_eq!(number(&arena, integer, 0), 17);
+        assert_eq!(number(&arena, buffer, 0), 0);
+        assert_eq!(arena.used, maximum_array_elements - 2);
+
+        let tail = arena.allocate(&[value::text("tail")], kind::text).unwrap();
+        assert_eq!(
+            arena.append(tail, value::text("last cell"), kind::text),
+            Ok(())
+        );
+        assert_eq!(
+            arena.append(tail, value::text("overflow"), kind::text),
+            Err(error::array_limit)
+        );
+        assert_eq!(arena.length(tail), Ok(2));
+        assert!(matches!(arena.get(tail, 1), Ok(value::text("last cell"))));
     }
 
     #[test]
@@ -314,7 +430,9 @@ mod tests {
             arena.allocate(&[], kind::integer),
             Err(error::array_limit)
         ));
-        arena.append(empty, 42).unwrap();
+        arena
+            .append(empty, value::integer(42), kind::integer)
+            .unwrap();
         assert_eq!(number(&arena, empty, 0), 42);
     }
 }
