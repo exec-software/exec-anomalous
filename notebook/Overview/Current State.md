@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0146](../../docs/adr/0146-qualify-bounded-v3-sse-event-option.md)
+qualifies the SSE event Option in binary v3. Antimatter's original
+`dispatch-event` helper matches the pinned VM with zero grants.
+See the
+[NIL SSE Event Option Log](../Development/2026-12-04%20NIL%20SSE%20Event%20Option%20Log.md).
+
 [ADR 0145](../../docs/adr/0145-qualify-bounded-v3-byte-substring.md)
 qualifies byte-preserving substring for SSE fragments in binary v3.
 Antimatter's original fragment helper and the NIL standard library
