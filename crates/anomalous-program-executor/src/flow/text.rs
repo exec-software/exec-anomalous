@@ -144,6 +144,16 @@ impl text_arena {
         }
     }
 
+    pub(super) fn byte(&mut self, number: i64) -> Result<text_span, error> {
+        let start = self.used;
+        let Ok(byte) = u8::try_from(number) else {
+            return Ok(text_span { start, length: 0 });
+        };
+        *self.storage.get_mut(start).ok_or(error::text_limit)? = byte;
+        self.used += 1;
+        Ok(text_span { start, length: 1 })
+    }
+
     pub(super) fn substring(
         &mut self,
         item: value<'_>,
@@ -288,6 +298,32 @@ fn equal_decoded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_preserves_every_octet_and_charges_only_valid_bytes() {
+        let mut arena = text_arena::new();
+        for byte in 0..=u8::MAX {
+            let span = arena.byte(i64::from(byte)).unwrap();
+            assert_eq!(arena.bytes(span), Ok(&[byte][..]));
+        }
+        for number in [i64::MIN, -1, 256, i64::MAX] {
+            let span = arena.byte(number).unwrap();
+            assert_eq!(arena.bytes(span), Ok(&[][..]));
+        }
+        assert_eq!(arena.used, 256);
+    }
+
+    #[test]
+    fn byte_rejects_a_full_arena_without_changing_committed_bytes() {
+        let mut arena = text_arena::new();
+        arena.used = maximum_text_bytes - 1;
+        let last = arena.byte(255).unwrap();
+        assert!(matches!(arena.byte(0), Err(error::text_limit)));
+        let empty = arena.byte(256).unwrap();
+        assert_eq!(arena.bytes(empty), Ok(&[][..]));
+        assert_eq!(arena.bytes(last), Ok(&[255][..]));
+        assert_eq!(arena.used, maximum_text_bytes);
+    }
 
     #[test]
     fn substring_preserves_raw_bytes_across_decoding_and_rejoining() {

@@ -14,6 +14,14 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 text from byte (2026-12-04)
+
+[ADR 0147](../adr/0147-qualify-bounded-v3-text-from-byte.md) adds host
+profile 30 for NIL's `text.from_byte` and its compiler wrapper.
+Both host paths match the pinned VM on all 256 byte values, UTF-8
+BOM removal, and NUL detection under a zero service ceiling.
+See the [NIL Text From Byte Log](../../notebook/Development/2026-12-04%20NIL%20Text%20From%20Byte%20Log.md).
+
 ## Bounded v3 SSE event Option (2026-12-04)
 
 [ADR 0146](../adr/0146-qualify-bounded-v3-sse-event-option.md) adds host

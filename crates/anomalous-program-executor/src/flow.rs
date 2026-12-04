@@ -360,6 +360,11 @@ impl<'a> execution_workspace<'a> {
                     let item = self.pop()?;
                     self.push(value::integer(self.text.byte_at(item, index)?))?;
                 }
+                operation::text_from_byte => {
+                    let number = self.integer()?;
+                    let span = self.text.byte(number)?;
+                    self.push(value::computed_text(span))?;
+                }
                 operation::text_byte_length => {
                     let item = self.pop()?;
                     let length =

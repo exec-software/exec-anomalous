@@ -150,3 +150,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0144: Qualify bounded v3 typed record fields](0144-qualify-bounded-v3-typed-record-fields.md) — Accepted experimental host profile 27 for the SSE decoder's text, boolean and text-array fields.
 - [0145: Qualify bounded v3 byte substring](0145-qualify-bounded-v3-byte-substring.md) — Accepted experimental host profile 28 for byte-preserving substring and SSE fragment reassembly.
 - [0146: Qualify the bounded v3 SSE event Option](0146-qualify-bounded-v3-sse-event-option.md) — Accepted experimental host profile 29 for nominal SSE event variants and record extraction.
+- [0147: Qualify bounded v3 text from byte](0147-qualify-bounded-v3-text-from-byte.md) — Accepted experimental host profile 30 for exact single-byte construction with the existing console policy.

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-29 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-30 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -80,6 +80,8 @@ enum edition_syntax {
     binary_typed_record_fields,
     #[cfg(not(target_os = "none"))]
     binary_byte_substring,
+    #[cfg(not(target_os = "none"))]
+    binary_text_from_byte,
 }
 
 impl edition_syntax {
@@ -90,7 +92,8 @@ impl edition_syntax {
             | Self::binary_immutable_arrays
             | Self::binary_text_array_append
             | Self::binary_typed_record_fields
-            | Self::binary_byte_substring => true,
+            | Self::binary_byte_substring
+            | Self::binary_text_from_byte => true,
             _ => false,
         }
     }
@@ -102,7 +105,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_text_array_append
             | Self::binary_typed_record_fields
-            | Self::binary_byte_substring => Some(operation::array_push_text),
+            | Self::binary_byte_substring
+            | Self::binary_text_from_byte => Some(operation::array_push_text),
             _ => Some(operation::array_push),
         }
     }
@@ -110,16 +114,24 @@ impl edition_syntax {
     fn typed_record_field(self, field: &str) -> Option<kind> {
         match (self, field) {
             #[cfg(not(target_os = "none"))]
-            (Self::binary_typed_record_fields | Self::binary_byte_substring, "text") => {
-                Some(kind::text)
-            }
-            #[cfg(not(target_os = "none"))]
-            (Self::binary_typed_record_fields | Self::binary_byte_substring, "bool") => {
-                Some(kind::boolean)
-            }
+            (
+                Self::binary_typed_record_fields
+                | Self::binary_byte_substring
+                | Self::binary_text_from_byte,
+                "text",
+            ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
             (
-                Self::binary_typed_record_fields | Self::binary_byte_substring,
+                Self::binary_typed_record_fields
+                | Self::binary_byte_substring
+                | Self::binary_text_from_byte,
+                "bool",
+            ) => Some(kind::boolean),
+            #[cfg(not(target_os = "none"))]
+            (
+                Self::binary_typed_record_fields
+                | Self::binary_byte_substring
+                | Self::binary_text_from_byte,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -129,7 +141,15 @@ impl edition_syntax {
     const fn byte_substring(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_byte_substring => true,
+            Self::binary_byte_substring | Self::binary_text_from_byte => true,
+            _ => false,
+        }
+    }
+
+    const fn text_from_byte(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_text_from_byte => true,
             _ => false,
         }
     }
@@ -708,6 +728,8 @@ pub enum operation {
     text_byte_at,
     /// Consume text and return its decoded byte length.
     text_byte_length,
+    /// Consume an integer and return its one-byte text, or empty text out of range.
+    text_from_byte,
     /// Consume text, a byte start and a byte length, and return the raw slice.
     text_substring,
     /// The element is always scalar `integer` or `text` in a validated plan.
@@ -1809,6 +1831,11 @@ impl<'a> validation_workspace<'a> {
             ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"] if syntax.text_byte_ops() => {
                 operation::text_byte_at
             }
+            ["INTEROP_CALL", "intrinsic", "text.from_byte", "1", "i64"]
+                if syntax.text_from_byte() =>
+            {
+                operation::text_from_byte
+            }
             ["NEW_ARRAY_LITERAL", count, element] if profile.array_forms() => {
                 let count = unsigned(count)?;
                 if count > maximum_array_literal_values {
@@ -1996,7 +2023,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_immutable_arrays
                     | edition_syntax::binary_text_array_append
                     | edition_syntax::binary_typed_record_fields
-                    | edition_syntax::binary_byte_substring,
+                    | edition_syntax::binary_byte_substring
+                    | edition_syntax::binary_text_from_byte,
                     line,
                 ) => line,
             },
@@ -2543,6 +2571,10 @@ impl<'a> validation_workspace<'a> {
                             return Err(error::syntax);
                         }
                         state.push(kind::integer)?;
+                    }
+                    operation::text_from_byte => {
+                        state.integer()?;
+                        state.push(kind::text)?;
                     }
                     operation::text_substring => {
                         state.integer()?;

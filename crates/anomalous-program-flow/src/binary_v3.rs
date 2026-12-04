@@ -28,6 +28,9 @@ pub mod text_array_append;
 /// Profile-24 v3 admission with read-only text byte operations.
 pub mod text_bytes;
 
+/// Profile-30 v3 admission with bounded text-byte construction.
+pub mod text_from_byte;
+
 /// Profile-27 v3 admission with typed record fields.
 pub mod typed_record_fields;
 
