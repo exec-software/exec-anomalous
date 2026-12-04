@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-27 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-28 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -78,6 +78,8 @@ enum edition_syntax {
     binary_text_array_append,
     #[cfg(not(target_os = "none"))]
     binary_typed_record_fields,
+    #[cfg(not(target_os = "none"))]
+    binary_byte_substring,
 }
 
 impl edition_syntax {
@@ -87,7 +89,8 @@ impl edition_syntax {
             Self::binary_text_bytes
             | Self::binary_immutable_arrays
             | Self::binary_text_array_append
-            | Self::binary_typed_record_fields => true,
+            | Self::binary_typed_record_fields
+            | Self::binary_byte_substring => true,
             _ => false,
         }
     }
@@ -97,9 +100,9 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_immutable_arrays => None,
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_array_append | Self::binary_typed_record_fields => {
-                Some(operation::array_push_text)
-            }
+            Self::binary_text_array_append
+            | Self::binary_typed_record_fields
+            | Self::binary_byte_substring => Some(operation::array_push_text),
             _ => Some(operation::array_push),
         }
     }
@@ -107,14 +110,27 @@ impl edition_syntax {
     fn typed_record_field(self, field: &str) -> Option<kind> {
         match (self, field) {
             #[cfg(not(target_os = "none"))]
-            (Self::binary_typed_record_fields, "text") => Some(kind::text),
-            #[cfg(not(target_os = "none"))]
-            (Self::binary_typed_record_fields, "bool") => Some(kind::boolean),
-            #[cfg(not(target_os = "none"))]
-            (Self::binary_typed_record_fields, "array<text>" | "array<String>") => {
-                Some(kind::array_text)
+            (Self::binary_typed_record_fields | Self::binary_byte_substring, "text") => {
+                Some(kind::text)
             }
+            #[cfg(not(target_os = "none"))]
+            (Self::binary_typed_record_fields | Self::binary_byte_substring, "bool") => {
+                Some(kind::boolean)
+            }
+            #[cfg(not(target_os = "none"))]
+            (
+                Self::binary_typed_record_fields | Self::binary_byte_substring,
+                "array<text>" | "array<String>",
+            ) => Some(kind::array_text),
             _ => None,
+        }
+    }
+
+    const fn byte_substring(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_byte_substring => true,
+            _ => false,
         }
     }
 }
@@ -692,6 +708,8 @@ pub enum operation {
     text_byte_at,
     /// Consume text and return its decoded byte length.
     text_byte_length,
+    /// Consume text, a byte start and a byte length, and return the raw slice.
+    text_substring,
     /// The element is always scalar `integer` or `text` in a validated plan.
     array_literal {
         count: usize,
@@ -1977,7 +1995,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_text_bytes
                     | edition_syntax::binary_immutable_arrays
                     | edition_syntax::binary_text_array_append
-                    | edition_syntax::binary_typed_record_fields,
+                    | edition_syntax::binary_typed_record_fields
+                    | edition_syntax::binary_byte_substring,
                     line,
                 ) => line,
             },
@@ -2248,6 +2267,9 @@ impl<'a> validation_workspace<'a> {
                             && count == 2
                         {
                             syntax.array_push().ok_or(error::unsupported)?
+                        } else if syntax.byte_substring() && name == "String__substr" && count == 3
+                        {
+                            operation::text_substring
                         } else {
                             return Err(error::unsupported);
                         }
@@ -2521,6 +2543,14 @@ impl<'a> validation_workspace<'a> {
                             return Err(error::syntax);
                         }
                         state.push(kind::integer)?;
+                    }
+                    operation::text_substring => {
+                        state.integer()?;
+                        state.integer()?;
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::text)?;
                     }
                     operation::array_literal { count, element } => {
                         let base = state.depth.checked_sub(count).ok_or(error::syntax)?;

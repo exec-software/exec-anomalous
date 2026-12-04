@@ -584,7 +584,7 @@ impl Iterator for escaped_text<'_> {
     }
 }
 
-// Only borrowed literals need decoding. Computed text is already UTF-8.
+// Only borrowed literals need escape decoding. Computed spans carry raw bytes.
 fn decode_text(
     escaped: &str,
     mut append: impl FnMut(&[u8]) -> Result<(), error>,

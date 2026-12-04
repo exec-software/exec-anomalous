@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 byte substring (2026-12-04)
+
+[ADR 0145](../adr/0145-qualify-bounded-v3-byte-substring.md) adds host
+profile 28 for the substring call used by Antimatter's SSE
+`append-line-part` helper. The original Matrix and Ny helpers match
+the pinned VM at a zero service ceiling, including byte fragments
+inside UTF-8 code points and their reassembly. See the
+[NIL Byte Substring Log](../../notebook/Development/2026-12-04%20NIL%20Byte%20Substring%20Log.md).
+
 ## Bounded v3 typed record fields (2026-12-03)
 
 [ADR 0144](../adr/0144-qualify-bounded-v3-typed-record-fields.md) adds

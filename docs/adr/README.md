@@ -148,3 +148,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0142: Qualify bounded v3 immutable arrays](0142-qualify-bounded-v3-immutable-arrays.md) — Accepted experimental host profile 25 for immutable integer and text array literals and reads.
 - [0143: Qualify bounded v3 text-array append](0143-qualify-bounded-v3-text-array-append.md) — Accepted experimental host profile 26 for typed append with alias-preserving growth.
 - [0144: Qualify bounded v3 typed record fields](0144-qualify-bounded-v3-typed-record-fields.md) — Accepted experimental host profile 27 for the SSE decoder's text, boolean and text-array fields.
+- [0145: Qualify bounded v3 byte substring](0145-qualify-bounded-v3-byte-substring.md) — Accepted experimental host profile 28 for byte-preserving substring and SSE fragment reassembly.
