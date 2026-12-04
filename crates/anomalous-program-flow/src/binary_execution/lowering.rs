@@ -264,6 +264,15 @@ fn lower_annotations(
             }
             Ok(Some(compiler_wrapper::text_byte_at))
         }
+        1 if profile.edition_syntax().text_from_byte() && name == "nil__std__text__from_byte" => {
+            if parameters != [("code", "i64")]
+                || result != "text"
+                || rows.string()? != "@intrinsic(\"text.from_byte\")"
+            {
+                return Err(error::unsupported);
+            }
+            Ok(Some(compiler_wrapper::text_from_byte))
+        }
         1 if profile.integer_text_ops() => {
             let (target, width) = match name {
                 "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
@@ -291,12 +300,13 @@ enum compiler_wrapper {
         width: &'static str,
     },
     text_byte_at,
+    text_from_byte,
 }
 
 impl compiler_wrapper {
     fn body_length(self) -> usize {
         match self {
-            Self::integer_text { .. } => 7,
+            Self::integer_text { .. } | Self::text_from_byte => 7,
             Self::text_byte_at => 9,
         }
     }
@@ -326,6 +336,18 @@ impl compiler_wrapper {
                     ("LOAD_LOCAL", &["s"]),
                     ("LOAD_LOCAL", &["index"]),
                     ("INTEROP_CALL", &["intrinsic", "text.byte_at", "2", "i64"]),
+                    ("RET", &[]),
+                ],
+            ),
+            Self::text_from_byte => verify_wrapper(
+                rows,
+                &[
+                    ("STORE_LOCAL", &["code"]),
+                    ("LOAD_LOCAL", &["code"]),
+                    ("CAST", &["i64"]),
+                    ("STORE_LOCAL", &["code"]),
+                    ("LOAD_LOCAL", &["code"]),
+                    ("INTEROP_CALL", &["intrinsic", "text.from_byte", "1", "i64"]),
                     ("RET", &[]),
                 ],
             ),
@@ -485,6 +507,13 @@ fn lower_interop_call(
         ["intrinsic", "text.byte_at", "2", "i64"] if profile.text_byte_ops() => text.put(
             format_args!("    INTEROP_CALL intrinsic text.byte_at 2 i64"),
         ),
+        ["intrinsic", "text.from_byte", "1", "i64"]
+            if profile.edition_syntax().text_from_byte() =>
+        {
+            text.put(format_args!(
+                "    INTEROP_CALL intrinsic text.from_byte 1 i64"
+            ))
+        }
         _ => Err(error::unsupported),
     }
 }
@@ -989,6 +1018,81 @@ mod tests {
             text.length = 0;
             assert_eq!(
                 lower_functions(cursor::new(data), None, &mut text, profile::v3_text_bytes),
+                Err(error::unsupported)
+            );
+        }
+    }
+
+    #[test]
+    fn from_byte_marker_requires_the_exact_compiler_wrapper() {
+        let name = "nil__std__text__from_byte";
+        let marker = "@intrinsic(\"text.from_byte\")";
+        let mut body: [(&str, &[&str]); 7] = [
+            ("STORE_LOCAL", &["code"]),
+            ("LOAD_LOCAL", &["code"]),
+            ("CAST", &["i64"]),
+            ("STORE_LOCAL", &["code"]),
+            ("LOAD_LOCAL", &["code"]),
+            ("INTEROP_CALL", &["intrinsic", "text.from_byte", "1", "i64"]),
+            ("RET", &[]),
+        ];
+        let mut scratch = [0; 512];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        let good = wrapper_function(name, &["code: i64"], "text", marker, &body);
+        lower_functions(
+            cursor::new(&good),
+            None,
+            &mut text,
+            profile::v3_text_from_byte,
+        )
+        .unwrap();
+        let decoded = core::str::from_utf8(&text.scratch[..text.length]).unwrap();
+        assert!(decoded.contains("    INTEROP_CALL intrinsic text.from_byte 1 i64 ; line 19\n"));
+        assert!(!decoded.contains(marker));
+        text.length = 0;
+        assert_eq!(
+            lower_functions(
+                cursor::new(&good),
+                None,
+                &mut text,
+                profile::v3_event_option
+            ),
+            Err(error::unsupported)
+        );
+        let bad_name = wrapper_function("other", &["code: i64"], "text", marker, &body);
+        let bad_marker = wrapper_function(
+            name,
+            &["code: i64"],
+            "text",
+            "@intrinsic(\"text.byte_at\")",
+            &body,
+        );
+        let bad_parameter = wrapper_function(name, &["value: i64"], "text", marker, &body);
+        let bad_result = wrapper_function(name, &["code: i64"], "i64", marker, &body);
+        let mut console_body = body;
+        console_body[5] = ("CALL", &["println", "1"]);
+        let bad_console = wrapper_function(name, &["code: i64"], "text", marker, &console_body);
+        body[2] = ("CAST", &["i32"]);
+        let bad_cast = wrapper_function(name, &["code: i64"], "text", marker, &body);
+        for data in [
+            &bad_name,
+            &bad_marker,
+            &bad_parameter,
+            &bad_result,
+            &bad_console,
+            &bad_cast,
+        ] {
+            text.length = 0;
+            assert_eq!(
+                lower_functions(
+                    cursor::new(data),
+                    None,
+                    &mut text,
+                    profile::v3_text_from_byte
+                ),
                 Err(error::unsupported)
             );
         }

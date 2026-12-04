@@ -452,6 +452,80 @@ fn text_bytes_edition(body: &[(&str, &[&str])]) -> Vec<u8> {
 }
 
 #[test]
+fn text_from_byte_admission_binds_wire_and_requires_no_grant() {
+    use binary_v3::{event_option, text_from_byte};
+
+    checked(|| {
+        let edition = text_bytes_edition(&[
+            ("PUSH_CONST", &["255"]),
+            ("INTEROP_CALL", &["intrinsic", "text.from_byte", "1", "i64"]),
+            ("STRLEN", &[]),
+            ("RET", &[]),
+        ]);
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut prior_scratch = vec![0; maximum_decoded_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut build_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            event_option::encode(&edition, &mut image, &mut prior_scratch, &mut workspace),
+            Err(error::unsupported)
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let size = text_from_byte::encode(&edition, &mut image, &mut build_scratch, &mut workspace)
+            .unwrap();
+        let package = &image[..size];
+        assert_eq!(
+            event_option::admit(package, 0, &mut scratch, &mut workspace).err(),
+            Some(error::profile)
+        );
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let witness =
+            text_from_byte::admit(package, 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 30);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+        let operation = witness.program().instructions()[1];
+        assert_eq!(operation.operation, operation::text_from_byte);
+        assert_eq!(operation.line, 11);
+    });
+}
+
+#[test]
+fn text_from_byte_admission_requires_a_typed_integer_operand() {
+    use binary_v3::text_from_byte;
+
+    checked(|| {
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        for operand in [
+            &[][..],
+            &[("PUSH_CONST_STR", &["S0"][..])][..],
+            &[("PUSH_CONST", &["1"][..]), ("CAST", &["bool"][..])][..],
+        ] {
+            let mut instructions = operand.to_vec();
+            instructions.extend([
+                (
+                    "INTEROP_CALL",
+                    &["intrinsic", "text.from_byte", "1", "i64"][..],
+                ),
+                ("STRLEN", &[][..]),
+                ("RET", &[][..]),
+            ]);
+            let edition = text_bytes_edition(&instructions);
+            let mut scratch = vec![0; maximum_decoded_bytes];
+            let mut workspace = validation_workspace::new();
+            assert_eq!(
+                text_from_byte::encode(&edition, &mut image, &mut scratch, &mut workspace),
+                Err(error::syntax)
+            );
+            assert!(image.iter().all(|&byte| byte == 0xa5));
+        }
+    });
+}
+
+#[test]
 fn text_byte_operations_bind_the_wire_edition_and_require_no_grant() {
     use binary_v3::{integer_text, text_bytes};
 

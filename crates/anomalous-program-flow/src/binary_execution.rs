@@ -24,6 +24,7 @@ pub(super) enum profile {
     v3_typed_record_fields,
     v3_byte_substring,
     v3_event_option,
+    v3_text_from_byte,
 }
 
 impl profile {
@@ -38,6 +39,7 @@ impl profile {
             Self::v3_typed_record_fields => 27,
             Self::v3_byte_substring => 28,
             Self::v3_event_option => 29,
+            Self::v3_text_from_byte => 30,
         }
     }
 
@@ -51,7 +53,8 @@ impl profile {
             | Self::v3_text_array_append
             | Self::v3_typed_record_fields
             | Self::v3_byte_substring
-            | Self::v3_event_option => version::v3,
+            | Self::v3_event_option
+            | Self::v3_text_from_byte => version::v3,
         }
     }
 
@@ -65,6 +68,7 @@ impl profile {
                 | Self::v3_typed_record_fields
                 | Self::v3_byte_substring
                 | Self::v3_event_option
+                | Self::v3_text_from_byte
         )
     }
 
@@ -77,6 +81,7 @@ impl profile {
                 | Self::v3_typed_record_fields
                 | Self::v3_byte_substring
                 | Self::v3_event_option
+                | Self::v3_text_from_byte
         )
     }
 
@@ -88,11 +93,12 @@ impl profile {
                 | Self::v3_typed_record_fields
                 | Self::v3_byte_substring
                 | Self::v3_event_option
+                | Self::v3_text_from_byte
         )
     }
 
     const fn event_option(self) -> bool {
-        matches!(self, Self::v3_event_option)
+        matches!(self, Self::v3_event_option | Self::v3_text_from_byte)
     }
 
     const fn edition_syntax(self) -> edition_syntax {
@@ -104,6 +110,7 @@ impl profile {
             Self::v3_byte_substring | Self::v3_event_option => {
                 edition_syntax::binary_byte_substring
             }
+            Self::v3_text_from_byte => edition_syntax::binary_text_from_byte,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }
