@@ -1,11 +1,16 @@
-//! Exact binary representations of the SSE event and batch choices.
+//! Exact binary representations of the bounded standard-library choices.
 
-use super::{bounded_count, cursor, error, writer};
+use super::{bounded_count, cursor, error, profile, writer};
 use crate::choice_records::{sse_event_array, sse_feed_result_schema};
 
 pub(super) const event: &str = "nilweb::http::sse::sse_event";
 pub(super) const schema: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 pub(super) const signature: &str = "Option<nilweb::http::sse::sse_event>";
+const chat_packet: &str = "antimatter::chat_protocol::Chat_packet";
+pub(super) const chat_packet_result_schema: &str =
+    "nil::std::core::Result<antimatter::chat_protocol::Chat_packet,text>";
+pub(super) const chat_packet_result_signature: &str =
+    "Result<antimatter::chat_protocol::Chat_packet,text>";
 pub(super) const aliases: [&str; 2] = [
     "nilweb::http::sse::Option_nilweb__http__sse__sse_event_",
     "antimatter::main::Option_nilweb__http__sse__sse_event_",
@@ -19,22 +24,33 @@ pub(super) fn lower_schema(
     rows: &mut cursor<'_>,
     text: &mut writer<'_>,
     alias_records: [bool; aliases.len()],
-    sse_feed: bool,
+    profile: profile,
 ) -> Result<(), error> {
-    let count = bounded_count(rows, 3 + usize::from(sse_feed))?;
+    let count = bounded_count(
+        rows,
+        3 + usize::from(profile.sse_feed()) + usize::from(profile.chat_packet_results()),
+    )?;
     if count == 0 {
         return Ok(());
     }
     let mut canonical = false;
     let mut alias = None;
     let mut batch = false;
+    let mut packet = false;
     for _ in 0..count {
         let name = rows.string()?;
-        if sse_feed && name == sse_feed_result_schema {
-            if core::mem::replace(&mut batch, true)
+        let result = match name {
+            sse_feed_result_schema if profile.sse_feed() => Some((&mut batch, sse_event_array)),
+            chat_packet_result_schema if profile.chat_packet_results() => {
+                Some((&mut packet, chat_packet))
+            }
+            _ => None,
+        };
+        if let Some((seen, ok)) = result {
+            if core::mem::replace(seen, true)
                 || rows.u32()? != 2
                 || rows.string()? != "Ok"
-                || rows.string()? != sse_event_array
+                || rows.string()? != ok
                 || rows.string()? != "Error"
                 || rows.string()? != "text"
             {
@@ -61,7 +77,7 @@ pub(super) fn lower_schema(
             return Err(error::syntax);
         }
     }
-    if count - usize::from(batch) > 3 {
+    if count - usize::from(batch) - usize::from(packet) > 3 {
         return Err(error::limit);
     }
     if alias.is_some() && !canonical {
@@ -75,10 +91,15 @@ pub(super) fn lower_schema(
             "enum {schema}\n    Some: {event}\n    None\nend enum\n"
         ))?;
     }
-    if batch {
-        text.put(format_args!(
-            "enum {sse_feed_result_schema}\n    Ok: {sse_event_array}\n    Error: text\nend enum\n"
-        ))?;
+    for (present, layout, ok) in [
+        (batch, sse_feed_result_schema, sse_event_array),
+        (packet, chat_packet_result_schema, chat_packet),
+    ] {
+        if present {
+            text.put(format_args!(
+                "enum {layout}\n    Ok: {ok}\n    Error: text\nend enum\n"
+            ))?;
+        }
     }
     Ok(())
 }
@@ -88,7 +109,7 @@ pub(super) fn lower_instruction(
     text: &mut writer<'_>,
     opcode: &str,
     count: u32,
-    sse_feed: bool,
+    profile: profile,
 ) -> Result<(), error> {
     let (tag, arity) = match (opcode, count) {
         ("NEW_VARIANT", 4) => (Some(rows.string()?), Some(rows.string()?)),
@@ -99,7 +120,10 @@ pub(super) fn lower_instruction(
     let layout = rows.string()?;
     let valid_tags = match layout {
         schema => ["Option::Some", "Option::None"],
-        sse_feed_result_schema if sse_feed => ["Result::Ok", "Result::Error"],
+        sse_feed_result_schema if profile.sse_feed() => ["Result::Ok", "Result::Error"],
+        chat_packet_result_schema if profile.chat_packet_results() => {
+            ["Result::Ok", "Result::Error"]
+        }
         _ => return Err(error::unsupported),
     };
     if tag.is_some_and(|tag| !valid_tags.contains(&tag)) {
@@ -109,8 +133,10 @@ pub(super) fn lower_instruction(
     let (expected_tag, expected_arity) = match (layout, payload) {
         (schema, event) => ("Option::Some", "1"),
         (schema, "void") if tag.is_some() => ("Option::None", "0"),
-        (sse_feed_result_schema, sse_event_array) => ("Result::Ok", "1"),
-        (sse_feed_result_schema, "text") => ("Result::Error", "1"),
+        (sse_feed_result_schema, sse_event_array) | (chat_packet_result_schema, chat_packet) => {
+            ("Result::Ok", "1")
+        }
+        (sse_feed_result_schema | chat_packet_result_schema, "text") => ("Result::Error", "1"),
         _ => return Err(error::syntax),
     };
     if tag.is_some_and(|tag| tag != expected_tag)

@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 chat packet Results (2026-12-14)
+
+Host profile 36 qualifies Antimatter's nominal `Result<Chat_packet,text>`.
+The original `accept-packet` callback matches the pinned VM on
+packet and decoder-error paths with bounded decoder and settlement
+stubs. Both host paths use a zero service ceiling.
+[ADR 0153](../adr/0153-qualify-bounded-v3-chat-packet-results.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Packet%20Results%20Log.md)
+
 ## Bounded v3 chat event arrays (2026-12-14)
 
 Host profile 35 qualifies the nominal `Chat_turn.events` field. The original
