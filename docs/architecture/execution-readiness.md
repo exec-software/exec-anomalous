@@ -14,6 +14,14 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 accept-stream conditions (2026-12-14)
+
+[ADR 0151](../adr/0151-qualify-bounded-v3-accept-stream-conditions.md)
+adds host profile 34 for the retained Antimatter SSE predicates.
+The pinned VM and both host paths agree on bytewise text inequality
+and the compiled short-circuit branch at a zero service ceiling. See
+the [NIL SSE Stream Conditions Log](../../notebook/Development/2026-12-14%20NIL%20SSE%20Stream%20Conditions%20Log.md).
+
 ## Bounded v3 SSE batch Result helpers (2026-12-14)
 
 [ADR 0150](../adr/0150-qualify-bounded-v3-sse-batch-helpers.md) adds

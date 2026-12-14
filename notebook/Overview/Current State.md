@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+[ADR 0151](../../docs/adr/0151-qualify-bounded-v3-accept-stream-conditions.md)
+qualifies the original Antimatter SSE branch conditions in bounded
+binary v3. The retained text comparisons and short-circuit branch
+match the pinned VM with zero grants. See the
+[NIL SSE Stream Conditions Log](../Development/2026-12-14%20NIL%20SSE%20Stream%20Conditions%20Log.md).
+
 [ADR 0150](../../docs/adr/0150-qualify-bounded-v3-sse-batch-helpers.md)
 qualifies Antimatter's original SSE Result helpers in bounded binary
 v3. Both host paths extract the event array or error text and report

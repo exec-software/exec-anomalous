@@ -576,11 +576,12 @@ impl<'a> execution_workspace<'a> {
                     };
                     self.push(value::integer(i64::from(result)))?;
                 }
-                operation::text_equal => {
+                operation::text_equal | operation::text_not_equal => {
                     let right = self.pop()?;
                     let left = self.pop()?;
                     let equal = self.text.equal(left, right)?;
-                    self.push(value::integer(i64::from(equal)))?;
+                    let result = equal == matches!(instruction.operation, operation::text_equal);
+                    self.push(value::integer(i64::from(result)))?;
                 }
                 operation::not => {
                     let condition = self.condition()?;

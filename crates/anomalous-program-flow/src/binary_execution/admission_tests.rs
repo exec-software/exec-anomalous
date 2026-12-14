@@ -1495,6 +1495,67 @@ fn panic_admission_prefers_local_and_declared_targets() {
     });
 }
 
+#[test]
+fn stream_condition_rechecks_a_local_after_late_predecessor_widening() {
+    use binary_v3::{accept_stream_conditions, sse_batch_helpers};
+
+    checked(|| {
+        let local = &["$ny.temp.logical_and.0"][..];
+        let prefix: &[(&str, &[&str])] = &[
+            ("PUSH_CONST", &["0"]),
+            ("JMP_IF", &["boolean_path"]),
+            ("PUSH_CONST", &["0"]),
+            ("STORE_LOCAL", local),
+            ("JMP", &["joined"]),
+            ("LABEL", &["boolean_path"]),
+            ("PUSH_CONST", &["1"]),
+            ("CAST", &["bool"]),
+            ("STORE_LOCAL", local),
+            // Delay the second predecessor until the join has been visited.
+            ("JMP", &["first_delay"]),
+            ("LABEL", &["first_delay"]),
+            ("JMP", &["second_delay"]),
+            ("LABEL", &["second_delay"]),
+            ("JMP", &["joined"]),
+            ("LABEL", &["joined"]),
+            ("LOAD_LOCAL", local),
+        ];
+        let branch = &[
+            ("JMP_IF_NOT", &["branch_end"][..]),
+            ("PUSH_CONST", &["1"]),
+            ("RET", &[]),
+            ("LABEL", &["branch_end"]),
+            ("PUSH_CONST", &["0"]),
+            ("RET", &[]),
+        ][..];
+        let valid = text_bytes_edition(&[prefix, branch].concat());
+        let escaping =
+            text_bytes_edition(&[prefix, &[("CAST", &["i64"][..]), ("RET", &[])]].concat());
+        let mut image = vec![0; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            sse_batch_helpers::encode(&valid, &mut image, &mut scratch, &mut workspace),
+            Err(error::syntax)
+        );
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        assert_eq!(
+            accept_stream_conditions::encode(&escaping, &mut image, &mut scratch, &mut workspace,),
+            Err(error::syntax)
+        );
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let length =
+            accept_stream_conditions::encode(&valid, &mut image, &mut scratch, &mut workspace)
+                .unwrap();
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let witness =
+            accept_stream_conditions::admit(&image[..length], 0, &mut scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(witness.profile(), 34);
+        assert_eq!(witness.required_services(), 0);
+    });
+}
+
 const sse_event: &str = "nilweb::http::sse::sse_event";
 const sse_event_option: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 const sse_event_option_alias: &str = "nilweb::http::sse::Option_nilweb__http__sse__sse_event_";

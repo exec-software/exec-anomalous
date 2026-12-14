@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-33 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-34 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -90,6 +90,8 @@ enum edition_syntax {
     binary_sse_feed,
     #[cfg(not(target_os = "none"))]
     binary_sse_batch_helpers,
+    #[cfg(not(target_os = "none"))]
+    binary_accept_stream_conditions,
 }
 
 impl edition_syntax {
@@ -104,7 +106,8 @@ impl edition_syntax {
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
-            | Self::binary_sse_batch_helpers => true,
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -120,9 +123,9 @@ impl edition_syntax {
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line => Some(operation::array_push_text),
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_feed | Self::binary_sse_batch_helpers => {
-                Some(operation::array_push_text_or_record)
-            }
+            Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -136,7 +139,8 @@ impl edition_syntax {
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
-                | Self::binary_sse_batch_helpers,
+                | Self::binary_sse_batch_helpers
+                | Self::binary_accept_stream_conditions,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -146,7 +150,8 @@ impl edition_syntax {
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
-                | Self::binary_sse_batch_helpers,
+                | Self::binary_sse_batch_helpers
+                | Self::binary_accept_stream_conditions,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -156,7 +161,8 @@ impl edition_syntax {
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
-                | Self::binary_sse_batch_helpers,
+                | Self::binary_sse_batch_helpers
+                | Self::binary_accept_stream_conditions,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -170,7 +176,8 @@ impl edition_syntax {
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
-            | Self::binary_sse_batch_helpers => true,
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -181,7 +188,8 @@ impl edition_syntax {
             Self::binary_text_from_byte
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
-            | Self::binary_sse_batch_helpers => true,
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -191,7 +199,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_sse_process_line
             | Self::binary_sse_feed
-            | Self::binary_sse_batch_helpers => true,
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -199,7 +208,9 @@ impl edition_syntax {
     const fn sse_feed(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_feed | Self::binary_sse_batch_helpers => true,
+            Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -207,7 +218,15 @@ impl edition_syntax {
     const fn sse_batch_helpers(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_batch_helpers => true,
+            Self::binary_sse_batch_helpers | Self::binary_accept_stream_conditions => true,
+            _ => false,
+        }
+    }
+
+    const fn accept_stream_conditions(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_accept_stream_conditions => true,
             _ => false,
         }
     }
@@ -851,6 +870,7 @@ pub enum operation {
     compare(&'static str),
     /// Compare decoded text, producing the existing integer comparison result.
     text_equal,
+    text_not_equal,
     cast(&'static str),
     negate(&'static str),
     not,
@@ -1776,7 +1796,7 @@ impl<'a> validation_workspace<'a> {
             self.plan.classes.reset();
         }
         self.resolve(profile, syntax)?;
-        self.validate_flow(profile)
+        self.validate_flow(profile, syntax)
     }
 
     fn local(
@@ -2098,7 +2118,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_text_from_byte
                     | edition_syntax::binary_sse_process_line
                     | edition_syntax::binary_sse_feed
-                    | edition_syntax::binary_sse_batch_helpers,
+                    | edition_syntax::binary_sse_batch_helpers
+                    | edition_syntax::binary_accept_stream_conditions,
                     line,
                 ) => line,
             },
@@ -2518,7 +2539,11 @@ impl<'a> validation_workspace<'a> {
         Ok(())
     }
 
-    fn validate_flow(&mut self, profile: parse_profile) -> Result<(), error> {
+    fn validate_flow(
+        &mut self,
+        profile: parse_profile,
+        syntax: edition_syntax,
+    ) -> Result<(), error> {
         for index in 0..self.plan.function_count {
             let function = &self.plan.functions[index];
             let start = function.start;
@@ -2528,6 +2553,7 @@ impl<'a> validation_workspace<'a> {
             }
             self.enqueue(start, &state, profile)?;
         }
+        let stream_conditions = syntax.accept_stream_conditions();
         let mut transfers = 0;
         while self.queue_length != 0 {
             let block = self.queue[self.queue_head];
@@ -2756,16 +2782,20 @@ impl<'a> validation_workspace<'a> {
                         let value = match state.locals[index].ok_or(error::syntax)? {
                             local_type::exact(value) => value,
                             local_type::boolean_integer => {
-                                if pc + 1 >= function_end
-                                    || self.plan.instructions[pc + 1].operation
-                                        != operation::scalar_cast(scalar_cast::boolean)
-                                {
+                                if pc + 1 >= end {
                                     return Err(error::syntax);
                                 }
-                                // No label or alternate entry can separate this
-                                // pair. Both runtime kinds are admitted CAST bool
-                                // inputs, and integer 0/1 is checked at execution.
-                                // Only the exact cast result can leave the pair.
+                                match self.plan.instructions[pc + 1].operation {
+                                    operation::scalar_cast(scalar_cast::boolean) => {}
+                                    // Local identifiers already require a canonical
+                                    // counter. This adjacent branch consumes the
+                                    // value immediately and accepts both runtime kinds.
+                                    operation::branch { nonzero: false, .. }
+                                        if stream_conditions
+                                            && self.plan.functions[owner].local_names[index]
+                                                .starts_with("$ny.temp.logical_and.") => {}
+                                    _ => return Err(error::syntax),
+                                }
                                 kind::boolean
                             }
                         };
@@ -2792,20 +2822,27 @@ impl<'a> validation_workspace<'a> {
                         state.truth(profile)?;
                         state.push(kind::integer)?;
                     }
-                    operation::compare("CMP_EQ") if profile.choice_record_forms() => {
+                    operation::compare(opcode @ ("CMP_EQ" | "CMP_NE"))
+                        if profile.choice_record_forms()
+                            && (opcode == "CMP_EQ" || stream_conditions) =>
+                    {
                         let right = state.pop()?;
                         match (state.pop()?, right) {
                             (kind::integer, kind::integer) => {}
                             (kind::text, kind::text) => {
                                 // Exact stack joins make the specialization
                                 // stable across subsequent worklist visits.
-                                self.plan.instructions[pc].operation = operation::text_equal;
+                                self.plan.instructions[pc].operation = if opcode == "CMP_EQ" {
+                                    operation::text_equal
+                                } else {
+                                    operation::text_not_equal
+                                };
                             }
                             _ => return Err(error::syntax),
                         }
                         state.push(kind::integer)?;
                     }
-                    operation::text_equal => {
+                    operation::text_equal | operation::text_not_equal => {
                         if state.pop()? != kind::text || state.pop()? != kind::text {
                             return Err(error::syntax);
                         }
