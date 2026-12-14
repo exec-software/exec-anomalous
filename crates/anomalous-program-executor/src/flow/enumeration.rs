@@ -12,6 +12,7 @@ enum enum_payload<'a> {
     computed_text(text_span),
     record(record_handle),
     record_array(array_handle),
+    boolean(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,7 @@ impl<'a> enum_value<'a> {
         let payload = match payload {
             None => None,
             Some(value::integer(number)) => Some(enum_payload::integer(number)),
+            Some(value::boolean(flag)) => Some(enum_payload::boolean(flag)),
             Some(value::text(escaped)) => Some(enum_payload::text(escaped)),
             Some(value::computed_text(span)) => Some(enum_payload::computed_text(span)),
             Some(value::record(handle)) => Some(enum_payload::record(handle)),
@@ -81,6 +83,7 @@ impl<'a> enum_value<'a> {
     pub(super) fn validate(self, program: &program<'_>) -> Result<Option<value<'a>>, error> {
         let leaf = self.payload.map(|payload| match payload {
             enum_payload::integer(number) => value::integer(number),
+            enum_payload::boolean(flag) => value::boolean(flag),
             enum_payload::text(escaped) => value::text(escaped),
             enum_payload::computed_text(span) => value::computed_text(span),
             enum_payload::record(handle) => value::record(handle),

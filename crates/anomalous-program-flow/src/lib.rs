@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-37 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-38 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -97,6 +97,8 @@ enum edition_syntax {
     binary_chat_event_arrays,
     #[cfg(not(target_os = "none"))]
     binary_nildata_request,
+    #[cfg(not(target_os = "none"))]
+    binary_chat_json_decoder,
 }
 
 impl edition_syntax {
@@ -114,7 +116,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -134,7 +137,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => Some(operation::array_push_text_or_record),
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -151,7 +155,8 @@ impl edition_syntax {
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
-                | Self::binary_nildata_request,
+                | Self::binary_nildata_request
+                | Self::binary_chat_json_decoder,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -164,7 +169,8 @@ impl edition_syntax {
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
-                | Self::binary_nildata_request,
+                | Self::binary_nildata_request
+                | Self::binary_chat_json_decoder,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -177,7 +183,8 @@ impl edition_syntax {
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
-                | Self::binary_nildata_request,
+                | Self::binary_nildata_request
+                | Self::binary_chat_json_decoder,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -194,7 +201,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -208,7 +216,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -221,7 +230,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -233,7 +243,8 @@ impl edition_syntax {
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -244,7 +255,8 @@ impl edition_syntax {
             Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -254,7 +266,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
-            | Self::binary_nildata_request => true,
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -262,7 +275,9 @@ impl edition_syntax {
     const fn chat_event_arrays(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_chat_event_arrays | Self::binary_nildata_request => true,
+            Self::binary_chat_event_arrays
+            | Self::binary_nildata_request
+            | Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -270,7 +285,15 @@ impl edition_syntax {
     const fn nildata_request(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_nildata_request => true,
+            Self::binary_nildata_request | Self::binary_chat_json_decoder => true,
+            _ => false,
+        }
+    }
+
+    const fn chat_json_decoder(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_chat_json_decoder => true,
             _ => false,
         }
     }
@@ -861,6 +884,10 @@ pub enum operation {
     /// Consume an integer and return its one-byte text, or empty text out of range.
     text_from_byte,
     nildata_request,
+    /// Consume text and return the declared Result<i64,text> layout.
+    convert_try_to_i64 {
+        layout: u8,
+    },
     /// Consume text, a byte start and a byte length, and return the raw slice.
     text_substring,
     /// Elements are integers, text, or exact nominal SSE event records.
@@ -1985,6 +2012,15 @@ impl<'a> validation_workspace<'a> {
                 "4",
                 "array<text>",
             ] if syntax.nildata_request() => operation::nildata_request,
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "convert.try_to_i64",
+                "1",
+                choice_records::i64_result_schema,
+            ] if syntax.chat_json_decoder() => operation::convert_try_to_i64 {
+                layout: self.enum_reference(choice_records::i64_result_schema, profile, syntax)?,
+            },
             ["NEW_ARRAY_LITERAL", count, element] if profile.array_forms() => {
                 let count = unsigned(count)?;
                 if count > maximum_array_literal_values {
@@ -2188,7 +2224,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_sse_batch_helpers
                     | edition_syntax::binary_accept_stream_conditions
                     | edition_syntax::binary_chat_event_arrays
-                    | edition_syntax::binary_nildata_request,
+                    | edition_syntax::binary_nildata_request
+                    | edition_syntax::binary_chat_json_decoder,
                     line,
                 ) => line,
             },
@@ -2324,26 +2361,23 @@ impl<'a> validation_workspace<'a> {
     }
 
     fn resolve_choice_variants(&mut self, syntax: edition_syntax) -> Result<(), error> {
-        let records = &self.plan.records[..self.plan.record_count];
-        let sse_option = self
-            .plan
-            .enum_layouts()
-            .iter()
-            .position(|layout| {
-                layout.choice == Some(choice_records::choice::option(choice_records::sse_event))
-            })
-            .map(|index| kind::enumeration(index as u8));
-        for layout in &mut self.plan.enumerations[..self.plan.enumeration_count] {
-            let Some(choice) = layout.choice else {
+        for owner in 0..self.plan.enumeration_count {
+            let Some(choice) = self.plan.enumerations[owner].choice else {
                 continue;
             };
             let variants = choice.variants();
-            for variant in &mut layout.variants[..layout.variant_count] {
+            for index in 0..self.plan.enumerations[owner].variant_count {
+                let name = self.plan.enumerations[owner].variants[index].name;
                 let (_, payload) = variants
                     .iter()
-                    .find(|(name, _)| *name == variant.name)
+                    .find(|(expected, _)| *expected == name)
                     .ok_or(error::syntax)?;
-                variant.payload_kind = choice_payload_kind(*payload, records, sse_option, syntax)?;
+                self.plan.enumerations[owner].variants[index].payload_kind = choice_payload_kind(
+                    *payload,
+                    self.plan.record_layouts(),
+                    self.plan.enum_layouts(),
+                    syntax,
+                )?;
             }
         }
         Ok(())
@@ -2778,6 +2812,12 @@ impl<'a> validation_workspace<'a> {
                             }
                         }
                         state.push(kind::array_text)?;
+                    }
+                    operation::convert_try_to_i64 { layout } => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::enumeration(layout))?;
                     }
                     operation::text_substring => {
                         state.integer()?;
@@ -3445,9 +3485,16 @@ fn instruction_fields(
         if !field.contains(',') {
             continue;
         }
-        let choice_operand = match fields[0] {
-            "NEW_VARIANT" => Some(3),
-            "IS_VARIANT" | "UNWRAP_VARIANT" => Some(2),
+        let choice_operand = match &fields[..count] {
+            ["NEW_VARIANT", ..] => Some(3),
+            ["IS_VARIANT" | "UNWRAP_VARIANT", ..] => Some(2),
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "convert.try_to_i64",
+                "1",
+                choice_records::i64_result_schema,
+            ] if syntax.chat_json_decoder() => Some(4),
             _ => None,
         };
         if !profile.choice_record_forms()
@@ -3575,15 +3622,19 @@ fn enum_signature_index(
 fn choice_payload_kind(
     value: Option<&str>,
     records: &[record_layout<'_>],
-    sse_option: Option<kind>,
+    enumerations: &[enum_layout<'_>],
     syntax: edition_syntax,
 ) -> Result<Option<kind>, error> {
     match value {
         None => Ok(None),
         Some("i64") => Ok(Some(kind::integer)),
         Some("text") => Ok(Some(kind::text)),
+        Some("bool") if syntax.chat_json_decoder() => Ok(Some(kind::boolean)),
         Some(choice_records::sse_option_signature) => {
-            sse_option.map(Some).ok_or(error::unsupported)
+            choice_option_kind(choice_records::sse_event, enumerations).map(Some)
+        }
+        Some(choice_records::value_option_signature) if syntax.chat_json_decoder() => {
+            choice_option_kind(choice_records::nildata_value, enumerations).map(Some)
         }
         Some(choice_records::sse_event_array) if syntax.sse_feed() => {
             sse_event_array_kind(records).map(Some)
@@ -3594,6 +3645,13 @@ fn choice_payload_kind(
             .map(|index| Some(kind::record(index as u8)))
             .ok_or(error::unsupported),
     }
+}
+fn choice_option_kind(element: &str, enumerations: &[enum_layout<'_>]) -> Result<kind, error> {
+    enumerations
+        .iter()
+        .position(|layout| layout.choice == Some(choice_records::choice::option(element)))
+        .map(|index| kind::enumeration(index as u8))
+        .ok_or(error::unsupported)
 }
 fn sse_event_array_kind(records: &[record_layout<'_>]) -> Result<kind, error> {
     records

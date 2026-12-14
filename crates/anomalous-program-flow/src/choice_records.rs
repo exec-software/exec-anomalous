@@ -25,6 +25,21 @@ pub(super) const sse_feed_result_signature: &str =
 pub(super) const sse_feed_result_schema: &str =
     "nil::std::core::Result<array<nilweb::http::sse::sse_event>,text>";
 const sse_feed_result: choice<'static> = choice::result(sse_event_array, "text");
+pub(super) const nildata_value: &str = "nil::std::nildata::Value";
+#[cfg(not(target_os = "none"))]
+pub(super) const value_option_schema: &str = "nil::std::core::Option<nil::std::nildata::Value>";
+pub(super) const value_option_signature: &str = "Option<nil::std::nildata::Value>";
+pub(super) const value_option_result_schema: &str =
+    "nil::std::core::Result<nil::std::core::Option<nil::std::nildata::Value>,text>";
+pub(super) const value_option_result_signature: &str =
+    "Result<Option<nil::std::nildata::Value>,text>";
+pub(super) const bool_result_schema: &str = "nil::std::core::Result<bool,text>";
+pub(super) const bool_result_signature: &str = "Result<bool,text>";
+pub(super) const i64_result_schema: &str = "nil::std::core::Result<i64,text>";
+#[cfg(not(target_os = "none"))]
+pub(super) const i64_result_signature: &str = "Result<i64,text>";
+const value_option_result: choice<'static> = choice::result(value_option_signature, "text");
+const bool_result: choice<'static> = choice::result("bool", "text");
 
 /// Validate completely before publishing any output bytes.
 pub fn encode<'a>(
@@ -66,6 +81,13 @@ impl<'a> choice<'a> {
 }
 
 pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    if syntax.chat_json_decoder() {
+        match name {
+            value_option_result_schema => return Ok(Some(value_option_result)),
+            bool_result_schema => return Ok(Some(bool_result)),
+            _ => {}
+        }
+    }
     if syntax.sse_process_line() && name == sse_result_schema {
         return Ok(Some(sse_result));
     }
@@ -83,6 +105,13 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
 }
 
 pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    if syntax.chat_json_decoder() {
+        match name {
+            value_option_result_signature => return Ok(Some(value_option_result)),
+            bool_result_signature => return Ok(Some(bool_result)),
+            _ => {}
+        }
+    }
     if syntax.sse_process_line() && name == sse_result_signature {
         return Ok(Some(sse_result));
     }

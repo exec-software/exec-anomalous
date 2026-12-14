@@ -151,6 +151,10 @@ required-features = ["host_conformance"]
 name = "program_binary_v3_nildata_request_conformance_probe"
 required-features = ["host_conformance"]
 
+[[example]]
+name = "program_binary_v3_chat_json_decoder_conformance_probe"
+required-features = ["host_conformance"]
+
 [dependencies]
 anomalous-program-manifest = { workspace = true, features = ["execution_view"] }
 anomalous-native-runtime.workspace = true

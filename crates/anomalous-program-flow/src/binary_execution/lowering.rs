@@ -6,7 +6,10 @@ use core::fmt::{self, Write};
 
 use super::profile;
 use crate::binary_framing::{cursor, framing, section, version};
-use crate::choice_records::{sse_event_array, sse_feed_result_schema, sse_feed_result_signature};
+use crate::choice_records::{
+    i64_result_schema, i64_result_signature, sse_event_array, sse_feed_result_schema,
+    sse_feed_result_signature,
+};
 use crate::{
     error, generated_fallthrough_marker, identifier, maximum_constants,
     maximum_declared_record_fields, maximum_edition_bytes, maximum_functions, maximum_instructions,
@@ -100,6 +103,7 @@ fn lower_records(
     let count = bounded_count(&mut rows, maximum_record_layouts)?;
     let mut total_fields = 0;
     let mut alias_records = [false; event_option::aliases.len()];
+    let mut value_alias_records = [false; event_option::value_aliases.len()];
     let syntax = profile.edition_syntax();
     text.put(format_args!("# Struct definitions\n"))?;
     for _ in 0..count {
@@ -109,6 +113,11 @@ fn lower_records(
             && let Some(index) = event_option::alias_index(name)
         {
             alias_records[index] = true;
+        }
+        if profile.chat_json_decoder()
+            && let Some(index) = event_option::value_alias_index(name)
+        {
+            value_alias_records[index] = true;
         }
         let field_count = bounded_count(&mut rows, maximum_record_fields)?;
         total_fields += field_count;
@@ -130,7 +139,7 @@ fn lower_records(
         text.put(format_args!("end struct\n"))?;
     }
     if profile.event_option() {
-        event_option::lower_schema(&mut rows, text, alias_records, profile)?;
+        event_option::lower_schema(&mut rows, text, alias_records, value_alias_records, profile)?;
     } else {
         empty_table(&mut rows)?;
     }
@@ -146,6 +155,11 @@ fn signature_kind(kind: &str, profile: profile) -> Result<&str, error> {
     }
     if profile.chat_packet_results() && kind == event_option::chat_packet_result_schema {
         return Ok(event_option::chat_packet_result_signature);
+    }
+    if profile.chat_json_decoder()
+        && let Some(signature) = event_option::decoder_signature(kind)
+    {
+        return Ok(signature);
     }
     if profile.sse_feed() {
         match kind {
@@ -324,6 +338,15 @@ fn lower_annotations(
             }
             Ok(Some(compiler_wrapper::nildata_request))
         }
+        1 if profile.chat_json_decoder() && name == "nil__std__core___convert_try_to_i64" => {
+            if parameters != [("value", "text")]
+                || result != i64_result_signature
+                || rows.string()? != "@intrinsic(\"convert.try_to_i64\")"
+            {
+                return Err(error::unsupported);
+            }
+            Ok(Some(compiler_wrapper::convert_try_to_i64))
+        }
         1 if profile.integer_text_ops() => {
             let (target, width) = match name {
                 "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
@@ -353,6 +376,7 @@ enum compiler_wrapper {
     text_byte_at,
     text_from_byte,
     nildata_request,
+    convert_try_to_i64,
 }
 
 impl compiler_wrapper {
@@ -361,6 +385,7 @@ impl compiler_wrapper {
             Self::integer_text { .. } | Self::text_from_byte => 7,
             Self::text_byte_at => 9,
             Self::nildata_request => 13,
+            Self::convert_try_to_i64 => 4,
         }
     }
 
@@ -421,6 +446,18 @@ impl compiler_wrapper {
                     (
                         "INTEROP_CALL",
                         &["intrinsic", "nildata.request", "4", "array<text>"],
+                    ),
+                    ("RET", &[]),
+                ],
+            ),
+            Self::convert_try_to_i64 => verify_wrapper(
+                rows,
+                &[
+                    ("STORE_LOCAL", &["value"]),
+                    ("LOAD_LOCAL", &["value"]),
+                    (
+                        "INTEROP_CALL",
+                        &["intrinsic", "convert.try_to_i64", "1", i64_result_schema],
                     ),
                     ("RET", &[]),
                 ],
@@ -627,6 +664,13 @@ fn lower_interop_call(
             .put(format_args!(
                 "    INTEROP_CALL intrinsic nildata.request 4 array<text>"
             )),
+        ["intrinsic", "convert.try_to_i64", "1", i64_result_schema]
+            if profile.chat_json_decoder() =>
+        {
+            text.put(format_args!(
+                "    INTEROP_CALL intrinsic convert.try_to_i64 1 {i64_result_schema}"
+            ))
+        }
         _ => Err(error::unsupported),
     }
 }
