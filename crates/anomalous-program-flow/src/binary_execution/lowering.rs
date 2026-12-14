@@ -130,7 +130,7 @@ fn lower_records(
         text.put(format_args!("end struct\n"))?;
     }
     if profile.event_option() {
-        event_option::lower_schema(&mut rows, text, alias_records, profile.sse_feed())?;
+        event_option::lower_schema(&mut rows, text, alias_records, profile)?;
     } else {
         empty_table(&mut rows)?;
     }
@@ -143,6 +143,9 @@ fn signature_kind(kind: &str, profile: profile) -> Result<&str, error> {
     }
     if profile.event_option() && kind == event_option::schema {
         return Ok(event_option::signature);
+    }
+    if profile.chat_packet_results() && kind == event_option::chat_packet_result_schema {
+        return Ok(event_option::chat_packet_result_signature);
     }
     if profile.sse_feed() {
         match kind {
@@ -496,7 +499,7 @@ fn lower_instruction_operands(
             text.put(format_args!("    STRLEN"))?;
         }
         "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
-            event_option::lower_instruction(rows, text, opcode, count, profile.sse_feed())?;
+            event_option::lower_instruction(rows, text, opcode, count, profile)?;
         }
         "RET" if count == 1 && profile.sse_batch_helpers() => {
             if rows.string()? != generated_fallthrough_marker {
@@ -851,6 +854,63 @@ mod tests {
                 profile::v3_sse_feed,
             ),
             Err(error::syntax)
+        );
+    }
+
+    #[test]
+    fn chat_packet_result_preserves_the_existing_choice_table_at_capacity() {
+        let alias = event_option::aliases[0];
+        let options = ["Some", event_option::event, "None", ""];
+        let choices = [
+            (
+                event_option::chat_packet_result_schema,
+                [
+                    "Ok",
+                    "antimatter::chat_protocol::Chat_packet",
+                    "Error",
+                    "text",
+                ],
+            ),
+            (alias, options),
+            (event_option::schema, options),
+            (alias, options),
+            (
+                sse_feed_result_schema,
+                ["Ok", sse_event_array, "Error", "text"],
+            ),
+        ];
+        let mut data = Vec::from(0u32.to_le_bytes());
+        data.extend((choices.len() as u32).to_le_bytes());
+        for (layout, variants) in choices {
+            put_string(&mut data, layout);
+            data.extend(2u32.to_le_bytes());
+            for operand in variants {
+                put_string(&mut data, operand);
+            }
+        }
+        let mut scratch = [0; 512];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        lower_records(
+            cursor::new(&data),
+            &mut text,
+            profile::v3_chat_packet_results,
+        )
+        .unwrap();
+        let layouts: Vec<_> = core::str::from_utf8(&text.scratch[..text.length])
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.strip_prefix("enum "))
+            .collect();
+        assert_eq!(
+            layouts,
+            [
+                event_option::schema,
+                sse_feed_result_schema,
+                event_option::chat_packet_result_schema,
+            ]
         );
     }
 

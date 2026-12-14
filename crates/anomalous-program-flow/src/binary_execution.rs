@@ -30,6 +30,7 @@ pub(super) enum profile {
     v3_sse_batch_helpers,
     v3_accept_stream_conditions,
     v3_chat_event_arrays,
+    v3_chat_packet_results,
 }
 
 impl profile {
@@ -50,6 +51,7 @@ impl profile {
             Self::v3_sse_batch_helpers => 33,
             Self::v3_accept_stream_conditions => 34,
             Self::v3_chat_event_arrays => 35,
+            Self::v3_chat_packet_results => 36,
         }
     }
 
@@ -69,7 +71,8 @@ impl profile {
             | Self::v3_sse_feed
             | Self::v3_sse_batch_helpers
             | Self::v3_accept_stream_conditions
-            | Self::v3_chat_event_arrays => version::v3,
+            | Self::v3_chat_event_arrays
+            | Self::v3_chat_packet_results => version::v3,
         }
     }
 
@@ -89,6 +92,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -107,6 +111,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -124,6 +129,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -137,6 +143,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -148,6 +155,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -158,6 +166,7 @@ impl profile {
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
     }
 
@@ -167,7 +176,12 @@ impl profile {
             Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
+                | Self::v3_chat_packet_results
         )
+    }
+
+    const fn chat_packet_results(self) -> bool {
+        matches!(self, Self::v3_chat_packet_results)
     }
 
     const fn edition_syntax(self) -> edition_syntax {
@@ -184,7 +198,9 @@ impl profile {
             Self::v3_sse_feed => edition_syntax::binary_sse_feed,
             Self::v3_sse_batch_helpers => edition_syntax::binary_sse_batch_helpers,
             Self::v3_accept_stream_conditions => edition_syntax::binary_accept_stream_conditions,
-            Self::v3_chat_event_arrays => edition_syntax::binary_chat_event_arrays,
+            Self::v3_chat_event_arrays | Self::v3_chat_packet_results => {
+                edition_syntax::binary_chat_event_arrays
+            }
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }

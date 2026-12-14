@@ -489,6 +489,22 @@ pub fn validate_binary_v3_chat_event_arrays<'a, 'w>(
     )
 }
 
+/// Validate the v3 nominal chat packet Result under an explicit service ceiling.
+pub fn validate_binary_v3_chat_packet_results<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_chat_packet_results,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 36 qualifies the nominal packet Result consumed by
+Antimatter's original `accept-packet` callback. Both host paths
+match the pinned VM on successful event delivery and decoder-error
+settlement with bounded stubs.
+[ADR 0153](../../docs/adr/0153-qualify-bounded-v3-chat-packet-results.md) ·
+[Qualification log](../Development/2026-12-14%20NIL%20Chat%20Packet%20Results%20Log.md)
+
 Host profile 35 qualifies Antimatter's nominal `Chat_turn.events` field in bounded
 binary v3. Both host paths match the pinned VM on the original
 `acknowledge-events` helper and its array replacement.
