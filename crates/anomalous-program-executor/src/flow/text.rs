@@ -10,6 +10,13 @@ pub(super) struct text_span {
     length: usize,
 }
 
+impl text_span {
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn new(start: usize, length: usize) -> Self {
+        Self { start, length }
+    }
+}
+
 pub(super) struct text_arena {
     pub(super) storage: [u8; maximum_text_bytes],
     pub(super) used: usize,
