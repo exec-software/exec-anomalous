@@ -100,6 +100,7 @@ fn lower_records(
     let count = bounded_count(&mut rows, maximum_record_layouts)?;
     let mut total_fields = 0;
     let mut alias_records = [false; event_option::aliases.len()];
+    let syntax = profile.edition_syntax();
     text.put(format_args!("# Struct definitions\n"))?;
     for _ in 0..count {
         let name = rows.string()?;
@@ -119,7 +120,9 @@ fn lower_records(
             let field = rows.string()?;
             let kind = rows.string()?;
             identifier(field)?;
-            if profile.edition_syntax().typed_record_field(kind).is_none() {
+            if syntax.typed_record_field(kind).is_none()
+                && !syntax.chat_event_array_field(name, field, kind)
+            {
                 record_identifier(kind)?;
             }
             text.put(format_args!("    {field}: {kind}\n"))?;

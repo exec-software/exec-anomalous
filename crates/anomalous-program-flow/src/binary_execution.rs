@@ -29,6 +29,7 @@ pub(super) enum profile {
     v3_sse_feed,
     v3_sse_batch_helpers,
     v3_accept_stream_conditions,
+    v3_chat_event_arrays,
 }
 
 impl profile {
@@ -48,6 +49,7 @@ impl profile {
             Self::v3_sse_feed => 32,
             Self::v3_sse_batch_helpers => 33,
             Self::v3_accept_stream_conditions => 34,
+            Self::v3_chat_event_arrays => 35,
         }
     }
 
@@ -66,7 +68,8 @@ impl profile {
             | Self::v3_sse_process_line
             | Self::v3_sse_feed
             | Self::v3_sse_batch_helpers
-            | Self::v3_accept_stream_conditions => version::v3,
+            | Self::v3_accept_stream_conditions
+            | Self::v3_chat_event_arrays => version::v3,
         }
     }
 
@@ -85,6 +88,7 @@ impl profile {
                 | Self::v3_sse_feed
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
@@ -102,6 +106,7 @@ impl profile {
                 | Self::v3_sse_feed
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
@@ -118,6 +123,7 @@ impl profile {
                 | Self::v3_sse_feed
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
@@ -130,6 +136,7 @@ impl profile {
                 | Self::v3_sse_feed
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
@@ -140,20 +147,26 @@ impl profile {
                 | Self::v3_sse_feed
                 | Self::v3_sse_batch_helpers
                 | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
     const fn sse_feed(self) -> bool {
         matches!(
             self,
-            Self::v3_sse_feed | Self::v3_sse_batch_helpers | Self::v3_accept_stream_conditions
+            Self::v3_sse_feed
+                | Self::v3_sse_batch_helpers
+                | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
     const fn sse_batch_helpers(self) -> bool {
         matches!(
             self,
-            Self::v3_sse_batch_helpers | Self::v3_accept_stream_conditions
+            Self::v3_sse_batch_helpers
+                | Self::v3_accept_stream_conditions
+                | Self::v3_chat_event_arrays
         )
     }
 
@@ -171,6 +184,7 @@ impl profile {
             Self::v3_sse_feed => edition_syntax::binary_sse_feed,
             Self::v3_sse_batch_helpers => edition_syntax::binary_sse_batch_helpers,
             Self::v3_accept_stream_conditions => edition_syntax::binary_accept_stream_conditions,
+            Self::v3_chat_event_arrays => edition_syntax::binary_chat_event_arrays,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }

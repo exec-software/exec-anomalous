@@ -20,7 +20,7 @@ impl record_handle {
     }
 }
 
-/// Child records, text arrays and computed text retain run-local handles.
+/// Child records, arrays and computed text retain run-local handles.
 /// Literal text keeps the immutable edition borrow. No field duplicates its backing.
 #[derive(Clone, Copy)]
 enum field_cell<'a> {
@@ -29,7 +29,7 @@ enum field_cell<'a> {
     record(record_handle),
     text(&'a str),
     computed_text(text_span),
-    text_array(array_handle),
+    array(array_handle),
     enumeration(enum_value<'a>),
     uninitialized,
 }
@@ -78,7 +78,9 @@ impl<'a> record_arena<'a> {
         if declaration.field_kinds().len() != length
             || declaration.field_kinds().iter().any(|field| match field {
                 kind::integer | kind::boolean | kind::text | kind::array_text => false,
-                kind::record(child) => program.record_layouts().get(usize::from(*child)).is_none(),
+                kind::record(child) | kind::array_record(child) => {
+                    program.record_layouts().get(usize::from(*child)).is_none()
+                }
                 kind::enumeration(layout) => {
                     program.enum_layouts().get(usize::from(*layout)).is_none()
                 }
@@ -233,11 +235,10 @@ impl<'a> record_arena<'a> {
             }
             (field_cell::text(escaped), kind::text) => Ok(value::text(escaped)),
             (field_cell::computed_text(span), kind::text) => Ok(value::computed_text(span)),
-            (field_cell::text_array(handle), kind::array_text)
-                if handle.kind() == kind::array_text =>
-            {
-                Ok(value::array(handle))
-            }
+            (
+                field_cell::array(handle),
+                array_kind @ (kind::array_text | kind::array_record(_)),
+            ) if handle.kind() == array_kind => Ok(value::array(handle)),
             (field_cell::enumeration(item), kind::enumeration(layout))
                 if item.layout() == layout =>
             {
@@ -250,6 +251,7 @@ impl<'a> record_arena<'a> {
                 | kind::text
                 | kind::boolean
                 | kind::array_text
+                | kind::array_record(_)
                 | kind::enumeration(_),
             ) => Err(error::record_uninitialized),
             _ => Err(error::invalid_state),
@@ -273,8 +275,10 @@ impl<'a> record_arena<'a> {
             }
             (value::text(escaped), kind::text) => field_cell::text(escaped),
             (value::computed_text(span), kind::text) => field_cell::computed_text(span),
-            (value::array(handle), kind::array_text) if handle.kind() == kind::array_text => {
-                field_cell::text_array(handle)
+            (value::array(handle), array_kind @ (kind::array_text | kind::array_record(_)))
+                if handle.kind() == array_kind =>
+            {
+                field_cell::array(handle)
             }
             (value::enumeration(item), kind::enumeration(layout)) if item.layout() == layout => {
                 item.validate(program)?;

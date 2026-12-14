@@ -1556,6 +1556,72 @@ fn stream_condition_rechecks_a_local_after_late_predecessor_widening() {
     });
 }
 
+#[test]
+fn chat_event_array_field_resolves_the_forward_nominal_layout() {
+    use crate::{binary_v3::chat_event_arrays, kind};
+
+    checked(|| {
+        let turn = "antimatter::local_chat::Chat_turn";
+        let event = "antimatter::local_chat::Chat_event";
+        let types = |element: &str| {
+            let mut types = Vec::from(2u32.to_le_bytes());
+            string(&mut types, turn);
+            types.extend(1u32.to_le_bytes());
+            string(&mut types, "events");
+            string(&mut types, "array<antimatter::local_chat::Chat_event>");
+            string(&mut types, element);
+            types.extend([0; 8]); // No element fields or enum layouts.
+            types
+        };
+        let intent = "@ai_context(\"Check nominal event arrays\")";
+        let absent = annotated_v3_edition_with_types(
+            &[("PUSH_CONST", &["0"]), ("RET", &[])],
+            intent,
+            None,
+            &types("antimatter::local_chat::Other_event"),
+        );
+        let valid = annotated_v3_edition_with_types(
+            &[
+                ("NEW_STRUCT", &[turn]),
+                ("NEW_ARRAY_LITERAL", &["0", event]),
+                ("SET_FIELD", &["events"]),
+                ("GET_FIELD", &["events"]),
+                ("LEN", &[]),
+                ("RET", &[]),
+            ],
+            intent,
+            None,
+            &types(event),
+        );
+        let mut image = vec![0; crate::maximum_image_bytes];
+        let mut absent_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert_eq!(
+            chat_event_arrays::encode(&absent, &mut image, &mut absent_scratch, &mut workspace,),
+            Err(error::unsupported)
+        );
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let length =
+            chat_event_arrays::encode(&valid, &mut image, &mut scratch, &mut workspace).unwrap();
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let witness =
+            chat_event_arrays::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        let layouts = witness.program().record_layouts();
+        assert_eq!(witness.profile(), 35);
+        assert_eq!(layouts[0].name, turn);
+        assert_eq!(layouts[0].field_kinds(), &[kind::array_record(1)]);
+        assert_eq!(layouts[1].name, event);
+        assert_eq!(
+            witness.program().instructions()[1].operation,
+            operation::array_literal {
+                count: 0,
+                element: kind::record(1),
+            }
+        );
+    });
+}
+
 const sse_event: &str = "nilweb::http::sse::sse_event";
 const sse_event_option: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 const sse_event_option_alias: &str = "nilweb::http::sse::Option_nilweb__http__sse__sse_event_";
