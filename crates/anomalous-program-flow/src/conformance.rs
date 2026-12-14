@@ -425,6 +425,22 @@ pub fn validate_binary_v3_sse_process_line<'a, 'w>(
     )
 }
 
+/// Validate the bounded v3 SSE batch Result under an explicit service ceiling.
+pub fn validate_binary_v3_sse_feed<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_sse_feed,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

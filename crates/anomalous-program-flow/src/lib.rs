@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-31 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-32 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -84,6 +84,8 @@ enum edition_syntax {
     binary_text_from_byte,
     #[cfg(not(target_os = "none"))]
     binary_sse_process_line,
+    #[cfg(not(target_os = "none"))]
+    binary_sse_feed,
 }
 
 impl edition_syntax {
@@ -96,7 +98,8 @@ impl edition_syntax {
             | Self::binary_typed_record_fields
             | Self::binary_byte_substring
             | Self::binary_text_from_byte
-            | Self::binary_sse_process_line => true,
+            | Self::binary_sse_process_line
+            | Self::binary_sse_feed => true,
             _ => false,
         }
     }
@@ -111,6 +114,8 @@ impl edition_syntax {
             | Self::binary_byte_substring
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line => Some(operation::array_push_text),
+            #[cfg(not(target_os = "none"))]
+            Self::binary_sse_feed => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -122,7 +127,8 @@ impl edition_syntax {
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
-                | Self::binary_sse_process_line,
+                | Self::binary_sse_process_line
+                | Self::binary_sse_feed,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -130,7 +136,8 @@ impl edition_syntax {
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
-                | Self::binary_sse_process_line,
+                | Self::binary_sse_process_line
+                | Self::binary_sse_feed,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -138,7 +145,8 @@ impl edition_syntax {
                 Self::binary_typed_record_fields
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
-                | Self::binary_sse_process_line,
+                | Self::binary_sse_process_line
+                | Self::binary_sse_feed,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -150,7 +158,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_byte_substring
             | Self::binary_text_from_byte
-            | Self::binary_sse_process_line => true,
+            | Self::binary_sse_process_line
+            | Self::binary_sse_feed => true,
             _ => false,
         }
     }
@@ -158,7 +167,9 @@ impl edition_syntax {
     const fn text_from_byte(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_from_byte | Self::binary_sse_process_line => true,
+            Self::binary_text_from_byte | Self::binary_sse_process_line | Self::binary_sse_feed => {
+                true
+            }
             _ => false,
         }
     }
@@ -166,7 +177,15 @@ impl edition_syntax {
     const fn sse_process_line(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_process_line => true,
+            Self::binary_sse_process_line | Self::binary_sse_feed => true,
+            _ => false,
+        }
+    }
+
+    const fn sse_feed(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_sse_feed => true,
             _ => false,
         }
     }
@@ -713,6 +732,8 @@ pub enum kind {
     text,
     array_integer,
     array_text,
+    /// Array of handles with one exact nominal record layout.
+    array_record(u8),
     /// Canonical representative function index for an exact declared signature.
     function(u8),
     /// Exact nominal layout visible through a record or class handle.
@@ -749,7 +770,7 @@ pub enum operation {
     text_from_byte,
     /// Consume text, a byte start and a byte length, and return the raw slice.
     text_substring,
-    /// The element is always scalar `integer` or `text` in a validated plan.
+    /// Elements are integers, text, or exact nominal SSE event records.
     array_literal {
         count: usize,
         element: kind,
@@ -762,6 +783,8 @@ pub enum operation {
     array_push,
     /// Consume a text array and text value; append to the shared array.
     array_push_text,
+    /// Consume a text or event array and its corresponding element.
+    array_push_text_or_record,
     /// Consume an explicit integer count and produce an opaque integer buffer.
     buffer_alloc,
     /// Consume an opaque integer buffer; aliases are checked by the executor.
@@ -1467,8 +1490,8 @@ impl<'a> validation_workspace<'a> {
                 let base = nominal_identifier(name, profile)?;
                 if reserved_record_name(base)
                     || (profile.choice_record_forms()
-                        && (choice_records::signature(name, syntax.sse_process_line())?.is_some()
-                            || choice_records::schema(name, syntax.sse_process_line())?.is_some()))
+                        && (choice_records::signature(name, syntax)?.is_some()
+                            || choice_records::schema(name, syntax)?.is_some()))
                 {
                     return Err(error::unsupported);
                 }
@@ -1527,7 +1550,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::syntax);
                 }
                 let choice = if profile.choice_record_forms() {
-                    choice_records::schema(name, syntax.sse_process_line())?
+                    choice_records::schema(name, syntax)?
                 } else {
                     None
                 };
@@ -1577,7 +1600,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::limit);
                 }
                 if index == 0 && profile.nested_record_forms() {
-                    self.resolve_choice_variants()?;
+                    self.resolve_choice_variants(syntax)?;
                     self.resolve_record_fields(profile, syntax)?;
                 }
                 let mut function = parse_function(
@@ -1862,6 +1885,9 @@ impl<'a> validation_workspace<'a> {
                 let element = match *element {
                     "i64" => kind::integer,
                     "text" => kind::text,
+                    choice_records::sse_event if syntax.sse_feed() => {
+                        kind::record(self.record_index(choice_records::sse_event)?)
+                    }
                     _ => return Err(error::unsupported),
                 };
                 operation::array_literal { count, element }
@@ -2046,7 +2072,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_typed_record_fields
                     | edition_syntax::binary_byte_substring
                     | edition_syntax::binary_text_from_byte
-                    | edition_syntax::binary_sse_process_line,
+                    | edition_syntax::binary_sse_process_line
+                    | edition_syntax::binary_sse_feed,
                     line,
                 ) => line,
             },
@@ -2079,9 +2106,7 @@ impl<'a> validation_workspace<'a> {
         profile: parse_profile,
         syntax: edition_syntax,
     ) -> Result<u8, error> {
-        if !(profile.choice_record_forms()
-            && choice_records::schema(name, syntax.sse_process_line())?.is_some())
-        {
+        if !(profile.choice_record_forms() && choice_records::schema(name, syntax)?.is_some()) {
             nominal_identifier(name, profile)?;
         }
         self.plan
@@ -2100,7 +2125,7 @@ impl<'a> validation_workspace<'a> {
         syntax: edition_syntax,
     ) -> Result<(u8, Option<kind>), error> {
         if profile.choice_record_forms()
-            && let Some(choice) = choice_records::schema(name, syntax.sse_process_line())?
+            && let Some(choice) = choice_records::schema(name, syntax)?
         {
             let layout = self.enum_reference(name, profile, syntax)?;
             let (variant, _) = choice
@@ -2183,7 +2208,7 @@ impl<'a> validation_workspace<'a> {
         Ok(index as u8)
     }
 
-    fn resolve_choice_variants(&mut self) -> Result<(), error> {
+    fn resolve_choice_variants(&mut self, syntax: edition_syntax) -> Result<(), error> {
         let records = &self.plan.records[..self.plan.record_count];
         let sse_option = self
             .plan
@@ -2203,7 +2228,7 @@ impl<'a> validation_workspace<'a> {
                     .iter()
                     .find(|(name, _)| *name == variant.name)
                     .ok_or(error::syntax)?;
-                variant.payload_kind = choice_payload_kind(*payload, records, sse_option)?;
+                variant.payload_kind = choice_payload_kind(*payload, records, sse_option, syntax)?;
             }
         }
         Ok(())
@@ -2637,11 +2662,15 @@ impl<'a> validation_workspace<'a> {
                         state.push(match element {
                             kind::integer => kind::array_integer,
                             kind::text => kind::array_text,
+                            kind::record(layout) => kind::array_record(layout),
                             _ => return Err(error::syntax),
                         })?;
                     }
                     operation::array_len => {
-                        if !matches!(state.pop()?, kind::array_integer | kind::array_text) {
+                        if !matches!(
+                            state.pop()?,
+                            kind::array_integer | kind::array_text | kind::array_record(_)
+                        ) {
                             return Err(error::syntax);
                         }
                         state.push(kind::integer)?;
@@ -2651,6 +2680,7 @@ impl<'a> validation_workspace<'a> {
                         let element = match state.pop()? {
                             kind::array_integer | kind::buffer_integer => kind::integer,
                             kind::array_text => kind::text,
+                            kind::array_record(layout) => kind::record(layout),
                             _ => return Err(error::syntax),
                         };
                         state.push(element)?;
@@ -2670,6 +2700,17 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::array_push_text => {
                         if state.pop()? != kind::text || state.pop()? != kind::array_text {
+                            return Err(error::syntax);
+                        }
+                    }
+                    operation::array_push_text_or_record => {
+                        let received = state.pop()?;
+                        let expected = match state.pop()? {
+                            kind::array_text => kind::text,
+                            kind::array_record(layout) => kind::record(layout),
+                            _ => return Err(error::syntax),
+                        };
+                        if received != expected {
                             return Err(error::syntax);
                         }
                     }
@@ -3118,6 +3159,7 @@ fn value_kind(
         "text" => Ok(kind::text),
         "array<i64>" if profile.array_forms() => Ok(kind::array_integer),
         "array<text>" if profile.array_forms() => Ok(kind::array_text),
+        choice_records::sse_event_array if syntax.sse_feed() => sse_event_array_kind(records),
         _ if profile.record_forms() => {
             if let Some(index) = records.iter().position(|record| record.name == value) {
                 Ok(kind::record(index as u8))
@@ -3256,7 +3298,7 @@ fn instruction_fields(
         };
         if !profile.choice_record_forms()
             || choice_operand != Some(index)
-            || choice_records::schema(field, syntax.sse_process_line())?.is_none()
+            || choice_records::schema(field, syntax)?.is_none()
         {
             return Err(error::unsupported);
         }
@@ -3347,6 +3389,8 @@ fn signature_type_code(
         "bool" => Ok(134),
         "u8" => Ok(135),
         "f64" => Ok(136),
+        // The qualified binary slice admits a single exact nominal array identity.
+        choice_records::sse_event_array if syntax.sse_feed() => Ok(137),
         _ => {
             if let Some(index) = records.iter().position(|record| record.name == value) {
                 Ok(6 + index as u8)
@@ -3365,7 +3409,7 @@ fn enum_signature_index(
     enumerations: &[enum_layout<'_>],
 ) -> Result<Option<usize>, error> {
     let choice = if profile.choice_record_forms() {
-        choice_records::signature(name, syntax.sse_process_line())?
+        choice_records::signature(name, syntax)?
     } else {
         None
     };
@@ -3378,6 +3422,7 @@ fn choice_payload_kind(
     value: Option<&str>,
     records: &[record_layout<'_>],
     sse_option: Option<kind>,
+    syntax: edition_syntax,
 ) -> Result<Option<kind>, error> {
     match value {
         None => Ok(None),
@@ -3386,12 +3431,22 @@ fn choice_payload_kind(
         Some(choice_records::sse_option_signature) => {
             sse_option.map(Some).ok_or(error::unsupported)
         }
+        Some(choice_records::sse_event_array) if syntax.sse_feed() => {
+            sse_event_array_kind(records).map(Some)
+        }
         Some(name) => records
             .iter()
             .position(|record| record.name == name)
             .map(|index| Some(kind::record(index as u8)))
             .ok_or(error::unsupported),
     }
+}
+fn sse_event_array_kind(records: &[record_layout<'_>]) -> Result<kind, error> {
+    records
+        .iter()
+        .position(|record| record.name == choice_records::sse_event)
+        .map(|index| kind::array_record(index as u8))
+        .ok_or(error::unsupported)
 }
 fn enum_payload(value: &str) -> Result<bool, error> {
     match value {

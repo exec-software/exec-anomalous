@@ -14,6 +14,7 @@ impl array_handle {
         match self.storage {
             storage_kind::integer_array => kind::array_integer,
             storage_kind::text_array => kind::array_text,
+            storage_kind::record_array(layout) => kind::array_record(layout),
             storage_kind::integer_buffer => kind::buffer_integer,
         }
     }
@@ -23,6 +24,7 @@ impl array_handle {
 enum storage_kind {
     integer_array,
     text_array,
+    record_array(u8),
     integer_buffer,
 }
 
@@ -31,6 +33,7 @@ impl storage_kind {
         match element {
             kind::integer => Ok(Self::integer_array),
             kind::text => Ok(Self::text_array),
+            kind::record(layout) => Ok(Self::record_array(layout)),
             _ => Err(error::invalid_state),
         }
     }
@@ -156,10 +159,12 @@ impl<'a> array_arena<'a> {
         if let Some(address) = descriptor.address(index) {
             return Ok(self.elements[address]);
         }
-        // The pinned edition's default bounds mode returns the typed default.
+        // Scalar storage preserves the pinned edition's default bounds behavior.
+        // A nominal read needs a live record handle.
         match descriptor.storage {
             storage_kind::integer_array | storage_kind::integer_buffer => Ok(value::integer(0)),
             storage_kind::text_array => Ok(value::text("")),
+            storage_kind::record_array(_) => Err(error::array_bounds),
         }
     }
 
@@ -169,7 +174,10 @@ impl<'a> array_arena<'a> {
         index: i64,
         number: i64,
     ) -> Result<(), error> {
-        if handle.storage == storage_kind::text_array {
+        if !matches!(
+            handle.storage,
+            storage_kind::integer_array | storage_kind::integer_buffer
+        ) {
             return Err(error::invalid_state);
         }
         if let Some(address) = self.descriptor(handle)?.address(index) {
@@ -234,8 +242,13 @@ impl<'a> array_arena<'a> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
-    use crate::flow::text::text_arena;
+    use crate::flow::{record_arena, text::text_arena};
+    use anomalous_program_flow::{nested_records, validation_workspace};
+    use anomalous_program_manifest::maximum_image_bytes;
+    use std::{boxed::Box, vec};
 
     fn number(arena: &array_arena<'_>, handle: array_handle, index: i64) -> i64 {
         let value::integer(number) = arena.get(handle, index).unwrap() else {
@@ -391,6 +404,88 @@ mod tests {
         );
         assert_eq!(arena.length(tail), Ok(2));
         assert!(matches!(arena.get(tail, 1), Ok(value::text("last cell"))));
+    }
+
+    #[test]
+    fn nominal_record_arrays_preserve_handle_identity_and_reject_invalid_mutations() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let source = br#"# NIL Textual Module
+module arena
+# Struct definitions
+struct event
+    number: i64
+end struct
+struct other
+    number: i64
+end struct
+@ai_context("Check nominal record storage")
+# declaration_line 1
+function main -> i64:
+    PUSH_CONST 0
+    RET
+end function
+"#;
+                let mut validation = Box::new(validation_workspace::new());
+                let mut image = vec![0; maximum_image_bytes];
+                let size = nested_records::encode(source, &mut image, &mut validation).unwrap();
+                let admitted = nested_records::admit(&image[..size], 0, &mut validation).unwrap();
+                let program = admitted.program();
+                let mut records = record_arena::new();
+                let first = records.allocate(program, 0).unwrap();
+                let second = records.allocate(program, 0).unwrap();
+                let wrong_layout = records.allocate(program, 1).unwrap();
+                let number_field = program.record_layouts()[0].field_ids()[0];
+                let mut arrays = array_arena::new();
+                let element = kind::record(0);
+                assert!(matches!(
+                    arrays.allocate(&[value::record(wrong_layout)], element),
+                    Err(error::invalid_state)
+                ));
+                assert!(arrays.is_clear());
+                let batch = arrays.allocate(&[value::record(first)], element).unwrap();
+                let alias = batch;
+                assert_eq!(batch.kind(), kind::array_record(0));
+                let neighbor = arrays
+                    .allocate(&[value::integer(17)], kind::integer)
+                    .unwrap();
+                assert_eq!(
+                    arrays.append(batch, value::record(wrong_layout), element),
+                    Err(error::invalid_state)
+                );
+                arrays
+                    .append(batch, value::record(second), element)
+                    .unwrap();
+                assert_eq!(arrays.length(alias), Ok(2));
+                assert_eq!(number(&arrays, neighbor, 0), 17);
+                let value::record(delivered) = arrays.get(alias, 0).unwrap() else {
+                    panic!("expected the original event handle");
+                };
+                records
+                    .set(program, delivered, number_field, value::integer(42))
+                    .unwrap();
+                assert!(matches!(
+                    records.get(program, first, number_field),
+                    Ok(value::integer(42))
+                ));
+                assert_eq!(arrays.set(batch, 0, 9), Err(error::invalid_state));
+                for index in [-1, 2, i64::MAX] {
+                    assert!(matches!(arrays.get(alias, index), Err(error::array_bounds)));
+                }
+                arrays
+                    .allocate_buffer((maximum_array_elements - 6) as i64)
+                    .unwrap();
+                assert_eq!(
+                    arrays.append(batch, value::record(first), element),
+                    Err(error::array_limit)
+                );
+                assert_eq!(arrays.length(alias), Ok(2));
+                assert_eq!(arrays.used, maximum_array_elements - 2);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
