@@ -8,9 +8,10 @@ use super::profile;
 use crate::binary_framing::{cursor, framing, section, version};
 use crate::choice_records::{sse_event_array, sse_feed_result_schema, sse_feed_result_signature};
 use crate::{
-    error, identifier, maximum_constants, maximum_declared_record_fields, maximum_edition_bytes,
-    maximum_functions, maximum_instructions, maximum_intent_bytes, maximum_parameters,
-    maximum_record_fields, maximum_record_layouts, record_identifier, source_debug, trim,
+    error, generated_fallthrough_marker, identifier, maximum_constants,
+    maximum_declared_record_fields, maximum_edition_bytes, maximum_functions, maximum_instructions,
+    maximum_intent_bytes, maximum_parameters, maximum_record_fields, maximum_record_layouts,
+    record_identifier, source_debug, trim,
 };
 
 mod event_option;
@@ -493,6 +494,12 @@ fn lower_instruction_operands(
         }
         "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
             event_option::lower_instruction(rows, text, opcode, count, profile.sse_feed())?;
+        }
+        "RET" if count == 1 && profile.sse_batch_helpers() => {
+            if rows.string()? != generated_fallthrough_marker {
+                return Err(error::syntax);
+            }
+            text.put(format_args!("    RET {generated_fallthrough_marker}"))?;
         }
         _ => lower_standard_instruction(rows, text, opcode, count, profile)?,
     }

@@ -652,6 +652,13 @@ impl<'a> execution_workspace<'a> {
                     continue;
                 }
                 operation::generated_fallthrough => return Err(error::generated_fallthrough),
+                operation::program_panic => {
+                    if value_kind(self.pop()?) != kind::text {
+                        return Err(error::invalid_state);
+                    }
+                    // Report the fault without publishing the program's message.
+                    return Err(error::program_panic);
+                }
                 operation::console { newline } | operation::builtin_console { newline } => {
                     let item = self.pop()?;
                     let builtin =

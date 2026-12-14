@@ -49,6 +49,7 @@ pub enum error {
     scalar_conversion,
     record_uninitialized,
     buffer_released,
+    program_panic,
 }
 
 impl error {
@@ -76,6 +77,7 @@ impl error {
             Self::scalar_conversion => "scalar_conversion",
             Self::record_uninitialized => "record_uninitialized",
             Self::buffer_released => "buffer_released",
+            Self::program_panic => "program_panic",
         }
     }
 }

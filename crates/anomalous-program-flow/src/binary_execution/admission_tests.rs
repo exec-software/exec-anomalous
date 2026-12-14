@@ -1444,6 +1444,57 @@ fn byte_substring_admission_prefers_local_and_declared_targets() {
     });
 }
 
+#[test]
+fn panic_admission_prefers_local_and_declared_targets() {
+    use binary_v3::sse_batch_helpers;
+
+    checked(|| {
+        let call = ("CALL", &["panic", "1"][..]);
+        let message = ("PUSH_CONST_STR", &["S0"][..]);
+        let local = text_bytes_edition(&[message, ("STORE_LOCAL", &["panic"]), message, call]);
+        let helper = |body: &[(&str, &[&str])]| {
+            annotated_v3_edition_with_types(
+                body,
+                "@ai_context(\"Check panic resolution\")",
+                Some(("panic", "values: text", "text")),
+                &[0; 8],
+            )
+        };
+        let wrong_arity = helper(&[message, call]);
+        let declared = helper(&[
+            message,
+            ("PUSH_CONST", &["1"]),
+            ("CALL", &["panic", "2"]),
+            ("STRLEN", &[]),
+            ("RET", &[]),
+        ]);
+        let mut image = vec![0; crate::maximum_image_bytes];
+        for edition in [&local, &wrong_arity] {
+            assert_eq!(
+                sse_batch_helpers::encode(
+                    edition,
+                    &mut image,
+                    &mut vec![0; maximum_decoded_bytes],
+                    &mut validation_workspace::new(),
+                ),
+                Err(error::syntax)
+            );
+        }
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        let length =
+            sse_batch_helpers::encode(&declared, &mut image, &mut scratch, &mut workspace).unwrap();
+        let witness =
+            sse_batch_helpers::admit(&image[..length], 0, &mut admit_scratch, &mut workspace)
+                .unwrap();
+        assert_eq!(
+            witness.program().instructions()[2].operation,
+            operation::call(1)
+        );
+    });
+}
+
 const sse_event: &str = "nilweb::http::sse::sse_event";
 const sse_event_option: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 const sse_event_option_alias: &str = "nilweb::http::sse::Option_nilweb__http__sse__sse_event_";
