@@ -34,6 +34,9 @@ pub mod sse_batch_helpers;
 /// Profile-34 v3 admission for the SSE stream conditions.
 pub mod accept_stream_conditions;
 
+/// Profile-35 v3 admission for the nominal chat event array field.
+pub mod chat_event_arrays;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 

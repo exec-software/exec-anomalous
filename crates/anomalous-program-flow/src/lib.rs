@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-34 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-35 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -36,6 +36,7 @@ pub const maximum_enum_variants: usize = 32;
 pub const maximum_declared_enum_variants: usize = 256;
 
 const generated_fallthrough_marker: &str = "$ny.generated.nonvoid-fallthrough";
+const chat_event: &str = "antimatter::local_chat::Chat_event";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum parse_profile {
@@ -92,6 +93,8 @@ enum edition_syntax {
     binary_sse_batch_helpers,
     #[cfg(not(target_os = "none"))]
     binary_accept_stream_conditions,
+    #[cfg(not(target_os = "none"))]
+    binary_chat_event_arrays,
 }
 
 impl edition_syntax {
@@ -107,7 +110,8 @@ impl edition_syntax {
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => true,
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -125,7 +129,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => Some(operation::array_push_text_or_record),
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -140,7 +145,8 @@ impl edition_syntax {
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
-                | Self::binary_accept_stream_conditions,
+                | Self::binary_accept_stream_conditions
+                | Self::binary_chat_event_arrays,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -151,7 +157,8 @@ impl edition_syntax {
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
-                | Self::binary_accept_stream_conditions,
+                | Self::binary_accept_stream_conditions
+                | Self::binary_chat_event_arrays,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -162,7 +169,8 @@ impl edition_syntax {
                 | Self::binary_sse_process_line
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
-                | Self::binary_accept_stream_conditions,
+                | Self::binary_accept_stream_conditions
+                | Self::binary_chat_event_arrays,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -177,7 +185,8 @@ impl edition_syntax {
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => true,
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -189,7 +198,8 @@ impl edition_syntax {
             | Self::binary_sse_process_line
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => true,
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -200,7 +210,8 @@ impl edition_syntax {
             Self::binary_sse_process_line
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => true,
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -210,7 +221,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
-            | Self::binary_accept_stream_conditions => true,
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -218,7 +230,9 @@ impl edition_syntax {
     const fn sse_batch_helpers(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_batch_helpers | Self::binary_accept_stream_conditions => true,
+            Self::binary_sse_batch_helpers
+            | Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays => true,
             _ => false,
         }
     }
@@ -226,9 +240,24 @@ impl edition_syntax {
     const fn accept_stream_conditions(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_accept_stream_conditions => true,
+            Self::binary_accept_stream_conditions | Self::binary_chat_event_arrays => true,
             _ => false,
         }
+    }
+
+    const fn chat_event_arrays(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_chat_event_arrays => true,
+            _ => false,
+        }
+    }
+
+    fn chat_event_array_field(self, record: &str, field: &str, field_type: &str) -> bool {
+        self.chat_event_arrays()
+            && record == "antimatter::local_chat::Chat_turn"
+            && field == "events"
+            && field_type == "array<antimatter::local_chat::Chat_event>"
     }
 }
 
@@ -1450,6 +1479,11 @@ impl<'a> validation_workspace<'a> {
                     }
                     if profile.nested_record_forms()
                         && syntax.typed_record_field(field_type).is_none()
+                        && !syntax.chat_event_array_field(
+                            self.plan.records[owner].name,
+                            name,
+                            field_type,
+                        )
                         && !(profile.choice_record_forms()
                             && choice_records::field(field_type)?.is_some())
                     {
@@ -1932,6 +1966,9 @@ impl<'a> validation_workspace<'a> {
                     choice_records::sse_event if syntax.sse_feed() => {
                         kind::record(self.record_index(choice_records::sse_event)?)
                     }
+                    chat_event if syntax.chat_event_arrays() => {
+                        kind::record(self.record_index(chat_event)?)
+                    }
                     _ => return Err(error::unsupported),
                 };
                 operation::array_literal { count, element }
@@ -2119,7 +2156,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_sse_process_line
                     | edition_syntax::binary_sse_feed
                     | edition_syntax::binary_sse_batch_helpers
-                    | edition_syntax::binary_accept_stream_conditions,
+                    | edition_syntax::binary_accept_stream_conditions
+                    | edition_syntax::binary_chat_event_arrays,
                     line,
                 ) => line,
             },
@@ -2288,11 +2326,15 @@ impl<'a> validation_workspace<'a> {
         let mut declaration = 0;
         for owner in 0..self.plan.record_count {
             for field in 0..self.plan.records[owner].field_count {
+                let record = &self.plan.records[owner];
+                let field_name = self.plan.field_names[usize::from(record.fields[field])];
                 let name = self.record_field_types[declaration];
                 let value = if name == "i64" {
                     kind::integer
                 } else if let Some(value) = syntax.typed_record_field(name) {
                     value
+                } else if syntax.chat_event_array_field(record.name, field_name, name) {
+                    kind::array_record(self.record_index(chat_event)?)
                 } else if name == "String" && profile.cross_book_forms() {
                     kind::text
                 } else if profile.choice_record_forms()

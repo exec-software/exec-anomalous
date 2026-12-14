@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 chat event arrays (2026-12-14)
+
+Host profile 35 qualifies the nominal `Chat_turn.events` field. The original
+`acknowledge-events` helper matches the pinned VM at a zero service
+ceiling. Field replacement preserves existing array and record
+aliases.
+[ADR 0152](../adr/0152-qualify-bounded-v3-chat-event-arrays.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Event%20Arrays%20Log.md)
+
 ## Bounded v3 accept-stream conditions (2026-12-14)
 
 [ADR 0151](../adr/0151-qualify-bounded-v3-accept-stream-conditions.md)

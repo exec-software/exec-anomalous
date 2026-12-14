@@ -399,6 +399,7 @@ check:
 	python3 scripts/program_binary_v3_sse_feed_proof.py --self-test
 	python3 scripts/program_binary_v3_sse_batch_helpers_proof.py --self-test
 	python3 scripts/program_binary_v3_accept_stream_conditions_proof.py --self-test
+	python3 scripts/program_binary_v3_chat_event_arrays_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

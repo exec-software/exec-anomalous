@@ -155,3 +155,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0149: Qualify bounded v3 SSE event batches](0149-qualify-bounded-v3-sse-event-batches.md) — Accepted experimental host profile 32 for nominal event arrays and the SSE batch Result.
 - [0150: Qualify bounded v3 SSE batch Result helpers](0150-qualify-bounded-v3-sse-batch-helpers.md) — Accepted experimental host profile 33 for Antimatter's Result helpers and bounded panic.
 - [0151: Qualify bounded v3 accept-stream conditions](0151-qualify-bounded-v3-accept-stream-conditions.md) — Accepted experimental host profile 34 for text inequality and the SSE short-circuit branch.
+- [0152: Qualify bounded v3 chat event arrays](0152-qualify-bounded-v3-chat-event-arrays.md) — Accepted experimental host profile 35 for the nominal `Chat_turn.events` field.
