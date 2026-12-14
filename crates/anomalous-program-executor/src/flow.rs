@@ -435,6 +435,28 @@ impl<'a> execution_workspace<'a> {
                 operation::enum_unwrap_typed { layout, payload } => {
                     self.unwrap_enum(program, layout, payload)?
                 }
+                operation::convert_try_to_i64 { layout } => {
+                    #[cfg(target_os = "none")]
+                    {
+                        let _ = layout;
+                        return Err(error::invalid_state);
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    {
+                        let item = self.pop()?;
+                        // Admission proves the ordered Result<i64,text> layout.
+                        let (variant, payload) = match self.text.try_to_i64(item)? {
+                            Ok(number) => (0, value::integer(number)),
+                            Err(message) => (1, value::text(message)),
+                        };
+                        self.push(value::enumeration(enum_value::new(
+                            program,
+                            layout,
+                            variant,
+                            Some(payload),
+                        )?))?;
+                    }
+                }
                 operation::record_new(layout) => {
                     if self.depth == maximum_values {
                         return Err(error::stack_limit);

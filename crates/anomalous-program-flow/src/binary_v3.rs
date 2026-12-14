@@ -43,6 +43,9 @@ pub mod chat_packet_results;
 /// Profile-37 v3 admission for the bounded NILData request intrinsic.
 pub mod nildata_request;
 
+/// Profile-38 v3 admission for the retained chat JSON decoder.
+pub mod chat_json_decoder;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 

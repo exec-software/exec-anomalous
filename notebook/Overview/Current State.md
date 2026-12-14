@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 38 qualifies the retained `decode-chat-packet`
+closure, its typed NILData choices and `convert.try_to_i64`.
+Both host paths also run the exact decoder and packet callback
+together with alternate protocol and settlement stubs.
+[ADR 0155](../../docs/adr/0155-qualify-bounded-v3-chat-json-decoding.md) ·
+[Qualification log](../Development/2026-12-14%20NIL%20Chat%20JSON%20Decoder%20Log.md)
+
 Host profile 37 qualifies the retained NILData wrapper used by
 Antimatter's real JSON decoder. Both host paths match the pinned
 VM on value extraction, canonical JSON and diagnostics.

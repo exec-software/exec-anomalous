@@ -71,6 +71,18 @@ impl text_arena {
         }
     }
 
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn try_to_i64(&self, item: value<'_>) -> Result<Result<i64, &'static str>, error> {
+        match item {
+            value::text(literal) => parse_decimal(
+                escaped_text::new(literal)
+                    .map(|ch| ch.map(|ch| u8::try_from(ch).unwrap_or(u8::MAX))),
+            ),
+            value::computed_text(span) => parse_decimal(self.bytes(span)?.iter().copied().map(Ok)),
+            _ => Err(error::invalid_state),
+        }
+    }
+
     pub(super) fn integer(&mut self, number: i64) -> Result<text_span, error> {
         // Signed decimal needs at most 20 ASCII bytes. unsigned_abs preserves
         // i64::MIN without overflowing or using floating-point conversion.
@@ -284,6 +296,45 @@ impl text_arena {
         self.used = end;
         Ok(text_span { start, length })
     }
+}
+
+#[cfg(not(target_os = "none"))]
+fn parse_decimal(
+    mut bytes: impl Iterator<Item = Result<u8, error>>,
+) -> Result<Result<i64, &'static str>, error> {
+    let Some(first) = bytes.next().transpose()? else {
+        return Ok(Err("convert.try_to_i64: value is empty"));
+    };
+    let negative = first == b'-';
+    let first_digit = if matches!(first, b'+' | b'-') {
+        let Some(digit) = bytes.next().transpose()? else {
+            return Ok(Err("convert.try_to_i64: value has no digits"));
+        };
+        digit
+    } else {
+        first
+    };
+    let mut value = 0i64;
+    for byte in core::iter::once(Ok(first_digit)).chain(bytes) {
+        let byte = byte?;
+        if !byte.is_ascii_digit() {
+            return Ok(Err(
+                "convert.try_to_i64: value contains a digit outside the requested base",
+            ));
+        }
+        let digit = i64::from(byte - b'0');
+        let digit = if negative { -digit } else { digit };
+        // Accumulate negative inputs as negative values to preserve i64::MIN.
+        // Stop at the first invalid digit or overflowing decimal prefix.
+        let Some(next) = value
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(digit))
+        else {
+            return Ok(Err("convert.try_to_i64: value is outside the i64 range"));
+        };
+        value = next;
+    }
+    Ok(Ok(value))
 }
 
 fn equal_decoded(
