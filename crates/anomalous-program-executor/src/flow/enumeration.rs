@@ -1,8 +1,9 @@
 //! Immutable nominal enum values in bounded operands, locals and record cells.
+//! A batch result retains the original nominal record-array handle.
 //! A nested option retains one extra tag and shares the same inline payload
 //! slot for its terminal record handle.
 
-use super::{error, kind, program, record_handle, text_span, value, value_kind};
+use super::{array_handle, error, kind, program, record_handle, text_span, value, value_kind};
 
 #[derive(Clone, Copy)]
 enum enum_payload<'a> {
@@ -10,6 +11,7 @@ enum enum_payload<'a> {
     text(&'a str),
     computed_text(text_span),
     record(record_handle),
+    record_array(array_handle),
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +58,9 @@ impl<'a> enum_value<'a> {
             Some(value::text(escaped)) => Some(enum_payload::text(escaped)),
             Some(value::computed_text(span)) => Some(enum_payload::computed_text(span)),
             Some(value::record(handle)) => Some(enum_payload::record(handle)),
+            Some(value::array(handle)) if matches!(handle.kind(), kind::array_record(_)) => {
+                Some(enum_payload::record_array(handle))
+            }
             Some(value::enumeration(item)) if item.nested.is_none() => {
                 nested = Some(item.tag);
                 item.payload
@@ -79,6 +84,7 @@ impl<'a> enum_value<'a> {
             enum_payload::text(escaped) => value::text(escaped),
             enum_payload::computed_text(span) => value::computed_text(span),
             enum_payload::record(handle) => value::record(handle),
+            enum_payload::record_array(handle) => value::array(handle),
         });
         let payload = if let Some(tag) = self.nested {
             if !matches!(leaf, None | Some(value::record(_)))

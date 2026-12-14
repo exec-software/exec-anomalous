@@ -501,15 +501,23 @@ impl<'a> execution_workspace<'a> {
                     };
                     self.arrays.set(handle, index, number)?;
                 }
-                op @ (operation::array_push | operation::array_push_text) => {
+                op @ (operation::array_push
+                | operation::array_push_text
+                | operation::array_push_text_or_record) => {
                     let item = self.pop()?;
                     let value::array(handle) = self.pop()? else {
                         return Err(error::invalid_state);
                     };
-                    let element = if op == operation::array_push {
-                        kind::integer
-                    } else {
-                        kind::text
+                    let element = match (op, handle.kind()) {
+                        (operation::array_push, kind::array_integer) => kind::integer,
+                        (
+                            operation::array_push_text | operation::array_push_text_or_record,
+                            kind::array_text,
+                        ) => kind::text,
+                        (operation::array_push_text_or_record, kind::array_record(layout)) => {
+                            kind::record(layout)
+                        }
+                        _ => return Err(error::invalid_state),
                     };
                     self.arrays.append(handle, item, element)?;
                 }

@@ -396,6 +396,7 @@ check:
 	python3 scripts/program_binary_v3_event_option_proof.py --self-test
 	python3 scripts/program_binary_v3_text_from_byte_proof.py --self-test
 	python3 scripts/program_binary_v3_sse_process_line_proof.py --self-test
+	python3 scripts/program_binary_v3_sse_feed_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

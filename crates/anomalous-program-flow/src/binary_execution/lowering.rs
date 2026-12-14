@@ -6,6 +6,7 @@ use core::fmt::{self, Write};
 
 use super::profile;
 use crate::binary_framing::{cursor, framing, section, version};
+use crate::choice_records::{sse_event_array, sse_feed_result_schema, sse_feed_result_signature};
 use crate::{
     error, identifier, maximum_constants, maximum_declared_record_fields, maximum_edition_bytes,
     maximum_functions, maximum_instructions, maximum_intent_bytes, maximum_parameters,
@@ -125,7 +126,7 @@ fn lower_records(
         text.put(format_args!("end struct\n"))?;
     }
     if profile.event_option() {
-        event_option::lower_schema(&mut rows, text, alias_records)?;
+        event_option::lower_schema(&mut rows, text, alias_records, profile.sse_feed())?;
     } else {
         empty_table(&mut rows)?;
     }
@@ -138,6 +139,13 @@ fn signature_kind(kind: &str, profile: profile) -> Result<&str, error> {
     }
     if profile.event_option() && kind == event_option::schema {
         return Ok(event_option::signature);
+    }
+    if profile.sse_feed() {
+        match kind {
+            sse_feed_result_schema => return Ok(sse_feed_result_signature),
+            sse_event_array => return Ok(kind),
+            _ => {}
+        }
     }
     if profile.array_ops() && matches!(kind, "array<i64>" | "array<text>") {
         return Ok(kind);
@@ -484,7 +492,7 @@ fn lower_instruction_operands(
             text.put(format_args!("    STRLEN"))?;
         }
         "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
-            event_option::lower_instruction(rows, text, opcode, count)?;
+            event_option::lower_instruction(rows, text, opcode, count, profile.sse_feed())?;
         }
         _ => lower_standard_instruction(rows, text, opcode, count, profile)?,
     }
@@ -788,6 +796,114 @@ mod tests {
                 ),
                 Err(error::unsupported)
             );
+        }
+    }
+
+    #[test]
+    fn sse_feed_lowers_only_the_exact_explicit_batch_schema() {
+        let decode = |variants: &[[&str; 4]], profile| {
+            let mut data = Vec::from(0u32.to_le_bytes());
+            data.extend((variants.len() as u32).to_le_bytes());
+            for row in variants {
+                put_string(&mut data, sse_feed_result_schema);
+                data.extend(2u32.to_le_bytes());
+                for value in row {
+                    put_string(&mut data, value);
+                }
+            }
+            let mut scratch = [0; 512];
+            let mut text = writer {
+                scratch: &mut scratch,
+                length: 0,
+            };
+            lower_records(cursor::new(&data), &mut text, profile)?;
+            Ok(std::string::String::from_utf8(text.scratch[..text.length].to_vec()).unwrap())
+        };
+        let valid = ["Ok", sse_event_array, "Error", "text"];
+        let output = decode(&[valid], profile::v3_sse_feed).unwrap();
+        assert_eq!(
+            output,
+            std::format!(
+                "# Struct definitions\n# Enum definitions\nenum {sse_feed_result_schema}\n    Ok: {sse_event_array}\n    Error: text\nend enum\n"
+            )
+        );
+        assert_eq!(
+            decode(&[valid], profile::v3_sse_process_line),
+            Err(error::unsupported)
+        );
+        assert_eq!(
+            decode(&[valid, valid], profile::v3_sse_feed),
+            Err(error::syntax)
+        );
+        assert_eq!(
+            decode(
+                &[["Ok", "array<i64>", "Error", "text"]],
+                profile::v3_sse_feed,
+            ),
+            Err(error::syntax)
+        );
+    }
+
+    #[test]
+    fn sse_feed_matches_typed_batch_operands_before_writing() {
+        let mut scratch = [0; 256];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        for (opcode, args, expected) in [
+            (
+                "NEW_VARIANT",
+                &["Result::Ok", "1", sse_feed_result_schema, sse_event_array][..],
+                Ok(()),
+            ),
+            (
+                "IS_VARIANT",
+                &["Result::Error", sse_feed_result_schema, "text"],
+                Ok(()),
+            ),
+            (
+                "UNWRAP_VARIANT",
+                &["1", sse_feed_result_schema, sse_event_array],
+                Ok(()),
+            ),
+            (
+                "UNWRAP_VARIANT",
+                &["1", sse_feed_result_schema, "text"],
+                Ok(()),
+            ),
+            (
+                "NEW_VARIANT",
+                &["Result::Ok", "1", sse_feed_result_schema, "text"],
+                Err(error::syntax),
+            ),
+            (
+                "IS_VARIANT",
+                &["Option::Some", sse_feed_result_schema, sse_event_array],
+                Err(error::unsupported),
+            ),
+            (
+                "UNWRAP_VARIANT",
+                &["1", sse_feed_result_schema, "array<i64>"],
+                Err(error::syntax),
+            ),
+        ] {
+            let data = instruction(opcode, args, 12);
+            let mut rows = cursor::new(&data);
+            assert_eq!(
+                lower_instruction(&mut rows, &mut text, profile::v3_sse_feed),
+                expected
+            );
+            if expected.is_ok() {
+                rows.finish().unwrap();
+                assert_eq!(
+                    &text.scratch[..text.length],
+                    std::format!("    {opcode} {} ; line 12\n", args.join(" ")).as_bytes()
+                );
+            } else {
+                assert_eq!(text.length, 0);
+            }
+            text.length = 0;
         }
     }
 

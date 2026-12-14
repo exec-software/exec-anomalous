@@ -1453,15 +1453,7 @@ fn sse_event_option_edition(
     body: &[(&str, &[&str])],
     helper: Option<(&str, &str, &str)>,
 ) -> Vec<u8> {
-    let mut types = Vec::from(2u32.to_le_bytes());
-    for name in [sse_event, "unrelated"] {
-        string(&mut types, name);
-        types.extend(3u32.to_le_bytes());
-        for field in ["name", "data", "last_event_id"] {
-            string(&mut types, field);
-            string(&mut types, "text");
-        }
-    }
+    let mut types = sse_record_types();
     types.extend((enumerations.len() as u32).to_le_bytes());
     for &(name, payload) in enumerations {
         string(&mut types, name);
@@ -1477,6 +1469,19 @@ fn sse_event_option_edition(
         helper,
         &types,
     )
+}
+
+fn sse_record_types() -> Vec<u8> {
+    let mut types = Vec::from(2u32.to_le_bytes());
+    for name in [sse_event, "unrelated"] {
+        string(&mut types, name);
+        types.extend(3u32.to_le_bytes());
+        for field in ["name", "data", "last_event_id"] {
+            string(&mut types, field);
+            string(&mut types, "text");
+        }
+    }
+    types
 }
 
 #[test]
@@ -1746,11 +1751,188 @@ fn sse_result_admission_checks_nested_payload_and_exact_signature() {
 #[test]
 fn sse_result_schema_and_signature_stay_outside_the_text_choice_profile() {
     assert_eq!(
-        choice_records::schema(choice_records::sse_result_schema, false),
+        choice_records::schema(choice_records::sse_result_schema, edition_syntax::text),
         Err(error::syntax)
     );
     assert_eq!(
-        choice_records::signature(choice_records::sse_result_signature, false),
+        choice_records::signature(choice_records::sse_result_signature, edition_syntax::text),
         Err(error::syntax)
     );
+}
+
+fn sse_feed_edition(body: &[(&str, &[&str])], helper: Option<(&str, &str, &str)>) -> Vec<u8> {
+    let mut types = sse_record_types();
+    types.extend(1u32.to_le_bytes());
+    string(&mut types, choice_records::sse_feed_result_schema);
+    types.extend(2u32.to_le_bytes());
+    for (tag, payload) in [("Ok", choice_records::sse_event_array), ("Error", "text")] {
+        string(&mut types, tag);
+        string(&mut types, payload);
+    }
+    annotated_v3_edition_with_types(
+        body,
+        "@ai_context(\"Check SSE event batch\")",
+        helper,
+        &types,
+    )
+}
+
+#[test]
+fn sse_feed_admission_keeps_event_array_identity_through_calls_and_result_extraction() {
+    use crate::{
+        choice_records::{sse_event_array, sse_feed_result_schema},
+        kind,
+    };
+    use binary_v3::{sse_feed, sse_process_line};
+
+    checked(|| {
+        let edition = sse_feed_edition(
+            &[
+                ("NEW_STRUCT", &[sse_event]),
+                ("NEW_ARRAY_LITERAL", &["1", sse_event]),
+                ("STORE_LOCAL", &["events"]),
+                ("LOAD_LOCAL", &["events"]),
+                ("NEW_STRUCT", &[sse_event]),
+                ("CALL", &["array__push", "2"]),
+                ("LOAD_LOCAL", &["events"]),
+                ("PUSH_CONST", &["0"]),
+                ("CALL", &["round_trip", "2"]),
+                (
+                    "NEW_VARIANT",
+                    &["Result::Ok", "1", sse_feed_result_schema, sse_event_array],
+                ),
+                (
+                    "UNWRAP_VARIANT",
+                    &["1", sse_feed_result_schema, sse_event_array],
+                ),
+                ("STORE_LOCAL", &["batch"]),
+                ("LOAD_LOCAL", &["batch"]),
+                ("LEN", &[]),
+                ("POP", &[]),
+                ("LOAD_LOCAL", &["batch"]),
+                ("PUSH_CONST", &["0"]),
+                ("GET_INDEX", &[]),
+                ("GET_FIELD", &["name"]),
+                ("POP", &[]),
+                ("PUSH_CONST", &["0"]),
+                ("RET", &[]),
+            ],
+            Some((
+                "round_trip",
+                "values: array<nilweb::http::sse::sse_event>",
+                sse_event_array,
+            )),
+        );
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let mut admit_scratch = vec![0; maximum_decoded_bytes];
+        let mut workspace = validation_workspace::new();
+        assert!(
+            sse_process_line::encode(
+                &edition,
+                &mut image,
+                &mut scratch,
+                &mut validation_workspace::new()
+            )
+            .is_err()
+        );
+        assert!(image.iter().all(|&byte| byte == 0xa5));
+        let length = sse_feed::encode(&edition, &mut image, &mut scratch, &mut workspace).unwrap();
+        assert_eq!(
+            sse_process_line::admit(
+                &image[..length],
+                0,
+                &mut admit_scratch,
+                &mut validation_workspace::new()
+            )
+            .err(),
+            Some(error::profile)
+        );
+        let witness =
+            sse_feed::admit(&image[..length], 0, &mut admit_scratch, &mut workspace).unwrap();
+        assert_eq!(witness.profile(), 32);
+        assert_eq!(witness.edition(), edition);
+        assert_eq!(witness.identity(), sha256(&edition));
+        assert_eq!(witness.intent(), "Check SSE event batch");
+        assert_eq!(witness.required_services(), 0);
+        assert_eq!(witness.granted_services(), 0);
+
+        let program = witness.program();
+        let [result] = program.enum_layouts() else {
+            panic!("expected one explicit SSE batch Result");
+        };
+        assert_eq!(result.name, sse_feed_result_schema);
+        let [ok, failed] = result.variants() else {
+            panic!("expected the exact batch Result variants");
+        };
+        assert_eq!(
+            (ok.name, ok.payload_kind),
+            ("Ok", Some(kind::array_record(0)))
+        );
+        assert_eq!(
+            (failed.name, failed.payload_kind),
+            ("Error", Some(kind::text))
+        );
+        let helper = &program.functions()[1];
+        assert_eq!(
+            helper.parameter_kinds(),
+            &[kind::array_record(0), kind::integer]
+        );
+        assert_eq!(helper.return_kind, Some(kind::array_record(0)));
+        assert_eq!(
+            program.instructions()[5].operation,
+            operation::array_push_text_or_record
+        );
+        assert_eq!(
+            program.instructions()[10].operation,
+            operation::enum_unwrap_typed {
+                layout: 0,
+                payload: Some(kind::array_record(0)),
+            }
+        );
+    });
+}
+
+#[test]
+fn sse_feed_admission_refuses_unrelated_records_and_incorrect_result_payloads() {
+    use crate::choice_records::{sse_event_array, sse_feed_result_schema};
+    use binary_v3::sse_feed;
+
+    checked(|| {
+        let mut image = vec![0xa5; crate::maximum_image_bytes];
+        let mut scratch = vec![0; maximum_decoded_bytes];
+        let wrong_literal: &[(&str, &[&str])] = &[
+            ("NEW_STRUCT", &["unrelated"]),
+            ("NEW_ARRAY_LITERAL", &["1", sse_event]),
+            ("POP", &[]),
+        ];
+        let wrong_append: &[(&str, &[&str])] = &[
+            ("NEW_ARRAY_LITERAL", &["0", sse_event]),
+            ("NEW_STRUCT", &["unrelated"]),
+            ("CALL", &["array__push", "2"]),
+        ];
+        let wrong_batch: &[(&str, &[&str])] = &[
+            ("NEW_ARRAY_LITERAL", &["0", "text"]),
+            (
+                "NEW_VARIANT",
+                &["Result::Ok", "1", sse_feed_result_schema, sse_event_array],
+            ),
+            ("POP", &[]),
+        ];
+        for instructions in [wrong_literal, wrong_append, wrong_batch] {
+            let mut body = instructions.to_vec();
+            body.extend([("PUSH_CONST", &["0"][..]), ("RET", &[])]);
+            let edition = sse_feed_edition(&body, None);
+            assert_eq!(
+                sse_feed::encode(
+                    &edition,
+                    &mut image,
+                    &mut scratch,
+                    &mut validation_workspace::new()
+                ),
+                Err(error::syntax)
+            );
+            assert!(image.iter().all(|&byte| byte == 0xa5));
+        }
+    });
 }

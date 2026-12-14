@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 SSE event batches (2026-12-14)
+
+[ADR 0149](../adr/0149-qualify-bounded-v3-sse-event-batches.md) adds
+host profile 32 for Antimatter's original `feed-sse` and
+`reject-fragment` helpers. The fixture matches the pinned VM on
+ordered event batches, fragmented input, and rollback with zero
+grants. See the
+[NIL SSE Feed Log](../../notebook/Development/2026-12-14%20NIL%20SSE%20Feed%20Log.md).
+
 ## Bounded v3 SSE process-line (2026-12-04)
 
 [ADR 0148](../adr/0148-qualify-bounded-v3-sse-process-line.md) adds

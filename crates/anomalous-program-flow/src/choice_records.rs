@@ -7,18 +7,24 @@
 //! also admits homogeneous text equality through CMP_EQ.
 
 use super::{
-    admitted_program, error, maximum_name_bytes, parse_profile, record_identifier,
+    admitted_program, edition_syntax, error, maximum_name_bytes, parse_profile, record_identifier,
     reserved_record_name, validation_workspace,
 };
 
 pub const derivation_profile: u32 = 20;
 
 pub(super) const sse_event: &str = "nilweb::http::sse::sse_event";
+pub(super) const sse_event_array: &str = "array<nilweb::http::sse::sse_event>";
 pub(super) const sse_option_signature: &str = "Option<nilweb::http::sse::sse_event>";
 pub(super) const sse_result_signature: &str = "Result<Option<nilweb::http::sse::sse_event>,text>";
 pub(super) const sse_result_schema: &str =
     "nil::std::core::Result<Option<nilweb::http::sse::sse_event>,text>";
 const sse_result: choice<'static> = choice::result(sse_option_signature, "text");
+pub(super) const sse_feed_result_signature: &str =
+    "Result<array<nilweb::http::sse::sse_event>,text>";
+pub(super) const sse_feed_result_schema: &str =
+    "nil::std::core::Result<array<nilweb::http::sse::sse_event>,text>";
+const sse_feed_result: choice<'static> = choice::result(sse_event_array, "text");
 
 /// Validate completely before publishing any output bytes.
 pub fn encode<'a>(
@@ -59,9 +65,12 @@ impl<'a> choice<'a> {
     }
 }
 
-pub(super) fn schema(name: &str, sse_process_line: bool) -> Result<Option<choice<'_>>, error> {
-    if sse_process_line && name == sse_result_schema {
+pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    if syntax.sse_process_line() && name == sse_result_schema {
         return Ok(Some(sse_result));
+    }
+    if syntax.sse_feed() && name == sse_feed_result_schema {
+        return Ok(Some(sse_feed_result));
     }
     let Some(short) = name.strip_prefix("nil::std::core::") else {
         return Ok(None);
@@ -73,9 +82,12 @@ pub(super) fn schema(name: &str, sse_process_line: bool) -> Result<Option<choice
     Ok(result)
 }
 
-pub(super) fn signature(name: &str, sse_process_line: bool) -> Result<Option<choice<'_>>, error> {
-    if sse_process_line && name == sse_result_signature {
+pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    if syntax.sse_process_line() && name == sse_result_signature {
         return Ok(Some(sse_result));
+    }
+    if syntax.sse_feed() && name == sse_feed_result_signature {
+        return Ok(Some(sse_feed_result));
     }
     parse(name, false)
 }
