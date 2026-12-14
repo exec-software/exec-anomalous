@@ -14,6 +14,8 @@ use record::{record_arena, record_handle};
 mod enumeration;
 use enumeration::enum_value;
 mod float_console;
+#[cfg(not(target_os = "none"))]
+mod nildata;
 mod text;
 mod typed_scalar;
 use text::{text_arena, text_span};
@@ -104,6 +106,8 @@ pub struct execution_workspace<'a> {
     stats: statistics,
     line: usize,
     text: text_arena,
+    #[cfg(not(target_os = "none"))]
+    nildata: nildata::workspace,
     arrays: array_arena<'a>,
     records: record_arena<'a>,
     globals: [Option<i64>; maximum_global_slots],
@@ -130,6 +134,8 @@ impl<'a> execution_workspace<'a> {
             },
             line: 0,
             text: text_arena::new(),
+            #[cfg(not(target_os = "none"))]
+            nildata: nildata::workspace::new(),
             arrays: array_arena::new(),
             records: record_arena::new(),
             globals: [None; maximum_global_slots],
@@ -145,6 +151,8 @@ impl<'a> execution_workspace<'a> {
         self.stats = statistics::default();
         self.line = 0;
         self.text.clear();
+        #[cfg(not(target_os = "none"))]
+        self.nildata.clear();
         self.arrays.clear();
         self.records.clear();
         self.globals.fill(None);
@@ -479,6 +487,27 @@ impl<'a> execution_workspace<'a> {
                     self.values[start..self.depth].fill(value::integer(0));
                     self.depth = start;
                     self.push(value::array(handle))?;
+                }
+                operation::nildata_request => {
+                    #[cfg(target_os = "none")]
+                    return Err(error::invalid_state);
+                    #[cfg(not(target_os = "none"))]
+                    {
+                        let index = self.integer()?;
+                        let argument = self.pop()?;
+                        let source = self.pop()?;
+                        let operation = self.pop()?;
+                        let arguments = nildata::arguments {
+                            operation,
+                            source,
+                            argument,
+                            index,
+                        };
+                        let handle =
+                            self.nildata
+                                .request(arguments, &mut self.text, &mut self.arrays)?;
+                        self.push(value::array(handle))?;
+                    }
                 }
                 operation::array_len => {
                     let value::array(handle) = self.pop()? else {

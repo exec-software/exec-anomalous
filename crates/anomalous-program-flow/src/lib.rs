@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-36 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-37 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -95,6 +95,8 @@ enum edition_syntax {
     binary_accept_stream_conditions,
     #[cfg(not(target_os = "none"))]
     binary_chat_event_arrays,
+    #[cfg(not(target_os = "none"))]
+    binary_nildata_request,
 }
 
 impl edition_syntax {
@@ -111,7 +113,8 @@ impl edition_syntax {
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -130,7 +133,8 @@ impl edition_syntax {
             Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => Some(operation::array_push_text_or_record),
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -146,7 +150,8 @@ impl edition_syntax {
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
-                | Self::binary_chat_event_arrays,
+                | Self::binary_chat_event_arrays
+                | Self::binary_nildata_request,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -158,7 +163,8 @@ impl edition_syntax {
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
-                | Self::binary_chat_event_arrays,
+                | Self::binary_chat_event_arrays
+                | Self::binary_nildata_request,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -170,7 +176,8 @@ impl edition_syntax {
                 | Self::binary_sse_feed
                 | Self::binary_sse_batch_helpers
                 | Self::binary_accept_stream_conditions
-                | Self::binary_chat_event_arrays,
+                | Self::binary_chat_event_arrays
+                | Self::binary_nildata_request,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -186,7 +193,8 @@ impl edition_syntax {
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -199,7 +207,8 @@ impl edition_syntax {
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -211,7 +220,8 @@ impl edition_syntax {
             | Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -222,7 +232,8 @@ impl edition_syntax {
             Self::binary_sse_feed
             | Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -232,7 +243,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_sse_batch_helpers
             | Self::binary_accept_stream_conditions
-            | Self::binary_chat_event_arrays => true,
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -240,7 +252,9 @@ impl edition_syntax {
     const fn accept_stream_conditions(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_accept_stream_conditions | Self::binary_chat_event_arrays => true,
+            Self::binary_accept_stream_conditions
+            | Self::binary_chat_event_arrays
+            | Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -248,7 +262,15 @@ impl edition_syntax {
     const fn chat_event_arrays(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_chat_event_arrays => true,
+            Self::binary_chat_event_arrays | Self::binary_nildata_request => true,
+            _ => false,
+        }
+    }
+
+    const fn nildata_request(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_nildata_request => true,
             _ => false,
         }
     }
@@ -838,6 +860,7 @@ pub enum operation {
     text_byte_length,
     /// Consume an integer and return its one-byte text, or empty text out of range.
     text_from_byte,
+    nildata_request,
     /// Consume text, a byte start and a byte length, and return the raw slice.
     text_substring,
     /// Elements are integers, text, or exact nominal SSE event records.
@@ -1955,6 +1978,13 @@ impl<'a> validation_workspace<'a> {
             {
                 operation::text_from_byte
             }
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "nildata.request",
+                "4",
+                "array<text>",
+            ] if syntax.nildata_request() => operation::nildata_request,
             ["NEW_ARRAY_LITERAL", count, element] if profile.array_forms() => {
                 let count = unsigned(count)?;
                 if count > maximum_array_literal_values {
@@ -2157,7 +2187,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_sse_feed
                     | edition_syntax::binary_sse_batch_helpers
                     | edition_syntax::binary_accept_stream_conditions
-                    | edition_syntax::binary_chat_event_arrays,
+                    | edition_syntax::binary_chat_event_arrays
+                    | edition_syntax::binary_nildata_request,
                     line,
                 ) => line,
             },
@@ -2738,6 +2769,15 @@ impl<'a> validation_workspace<'a> {
                     operation::text_from_byte => {
                         state.integer()?;
                         state.push(kind::text)?;
+                    }
+                    operation::nildata_request => {
+                        state.integer()?;
+                        for _ in 0..3 {
+                            if state.pop()? != kind::text {
+                                return Err(error::syntax);
+                            }
+                        }
+                        state.push(kind::array_text)?;
                     }
                     operation::text_substring => {
                         state.integer()?;

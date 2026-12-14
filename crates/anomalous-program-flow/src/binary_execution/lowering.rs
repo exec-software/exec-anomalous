@@ -309,6 +309,21 @@ fn lower_annotations(
             }
             Ok(Some(compiler_wrapper::text_from_byte))
         }
+        1 if profile.nildata_request() && name == "nil__std__nildata___nildata_request" => {
+            if parameters
+                != [
+                    ("operation", "text"),
+                    ("source", "text"),
+                    ("argument", "text"),
+                    ("index", "i64"),
+                ]
+                || result != "array<text>"
+                || rows.string()? != "@intrinsic(\"nildata.request\")"
+            {
+                return Err(error::unsupported);
+            }
+            Ok(Some(compiler_wrapper::nildata_request))
+        }
         1 if profile.integer_text_ops() => {
             let (target, width) = match name {
                 "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
@@ -337,6 +352,7 @@ enum compiler_wrapper {
     },
     text_byte_at,
     text_from_byte,
+    nildata_request,
 }
 
 impl compiler_wrapper {
@@ -344,6 +360,7 @@ impl compiler_wrapper {
         match self {
             Self::integer_text { .. } | Self::text_from_byte => 7,
             Self::text_byte_at => 9,
+            Self::nildata_request => 13,
         }
     }
 
@@ -384,6 +401,27 @@ impl compiler_wrapper {
                     ("STORE_LOCAL", &["code"]),
                     ("LOAD_LOCAL", &["code"]),
                     ("INTEROP_CALL", &["intrinsic", "text.from_byte", "1", "i64"]),
+                    ("RET", &[]),
+                ],
+            ),
+            Self::nildata_request => verify_wrapper(
+                rows,
+                &[
+                    ("STORE_LOCAL", &["index"]),
+                    ("STORE_LOCAL", &["argument"]),
+                    ("STORE_LOCAL", &["source"]),
+                    ("STORE_LOCAL", &["operation"]),
+                    ("LOAD_LOCAL", &["index"]),
+                    ("CAST", &["i64"]),
+                    ("STORE_LOCAL", &["index"]),
+                    ("LOAD_LOCAL", &["operation"]),
+                    ("LOAD_LOCAL", &["source"]),
+                    ("LOAD_LOCAL", &["argument"]),
+                    ("LOAD_LOCAL", &["index"]),
+                    (
+                        "INTEROP_CALL",
+                        &["intrinsic", "nildata.request", "4", "array<text>"],
+                    ),
                     ("RET", &[]),
                 ],
             ),
@@ -585,6 +623,10 @@ fn lower_interop_call(
                 "    INTEROP_CALL intrinsic text.from_byte 1 i64"
             ))
         }
+        ["intrinsic", "nildata.request", "4", "array<text>"] if profile.nildata_request() => text
+            .put(format_args!(
+                "    INTEROP_CALL intrinsic nildata.request 4 array<text>"
+            )),
         _ => Err(error::unsupported),
     }
 }
@@ -1336,6 +1378,63 @@ mod tests {
                 Err(error::unsupported)
             );
         }
+    }
+
+    #[test]
+    fn nildata_request_wrapper_preserves_the_order_of_same_kind_arguments() {
+        let name = "nil__std__nildata___nildata_request";
+        let marker = "@intrinsic(\"nildata.request\")";
+        let parameters = [
+            "operation: text",
+            "source: text",
+            "argument: text",
+            "index: i64",
+        ];
+        let mut body: [(&str, &[&str]); 13] = [
+            ("STORE_LOCAL", &["index"]),
+            ("STORE_LOCAL", &["argument"]),
+            ("STORE_LOCAL", &["source"]),
+            ("STORE_LOCAL", &["operation"]),
+            ("LOAD_LOCAL", &["index"]),
+            ("CAST", &["i64"]),
+            ("STORE_LOCAL", &["index"]),
+            ("LOAD_LOCAL", &["operation"]),
+            ("LOAD_LOCAL", &["source"]),
+            ("LOAD_LOCAL", &["argument"]),
+            ("LOAD_LOCAL", &["index"]),
+            (
+                "INTEROP_CALL",
+                &["intrinsic", "nildata.request", "4", "array<text>"],
+            ),
+            ("RET", &[]),
+        ];
+        let canonical = wrapper_function(name, &parameters, "array<text>", marker, &body);
+        let mut scratch = [0; 1024];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        lower_functions(
+            cursor::new(&canonical),
+            None,
+            &mut text,
+            profile::v3_nildata_request,
+        )
+        .unwrap();
+
+        // Both operands are text, so only wrapper verification detects the swap.
+        body.swap(7, 8);
+        let swapped = wrapper_function(name, &parameters, "array<text>", marker, &body);
+        text.length = 0;
+        assert_eq!(
+            lower_functions(
+                cursor::new(&swapped),
+                None,
+                &mut text,
+                profile::v3_nildata_request,
+            ),
+            Err(error::unsupported)
+        );
     }
 
     #[test]

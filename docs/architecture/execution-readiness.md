@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 NILData requests (2026-12-14)
+
+Host profile 37 qualifies the original NILData request wrapper and
+eight JSON operations used by Antimatter's chat protocol decoder.
+Both host paths match the pinned VM on exact reply values and
+diagnostics at a zero service ceiling.
+[ADR 0154](../adr/0154-qualify-bounded-v3-nildata-requests.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NILData%20Request%20Log.md)
+
 ## Bounded v3 chat packet Results (2026-12-14)
 
 Host profile 36 qualifies Antimatter's nominal `Result<Chat_packet,text>`.

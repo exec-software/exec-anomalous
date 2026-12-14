@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 37 qualifies the retained NILData wrapper used by
+Antimatter's real JSON decoder. Both host paths match the pinned
+VM on value extraction, canonical JSON and diagnostics.
+[ADR 0154](../../docs/adr/0154-qualify-bounded-v3-nildata-requests.md) ·
+[Qualification log](../Development/2026-12-14%20NILData%20Request%20Log.md)
+
 Host profile 36 qualifies the nominal packet Result consumed by
 Antimatter's original `accept-packet` callback. Both host paths
 match the pinned VM on successful event delivery and decoder-error

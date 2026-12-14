@@ -50,6 +50,8 @@ pub enum error {
     record_uninitialized,
     buffer_released,
     program_panic,
+    nildata_limit,
+    nildata_operation,
 }
 
 impl error {
@@ -78,6 +80,8 @@ impl error {
             Self::record_uninitialized => "record_uninitialized",
             Self::buffer_released => "buffer_released",
             Self::program_panic => "program_panic",
+            Self::nildata_limit => "nildata_limit",
+            Self::nildata_operation => "nildata_operation",
         }
     }
 }

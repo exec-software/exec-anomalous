@@ -31,6 +31,7 @@ pub(super) enum profile {
     v3_accept_stream_conditions,
     v3_chat_event_arrays,
     v3_chat_packet_results,
+    v3_nildata_request,
 }
 
 impl profile {
@@ -52,6 +53,7 @@ impl profile {
             Self::v3_accept_stream_conditions => 34,
             Self::v3_chat_event_arrays => 35,
             Self::v3_chat_packet_results => 36,
+            Self::v3_nildata_request => 37,
         }
     }
 
@@ -72,7 +74,8 @@ impl profile {
             | Self::v3_sse_batch_helpers
             | Self::v3_accept_stream_conditions
             | Self::v3_chat_event_arrays
-            | Self::v3_chat_packet_results => version::v3,
+            | Self::v3_chat_packet_results
+            | Self::v3_nildata_request => version::v3,
         }
     }
 
@@ -93,6 +96,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -112,6 +116,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -130,6 +135,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -144,6 +150,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -156,6 +163,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -167,6 +175,7 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
@@ -177,11 +186,19 @@ impl profile {
                 | Self::v3_accept_stream_conditions
                 | Self::v3_chat_event_arrays
                 | Self::v3_chat_packet_results
+                | Self::v3_nildata_request
         )
     }
 
     const fn chat_packet_results(self) -> bool {
-        matches!(self, Self::v3_chat_packet_results)
+        matches!(
+            self,
+            Self::v3_chat_packet_results | Self::v3_nildata_request
+        )
+    }
+
+    const fn nildata_request(self) -> bool {
+        matches!(self, Self::v3_nildata_request)
     }
 
     const fn edition_syntax(self) -> edition_syntax {
@@ -201,6 +218,7 @@ impl profile {
             Self::v3_chat_event_arrays | Self::v3_chat_packet_results => {
                 edition_syntax::binary_chat_event_arrays
             }
+            Self::v3_nildata_request => edition_syntax::binary_nildata_request,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }
