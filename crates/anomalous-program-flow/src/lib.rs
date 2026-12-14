@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-32 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-33 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -34,6 +34,8 @@ pub const maximum_global_slots: usize = 128;
 pub const maximum_enum_layouts: usize = 64;
 pub const maximum_enum_variants: usize = 32;
 pub const maximum_declared_enum_variants: usize = 256;
+
+const generated_fallthrough_marker: &str = "$ny.generated.nonvoid-fallthrough";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum parse_profile {
@@ -86,6 +88,8 @@ enum edition_syntax {
     binary_sse_process_line,
     #[cfg(not(target_os = "none"))]
     binary_sse_feed,
+    #[cfg(not(target_os = "none"))]
+    binary_sse_batch_helpers,
 }
 
 impl edition_syntax {
@@ -99,7 +103,8 @@ impl edition_syntax {
             | Self::binary_byte_substring
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line
-            | Self::binary_sse_feed => true,
+            | Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers => true,
             _ => false,
         }
     }
@@ -115,7 +120,9 @@ impl edition_syntax {
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line => Some(operation::array_push_text),
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_feed => Some(operation::array_push_text_or_record),
+            Self::binary_sse_feed | Self::binary_sse_batch_helpers => {
+                Some(operation::array_push_text_or_record)
+            }
             _ => Some(operation::array_push),
         }
     }
@@ -128,7 +135,8 @@ impl edition_syntax {
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
-                | Self::binary_sse_feed,
+                | Self::binary_sse_feed
+                | Self::binary_sse_batch_helpers,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -137,7 +145,8 @@ impl edition_syntax {
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
-                | Self::binary_sse_feed,
+                | Self::binary_sse_feed
+                | Self::binary_sse_batch_helpers,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -146,7 +155,8 @@ impl edition_syntax {
                 | Self::binary_byte_substring
                 | Self::binary_text_from_byte
                 | Self::binary_sse_process_line
-                | Self::binary_sse_feed,
+                | Self::binary_sse_feed
+                | Self::binary_sse_batch_helpers,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -159,7 +169,8 @@ impl edition_syntax {
             Self::binary_byte_substring
             | Self::binary_text_from_byte
             | Self::binary_sse_process_line
-            | Self::binary_sse_feed => true,
+            | Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers => true,
             _ => false,
         }
     }
@@ -167,9 +178,10 @@ impl edition_syntax {
     const fn text_from_byte(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_text_from_byte | Self::binary_sse_process_line | Self::binary_sse_feed => {
-                true
-            }
+            Self::binary_text_from_byte
+            | Self::binary_sse_process_line
+            | Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers => true,
             _ => false,
         }
     }
@@ -177,7 +189,9 @@ impl edition_syntax {
     const fn sse_process_line(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_process_line | Self::binary_sse_feed => true,
+            Self::binary_sse_process_line
+            | Self::binary_sse_feed
+            | Self::binary_sse_batch_helpers => true,
             _ => false,
         }
     }
@@ -185,7 +199,15 @@ impl edition_syntax {
     const fn sse_feed(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_sse_feed => true,
+            Self::binary_sse_feed | Self::binary_sse_batch_helpers => true,
+            _ => false,
+        }
+    }
+
+    const fn sse_batch_helpers(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_sse_batch_helpers => true,
             _ => false,
         }
     }
@@ -848,6 +870,8 @@ pub enum operation {
     },
     ret,
     generated_fallthrough,
+    /// Terminate execution using a single text argument and no service authority.
+    program_panic,
     console {
         newline: bool,
     },
@@ -1983,7 +2007,7 @@ impl<'a> validation_workspace<'a> {
             ["POP"] => operation::pop,
             ["NOP"] => operation::nop,
             ["RET"] => operation::ret,
-            ["RET", "$ny.generated.nonvoid-fallthrough"] => {
+            ["RET", generated_fallthrough_marker] => {
                 if self.plan.functions[owner].return_kind.is_none() {
                     return Err(error::syntax);
                 }
@@ -2073,7 +2097,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_byte_substring
                     | edition_syntax::binary_text_from_byte
                     | edition_syntax::binary_sse_process_line
-                    | edition_syntax::binary_sse_feed,
+                    | edition_syntax::binary_sse_feed
+                    | edition_syntax::binary_sse_batch_helpers,
                     line,
                 ) => line,
             },
@@ -2322,7 +2347,7 @@ impl<'a> validation_workspace<'a> {
             for pc in start..end {
                 let (name, count) = self.references[pc];
                 let old = self.plan.instructions[pc].operation;
-                self.plan.instructions[pc].operation = match old {
+                let resolved = match old {
                     operation::call(_) => {
                         let local = if profile.callable_forms() {
                             self.plan.functions[owner].local_names
@@ -2364,6 +2389,8 @@ impl<'a> validation_workspace<'a> {
                         } else if syntax.byte_substring() && name == "String__substr" && count == 3
                         {
                             operation::text_substring
+                        } else if syntax.sse_batch_helpers() && name == "panic" && count == 1 {
+                            operation::program_panic
                         } else {
                             return Err(error::unsupported);
                         }
@@ -2409,21 +2436,23 @@ impl<'a> validation_workspace<'a> {
                     }
                     _ => old,
                 };
+                self.plan.instructions[pc].operation = resolved;
                 if matches!(
-                    self.plan.instructions[pc].operation,
+                    resolved,
                     operation::console { .. } | operation::builtin_console { .. }
                 ) {
                     self.plan.authority |= authority::console_write;
                 }
-                if matches!(old, operation::label) {
+                if matches!(resolved, operation::label) {
                     self.block_start[pc] = true;
                 }
                 if matches!(
-                    old,
+                    resolved,
                     operation::jump(_)
                         | operation::branch { .. }
                         | operation::ret
                         | operation::generated_fallthrough
+                        | operation::program_panic
                 ) && pc + 1 < end
                 {
                     self.block_start[pc + 1] = true;
@@ -2859,6 +2888,12 @@ impl<'a> validation_workspace<'a> {
                         terminal = true;
                     }
                     operation::generated_fallthrough => terminal = true,
+                    operation::program_panic => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        terminal = true;
+                    }
                 }
             }
             if !terminal {

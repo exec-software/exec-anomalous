@@ -28,6 +28,9 @@ pub mod sse_process_line;
 /// Profile-32 v3 admission with the bounded SSE event batch Result.
 pub mod sse_feed;
 
+/// Profile-33 v3 admission for the SSE batch Result helpers.
+pub mod sse_batch_helpers;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 
