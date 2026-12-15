@@ -8,11 +8,15 @@
 .vscode/
 /runtime/
 /.runtime/
+/build/
+/eidolon/.sdk/
+# Symlink into the local .sdk version store above; the target is machine-local.
+/eidolon/sdk
 /eidolon/build/
 /eidolon/.pytest_cache/
 /oculus/build/
 /archon/build/
-__pycache__/
+/__pycache__/
 *.py[cod]
 
 # Interrupted optional SDK staging is generated and may contain local provenance.

@@ -16,6 +16,8 @@ use core::{
     ptr,
 };
 
+mod edition_interpreter;
+
 global_asm!(include_str!("entry.S"), options(att_syntax));
 
 /// The arena offset the kernel reads the proof record back from, and the
@@ -323,15 +325,25 @@ fn exercise_edition(startup: &program_descriptor, scratch: &mut [u8]) {
         let received = reader.read_at(offset, &mut scratch[..capacity]).unwrap();
         assert_eq!(received, expected);
         for (position, byte) in scratch[..received].iter().enumerate() {
-            assert_eq!(
-                *byte,
-                ((offset + position as u64) as u8)
-                    .wrapping_mul(37)
-                    .wrapping_add(11)
-            );
+            let ordinal = offset as usize + position;
+            let expected = ordinal
+                .checked_sub(edition_interpreter::offset)
+                .and_then(|index| edition_interpreter::fixture.get(index).copied())
+                .unwrap_or_else(|| (ordinal as u8).wrapping_mul(37).wrapping_add(11));
+            assert_eq!(*byte, expected);
         }
         assert!(scratch[received..].iter().all(|byte| *byte == 0xa5));
         if index == 0 {
+            let start = edition_interpreter::offset;
+            let end = start + edition_interpreter::fixture.len();
+            let line = edition_interpreter::run(&scratch[start..end]).unwrap();
+            let mut output = [0; edition_interpreter::maximum_line_bytes];
+            let length = line.len();
+            output[..length].copy_from_slice(line);
+            output[length] = b'\n';
+            native_console { scratch }
+                .write(startup.console().unwrap().raw(), &output[..length + 1], 3)
+                .unwrap();
             edition_refused(raw, address, 1, 1, 0, program_status::invalid, scratch);
         }
     }

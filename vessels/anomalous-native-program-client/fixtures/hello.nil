@@ -1,0 +1,12 @@
+# NIL Textual Module
+module root
+
+const S1 = "Hello from NIL"
+
+function main -> i32:
+    PUSH_CONST_STR S1
+    INTEROP_CALL intrinsic console.writeln 1 void
+    PUSH_CONST 0
+    CAST i32
+    RET
+end function

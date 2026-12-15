@@ -18,12 +18,21 @@ const descriptor_bytes: u64 = 256;
 /// Independently specified console-write, edition-read and clock-read grant bits.
 const granted_services: u64 = 7;
 const edition_length: usize = 8195;
-const edition_fnv64: u64 = 0x84ca7df1efd6b401;
+const edition_fnv64: u64 = 0x7248548fbe7383ac;
 const edition_item: &str = "opt/anomalous-program-edition";
+const hello_offset: usize = 512;
+const hello_edition: &[u8] =
+    include_bytes!("../../../vessels/anomalous-native-program-client/fixtures/hello.nil");
 /// Exact independently specified UTF-8 output, each terminated by one LF.
-const console_lines: [&str; 2] = ["Native console: ready — ✓", "Native console: reply checked"];
-const console_bytes: u64 =
-    (console_lines[0].len() + console_lines[1].len() + console_lines.len()) as u64;
+const console_lines: [&str; 3] = [
+    "Native console: ready — ✓",
+    "Native console: reply checked",
+    "Hello from NIL",
+];
+const console_bytes: u64 = (console_lines[0].len()
+    + console_lines[1].len()
+    + console_lines[2].len()
+    + console_lines.len()) as u64;
 const expected_events: [&str; 12] = [
     "boot.kernel.enter",
     "kernel.fault_path.ready",
@@ -105,16 +114,18 @@ pub(super) fn smoke() -> Result<(), String> {
     let large = run_size(&image.path, &source, "320M", &logs[1])?;
     verify_size_evidence(small, large)?;
     println!(
-        "program launch proved task-bound console writes, bounded external edition reads and monotonic clock reads at both arena bases, with checked replies, rejected requests, source cleanup and zero edition executions, at 96M and 320M (free frames: {} -> {})",
+        "program launch proved task-bound console writes, bounded external edition reads and monotonic clock reads at both arena bases, with checked replies, rejected requests, source cleanup and one interpreted greeting, at 96M and 320M (free frames: {} -> {})",
         small.free_frames, large.free_frames
     );
     Ok(())
 }
 
 fn edition_fixture() -> Vec<u8> {
-    (0..edition_length)
+    let mut bytes: Vec<_> = (0..edition_length)
         .map(|index| (index as u8).wrapping_mul(37).wrapping_add(11))
-        .collect()
+        .collect();
+    bytes[hello_offset..hello_offset + hello_edition.len()].copy_from_slice(hello_edition);
+    bytes
 }
 
 fn fixture_hash(bytes: &[u8]) -> u64 {
@@ -260,6 +271,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         edition_item,
         "Native console: ready",
         "Native console: reply checked",
+        "Hello from NIL",
         "anomalous_native_program_client",
         "x86_64_native_program",
     ] {
@@ -447,8 +459,8 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ("descriptor_bytes", descriptor_bytes),
         ("arena_bytes", arena_bytes),
         ("zeroed_bytes", 2 * arena_bytes),
-        ("editions_executed", 0),
-        ("console_writes", 2),
+        ("editions_executed", 1),
+        ("console_writes", 3),
         ("console_rejected", 16),
         ("console_bytes", console_bytes),
         ("edition_reads", 7),
@@ -512,12 +524,12 @@ fn verify_scenario(record: &structured_record, event: &str, scenario: usize) -> 
         ("scenario", scenario as u64),
         ("arena_base", arena_bases[scenario]),
         ("zeroed_bytes", arena_bytes),
-        ("calls", if granted { 48 } else { 10 }),
-        ("console_attempts", if granted { 16 } else { 2 }),
-        ("console_writes", if granted { 2 } else { 0 }),
+        ("calls", if granted { 49 } else { 10 }),
+        ("console_attempts", if granted { 17 } else { 2 }),
+        ("console_writes", if granted { 3 } else { 0 }),
         ("console_rejected", if granted { 14 } else { 2 }),
         ("console_bytes", if granted { console_bytes } else { 0 }),
-        ("console_last_sequence", if granted { 2 } else { 0 }),
+        ("console_last_sequence", if granted { 3 } else { 0 }),
         ("edition_attempts", if granted { 21 } else { 3 }),
         ("edition_reads", if granted { 7 } else { 0 }),
         ("edition_rejected", if granted { 14 } else { 3 }),
@@ -600,8 +612,8 @@ mod tests {
         assert_eq!(&bytes[..8], &[11, 48, 85, 122, 159, 196, 233, 14]);
         assert_eq!(&bytes[8187..], &[82, 119, 156, 193, 230, 11, 48, 85]);
         assert_eq!(fixture_hash(b"hello"), 0xa430d84680aabd0b);
-        assert_eq!(fixture_hash(&bytes), 0x84ca7df1efd6b401);
-        assert_eq!(edition_fnv64, 0x84ca7df1efd6b401);
+        assert_eq!(fixture_hash(&bytes), 0x7248548fbe7383ac);
+        assert_eq!(edition_fnv64, 0x7248548fbe7383ac);
         for offset in [0, 4095, 4096, 8194] {
             let mut changed = bytes.clone();
             changed[offset] ^= 1;
@@ -715,12 +727,13 @@ mod tests {
         // Independently recorded expected output, before the proof records.
         lines.push("Native console: ready — ✓".to_owned());
         lines.push("Native console: reply checked".to_owned());
+        lines.push("Hello from NIL".to_owned());
         lines.push(
             r#"{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":2,"descriptor_bytes":256,"arena_bytes":65536,"mappings":4,"data_frames":26,"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":false,"console_transport":true,"edition_transport":true,"clock_transport":true,"source_frames":3,"source_leases":1}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":48,"console_attempts":16,"console_writes":2,"console_rejected":14,"console_bytes":60,"console_last_sequence":2,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":7,"console_granted":1,"console_transport":true,"argument_bytes":12,"edition_bytes":8195,"grant_restated":true,"edition_attempts":21,"edition_reads":7,"edition_rejected":14,"edition_read_bytes":8203,"edition_last_sequence":7,"edition_source_reads":5,"edition_granted":1,"clock_granted":1,"clock_attempts":9,"clock_reads":2,"clock_rejected":7,"clock_last_sequence":2,"clock_first_ms":11,"clock_last_ms":17,"allocator_service_borrows":2,"allocator_nested_denials":1}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":49,"console_attempts":17,"console_writes":3,"console_rejected":14,"console_bytes":75,"console_last_sequence":3,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":7,"console_granted":1,"console_transport":true,"argument_bytes":12,"edition_bytes":8195,"grant_restated":true,"edition_attempts":21,"edition_reads":7,"edition_rejected":14,"edition_read_bytes":8203,"edition_last_sequence":7,"edition_source_reads":5,"edition_granted":1,"clock_granted":1,"clock_attempts":9,"clock_reads":2,"clock_rejected":7,"clock_last_sequence":2,"clock_first_ms":11,"clock_last_ms":17,"allocator_service_borrows":2,"allocator_nested_denials":1}"#
                 .to_owned(),
         );
         lines.push(
@@ -728,7 +741,7 @@ mod tests {
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust","edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":1,"console_writes":3,"console_rejected":16,"console_bytes":75,"console_verified":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust","edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true}"#
                 .to_owned(),
         );
         lines.join("\n")
@@ -760,6 +773,7 @@ mod tests {
             "opt/anomalous-program-edition",
             "Native console: ready",
             "Native console: reply checked",
+            "Hello from NIL",
         ] {
             assert!(verify_absent(marker, b"").is_err());
             assert!(verify_absent("", marker.as_bytes()).is_err());
@@ -796,7 +810,7 @@ mod tests {
     #[test]
     fn console_output_requires_exact_utf8_bytes_and_position() {
         let valid = valid_transcript();
-        assert_eq!(console_bytes, 60);
+        assert_eq!(console_bytes, 75);
         verify_transcript(&valid.replace('\n', "\r\n")).unwrap();
         for (original, changed) in [
             ("Native console: ready — ✓", "Native console: ready - v"),
@@ -827,7 +841,7 @@ mod tests {
             );
         }
         let lines = valid.lines().collect::<Vec<_>>();
-        for source in 8..10 {
+        for source in 8..11 {
             for destination in 0..lines.len() {
                 if destination == source {
                     continue;
@@ -849,10 +863,14 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        // Lines: 0-7 boot, 8-9 console output, 10 ready, 11-12 scenarios,
-        // 13 passed. The exact-field checks also cover clock accounting.
-        for index in 10..14 {
+        // Lines: 0-7 boot, 8-10 console output, 11 ready, 12-13 scenarios,
+        // 14 passed. The exact-field checks also cover clock accounting.
+        for index in 11..15 {
             let record = json_parser::new(&lines[index]).parse_record().unwrap();
+            let granted_scenario = matches!(
+                record.get("scenario"),
+                Some(json_scalar::number(value)) if value == "0"
+            );
             for (field, value) in &record {
                 for replacement in [
                     None,
@@ -879,7 +897,7 @@ mod tests {
                 }
                 if let json_scalar::number(value) = value
                     && field != "timer_ticks"
-                    && !(index == 11
+                    && !(granted_scenario
                         && matches!(field.as_str(), "clock_first_ms" | "clock_last_ms"))
                 {
                     let mut changed = record.clone();
@@ -940,16 +958,16 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        // Lines: 0-7 boot, 8-9 console output, 10 ready, 11-12 scenarios,
-        // 13 passed.
+        // Lines: 0-7 boot, 8-10 console output, 11 ready, 12-13 scenarios,
+        // 14 passed.
         let mut swapped = lines.clone();
-        swapped.swap(11, 12);
+        swapped.swap(12, 13);
         assert!(verify_transcript(&swapped.join("\n")).is_err());
         let mut repeated = lines.clone();
-        repeated[12] = lines[11].clone();
+        repeated[13] = lines[12].clone();
         assert!(verify_transcript(&repeated.join("\n")).is_err());
         let mut crossed = lines.clone();
-        crossed[11] = lines[11].replace("8404992", "8486912");
+        crossed[12] = lines[12].replace("8404992", "8486912");
         assert!(verify_transcript(&crossed.join("\n")).is_err());
     }
 
@@ -959,9 +977,9 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        // Line 10 is the ready record, after both required console lines.
+        // Line 11 is the ready record, after the three required console lines.
         let mut disagreeing = lines.clone();
-        disagreeing[10] = lines[10].replace("\"free_frames\":20000", "\"free_frames\":19999");
+        disagreeing[11] = lines[11].replace("\"free_frames\":20000", "\"free_frames\":19999");
         assert!(verify_transcript(&disagreeing.join("\n")).is_err());
     }
 

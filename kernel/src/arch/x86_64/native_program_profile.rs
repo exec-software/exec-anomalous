@@ -3,7 +3,7 @@
 //! ANPG describes the launch; the controller separately binds the console to
 //! its exact live task. Requests use bounded owned user-copy, complete text
 //! preflight, and a monotonic success sequence before any serial publication.
-//! Edition bytes are copied from a retained sealed source, never executed.
+//! The client interprets the greeting from its task-bound read of a sealed source.
 //! Delivery can also read the granted BSP monotonic clock through the gate.
 //! The optional manifest specialization admits packages in userspace.
 //! Edition interpretation remains a separate qualification.
@@ -51,7 +51,7 @@ const edition_length: u64 = 8195;
 #[cfg(not(feature = "native_manifest_test"))]
 const _: usize = 3;
 #[cfg(not(feature = "native_manifest_test"))]
-const edition_source_fnv: u64 = 0x84ca7df1efd6b401;
+const edition_source_fnv: u64 = 0x7248548fbe7383ac;
 #[cfg(not(feature = "native_manifest_test"))]
 const edition_source_name: &[u8] = b"opt/anomalous-program-edition";
 
@@ -726,7 +726,7 @@ fn run_program(
     #[cfg(not(feature = "native_manifest_test"))]
     let stated = {
         let (attempts, rejected, writes, bytes) = if scenario == 0 {
-            (16, 14, 2, 60)
+            (17, 14, 3, 75)
         } else {
             (2, 2, 0, 0)
         };
@@ -1298,7 +1298,7 @@ fn emit_program(
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":1,"console_writes":3,"console_rejected":16,"console_bytes":75,"console_verified":true,"edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
         scenarios.len(),
         program_startup_size,
         arena_bytes,
