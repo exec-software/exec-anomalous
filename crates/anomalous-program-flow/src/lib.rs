@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-45 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-46 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -140,6 +140,8 @@ enum edition_syntax {
     binary_fault_ownership,
     #[cfg(not(target_os = "none"))]
     binary_context_interop,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_contracts,
 }
 
 impl edition_syntax {
@@ -160,19 +162,26 @@ impl edition_syntax {
 
     #[cfg(not(target_os = "none"))]
     const fn fault_ownership(self) -> bool {
-        matches!(
-            self,
-            Self::binary_fault_ownership | Self::binary_context_interop
-        )
+        matches!(self, Self::binary_fault_ownership) || self.context_interop()
     }
 
     #[cfg(not(target_os = "none"))]
     const fn context_interop(self) -> bool {
-        matches!(self, Self::binary_context_interop)
+        matches!(
+            self,
+            Self::binary_context_interop | Self::text_bundled_contracts
+        )
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn bundled_contracts(self) -> bool {
+        matches!(self, Self::text_bundled_contracts)
     }
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_contracts => bundled_contracts::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
                 genuine_sse_decoded_bytes
@@ -970,6 +979,13 @@ mod parallel_time_flow;
 #[cfg(not(target_os = "none"))]
 mod context_interop_flow;
 
+#[cfg(not(target_os = "none"))]
+mod contracts_catalogue;
+
+/// Explicit profile-46 host admission for a verified bundled core catalogue.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_contracts;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1575,6 +1591,8 @@ pub struct validation_workspace<'a> {
     time_wrappers: parallel_time_flow::time_wrappers<'a>,
     #[cfg(not(target_os = "none"))]
     context_declarations: context_interop_flow::context_declarations<'a>,
+    #[cfg(not(target_os = "none"))]
+    contracts_catalogue: contracts_catalogue::catalogue,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
     labels: [label<'a>; maximum_basic_blocks],
@@ -1609,6 +1627,8 @@ impl<'a> validation_workspace<'a> {
             time_wrappers: parallel_time_flow::time_wrappers::new(),
             #[cfg(not(target_os = "none"))]
             context_declarations: context_interop_flow::context_declarations::new(),
+            #[cfg(not(target_os = "none"))]
+            contracts_catalogue: contracts_catalogue::catalogue::new(),
             references: [("", 0); maximum_instructions],
             record_field_types: [""; maximum_declared_record_fields],
             labels: [label {
@@ -1637,6 +1657,7 @@ impl<'a> validation_workspace<'a> {
         {
             self.time_wrappers = parallel_time_flow::time_wrappers::new();
             self.context_declarations = context_interop_flow::context_declarations::new();
+            self.contracts_catalogue = contracts_catalogue::catalogue::new();
         }
         self.plan.function_count = 0;
         self.plan.instruction_count = 0;
@@ -1695,8 +1716,16 @@ impl<'a> validation_workspace<'a> {
             return Err(error::syntax);
         }
         #[cfg(not(target_os = "none"))]
+        if syntax.bundled_contracts() {
+            self.contracts_catalogue =
+                contracts_catalogue::catalogue::scan(text).map_err(|_| error::edition)?;
+        }
+        #[cfg(not(target_os = "none"))]
         if syntax.context_interop() {
-            self.context_declarations = context_interop_flow::context_declarations::scan(text)?;
+            self.context_declarations =
+                context_interop_flow::context_declarations::scan_with(text, |line| {
+                    syntax.bundled_contracts() && self.contracts_catalogue.skip_line(line)
+                })?;
         }
         let (mut module, mut constants, mut declaration, mut records) =
             (false, false, false, false);
@@ -1713,7 +1742,9 @@ impl<'a> validation_workspace<'a> {
         let mut pending_time_wrapper: Option<parallel_time_flow::pending_wrapper<'a>> = None;
         for (line_number, raw) in lines {
             #[cfg(not(target_os = "none"))]
-            if syntax.context_interop() && self.context_declarations.skip_line(line_number) {
+            if (syntax.context_interop() && self.context_declarations.skip_line(line_number))
+                || (syntax.bundled_contracts() && self.contracts_catalogue.skip_line(line_number))
+            {
                 if !module
                     || active.is_some()
                     || active_record.is_some()
@@ -1730,6 +1761,10 @@ impl<'a> validation_workspace<'a> {
             let line = trim(raw);
             if line.is_empty() {
                 continue;
+            }
+            #[cfg(not(target_os = "none"))]
+            if syntax.bundled_contracts() && self.denies_catalogue_reference(line) {
+                return Err(error::unsupported);
             }
             #[cfg(not(target_os = "none"))]
             if let Some(wrapper) = &mut pending_time_wrapper {
@@ -1916,7 +1951,7 @@ impl<'a> validation_workspace<'a> {
                 if !records || declaration || self.plan.function_count != 0 {
                     return Err(error::syntax);
                 }
-                let base = nominal_identifier(name, profile)?;
+                let base = record_nominal_identifier(name, profile, syntax)?;
                 if reserved_record_name(base)
                     || (profile.choice_record_forms()
                         && (choice_records::signature(name, syntax)?.is_some()
@@ -2481,7 +2516,7 @@ impl<'a> validation_workspace<'a> {
                 }
             }
             ["NEW_STRUCT", name] if profile.record_forms() => {
-                nominal_identifier(name, profile)?;
+                record_nominal_identifier(name, profile, syntax)?;
                 let index = self.record_index(name)?;
                 if self.plan.classes.is_abstract(index) {
                     return Err(error::unsupported);
@@ -2686,7 +2721,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_owned_memory
                     | edition_syntax::binary_parallel_time
                     | edition_syntax::binary_fault_ownership
-                    | edition_syntax::binary_context_interop,
+                    | edition_syntax::binary_context_interop
+                    | edition_syntax::text_bundled_contracts,
                     line,
                 ) => line,
             },
@@ -2890,6 +2926,10 @@ impl<'a> validation_workspace<'a> {
     }
 
     fn resolve(&mut self, profile: parse_profile, syntax: edition_syntax) -> Result<(), error> {
+        #[cfg(not(target_os = "none"))]
+        if syntax.bundled_contracts() {
+            self.validate_contract_records()?;
+        }
         #[cfg(not(target_os = "none"))]
         if syntax.owned_memory() {
             self.validate_owned_memory(syntax.fault_ownership())?;
@@ -3919,7 +3959,8 @@ const fn allowed_authority(profile: u32) -> u64 {
         #[cfg(not(target_os = "none"))]
         parallel_time::derivation_profile
         | fault_ownership::derivation_profile
-        | context_interop::derivation_profile => {
+        | context_interop::derivation_profile
+        | bundled_contracts::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,
@@ -4283,6 +4324,12 @@ fn parse_function<'a>(
         return Err(error::unsupported);
     }
     function.name = name;
+    #[cfg(not(target_os = "none"))]
+    let specialized_meter = if syntax.bundled_contracts() {
+        bundled_contracts::specialized_receiver_name(name)
+    } else {
+        None
+    };
     if let Some(arguments) = arguments.filter(|s| !s.is_empty()) {
         let mut type_depth = 0usize;
         for argument in arguments.split(|character| {
@@ -4309,6 +4356,21 @@ fn parse_function<'a>(
             function.parameter_names[function.parameter_count] = name;
             let parameter_type = trim(parameter_type);
             #[cfg(not(target_os = "none"))]
+            if let Some(specialized_meter) = specialized_meter {
+                if result != "i64" || name != "self" || function.parameter_count != 0 {
+                    return Err(error::unsupported);
+                }
+                let layout = bundled_contracts::bind_receiver_layout(
+                    specialized_meter,
+                    parameter_type,
+                    records,
+                )?;
+                function.parameters[0] = kind::record(layout);
+                function.signature_types[0] = 6 + layout;
+                function.parameter_count = 1;
+                continue;
+            }
+            #[cfg(not(target_os = "none"))]
             if syntax.owned_memory()
                 && let Some(nominal) = owned_memory_flow::reference_nominal(parameter_type)
             {
@@ -4329,6 +4391,10 @@ fn parse_function<'a>(
                 signature_type_code(parameter_type, profile, syntax, records, enumerations)?;
             function.parameter_count += 1;
         }
+    }
+    #[cfg(not(target_os = "none"))]
+    if specialized_meter.is_some() && function.parameter_count != 1 {
+        return Err(error::unsupported);
     }
     Ok(function)
 }
@@ -4453,6 +4519,22 @@ fn nominal_identifier(value: &str, profile: parse_profile) -> Result<&str, error
         record_identifier(value)?;
         Ok(value)
     }
+}
+
+fn record_nominal_identifier(
+    value: &str,
+    profile: parse_profile,
+    syntax: edition_syntax,
+) -> Result<&str, error> {
+    #[cfg(target_os = "none")]
+    let _ = syntax;
+    #[cfg(not(target_os = "none"))]
+    if syntax.bundled_contracts()
+        && let Some(base) = bundled_contracts::concrete_envelope(value)?
+    {
+        return Ok(base);
+    }
+    nominal_identifier(value, profile)
 }
 fn reserved_record_name(value: &str) -> bool {
     // Mirror the pinned loader's reserved nominal-name vocabulary. In
