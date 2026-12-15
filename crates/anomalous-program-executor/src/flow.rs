@@ -297,6 +297,23 @@ impl<'a> execution_workspace<'a> {
         Ok(item)
     }
 
+    fn array_literal_start(&self, count: usize) -> Result<usize, error> {
+        let start = self.depth.checked_sub(count).ok_or(error::invalid_state)?;
+        if start < self.operand_floor()? {
+            return Err(error::invalid_state);
+        }
+        if start >= maximum_values {
+            return Err(error::stack_limit);
+        }
+        Ok(start)
+    }
+
+    fn finish_array_literal(&mut self, start: usize, handle: array_handle) -> Result<(), error> {
+        self.values[start..self.depth].fill(value::integer(0));
+        self.depth = start;
+        self.push(value::array(handle))
+    }
+
     fn integer(&mut self) -> Result<i64, error> {
         match self.pop()? {
             value::integer(number) => Ok(number),
@@ -782,19 +799,17 @@ impl<'a> execution_workspace<'a> {
                     self.records.set(program, handle, field, item)?;
                 }
                 operation::array_literal { count, element } => {
-                    let start = self.depth.checked_sub(count).ok_or(error::invalid_state)?;
-                    if start < self.operand_floor()? {
-                        return Err(error::invalid_state);
-                    }
-                    if start >= maximum_values {
-                        return Err(error::stack_limit);
-                    }
+                    let start = self.array_literal_start(count)?;
                     let handle = self
                         .arrays
                         .allocate(&self.values[start..self.depth], element)?;
-                    self.values[start..self.depth].fill(value::integer(0));
-                    self.depth = start;
-                    self.push(value::array(handle))?;
+                    self.finish_array_literal(start, handle)?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::array_new_i32(count) => {
+                    let start = self.array_literal_start(count)?;
+                    let handle = self.arrays.allocate_i32(&self.values[start..self.depth])?;
+                    self.finish_array_literal(start, handle)?;
                 }
                 #[cfg(not(target_os = "none"))]
                 operation::parallel_map(worker) => {
@@ -883,6 +898,16 @@ impl<'a> execution_workspace<'a> {
                         }
                         _ => return Err(error::invalid_state),
                     }
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::array_set_record => {
+                    let item = self.pop()?;
+                    let index = self.integer()?;
+                    let (value::array(handle), value::record(item)) = (self.pop()?, item) else {
+                        return Err(error::invalid_state);
+                    };
+                    self.records.validate_exact(program, item, item.view())?;
+                    self.arrays.set_record(handle, index, item)?;
                 }
                 op @ (operation::array_push
                 | operation::array_push_text

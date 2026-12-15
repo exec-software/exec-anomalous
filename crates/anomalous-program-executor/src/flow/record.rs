@@ -6,6 +6,15 @@ use super::{
     text_span, value,
 };
 
+fn array_field_kind(field: kind) -> bool {
+    match field {
+        kind::array_text | kind::array_record(_) => true,
+        #[cfg(not(target_os = "none"))]
+        kind::array_integer32 => true,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct record_handle {
     descriptor: usize,
@@ -77,14 +86,14 @@ impl<'a> record_arena<'a> {
         let length = declaration.field_ids().len();
         if declaration.field_kinds().len() != length
             || declaration.field_kinds().iter().any(|field| match field {
-                kind::integer | kind::boolean | kind::text | kind::array_text => false,
+                kind::integer | kind::boolean | kind::text => false,
                 kind::record(child) | kind::array_record(child) => {
                     program.record_layouts().get(usize::from(*child)).is_none()
                 }
                 kind::enumeration(layout) => {
                     program.enum_layouts().get(usize::from(*layout)).is_none()
                 }
-                _ => true,
+                &field => !array_field_kind(field),
             })
         {
             return Err(error::invalid_state);
@@ -249,10 +258,11 @@ impl<'a> record_arena<'a> {
             }
             (field_cell::text(escaped), kind::text) => Ok(value::text(escaped)),
             (field_cell::computed_text(span), kind::text) => Ok(value::computed_text(span)),
-            (
-                field_cell::array(handle),
-                array_kind @ (kind::array_text | kind::array_record(_)),
-            ) if handle.kind() == array_kind => Ok(value::array(handle)),
+            (field_cell::array(handle), field)
+                if array_field_kind(field) && handle.kind() == field =>
+            {
+                Ok(value::array(handle))
+            }
             (field_cell::enumeration(item), kind::enumeration(layout))
                 if item.layout() == layout =>
             {
@@ -261,13 +271,11 @@ impl<'a> record_arena<'a> {
             }
             (
                 field_cell::uninitialized,
-                kind::record(_)
-                | kind::text
-                | kind::boolean
-                | kind::array_text
-                | kind::array_record(_)
-                | kind::enumeration(_),
+                kind::record(_) | kind::text | kind::boolean | kind::enumeration(_),
             ) => Err(error::record_uninitialized),
+            (field_cell::uninitialized, field) if array_field_kind(field) => {
+                Err(error::record_uninitialized)
+            }
             _ => Err(error::invalid_state),
         }
     }
@@ -289,9 +297,7 @@ impl<'a> record_arena<'a> {
             }
             (value::text(escaped), kind::text) => field_cell::text(escaped),
             (value::computed_text(span), kind::text) => field_cell::computed_text(span),
-            (value::array(handle), array_kind @ (kind::array_text | kind::array_record(_)))
-                if handle.kind() == array_kind =>
-            {
+            (value::array(handle), field) if array_field_kind(field) && handle.kind() == field => {
                 field_cell::array(handle)
             }
             (value::enumeration(item), kind::enumeration(layout)) if item.layout() == layout => {

@@ -14,6 +14,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded standard-library maps (2026-12-15)
+
+Host profile 47 runs unchanged `stdlib-map-construction.matrix` with
+the compiler's bundled map, vector and entry records. It verifies the
+live Option layouts, checks nominal indexed replacement and preserves
+the vector's signed `i32` length storage. Raw conformance reaches
+39 of 45 invocations across 32 of 38 roots. All 45 unchanged editions
+still refuse packaged admission.
+[ADR 0165](../adr/0165-qualify-bounded-nil-bundled-stdlib-map.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Stdlib%20Map%20Log.md)
+
 ## Bounded bundled contracts (2026-12-15)
 
 Host profile 46 runs unchanged `contracts.matrix` as a complete

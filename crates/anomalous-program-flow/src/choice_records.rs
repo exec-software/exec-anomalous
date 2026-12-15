@@ -81,6 +81,15 @@ impl<'a> choice<'a> {
 }
 
 pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(not(target_os = "none"))]
+    if syntax.bundled_stdlib_map()
+        && let Some(payload) = super::bundled_stdlib_map::option_payload(name)
+    {
+        if name.len() > maximum_name_bytes {
+            return Err(error::limit);
+        }
+        return Ok(Some(choice::option(payload)));
+    }
     if syntax.chat_json_decoder() {
         match name {
             value_option_result_schema => return Ok(Some(value_option_result)),

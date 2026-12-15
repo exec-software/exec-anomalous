@@ -85,7 +85,7 @@ pub(super) fn specialized_receiver_name(name: &str) -> Option<&str> {
     name.strip_prefix("Envelope__item_fingerprint__")
 }
 
-fn matches_mangled_name(mut mangled: &str, nominal: &str) -> bool {
+pub(super) fn matches_mangled_name(mut mangled: &str, nominal: &str) -> bool {
     let mut parts = nominal.split("::").peekable();
     while let Some(part) = parts.next() {
         let Some(rest) = mangled.strip_prefix(part) else {
