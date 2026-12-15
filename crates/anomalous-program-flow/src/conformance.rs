@@ -764,6 +764,29 @@ pub fn validate_bundled_extensions<'a, 'w>(
     )
 }
 
+/// Validate the bounded guide-constructs edition against an explicit service ceiling.
+pub fn validate_bundled_guide_constructs<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::bundled_guide_constructs::derivation_profile,
+        |workspace, edition| {
+            crate::bundled_guide_constructs::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

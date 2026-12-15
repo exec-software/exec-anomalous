@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded guide constructs (2026-12-15)
+
+Host profile 50 runs unchanged `guide-constructs.matrix` with checked
+class dispatch, typed faults, owned bytes and ordered parallel results.
+It uses the existing edition-bound console, clock and sleep grants.
+Raw conformance reaches 42 of 45 invocations across 35 of 38 roots.
+All 45 unchanged editions refuse packaged admission.
+[ADR 0168](../adr/0168-qualify-bounded-nil-guide-constructs.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Guide%20Constructs%20Log.md)
+
 ## Bounded extensions (2026-12-15)
 
 Host profile 49 runs unchanged `extensions.matrix` with the complete
