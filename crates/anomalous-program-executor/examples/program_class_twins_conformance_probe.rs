@@ -1,0 +1,26 @@
+//! Run profile 18 raw validation on a host edition.
+#![forbid(unsafe_code)]
+#![allow(non_camel_case_types)]
+
+use anomalous_program_executor::{conformance, flow};
+use anomalous_program_flow::{conformance::validate_class_twins, validation_workspace};
+
+#[path = "support/flow_receipt.rs"]
+mod probe;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (edition, ceiling, budget) = probe::input()?;
+    let mut validation = Box::new(validation_workspace::new());
+    let checked = match validate_class_twins(&edition, ceiling, &mut validation) {
+        Ok(checked) => checked,
+        Err(error) => {
+            probe::refused("validation_refused", error);
+            return Ok(());
+        }
+    };
+    let mut workspace = Box::new(flow::execution_workspace::new());
+    let mut output = probe::recorder::default();
+    let result = conformance::execute(&checked, budget, &mut workspace, &mut output);
+    probe::report(checked.program(), result, &output);
+    Ok(())
+}

@@ -16,6 +16,8 @@ use super::descriptors;
 use super::mapping_plan::{mapping_budget, mapping_plan, mapping_request, reserved_request};
 use super::owned_mapping::{mapping_memory, staged_mapping};
 use super::paging::{self, page_permissions, page_size};
+#[cfg(feature = "linux_loader_entry_test")]
+use super::physical_access::return_observation::return_table_observation;
 use super::physical_access::{bootstrap_physical_access_group, proof_window_base};
 use super::physical_window::planned_physical_window;
 use super::prepared_launch::prepared_launch;
@@ -48,6 +50,7 @@ pub(super) mod loader_mapping_lifetime;
 mod loader_mapping_probe;
 
 #[cfg(feature = "linux_loader_entry_test")]
+#[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
 pub(super) struct loader_mapping_context<'a> {
     pub tasks: &'a task_table,
     pub circles: &'a circle_table,
@@ -65,6 +68,17 @@ pub(super) struct loader_mapping_observation {
     pub virtual_pages: u64,
     pub table_fingerprint: u64,
     pub cleanup_retries: u64,
+}
+
+#[cfg(any(
+    feature = "native_program_test",
+    feature = "native_manifest_test",
+    feature = "linux_loader_entry_test"
+))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum source_read_error {
+    owner_unavailable,
+    source(super::owned_source::source_error),
 }
 
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
@@ -134,6 +148,40 @@ pub(super) struct owned_execution_group<const task_count: usize> {
         not(feature = "linux_application_test")
     ))]
     maintenance: Option<native_maintenance>,
+}
+
+/// A read-only borrowed view for return admission. It preserves the existing
+/// shared-reference caller-authentication API without fabricating mutable
+/// access to the physical alias or permitting page-table effects.
+#[cfg(feature = "linux_loader_entry_test")]
+struct return_mapping_view<'a, const task_count: usize> {
+    observation: return_table_observation<'a, task_count>,
+}
+
+// SAFETY: The caller retains sole-BSP IF-clear/NMI-masked exclusion and every
+// exact table owner. Every word is checked against the retained alias extent
+// and read volatile. Entry and finish check live controls and the same root;
+// no mutation or callback can intervene. Effect methods always reject.
+#[cfg(feature = "linux_loader_entry_test")]
+unsafe impl<const task_count: usize> mapping_memory for return_mapping_view<'_, task_count> {
+    unsafe fn clear_and_verify(&mut self, _: physical_range) -> bool {
+        false
+    }
+    unsafe fn write_entry(&mut self, _: u64, _: usize, _: u64) -> bool {
+        false
+    }
+    unsafe fn read_entry(&mut self, table: u64, index: usize) -> Option<u64> {
+        if !table.is_multiple_of(page_size) || index >= paging::entries_per_table {
+            return None;
+        }
+        let address = table.checked_add(index as u64 * 8)?;
+        // SAFETY: Graft preflight derives the address from a retained owner;
+        // the scoped reader checks complete alias coverage and alignment.
+        unsafe { self.observation.read_word(address) }
+    }
+    fn active_root(&self) -> u64 {
+        self.observation.active_root()
+    }
 }
 
 impl<const task_count: usize> owned_execution_group<task_count> {
@@ -279,7 +327,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     // Unused in a program build, which prepares one task against the program
     // profile instead. Kept rather than gated: the two entry points differ by
     // their profile and task count, and this one stays the native proof's.
-    #[cfg_attr(feature = "native_program_test", allow(dead_code))]
+    #[cfg_attr(
+        any(feature = "native_program_test", feature = "native_manifest_test"),
+        allow(dead_code)
+    )]
     pub(super) unsafe fn prepare_native_arenas(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -308,7 +359,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
 
-    /// Prepare the single task of a program-bearing launch (ADR 0094).
+    /// Prepare the single task of a program-bearing launch (ADRs 0094, 0101).
     ///
     /// A separate entry point rather than a widened `prepare_native_arenas`.
     /// The native application's two-task shape and its two fixed bases are a
@@ -316,6 +367,9 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// rather than a relaxation of that one, so admitting it here cannot widen
     /// what the native path accepts.
     #[cfg(feature = "native_program_test")]
+    // Combined feature builds select the separate manifest controller while
+    // retaining this unchanged entry point for the delivery profile.
+    #[cfg_attr(feature = "native_manifest_test", allow(dead_code))]
     pub(super) unsafe fn prepare_program_arena(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -344,6 +398,40 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }
     }
 
+    /// Prepare the independently bounded manifest-admission loader.
+    ///
+    /// # Safety
+    /// Same exclusive bootstrap, immutable payload and retained-owner contract
+    /// as `prepare_program_arena`. The controller selects this named geometry;
+    /// no package, descriptor or caller-selected size can widen another profile.
+    #[cfg(feature = "native_manifest_test")]
+    pub(super) unsafe fn prepare_manifest_arena(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payload: (u64, u64),
+        arena_base: u64,
+    ) -> Result<(), &'static str> {
+        if task_count != 1 || !arena_profile::manifest_loader.admits_base(arena_base) {
+            return Err("owned_manifest_profile");
+        }
+        // SAFETY: The exact four-region profile and single task are selected
+        // before any mapping, alias or execution consumer is published.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                [payload; task_count],
+                [(0, 0); task_count],
+                (
+                    arena_profile::manifest_loader.code_pages(),
+                    [user_stack_top; task_count],
+                ),
+                Some(([arena_base; task_count], arena_profile::manifest_loader)),
+            )
+        }
+    }
+
     #[cfg_attr(feature = "elf_application_test", inline(never))]
     #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
     unsafe fn prepare_profile(
@@ -366,13 +454,26 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // `prepare_segments`, which pass no arena at all -- widening two
         // legacy paths as a side effect of enabling a third.
         #[cfg(feature = "native_program_test")]
-        let single_task_program = matches!(arena, Some((_, arena_profile::program)));
+        let program_profile = matches!(arena, Some((_, arena_profile::program)));
         #[cfg(not(feature = "native_program_test"))]
-        let single_task_program = false;
+        let program_profile = false;
+        #[cfg(feature = "native_manifest_test")]
+        let manifest_profile = matches!(arena, Some((_, arena_profile::manifest_loader)));
+        #[cfg(not(feature = "native_manifest_test"))]
+        let manifest_profile = false;
+        // Exceptional widths and the single-task shape belong to retained
+        // named profiles, never to the generic page-count API or feature alone.
+        let code_profile = if program_profile {
+            task_count == 1 && code_pages == 2
+        } else if manifest_profile {
+            task_count == 1 && code_pages == 5
+        } else {
+            matches!(code_pages, 1 | 8)
+        };
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (cfg!(feature = "native_program_test") && task_count == 1 && single_task_program))
-            || !matches!(code_pages, 1 | 8)
+            || (task_count == 1 && (program_profile || manifest_profile)))
+            || !code_profile
         {
             return Err("owned_code_profile");
         }
@@ -541,6 +642,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         Ok(())
     }
 
+    #[cfg_attr(feature = "linux_loader_entry_test", allow(dead_code))]
     pub(super) fn admission(&self, index: usize) -> Result<user_entry_plan, &'static str> {
         Ok(self
             .launches
@@ -651,39 +753,6 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // SAFETY: The whole aligned word belongs to this retained arena lease;
         // physical access independently verifies the live supervisor alias.
         unsafe { self.access.read_word(address) }
-    }
-
-    /// Controller write to the arena, used before launch to place the edition.
-    #[cfg(any(
-        feature = "mixed_workspace_test",
-        all(
-            feature = "native_runtime_test",
-            any(
-                not(feature = "elf_application_test"),
-                all(
-                    any(feature = "elf_document_test", feature = "native_relaunch_test"),
-                    not(feature = "linux_application_test")
-                )
-            )
-        )
-    ))]
-    pub(super) fn write_arena(
-        &mut self,
-        index: usize,
-        offset: u64,
-        value: u64,
-    ) -> Result<(), &'static str> {
-        self.arena_extent(index).ok_or("owned_arena_extent")?;
-        let address = self
-            .word_address(index, 2, offset)
-            .ok_or("owned_arena_extent")?;
-        // SAFETY: Sole BSP, IF clear, task not yet running: no concurrent user
-        // access to this arena lease.
-        if unsafe { self.access.write_word(address, value) } {
-            Ok(())
-        } else {
-            Err("owned_arena_write")
-        }
     }
 
     /// Whole-region observation for the shared-service isolation proof. This is
@@ -825,6 +894,18 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             {
                 return Err(user_copy_error::owner_unavailable);
             }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if slot.anonymous_attached() {
+                super::user_copy::validate_loader_anonymous_copy_binding(
+                    identity,
+                    launch.admission().bounds(),
+                    tasks,
+                    circles,
+                    scheduler,
+                    identity,
+                )?;
+                return self.verify_current_copy_root(index);
+            }
             super::user_copy::validate_loader_mapping_copy_binding
         } else {
             validate_binding
@@ -837,6 +918,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             scheduler,
             identity,
         )?;
+        self.verify_current_copy_root(index)
+    }
+
+    #[cfg(any(feature = "application_profile_test", feature = "owned_source_test"))]
+    fn verify_current_copy_root(&self, index: usize) -> Result<usize, user_copy_error> {
         if !self.access.is_current()
             || !self.current_stack_is_owned()
             || self.root(index).ok() != Some(paging::read_cr3())
@@ -870,6 +956,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         }) {
             if !slot.circle_attached || !slot.resume_committed() {
                 return Err(user_copy_error::owner_unavailable);
+            }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(base, access, None, direction, address, length)
+            } {
+                return result;
             }
             let graft = slot.graft().ok_or(user_copy_error::owner_unavailable)?;
             // SAFETY: Exact current-task/root admission preceded this call;
@@ -927,6 +1019,8 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// The caller must retain the IF-clear ownership interval through I/O and
     /// copy_to_user; this check is not a transferable permission token.
     #[cfg(any(
+        feature = "native_program_test",
+        feature = "native_manifest_test",
         feature = "native_durable_test",
         feature = "native_editor_workspace_test",
         feature = "linux_loader_entry_test"
@@ -971,6 +1065,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// A privileged hardware fault is fatal, not a recoverable partial copy.
     #[cfg(feature = "application_profile_test")]
     #[cfg_attr(feature = "ny_object_test", allow(dead_code))]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) fn copy_to_user(
         &mut self,
         tasks: &task_table,
@@ -1048,14 +1143,25 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         let validate_binding = validate_suspended_copy_binding;
         #[cfg(feature = "linux_loader_entry_test")]
         let validate_binding = if launch.has_multi_region_profile() {
-            if self.loader_mapping.as_ref().is_some_and(|slot| {
+            if let Some(slot) = self.loader_mapping.as_ref().filter(|slot| {
                 slot.attached_to(
                     authorization.caller(),
                     caller,
                     self.root(caller).unwrap_or(0),
                 )
             }) {
-                super::user_copy::validate_loader_mapping_suspended_copy_binding
+                #[cfg(not(feature = "source_mapping_execute_test"))]
+                let validate_binding = if slot.anonymous_attached() {
+                    super::user_copy::validate_loader_anonymous_suspended_copy_binding
+                } else {
+                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                };
+                #[cfg(feature = "source_mapping_execute_test")]
+                let validate_binding = {
+                    let _ = slot;
+                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                };
+                validate_binding
             } else {
                 super::user_copy::validate_loader_suspended_copy_binding
             }
@@ -1089,14 +1195,114 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // context. Its exact frame lies in our retained supervisor stack alias,
         // which the current veil cannot access or change. IF/NMI are excluded.
         let saved = unsafe { ptr::read(frame) };
-        if !user_return_fields_are_valid_within_stack(saved, launch.admission().bounds())
-            || !launch
-                .admission()
-                .accepts_return(saved.instruction_pointer, saved.stack_pointer)
-        {
+        if !self.validate_return_frame(caller, saved) {
             return Err(user_copy_error::task_binding);
         }
         Ok((caller, current_root))
+    }
+
+    /// Validate a normal return against the exact original initialized payload
+    /// or an explicitly committed retained RX source interval. Task-wide code
+    /// bounds remain unchanged; stack, selector and flags checks stay mandatory.
+    #[cfg(feature = "veil_application_test")]
+    pub(super) fn validate_return_frame(&self, index: usize, value: scheduler_frame) -> bool {
+        let Ok(root) = self.root(index) else {
+            return false;
+        };
+        let Some(launch) = self.launches.get(index).and_then(Option::as_ref) else {
+            return false;
+        };
+        let admission = launch.admission();
+        if user_return_fields_are_valid_within_stack(value, admission.bounds())
+            && admission.accepts_return(value.instruction_pointer, value.stack_pointer)
+        {
+            return true;
+        }
+        #[cfg(feature = "linux_loader_entry_test")]
+        {
+            let Some(identity) = launch.task() else {
+                return false;
+            };
+            let Some(slot) = self.loader_mapping.as_ref() else {
+                return false;
+            };
+            if !slot.attached_to(identity, index, root)
+                || !slot.resume_committed()
+                || !slot.accepts_execute_return(value.instruction_pointer)
+                || value.error_code != 0
+                || value.code_segment != u64::from(descriptors::user_code_selector)
+                || value.stack_segment != u64::from(descriptors::user_data_selector)
+                || value.flags & (1 << 1) == 0
+                || value.flags & (3 << 12) != 0
+                || value.flags & (1 << 10) != 0
+                || value.flags & (1 << 14) != 0
+                || !admission
+                    .bounds()
+                    .contains_stack_pointer(value.stack_pointer)
+                || !value.stack_pointer.is_multiple_of(8)
+            {
+                return false;
+            }
+            let Some(graft) = slot.graft() else {
+                return false;
+            };
+            // SAFETY: This shared return check retains every owner under the
+            // entry code's sole-BSP IF-clear/NMI-masked exclusion. The narrow
+            // path below only observes tables: no root/control/owner mutation
+            // or callback may intervene, and no alias or copy span escapes.
+            let Some(observation) = (unsafe { self.access.observe_return_tables() }) else {
+                return false;
+            };
+            let mut view = return_mapping_view { observation };
+            let current = view.active_root();
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(
+                    launch.mapping(),
+                    &mut view,
+                    (current != root).then_some(current),
+                    copy_direction::from_user,
+                    value.instruction_pointer,
+                    1,
+                )
+            } {
+                return view.observation.finish(result.is_ok());
+            }
+            // SAFETY: The actual aggregate retains both mappings, original
+            // admission, source and alias. Entry code owns this sole-BSP IF/NMI
+            // exclusion interval. Complete one-byte path preflight only reads
+            // owned table frames and returns no pointer or copy authority.
+            let result = unsafe {
+                if current == root {
+                    graft.preflight_user_copy(
+                        launch.mapping(),
+                        slot.mapping(),
+                        &mut view,
+                        copy_direction::from_user,
+                        value.instruction_pointer,
+                        1,
+                    )
+                } else {
+                    graft.preflight_inactive_user_copy(
+                        launch.mapping(),
+                        slot.mapping(),
+                        &mut view,
+                        current,
+                        copy_direction::from_user,
+                        value.instruction_pointer,
+                        1,
+                    )
+                }
+            };
+            // Reduce the local, nonescaping preflight result to a boolean. Even
+            // an early tree/path refusal must perform the live endpoint check.
+            view.observation.finish(result.is_ok())
+        }
+        #[cfg(not(feature = "linux_loader_entry_test"))]
+        {
+            let _ = root;
+            false
+        }
     }
 
     /// Authenticate a raw-call query without giving the veil a selectable task
@@ -1132,6 +1338,19 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         if let Some(slot) = retained.filter(|slot| slot.circle_attached) {
             if launch.task().is_none_or(|id| !slot.belongs_to(id)) {
                 return Err(user_copy_error::task_binding);
+            }
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            if let Some(result) = unsafe {
+                slot.preflight_anonymous_copy(
+                    base,
+                    access,
+                    Some(current_root),
+                    direction,
+                    address,
+                    length,
+                )
+            } {
+                return result;
             }
             let graft = slot.graft().ok_or(user_copy_error::owner_unavailable)?;
             // SAFETY: Both actual owners and the publication receipt remain
@@ -1285,6 +1504,7 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// All returned failures precede the first caller byte modification.
     #[cfg(feature = "linux_loader_entry_test")]
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(super) fn copy_to_suspended_caller_observed(
         &mut self,
         tasks: &task_table,
@@ -1371,10 +1591,17 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             // timer returns keep their current frame without selecting again.
             // A future scheduler that reselects the current caller needs its own
             // active-root admission. Keep this full check strictly inactive.
-            if unsafe { graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access) }
-                .map_err(|_| "owned_runtime_caller_tree")?
-                != root
-            {
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            let observed =
+                unsafe { slot.verify_anonymous_selection(launch.mapping(), &mut self.access) }
+                    .unwrap_or_else(|| unsafe {
+                        graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access)
+                    });
+            #[cfg(feature = "source_mapping_execute_test")]
+            let observed = unsafe {
+                graft.verify_selection(launch.mapping(), slot.mapping(), &mut self.access)
+            };
+            if observed.map_err(|_| "owned_runtime_caller_tree")? != root {
                 return Err("owned_runtime_caller_root");
             }
         }
@@ -3395,8 +3622,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     }
 }
 
-#[cfg(feature = "linux_loader_entry_test")]
-impl owned_execution_group<3> {
+#[cfg(any(
+    feature = "native_program_test",
+    feature = "native_manifest_test",
+    feature = "linux_loader_entry_test"
+))]
+impl<const task_count: usize> owned_execution_group<task_count> {
     /// Read a bounded sealed-source chunk through this execution owner's
     /// already-live physical alias. This does not select a source grant,
     /// authenticate a task, or publish any bytes to userspace. Metadata errors
@@ -3409,12 +3640,13 @@ impl owned_execution_group<3> {
     /// the authenticated request and any eventual userspace output, and lends
     /// initialized kernel scratch that cannot alias the retained source. No
     /// source slice, physical pointer or scratch reference may escape the call.
-    pub(super) unsafe fn read_loader_source(
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+    pub(super) unsafe fn read_source(
         &mut self,
         reader: &super::owned_source::sealed_source_reader<'_>,
         offset: u64,
         destination: &mut [u8],
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), source_read_error> {
         if !self.prepared
             || !self.selecting
             || self.finishing
@@ -3423,14 +3655,36 @@ impl owned_execution_group<3> {
             || !self.access.is_current()
             || !self.current_stack_is_owned()
         {
-            return Err("loader_source_read_state");
+            return Err(source_read_error::owner_unavailable);
         }
         // SAFETY: The borrowing reader retains the sealed lease; this borrow
         // retains the current alias. The caller supplies nonaliasing kernel
         // scratch under the same excluded ownership interval. The reader
         // checks the complete nonempty <=4096-byte logical extent first.
         unsafe { reader.read(offset, destination, &mut self.access) }
-            .map_err(|_| "loader_source_read")
+            .map_err(source_read_error::source)
+    }
+}
+
+#[cfg(feature = "linux_loader_entry_test")]
+impl owned_execution_group<3> {
+    /// Preserve the Linux proof's diagnostic vocabulary over the shared reader.
+    ///
+    /// # Safety
+    /// The caller must meet `read_source`'s retained ownership, authenticated
+    /// request, nonaliasing scratch and IF-clear/NMI-masked exclusion contract.
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
+    pub(super) unsafe fn read_loader_source(
+        &mut self,
+        reader: &super::owned_source::sealed_source_reader<'_>,
+        offset: u64,
+        destination: &mut [u8],
+    ) -> Result<(), &'static str> {
+        // SAFETY: The unchanged Linux embedding supplies the shared read contract.
+        unsafe { self.read_source(reader, offset, destination) }.map_err(|error| match error {
+            source_read_error::owner_unavailable => "loader_source_read_state",
+            source_read_error::source(_) => "loader_source_read",
+        })
     }
 
     /// Prepare one nine-region sealed-source caller and two ordinary native
@@ -3445,6 +3699,7 @@ impl owned_execution_group<3> {
         &mut self,
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
+        profile: super::prepared_launch::source_launch_profile,
         caller: super::owned_source_plan::owned_source_image<'_>,
         native_images: [((u64, u64), (u64, u64)); 2],
     ) -> Result<(), &'static str> {
@@ -3489,7 +3744,7 @@ impl owned_execution_group<3> {
         // Separate non-inlined role construction avoids reserving every plan's
         // large temporaries concurrently on the 64-KiB bootstrap stack.
         // SAFETY: Exclusive installed alias, sealed caller source still borrowed.
-        unsafe { self.prepare_loader_caller(allocator, circles, caller) }?;
+        unsafe { self.prepare_loader_caller(allocator, circles, profile, caller) }?;
         for (offset, image) in native_images.into_iter().enumerate() {
             // SAFETY: Index is exactly one or two; linked spans were checked.
             unsafe { self.prepare_loader_native(allocator, circles, offset + 1, image) }?;
@@ -3503,6 +3758,7 @@ impl owned_execution_group<3> {
         &mut self,
         allocator: &mut frame_allocator<'_>,
         circles: &mut circle_table,
+        profile: super::prepared_launch::source_launch_profile,
         image: super::owned_source_plan::owned_source_image<'_>,
     ) -> Result<(), &'static str> {
         let (plan, admission, reader, sources, stack_region) = image.into_parts();
@@ -3514,10 +3770,11 @@ impl owned_execution_group<3> {
             return Err("loader_caller_stack");
         }
         let mapping = make_resident_stage(&self.access, self.bootstrap_stack, plan, true)?;
-        self.launches[0] = Some(prepared_launch::new_multi_region(
+        self.launches[0] = Some(prepared_launch::new_source(
             mapping,
             admission,
             stack_region,
+            profile,
         ));
         let launch = self.launches[0].as_mut().ok_or("loader_caller_missing")?;
         // SAFETY: Store the owner before allocation. The sealed reader borrows
@@ -3558,7 +3815,10 @@ impl owned_execution_group<3> {
                 true
             })
         }
-        .map_err(|_| "loader_caller_prepare")?;
+        .map_err(|error| match error {
+            super::prepared_launch::launch_error::invalid_profile => "loader_caller_profile",
+            _ => "loader_caller_prepare",
+        })?;
         // SAFETY: The caller role is unpublished and retains its complete plan.
         unsafe { self.prepare_loader_transition(allocator, 0, admission) }
     }

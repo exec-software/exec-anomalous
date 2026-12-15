@@ -21,9 +21,51 @@ desktop, or a security boundary for sensitive workloads.
   vessel, not general application processes.
 - Native application, document, editor, and runtime fixtures explore bounded
   loading, service ownership, persistence, and workspace integration.
-- Linux ELF planning and interpreter/service-boundary proofs exercise an
-  unchanged Linux interpreter with constrained userspace policy. They do not
-  yet run general Linux applications or Electron.
+- Linux ELF planning and interpreter proofs exercise an unchanged Linux
+  interpreter with constrained userspace policy. The loader receives its
+  executable, read-only and private writable libc mapping replies, followed by
+  thirteen anonymous zero-backed pages and a successful `close(3)`. It next
+  requests an anonymous 8 KiB mapping with no prescribed address. Dynamic
+  startup and general Linux applications remain open.
+- An experimental host-only NIL executor runs admitted integer/text programs
+  with bounded console output. A separate profile-2 increment adds validated
+  static calls, branches, loops and bounded recursion, qualified by 25 final
+  checks and a 77-case bounded proof.
+  [ADR 0105](docs/adr/0105-validate-bounded-function-control-flow-before-host-execution.md)
+  keeps full corpus qualification and native execution as separate gates.
+  [Profile 3](docs/adr/0106-admit-bounded-compiler-scalar-control-flow.md) adds
+  bounded compiler temporary locals and scalar range-loop forms, qualified by
+  27 final checks and a 61-case bounded proof.
+  [Host conformance](docs/adr/0107-separate-host-conformance-from-production-admission.md)
+  separately validates and executes raw scalar editions without manufacturing
+  authored intent; production admission retains its required intent and authority
+  checks. [Profile 4](docs/adr/0108-add-bounded-computed-text-and-hexadecimal-integers.md)
+  adds bounded computed text and signed hexadecimal integers.
+  [Profile 5](docs/adr/0109-add-bounded-immutable-typed-arrays.md) adds immutable
+  typed arrays, lengths and indexed reads.
+  [Profile 6](docs/adr/0110-add-bounded-internal-callable-values.md) adds typed
+  internal function references and local indirect calls.
+  [Profile 7](docs/adr/0111-add-bounded-nominal-integer-records.md) adds nominal
+  records with shared mutable integer fields and typed helper arguments/results.
+  [Profile 8](docs/adr/0112-add-bounded-module-globals-and-integer-text.md) adds
+  per-execution integer globals and bounded integer-to-text conversion.
+  [Profile 9](docs/adr/0113-add-bounded-nominal-unit-and-integer-enums.md) adds
+  nominal unit/integer enums, typed tag tests and checked payload extraction.
+  [Profile 10](docs/adr/0114-add-bounded-textual-source-debug-metadata.md) adds
+  strict source paths and lexical debug bindings with read-only decoded views.
+  [Profile 11](docs/adr/0115-add-bounded-typed-scalars.md) adds distinct boolean
+  and byte values, finite binary64 literals and explicit scalar casts.
+  [Profile 12](docs/adr/0116-add-bounded-nested-records.md) adds shared nested
+  record fields and exact concrete generic record/enum identities.
+  [Profile 13](docs/adr/0117-admit-canonical-compiler-local-identities.md)
+  recognizes distinct compiler-generated names for shadowed local bindings.
+  [Profile 14](docs/adr/0118-add-bounded-indexed-storage.md) adds bounded
+  integer array writes and growth and explicitly released integer buffers.
+  [Profile 15](docs/adr/0119-add-boolean-control-and-float-console.md) adds
+  boolean control flow, checked short-circuit joins, and binary64 output
+  through built-in console calls. Twenty-one of 45 unchanged raw corpus
+  invocations match. Full corpus qualification and native execution remain
+  gated.
 - Host-side libraries explore typed session routing, shared semantic scenes,
   presentation acknowledgement, and recovery.
 - **Eidolon** supplies an independent Python reference codec for lossless
@@ -39,6 +81,17 @@ and [execution-readiness gates](docs/architecture/execution-readiness.md)
 distinguish implemented mechanisms from proposals. Dated test results describe
 the recorded checkpoint; they are not a claim that this public export was
 rebuilt on every supported host.
+
+## Pinned Linux regression inputs
+
+Linux loader regression inputs keep fixed reviewed hashes. After host package
+updates, select retained qualified copies explicitly with
+`ANOMALOUS_LINUX_LOADER_PROGRAM`, `ANOMALOUS_LINUX_LOADER_INTERPRETER` and
+`ANOMALOUS_LINUX_LOADER_LIBC`. Defaults remain `/usr/bin/true`,
+`/lib64/ld-linux-x86-64.so.2` and `/lib/x86_64-linux-gnu/libc.so.6` respectively.
+Every selected file must pass the same bounded read and hash checks; an invalid
+configured path refuses instead of falling back. These settings select host
+provisioning files and do not change guest paths or Linux compatibility policy.
 
 ## Build and boot
 

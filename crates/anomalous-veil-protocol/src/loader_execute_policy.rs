@@ -19,7 +19,9 @@ use crate::source_read::source_binding;
 
 pub const executable_mapping_sequence: u64 = 12;
 pub const executable_mapping_base: u64 = 0x1_0002_8000;
-pub const executable_mapping_length: u64 = 0x198000;
+// Current pinned libc6 2.39-0ubuntu8.9 RX extent. The historical 0x198000
+// request remains valid generic native geometry, but is not this Linux policy.
+pub const executable_mapping_length: u64 = 0x189000;
 pub const executable_mapping_offset: u64 = 0x28000;
 
 /// `retained_snapshot` is the snapshot retained from the sequence-11 mapping,
@@ -122,11 +124,11 @@ mod tests {
 
     static source: fixture_source = fixture_source {
         identity: 1,
-        length: 2_190_608,
+        length: 2_129_424,
     };
     static other_source: fixture_source = fixture_source {
         identity: 2,
-        length: 2_190_608,
+        length: 2_129_424,
     };
 
     fn owner() -> client_identity {
@@ -145,7 +147,7 @@ mod tests {
                 11,
                 source_grant,
                 proof_base,
-                2_231_696,
+                2_174_352,
                 source.length,
                 user_read_only,
             ],
@@ -160,7 +162,7 @@ mod tests {
     }
 
     fn request() -> invocation {
-        invocation::new(12, 9, [0x1_0002_8000, 0x198000, 5, 0x812, 3, 0x28000]).unwrap()
+        invocation::new(12, 9, [0x1_0002_8000, 0x189000, 5, 0x812, 3, 0x28000]).unwrap()
     }
 
     fn fixture_entries() -> [namespace_entry<'static, fixture_source>; 1] {
@@ -223,12 +225,13 @@ mod tests {
         .unwrap();
         assert_eq!(proposed.sequence(), 12);
         assert_eq!(proposed.base(), 0x1_0002_8000);
-        assert_eq!(proposed.byte_length(), 0x198000);
+        assert_eq!(proposed.byte_length(), 0x189000);
         assert_eq!(proposed.source_offset(), 0x28000);
         assert_eq!(proposed.permissions(), user_read_execute);
         assert_eq!(proposed.handle(), retained().handle());
         assert_eq!(proposed.binding(), binding());
-        assert_eq!((proposed.first_page(), proposed.page_count()), (40, 408));
+        assert_eq!((proposed.first_page(), proposed.page_count()), (40, 393));
+        assert_eq!(proposed.base() + proposed.byte_length(), 0x1_001b_1000);
         unchanged(&service, handle);
         // Recognition is repeatable, not a consumable native authorization.
         assert_eq!(
@@ -247,6 +250,42 @@ mod tests {
     }
 
     #[test]
+    fn historical_linux_extent_is_generic_native_geometry_but_not_current_policy() {
+        let entries = fixture_entries();
+        let (service, handle, snapshot) = fixture(&entries);
+        let proposed = executable_file_mapping(
+            request(),
+            binding(),
+            retained(),
+            &service,
+            owner(),
+            handle,
+            snapshot,
+        )
+        .unwrap();
+        let mut words = proposed.words();
+        words[7] = 0x198000;
+        let historical =
+            source_mapping_execute_request::decode(12, binding(), retained(), words).unwrap();
+        assert_eq!(historical.page_count(), 408);
+        let mut arguments = request().arguments();
+        arguments[1] = historical.byte_length();
+        assert_eq!(
+            executable_file_mapping(
+                invocation::new(12, 9, arguments).unwrap(),
+                binding(),
+                retained(),
+                &service,
+                owner(),
+                handle,
+                snapshot,
+            ),
+            None,
+        );
+        unchanged(&service, handle);
+    }
+
+    #[test]
     fn unrecognized_foreign_shapes_preserve_every_descriptor_observation() {
         let entries = fixture_entries();
         let (service, handle, snapshot) = fixture(&entries);
@@ -255,8 +294,10 @@ mod tests {
             (0, proof_base),
             (0, 0x1_0002_8001),
             (1, 0),
-            (1, 0x197000),
-            (1, 0x198001),
+            (1, 0x188000),
+            (1, 0x189001),
+            (1, 0x18a000),
+            (1, 0x198000),
             (1, u64::MAX),
             (2, 1),
             (2, 3),
@@ -370,10 +411,10 @@ mod tests {
         let entries = fixture_entries();
         let (service, handle, snapshot) = fixture(&entries);
         for (sequence, base, length) in [
-            (10, proof_base, 2_231_696),
-            (12, proof_base, 2_231_696),
-            (11, proof_base - 4096, 2_231_696),
-            (11, proof_base, 0x1bf000),
+            (10, proof_base, 2_174_352),
+            (12, proof_base, 2_174_352),
+            (11, proof_base - 4096, 2_174_352),
+            (11, proof_base, 0x1b0000),
         ] {
             let rounded = (length + 4095) & !4095;
             let creation = source_mapping_request::decode(

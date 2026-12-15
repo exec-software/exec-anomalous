@@ -1,5 +1,6 @@
-//! One retained source owner and one caller subtree, admitted for hardware only
-//! by an exact creation-bound reply transaction.
+//! One retained source owner and one caller subtree. Original publication uses
+//! an exact creation-bound reply; executable replacement requires a distinct
+//! fresh sealed invocation and full-frame-preserving completion.
 
 use super::*;
 use crate::arch::x86_64::dispatcher_runtime::fail;
@@ -54,6 +55,21 @@ pub(super) struct retained_mapping {
     incarnation: u64,
     correlation: [u64; 4],
     binding: anomalous_veil_protocol::source_read::source_binding,
+    creation: source_mapping_request,
+    execute: Option<execute::loader_execute_state>,
+    write: Option<write::loader_write_state>,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero: Option<zero::loader_zero_state>,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    retained_reply: Option<retained_reply::loader_retained_reply_record>,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    anonymous: Option<anonymous::loader_anonymous_state>,
     caller_index: usize,
     caller_root: u64,
     before: frame_accounting,
@@ -91,11 +107,20 @@ impl retained_mapping {
     }
 
     pub(super) fn resume_committed(&self) -> bool {
+        #[cfg(not(feature = "source_mapping_execute_test"))]
+        if self
+            .anonymous
+            .as_ref()
+            .is_some_and(|anonymous| !anonymous.committed())
+        {
+            return false;
+        }
         self.resume == resume_phase::committed
-            && self
-                .graft
-                .as_ref()
-                .is_some_and(pdpt_graft::hardware_admitted)
+            && self.graft.as_ref().is_some_and(|graft| {
+                graft.hardware_admitted()
+                    && graft.phase()
+                        == crate::arch::x86_64::owned_mapping::pdpt_graft::graft_phase::published
+            })
     }
 
     pub(super) fn mapping(&self) -> &super::super::owned_mapping::staged_mapping {
@@ -108,10 +133,12 @@ impl retained_mapping {
 }
 
 impl owned_execution_group<3> {
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn has_loader_mapping(&self) -> bool {
         self.loader_mapping.is_some()
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn loader_mapping_resumed(&self) -> bool {
         self.loader_mapping
             .as_ref()
@@ -246,6 +273,21 @@ impl owned_execution_group<3> {
             incarnation: context.incarnation,
             correlation: context.authorization.correlation_words(),
             binding: context.binding,
+            creation: request,
+            execute: None,
+            write: None,
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
+            zero: None,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            retained_reply: None,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            anonymous: None,
             caller_index: caller,
             caller_root,
             before,
@@ -459,6 +501,10 @@ impl owned_execution_group<3> {
             .loader_mapping
             .as_mut()
             .unwrap_or_else(|| fail("loader_release_missing"));
+        #[cfg(not(feature = "source_mapping_execute_test"))]
+        if slot.anonymous.is_some() {
+            fail("loader_release_anonymous_precedes_primary");
+        }
         if source.is_some()
             || !self.access.is_current()
             || interrupts::interrupts_enabled()
@@ -514,6 +560,46 @@ impl owned_execution_group<3> {
                 fail("loader_retained_cleanup");
             }
         }
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        if let Some(zero) = slot.zero.as_mut() {
+            let graft = slot
+                .graft
+                .as_ref()
+                .unwrap_or_else(|| fail("loader_zero_missing_graft"));
+            // SAFETY: The genuine caller parent was withdrawn and invalidated;
+            // the original candidate tables that named fresh DATA are now
+            // fully cleared and released. All task selection remains blocked.
+            if unsafe {
+                zero.backing.cleanup_after_withdrawal(
+                    slot.owner.mapping(),
+                    graft,
+                    allocator,
+                    &mut self.access,
+                )
+            }
+            .is_err()
+            {
+                slot.observation.cleanup_retries += 1;
+                if unsafe {
+                    zero.backing.cleanup_after_withdrawal(
+                        slot.owner.mapping(),
+                        graft,
+                        allocator,
+                        &mut self.access,
+                    )
+                }
+                .is_err()
+                {
+                    fail("loader_zero_backing_cleanup");
+                }
+            }
+        }
         if slot.circle_attached {
             circles
                 .detach_child(
@@ -552,6 +638,7 @@ impl owned_execution_group<3> {
         observation
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn loader_mapping_inspected(&self) -> bool {
         self.loader_mapping
             .as_ref()
@@ -690,6 +777,7 @@ impl owned_execution_group<3> {
         Ok(slot.observation)
     }
 
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) fn authenticate_loader_mapping(
         &self,
         context: lifetime_context<'_>,
@@ -698,3 +786,49 @@ impl owned_execution_group<3> {
         self.lifetime_index(&context, circles).map(|_| ())
     }
 }
+
+// Both loader and controlled profiles use the same fresh-invocation owner.
+mod execute;
+pub(in crate::arch::x86_64) use execute::{execute_context, loader_execute_observation};
+#[cfg(not(feature = "source_mapping_execute_test"))]
+mod retained_reply;
+#[cfg(not(feature = "source_mapping_execute_test"))]
+pub(in crate::arch::x86_64) use retained_reply::loader_retained_reply_observation;
+
+#[allow(dead_code)]
+mod write;
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use write::loader_write_observation;
+
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+#[allow(dead_code)]
+mod zero;
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use zero::loader_zero_observation;
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(in crate::arch::x86_64) use zero::loader_zero_terminal_observation;
+
+#[cfg(not(feature = "source_mapping_execute_test"))]
+mod anonymous;
+#[cfg(not(feature = "source_mapping_execute_test"))]
+#[allow(unused_imports)]
+pub(in crate::arch::x86_64) use anonymous::{
+    loader_anonymous_base, loader_anonymous_context, loader_anonymous_observation,
+    loader_anonymous_terminal_observation, loader_fs_observation, loader_word_observation,
+};

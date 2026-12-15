@@ -1,10 +1,1053 @@
 # Native execution and compatibility readiness
 
-Current product direction (2026-10-07):
-[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selects the
-existing Linux Antimatter build through the Linux veil. No native Antimatter
-frontend port is required. The dated readiness audit below records prerequisites;
-its narrow native/ELF proofs do not establish ordinary Linux binary support.
+## Active target — Antimatter Next on native Anomalous
+
+[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
+NIL application on the native ABI and preserves the current Linux ELF
+checkpoint. Native source delivery and semantic admission are qualified for
+bounded editions. The interpreter candidate is host-only pending the
+unchanged Matrix execution corpus.
+
+The opt-in native vessel compiles Ny and Matrix together, receives session
+input through the native rite ABI, yields and dispatches through Matrix before
+publishing a checked console reply. The
+[Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
+records the separate Linux application reference and guest proof.
+
+## Bounded standard-library maps (2026-12-15)
+
+Host profile 47 runs unchanged `stdlib-map-construction.matrix` with
+the compiler's bundled map, vector and entry records. It verifies the
+live Option layouts, checks nominal indexed replacement and preserves
+the vector's signed `i32` length storage. Raw conformance reaches
+39 of 45 invocations across 32 of 38 roots. All 45 unchanged editions
+still refuse packaged admission.
+[ADR 0165](../adr/0165-qualify-bounded-nil-bundled-stdlib-map.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Stdlib%20Map%20Log.md)
+
+## Bounded bundled contracts (2026-12-15)
+
+Host profile 46 runs unchanged `contracts.matrix` as a complete
+222,875-byte edition. It verifies the pinned compiler core catalogue
+and binds the specialized receiver to its concrete record layout.
+Raw conformance reaches 38 of 45 invocations across 31 of 38 roots.
+All 45 unchanged editions still refuse packaged admission.
+[ADR 0164](../adr/0164-qualify-bounded-nil-bundled-contracts.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Contracts%20Log.md)
+
+## Bounded context and console interop (2026-12-15)
+
+Host profile 45 runs both unchanged context-and-interop editions with
+the existing console grant. It validates the unused registration and
+native-only declarations and keeps them outside the executable plan.
+Raw conformance reaches 37 of 45 invocations across 30 of 38 roots.
+All 45 unchanged editions still refuse packaged admission.
+[ADR 0163](../adr/0163-qualify-bounded-nil-context-interop.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Context%20Interop%20Log.md)
+
+## Bounded ownership during faults (2026-12-15)
+
+Host profile 44 runs unchanged `faults-and-ownership.matrix` with owned
+byte pointers, typed fault unwind, ordered maps and scoped time
+services. Raw conformance reaches 35 of 45 invocations across 28 of 38
+roots. All 45 unchanged editions still refuse packaged admission.
+[ADR 0162](../adr/0162-qualify-bounded-nil-fault-ownership.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Fault%20Ownership%20Log.md)
+
+## Bounded maps and time services (2026-12-15)
+
+Host profile 43 runs the unchanged parallel-time editions with ordered
+integer maps, an injected epoch clock and bounded sleep. Raw conformance
+reaches 34 of 45 invocations across 27 of 38 roots. All 45 unchanged
+editions still refuse packaged admission.
+[ADR 0161](../adr/0161-qualify-bounded-nil-parallel-time.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Parallel%20Time%20Log.md)
+
+## Bounded owned memory (2026-12-15)
+
+Host profile 42 runs the unchanged `memory.matrix` edition with scoped
+ownership, checked element offsets, explicit byte storage and nominal
+record aliases. Raw conformance reaches 32 of 45 invocations across 25 of
+38 roots. All 45 unchanged editions still refuse packaged admission.
+[ADR 0160](../adr/0160-qualify-bounded-nil-owned-memory.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Owned%20Memory%20Log.md)
+
+## Bounded typed faults (2026-12-14)
+
+Host profile 41 qualifies nominal fault payloads, guarded handlers
+and bounded unwind for textual NIL and binary v5. Three unchanged
+fault-handling editions now match the pinned SDK. The raw Matrix corpus
+reaches 31 of 45 execution invocations and 24 of 38 roots. All 45
+unchanged editions still refuse production admission.
+[ADR 0159](../adr/0159-qualify-bounded-nil-typed-faults.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Typed%20Faults%20Log.md)
+
+## Task-bound native monotonic clock (2026-12-14)
+
+The opt-in native program delivery profile now serves a scalar monotonic
+read from the kernel's PIT timebase. The supervisor binds the clock grant
+to the live task, checks its request sequence and revokes it before
+retirement. This qualifies the native clock transport for a future
+admitted NIL task.
+[ADR 0158](../adr/0158-qualify-task-bound-native-monotonic-clock.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20Native%20Program%20Clock%20Log.md)
+
+## Bounded v3 monotonic clock (2026-12-14)
+
+Host profile 40 derives an explicit read grant for Antimatter's
+`std_time.monotonic_milliseconds` call. The host caller supplies the
+clock provider. Both host paths match the release SDK on the retained
+two-read fixture. The standalone retained settlement fixture handles
+completion, failure and a repeated settlement call with a counted close
+stand-in.
+[ADR 0157](../adr/0157-qualify-bounded-nil-monotonic-clock.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Monotonic%20Clock%20Log.md)
+
+## Bounded v3 JSON-over-SSE execution (2026-12-14)
+
+Host profile 39 runs the retained Antimatter stream, SSE parser,
+packet callback, chat JSON decoder and completion callback together.
+Both host paths match the pinned VM with zero service grants, including
+the no-answer outcome when a fresh turn receives only `[DONE]`.
+The fixture uses alternate decoder and settlement stubs.
+[ADR 0156](../adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Genuine%20JSON%20SSE%20Log.md)
+
+## Bounded v3 chat JSON decoding (2026-12-14)
+
+Host profile 38 runs Antimatter's retained `decode-chat-packet`
+and its genuine NILData helpers. The decoder and `accept-packet`
+also run together inside the existing bounds with alternate
+protocol decoders and settlement stubbed. Both host paths match
+the pinned VM with zero service grants.
+[ADR 0155](../adr/0155-qualify-bounded-v3-chat-json-decoding.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20JSON%20Decoder%20Log.md)
+
+## Bounded v3 NILData requests (2026-12-14)
+
+Host profile 37 qualifies the original NILData request wrapper and
+eight JSON operations used by Antimatter's chat protocol decoder.
+Both host paths match the pinned VM on exact reply values and
+diagnostics at a zero service ceiling.
+[ADR 0154](../adr/0154-qualify-bounded-v3-nildata-requests.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NILData%20Request%20Log.md)
+
+## Bounded v3 chat packet Results (2026-12-14)
+
+Host profile 36 qualifies Antimatter's nominal `Result<Chat_packet,text>`.
+The original `accept-packet` callback matches the pinned VM on
+packet and decoder-error paths with bounded decoder and settlement
+stubs. Both host paths use a zero service ceiling.
+[ADR 0153](../adr/0153-qualify-bounded-v3-chat-packet-results.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Packet%20Results%20Log.md)
+
+## Bounded v3 chat event arrays (2026-12-14)
+
+Host profile 35 qualifies the nominal `Chat_turn.events` field. The original
+`acknowledge-events` helper matches the pinned VM at a zero service
+ceiling. Field replacement preserves existing array and record
+aliases.
+[ADR 0152](../adr/0152-qualify-bounded-v3-chat-event-arrays.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Chat%20Event%20Arrays%20Log.md)
+
+## Bounded v3 accept-stream conditions (2026-12-14)
+
+[ADR 0151](../adr/0151-qualify-bounded-v3-accept-stream-conditions.md)
+adds host profile 34 for the retained Antimatter SSE predicates.
+The pinned VM and both host paths agree on bytewise text inequality
+and the compiled short-circuit branch at a zero service ceiling. See
+the [NIL SSE Stream Conditions Log](../../notebook/Development/2026-12-14%20NIL%20SSE%20Stream%20Conditions%20Log.md).
+
+## Bounded v3 SSE batch Result helpers (2026-12-14)
+
+[ADR 0150](../adr/0150-qualify-bounded-v3-sse-batch-helpers.md) adds
+host profile 33 for the three Result helpers used by Antimatter's
+`accept-stream`. Both host paths verify the event payload and exact
+error text with zero grants. Opposite-variant extraction terminates
+with a structured `program_panic` fault and zero console calls. See the
+[NIL SSE Batch Helpers Log](../../notebook/Development/2026-12-14%20NIL%20SSE%20Batch%20Helpers%20Log.md).
+
+## Bounded v3 SSE event batches (2026-12-14)
+
+[ADR 0149](../adr/0149-qualify-bounded-v3-sse-event-batches.md) adds
+host profile 32 for Antimatter's original `feed-sse` and
+`reject-fragment` helpers. The fixture matches the pinned VM on
+ordered event batches, fragmented input, and rollback with zero
+grants. See the
+[NIL SSE Feed Log](../../notebook/Development/2026-12-14%20NIL%20SSE%20Feed%20Log.md).
+
+## Bounded v3 SSE process-line (2026-12-04)
+
+[ADR 0148](../adr/0148-qualify-bounded-v3-sse-process-line.md) adds
+host profile 31 for Antimatter's SSE line parser. Its nested Result
+preserves the optional event record or error text. Both host paths
+match the pinned VM at a zero service ceiling. See the
+[NIL SSE Process Line Log](../../notebook/Development/2026-12-04%20NIL%20SSE%20Process%20Line%20Log.md).
+
+## Bounded v3 text from byte (2026-12-04)
+
+[ADR 0147](../adr/0147-qualify-bounded-v3-text-from-byte.md) adds host
+profile 30 for NIL's `text.from_byte` and its compiler wrapper.
+Both host paths match the pinned VM on all 256 byte values, UTF-8
+BOM removal, and NUL detection under a zero service ceiling.
+See the [NIL Text From Byte Log](../../notebook/Development/2026-12-04%20NIL%20Text%20From%20Byte%20Log.md).
+
+## Bounded v3 SSE event Option (2026-12-04)
+
+[ADR 0146](../adr/0146-qualify-bounded-v3-sse-event-option.md) adds host
+profile 29 for the event Option returned by Antimatter's SSE
+`dispatch-event` function. The original Matrix helper matches the
+pinned VM with zero grants, including empty dispatch, typed event
+data, and decoder reset. See the
+[NIL SSE Event Option Log](../../notebook/Development/2026-12-04%20NIL%20SSE%20Event%20Option%20Log.md).
+
+## Bounded v3 byte substring (2026-12-04)
+
+[ADR 0145](../adr/0145-qualify-bounded-v3-byte-substring.md) adds host
+profile 28 for the substring call used by Antimatter's SSE
+`append-line-part` helper. The original Matrix and Ny helpers match
+the pinned VM at a zero service ceiling, including byte fragments
+inside UTF-8 code points and their reassembly. See the
+[NIL Byte Substring Log](../../notebook/Development/2026-12-04%20NIL%20Byte%20Substring%20Log.md).
+
+## Bounded v3 typed record fields (2026-12-03)
+
+[ADR 0144](../adr/0144-qualify-bounded-v3-typed-record-fields.md) adds
+host profile 27 for the text, boolean and text-array fields of
+Antimatter's SSE decoder. The original Matrix constructor, UTF-8 byte
+transition, fragment join and reset match the pinned VM in a bounded
+fixture at zero grants. Both original array aliases and replacement
+fields are observable through the expected handles. See the
+[NIL Typed Record Fields Log](../../notebook/Development/2026-12-03%20NIL%20Typed%20Record%20Fields%20Log.md).
+
+## Bounded v3 text-array append (2026-12-03)
+
+[ADR 0143](../adr/0143-qualify-bounded-v3-text-array-append.md) adds host
+profile 26 for the exact text-array append calls in the Antimatter
+server's Matrix `join-parts` helper. The SDK-compiled helper and wire
+fixtures match the pinned VM at a zero service ceiling. Shared handles
+observe append across relocation, and capacity exhaustion returns a
+structured fault. See the
+[NIL Text Array Append Log](../../notebook/Development/2026-12-03%20NIL%20Text%20Array%20Append%20Log.md).
+
+## Bounded v3 immutable arrays (2026-12-03)
+
+[ADR 0142](../adr/0142-qualify-bounded-v3-immutable-arrays.md) adds host
+profile 25 for immutable `i64` and `text` array literals, length and
+index reads. The compiler and wire fixtures match the pinned VM's
+default bounds behavior with zero service grants. The profile accepts
+exact array helper signatures and verifies the calls with the existing
+typed storage. See the
+[NIL Immutable Arrays Log](../../notebook/Development/2026-12-03%20NIL%20Immutable%20Arrays%20Log.md).
+
+## Bounded v3 text byte reads (2026-12-03)
+
+[ADR 0141](../adr/0141-qualify-bounded-v3-text-byte-reads.md) adds host
+profile 24 for `text.byte_at` and `STRLEN`. The compiler-authored Ny
+fixture and the wire proof match the pinned VM on decoded byte lengths,
+multibyte positions and out-of-range results under a zero service ceiling.
+See the [NIL Text Byte Reads Log](../../notebook/Development/2026-12-03%20NIL%20Text%20Byte%20Reads%20Log.md).
+
+## Bounded v3 integer-to-text interop (2026-12-03)
+
+[ADR 0140](../adr/0140-qualify-bounded-v3-integer-text-interop.md) adds host
+profile 23 for the four integer-to-text call shapes found in both
+Antimatter Next binaries. The explicit runtime targets lower to the
+existing bounded formatter. The authored Ny and wire fixtures match the
+pinned VM with zero service grants, including full-width formatting and
+explicit i32 narrowing. See the
+[NIL Integer-to-Text Interop Log](../../notebook/Development/2026-12-03%20NIL%20Integer-to-Text%20Interop%20Log.md).
+
+## Bounded binary NIL v3 execution (2026-12-03)
+
+[ADR 0139](../adr/0139-qualify-bounded-binary-nil-v3-execution.md) adds
+host profile 22. Authored Matrix and Ny v3 editions match their text
+twins and the pinned VM on return values and all console bytes. Their
+production envelopes bind the original binary, main intent and required
+console service. Both retained Antimatter Next editions exceed the
+64 KiB execution cap. See the
+[Binary NIL v3 Execution Log](../../notebook/Development/2026-12-03%20Binary%20NIL%20v3%20Execution%20Log.md).
+
+## Antimatter binary NIL v3 inventory (2026-12-03)
+
+[ADR 0138](../adr/0138-inspect-antimatter-binary-nil-v3.md) qualifies a
+bounded host inspection of the exact desktop and server editions. Both
+reports match the pinned SDK byte for byte across declarations,
+annotations, opcode counts, interop targets and full signatures. There are
+140 desktop interop sites and 185 server sites. Those static records guide
+native service binding. See the
+[Antimatter NIL v3 Inventory Log](../../notebook/Development/2026-12-03%20Antimatter%20NIL%20v3%20Inventory%20Log.md).
+
+## Bounded binary NIL v5 (2026-12-03)
+
+[ADR 0137](../adr/0137-qualify-bounded-binary-nil-v5.md) adds host profile 21.
+The retained 3,158-byte binary source-debug edition matches its text sibling
+and the pinned VM. It returns zero, writes `14\n` and preserves 23 debug
+locations and 17 bindings. Raw coverage reaches 28 of 45 invocations across
+21 of 38 roots. All 45 unchanged editions still refuse production admission.
+The desktop and server binaries in the Antimatter Next package pass the
+shared v3 section checks in an inspection run. Both exceed the current
+execution size limit. See the
+[Binary NIL v5 Log](../../notebook/Development/2026-12-03%20Binary%20NIL%20v5%20Log.md).
+
+## Bounded choice record fields (2026-12-02)
+
+[ADR 0136](../adr/0136-qualify-bounded-choice-record-fields.md) adds host
+profile 20. The unchanged `stdlib-choice-in-record.matrix` edition matches
+the pinned VM on its signed result and all 69 console bytes. It stores
+canonical `Option` and `Result` variants in records, including a shared
+record payload, and compares decoded text. Raw host coverage reaches
+27 of 45 invocations across 21 of 38 roots. See the
+[Choice Record Fields Log](../../notebook/Development/2026-12-02%20Choice%20Record%20Fields%20Log.md).
+
+## Bounded disjoint class inheritance (2026-12-02)
+
+[ADR 0135](../adr/0135-qualify-bounded-disjoint-class-inheritance.md) adds
+host profile 19. The unchanged `class-dispatch.matrix` edition returns zero
+and matches all 18 console bytes from the pinned VM. The two-view proof
+exercises shared state, field visibility and exact method ownership.
+Raw host coverage reaches 26 of 45 invocations across 20 of 38 roots.
+All 45 unmodified corpus inputs refuse production admission. See the
+[Disjoint Class Inheritance Log](../../notebook/Development/2026-12-02%20Disjoint%20Class%20Inheritance%20Log.md).
+
+## Bounded abstract class dispatch (2026-12-02)
+
+[ADR 0134](../adr/0134-qualify-bounded-abstract-class-dispatch.md) adds host
+profile 18. Both unchanged Matrix and Ny class twins match the pinned VM
+on 34 console bytes and return zero. An inherited nonvirtual relay enters
+with the declared abstract view, then dispatches through a signature-only
+slot to the concrete override. Raw host coverage reaches 25 of 45
+invocations and 19 of 38 roots. All 45 unmodified corpus inputs refuse
+production admission. The
+[Abstract Class Dispatch Log](../../notebook/Development/2026-12-02%20Abstract%20Class%20Dispatch%20Log.md)
+records the exact cases and remaining gates.
+
+## Bounded cross-language dispatch (2026-12-02)
+
+[ADR 0133](../adr/0133-qualify-bounded-cross-language-dispatch.md) adds
+host profile 17. The unchanged `cross-language.matrix` edition dispatches
+through a Matrix base view to a Ny override with the same dynamic object.
+The signed result and 33 console bytes match the pinned VM. Raw coverage
+reaches 23 of 45 invocations and 17 of 38 roots. All 45 unmodified corpus
+inputs still refuse production admission. The
+[Cross-language Dispatch Log](../../notebook/Development/2026-12-02%20Cross-language%20Dispatch%20Log.md)
+records the dispatch and authority checks.
+
+## Bounded cross-book extension (2026-12-02)
+
+[ADR 0132](../adr/0132-qualify-bounded-cross-book-extension.md) adds host
+profile 16. The complete `cross-book-extension.matrix` edition matches
+the pinned VM on its signed result and all 27 console bytes. It uses typed
+text record fields, an empty concrete class marker bound to the same nominal
+layout and boolean builtin console output. Raw corpus coverage reaches
+22 of 45 invocations and 16 of 38 roots. Production admission still
+refuses all 45 corpus inputs. The
+[Cross-book Extension Log](../../notebook/Development/2026-12-02%20Cross-book%20Extension%20Log.md)
+records the evidence and interpreter limits.
+
+## Pinned Linux loader task ID registration (2026-12-02)
+
+[ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md)
+returns namespace TID 1 for `set_tid_address(0x140001450)` at sequence
+19. The sealed reply registers the word while preserving its zero value.
+The unchanged interpreter stores 1 and reaches
+`set_robust_list(0x140001460, 24)` with the same FS base. The proof
+holds request 20 pending, then retires the registration and reclaims
+the private mapping.
+
+## Pinned Linux loader FS update (2026-12-02)
+
+[ADR 0129](../adr/0129-return-the-pinned-linux-loader-set-fs.md)
+returns zero for `arch_prctl(ARCH_SET_FS, 0x140001180)` at sequence 18.
+The kernel admits the thread pointer against the live anonymous lease,
+stages the existing TLS update, and publishes it with the sealed reply.
+The interpreter enters its next syscall with the requested FS base.
+`set_tid_address(0x140001450)` at sequence 19 remains pending through
+TLS retirement and mapping cleanup.
+
+## Pinned Linux loader unplaced mapping (2026-12-02)
+
+[ADR 0128](../adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+returns the 8 KiB anonymous mapping at sequence 17. A separate owner
+publishes two zeroed user RW/NX pages at `0x140000000` alongside the
+retained libc mapping. Both pages receive writes after the sealed reply.
+The interpreter reaches `arch_prctl(ARCH_SET_FS, 0x140001180)` as its
+pending request 18. Terminal inspection checks the new backing, a
+copy spanning both pages, refusal at the mapping boundary and release of both
+owners.
+
+## Disjoint anonymous placement model (2026-12-02)
+
+[ADR 0127](../adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies detached
+placement and a two-owner page-table composition in the host model. The
+geometry excludes both mapped and reserved addresses, and the new backing
+has its own data and table leases. The Linux policy recognizes the exact 8 KiB
+request after the descriptor close. Request 17 is still pending in the guest.
+
+## Pinned Linux loader descriptor close (2026-11-27)
+
+[ADR 0126](../adr/0126-return-the-pinned-linux-loader-close.md)
+answers `close(3)` at sequence 16 through the existing scalar reply.
+The userspace descriptor service confirms the exact old snapshot survives
+a rejected publication and removes the descriptor after the successful
+receipt. The kernel verifies the retained source and page-table ownership
+before the reply and through retirement. The interpreter's pending
+sequence 17 requests an 8 KiB anonymous mapping with no prescribed address.
+The [Pinned Loader Close Log](../../notebook/Development/2026-11-26%20Pinned%20Loader%20Close%20Log.md)
+records the observed request and qualification.
+
+## Pinned Linux anonymous mapping return (2026-11-26)
+
+[ADR 0125](../adr/0125-return-the-pinned-linux-anonymous-mapping.md)
+answers the pinned loader's fifteenth invocation. The userspace veil
+recognizes the exact request against its descriptor and mapping history.
+The native owner verifies 53,248 zero bytes and retains an exact 24,576-byte
+snapshot of the previous writable destination across publication. Two
+fresh RW/NX pages replace file-backed leaves and eleven fill absent entries.
+The owner checks the sealed source, saved frame, table composition, and
+reclamation. The interpreter reaches `close(3)` at sequence 16, which the proof
+records while the request is pending. The
+[Pinned Anonymous Mapping Log](../../notebook/Development/2026-11-26%20Pinned%20Anonymous%20Mapping%20Log.md)
+records the request, ownership checks, and boot evidence.
+
+## Controlled zero-backed graft (2026-11-26)
+
+[ADR 0124](../adr/0124-publish-and-withdraw-a-zero-backed-graft.md)
+publishes thirteen fresh RW/NX pages under a sealed reply in a controlled
+ring-3 proof. Two replace prior file-backed pages and eleven populate
+absent entries. Checked copies use the retained original and fresh owners.
+The caller verifies all zero bytes, writes both endpoints, and faults on
+instruction fetch from the new range. Withdrawal and invalidation
+precede candidate table scrubbing and release of the fresh storage.
+
+The Linux regression at this checkpoint stopped at its pending anonymous request.
+The [Zero-backed Graft Log](../../notebook/Development/2026-11-26%20Zero-backed%20Graft%20Log.md)
+records the controlled proof and separate loader regression.
+
+## Pinned Linux zero-backing preparation (2026-11-26)
+
+[ADR 0123](../adr/0123-prepare-pinned-linux-zero-backing.md)
+adds exact anonymous-request recognition and a host transaction model for
+the current pinned loader. The existing reservation covers thirteen pages
+for this request. Two still have file backing, and eleven are absent.
+The model uses the earlier six writable destination pages when freezing
+their contents, independently of their shifted file offset.
+
+The opt-in memory proof prepares a real detached thirteen-page zero
+allocation and a six-page snapshot through the owned physical window.
+It verifies the full rounded allocation, preserves the old backing, and
+checks resource recovery after injected failures. The Linux loader stopped
+at sequence 15 at this checkpoint, before page-table publication.
+The [Pinned Zero Backing Log](../../notebook/Development/2026-11-26%20Pinned%20Zero%20Backing%20Log.md)
+records the detached proof and loader regression.
+
+## Pinned Linux writable mapping return (2026-11-21)
+
+[ADR 0122](../adr/0122-return-the-pinned-linux-writable-mapping.md)
+answers the pinned interpreter's fourteenth invocation. While the caller's
+mapping is detached and fenced, the native owner copies 24,576 bytes from the
+sealed file offset `0x1ff000` into the private mapping at `0x100200000`.
+It verifies the populated bytes before admitting six writable,
+non-executable pages and returns their base in RAX. Full source and immutable
+destination checks and owner retirement remain part of the proof.
+
+The unchanged interpreter resumes and reaches
+`mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`. Sequence 15 remains
+pending until retirement. The existing reservation covers the thirteen
+rounded pages. The anonymous mapping needs to replace two backed file-tail
+pages and populate eleven absent pages. The
+[Pinned Writable Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Writable%20Mapping%20Log.md)
+records the observed boundary and separate controlled permission proofs.
+
+## Pinned Linux read-only mapping return (2026-11-21)
+
+[ADR 0121](../adr/0121-return-the-pinned-linux-read-only-mapping.md)
+reuses the retained owner for the 79 pages immediately after the
+executable libc interval. A fresh sealed ticket returns `0x1001b1000`
+on sequence 13 with only RAX changed. The mapping, source bytes, and
+execute epoch are preserved. The reply makes no page-table writes or
+invalidations.
+
+The unchanged interpreter resumes to sequence 14,
+`mmap(0x100200000, 0x6000, 3, 0x812, 3, 0x1ff000)`. The virtual
+offset is one page ahead of the requested file offset. The six-page
+writable mapping needs backing bytes from that shifted file range.
+The proof records the request and retires the caller. The
+[Pinned Read-only Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Read-only%20Mapping%20Log.md)
+records the evidence. Both proof profiles pass TCG and KVM at 96 and
+320 MiB, and all 21 repository qualification jobs pass.
+
+## Pinned Linux executable mapping return (2026-11-21)
+
+[ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+reintegrates the retained-source execute adapter and its controlled physical
+proof. The userspace policy recognizes the current pinned libc's 393-page
+execute request. A separate native ticket authorizes the exact RAX-only
+reply after the kernel validates the complete composed mapping and its
+retained source.
+
+The unchanged loader receives its twelfth reply, `0x100028000`. It then
+requests `mmap(0x1001b1000, 0x4f000, 1, 0x812, 3, 0x1b1000)` from the
+same interpreter syscall site at `0x60025d2a`. The thirteenth request
+is recorded and the guest caller is retired. The controlled proof
+separately exercises RX instruction fetch, write protection, and both NX
+neighbours. The [Pinned Executable Mapping Log](../../notebook/Development/2026-11-21%20Pinned%20Executable%20Mapping%20Log.md)
+records the inputs and boundaries. Both profiles pass TCG and KVM at 96
+and 320 MiB. Main `true` entry and exit still await later loader replies.
+
+## Boolean control and floating-point console output (2026-11-21)
+
+[ADR 0119](../adr/0119-add-boolean-control-and-float-console.md) adds
+explicit host profile 15. Boolean values drive conditional jumps and
+`NOT`. An initialized local can join integer and boolean paths when its
+load feeds an immediately adjacent checked `CAST bool`. Built-in console
+calls format finite binary64 values with six significant digits and use
+the existing acknowledged console request.
+
+The complete `bindings.matrix` edition matches the pinned VM, bringing
+raw host coverage to 21 of 45 invocations and 15 of 38 roots. All 45
+production admission attempts still refuse. The
+[Boolean Control Log](../../notebook/Development/2026-11-21%20Boolean%20Control%20Log.md)
+records the exact result and console bytes. All 52 qualification jobs pass,
+including the earlier language suites, fresh native admission boots, and
+the retained Linux-loader regression. Native NIL execution and full corpus
+qualification remain gated.
+
+## Bounded indexed storage (2026-11-21)
+
+[ADR 0118](../adr/0118-add-bounded-indexed-storage.md) adds explicit host
+profile 14. Integer arrays share indexed writes and growth through stable
+handles. Explicit allocation creates an opaque zeroed buffer. Release
+scrubs its cells and invalidates all its aliases. Arrays and buffers share
+the existing descriptor and backing cell budgets.
+
+The complete `aggregates.matrix` edition matches the pinned VM, bringing
+raw host coverage to 20 of 45 invocations and 14 of 38 roots. All 45
+production admission attempts still refuse. The
+[Indexed Storage Log](../../notebook/Development/2026-11-21%20Indexed%20Storage%20Log.md)
+records the compared results and the deliberate lifetime and capacity
+policies. All 50 qualification jobs pass, including 15 language suites,
+fresh native admission boots, and the retained Linux-loader regression.
+Full corpus qualification and native NIL execution remain gated.
+
+## Canonical compiler local identities (2026-11-21)
+
+[ADR 0117](../adr/0117-admit-canonical-compiler-local-identities.md) adds
+explicit host profile 13 for `$ny.local.<counter>.<name>` storage identities.
+Each complete name resolves to a slot in its own function. Shadowed bindings
+can hold independent values and kinds while local calls use exact callable
+signatures and existing initialization checks.
+
+The unchanged `records-and-choices.matrix` edition matches the pinned VM,
+bringing raw host coverage to 19 of 45 invocations and 13 of 38 roots.
+All 45 production admission attempts refuse. The
+[Hygienic Locals Log](../../notebook/Development/2026-11-21%20Hygienic%20Locals%20Log.md)
+records the complete edition proof and the fixtures that execute shadowed
+storage. All 48 qualification jobs pass, including the 14 language suites,
+fresh native admission boots, and the retained Linux-loader regression.
+Native NIL execution and full corpus qualification remain gated.
+
+## Bounded nested records (2026-11-20)
+
+[ADR 0116](../adr/0116-add-bounded-nested-records.md) adds explicit profile 12
+for shared nominal child records and concrete generic identities. Exact field
+kinds survive locals, helper calls and control-flow joins. Fixed descriptor and
+field arenas support forward, self and mutual references without recursive
+allocation or cleanup. Uninitialized child reads report an attributable fault;
+integer fields retain their zero default. Concrete generic names distinguish
+fully declared layouts and enums; they do not instantiate templates.
+
+The 161-case final proof passes with independent alias, cycle,
+capacity and complete-artifact checks. Eighteen of 45 raw corpus invocations
+match, including 12 of 38 roots. Complete `aggregates-twin.ny` is the new root.
+The other 27 remain unmet coverage, and all 45 production attempts refuse.
+The [Nested Records Log](../../notebook/Development/2026-11-20%20Nested%20Records%20Log.md)
+records evidence. All 56 fresh jobs pass on 742 unchanged source files, with
+1,377 boundary cases across thirteen language suites, 478 oracle checks and
+native artifact continuity. Earlier profile contracts, binary NIL v5 and native
+execution retain separate gates. This host profile changes no kernel, native
+admission or Linux guest behavior.
+
+## Bounded typed scalars (2026-11-20)
+
+[ADR 0115](../adr/0115-add-bounded-typed-scalars.md) adds explicit profile 11
+for boolean, byte and finite binary64 values. Validation keeps exact helper
+signatures and distinct operand kinds. Casts explicitly bridge integral kinds;
+booleans require zero or one, bytes retain the low eight bits, and float casts
+are identity only. Literal admission checks complete decimal grammar and finite
+representability. Execution preserves float bits through locals and helper
+calls without adding float arithmetic, formatting or aggregate types.
+
+The 200-case final proof passes with independent exact-bit checks and
+whole-artifact audits. Seventeen of 45 raw corpus invocations match, including
+11 of 38 roots. The additional root is complete `text-and-types.matrix`, with
+all unused helper bodies retained. The other 28 remain unmet coverage, and
+all 45 production attempts refuse under the unchanged intent/authority rules.
+The [Typed Scalars Log](../../notebook/Development/2026-11-20%20Typed%20Scalars%20Log.md)
+records evidence. All 53 fresh jobs pass on 735 unchanged source files, with
+1,216 boundary cases, 356 oracle checks and native artifact continuity. Earlier
+profiles, binary NIL v5, full-corpus and native-execution
+gates retain their separate contracts. Kernel, native admission and Linux guest
+behavior are unchanged by this host profile.
+
+## Bounded textual source-debug metadata (2026-11-20)
+
+[ADR 0114](../adr/0114-add-bounded-textual-source-debug-metadata.md) adds explicit
+profile 10 for reserved textual source records. Validated per-function indices
+attach metadata to actual instructions, including labels, unused helpers and
+dead instructions. Bounded decoded paths and lexical bindings remain descriptive:
+they neither open files nor affect runtime types, authority, intent or fuel.
+The immutable plan exposes borrowed read-only records and decoded byte views.
+
+A separate oracle checks metadata against both pinned parsers and the loaded VM.
+The new 111-case final proof passes; its stricter spellings, escape policy
+and capacities remain explicit finite-reference policy contrasts. Sixteen of
+45 unchanged raw corpus invocations match, with 10 of 38 roots. The additional
+match is one textual source-debug auxiliary invocation, not a new root program.
+The other 29 remain unmet coverage; all 45 production attempts refuse. The
+[Source Debug Metadata Log](../../notebook/Development/2026-11-20%20Source%20Debug%20Metadata%20Log.md)
+records the evidence. All 50 fresh final jobs pass on 726 unchanged source
+files, including all earlier proof suites, native artifact continuity and
+Linux-loader regression. The initial host-input refusal remains separately
+recorded; no evidence is transferred from that incomplete cohort. Binary NIL v5,
+full corpus qualification and native execution retain
+separate gates. Native and guest Linux-loader implementations are unchanged;
+the host artifact tool adds explicit paths for the same pinned regression inputs.
+
+## Bounded nominal enums (2026-11-13)
+
+[ADR 0113](../adr/0113-add-bounded-nominal-unit-and-integer-enums.md) adds
+explicit profile 9 for declared unit/integer enum variants, typed construction,
+tag tests and payload extraction. Up to 64 layouts, 32 variants per layout and
+256 total variants retain exact nominal identity. Helpers and indirect callable
+signatures preserve that identity through arguments and returns. Enum context
+cannot provide main-function intent or authority.
+
+Private immutable values store a full signed-i64 payload inline without a
+cumulative allocation quota. Same-enum branches may join different variants;
+extraction checks exact actual payload shape before consuming the owner.
+Missing or discarded payloads return `enum_shape`, an explicit stricter policy
+than the general VM's prefix extraction. Existing caller-floor, fuel, stack,
+output and complete cleanup rules remain in force. Generic/nested enums,
+Option/Result alias families, forged tags and enum mutation remain outside
+this bounded profile.
+
+The new 149-case proof passes alongside all nine earlier suites. Fifteen of
+45 unchanged raw corpus invocations match, including 10 of 38 roots; the
+complete `names-and-case.matrix` and `value-position-then.matrix` editions are
+newly supported. The other 30 remain unmet coverage; all 45 production attempts
+independently refuse. The
+[Nominal Enums Log](../../notebook/Development/2026-11-13%20Nominal%20Enums%20Log.md)
+records evidence and limits. Full corpus qualification and native execution
+remain closed gates. All 47 final jobs pass on 718 unchanged source files,
+with independent proof and artifact audits. Native admission bytes and
+Linux-loader behavior remain unchanged.
+
+## Bounded module globals and integer text (2026-11-13)
+
+[ADR 0112](../adr/0112-add-bounded-module-globals-and-integer-text.md) adds
+explicit profile 8 for typed `LOAD_GLOBAL`/`STORE_GLOBAL` and integer-only
+`CAST text`. Up to 128 global slots share state across frames within one run.
+Each begins uninitialized; missing loads fail explicitly, and initializer
+functions run only when called. Global names retain a separate namespace from
+locals, functions, records and builtins. Every execution boundary clears the
+global table and all existing storage.
+
+Integer formatting preserves the complete signed value, including `i64::MIN`,
+in at most 20 decimal ASCII bytes. Results share the existing 65,536-byte
+computed-text arena with concatenation and remain valid through aliases, arrays
+and helper returns. Allocation checks capacity before publishing bytes. Other
+scalar coercions, implicit global fallback and persistent module state remain
+outside the profile.
+
+The new 105-case proof passes. Thirteen of 45 unchanged raw corpus invocations
+match, including eight of 38 roots; the complete `two-books.matrix` edition is
+newly supported. The other 32 remain unmet coverage; all 45 production attempts
+independently refuse. The
+[Module Globals Log](../../notebook/Development/2026-11-13%20Module%20Globals%20Log.md)
+records evidence and limits. Full corpus qualification and native execution
+remain closed gates. All 44 final jobs pass on 711 unchanged source files, with
+independent proof and artifact audits. Native admission bytes and Linux-loader
+behavior remain unchanged.
+
+## Bounded nominal records (2026-11-13)
+
+[ADR 0111](../adr/0111-add-bounded-nominal-integer-records.md) adds explicit
+profile 7 for declared records with `i64` fields, `NEW_STRUCT`, `GET_FIELD` and
+`SET_FIELD`. Copies, arguments and returns preserve shared mutable identity;
+fields default to zero. Helpers and indirect callable signatures retain exact
+nominal types even when layouts have the same fields. Record-scoped annotations
+cannot satisfy main-function production intent.
+
+Validation bounds layouts to 64, fields to 32 per layout and 256 total.
+Execution retains 128 descriptors and 1,024 cumulative field cells per run.
+Construction checks stack and storage capacity before allocation; exhaustion is
+explicit, and every execution boundary clears all record storage. Whole-file
+name checks include dead code, and reachable accesses additionally prove that
+the receiver declares the field. Nested records, text fields, arrays of records,
+classes and pointer-derived identity remain unsupported.
+
+The new 115-case proof passes alongside all seven earlier suites. Twelve of 45
+unchanged raw invocations match, including seven of 38 roots. The three newly
+supported complete editions cover the debug-reading and geometry-point fixtures
+and `record-context.matrix`. The remaining 33 are unmet coverage; all 45
+production attempts independently refuse. The
+[Nominal Records Log](../../notebook/Development/2026-11-13%20Nominal%20Records%20Log.md)
+records evidence and limits. Full corpus qualification and native execution
+remain closed gates. All 41 final jobs pass on 705 unchanged source files, with
+independent proof and artifact audits. Native admission bytes and Linux-loader
+behavior remain unchanged.
+
+## Bounded internal callable values (2026-11-13)
+
+[ADR 0110](../adr/0110-add-bounded-internal-callable-values.md) adds explicit
+profile 6 for `PUSH_FN_PTR` to internal declarations and `CALL` through registered
+locals. Private typed handles carry a target and exact signature identity;
+ordinary text cannot forge one. Different targets with equal signatures can
+merge at CFG joins. Local resolution precedes direct/builtin resolution, and
+uninitialized or noncallable locals refuse without fallback.
+
+Indirect dispatch uses the existing bounded iterative frames and verifies
+argument order/kinds, caller floor, arity and target signature. Complete
+whole-file console authority still applies, including unused target bodies;
+a shadowed builtin spelling does not independently derive an effect. Existing
+cleanup clears callable values at every execution boundary. Captures, callable
+parameters/results, foreign targets and native execution remain outside this
+profile.
+
+The new 103-case proof passes. Nine of 45 unchanged raw corpus invocations match,
+including six of 38 roots; the complete `paragraphs.matrix` edition is newly
+supported. The other 36 remain unmet coverage; all 45 production attempts refuse.
+The [Internal Callable Values Log](../../notebook/Development/2026-11-13%20Internal%20Callable%20Values%20Log.md)
+records qualification evidence. Full corpus qualification and native execution
+remain closed gates. All 38 final jobs pass on 698 unchanged source files, with
+independent proof and artifact audits. Native admission bytes and Linux-loader
+behavior remain unchanged.
+
+## Bounded immutable typed arrays (2026-11-13)
+
+[ADR 0109](../adr/0109-add-bounded-immutable-typed-arrays.md) adds explicit
+profile 5 for homogeneous `i64`/`text` literals, `LEN` and `GET_INDEX`, with
+canonical array helper signatures. Distinct kinds prevent scalar operations
+and console formatting on handles. Production admission retains authored intent;
+the separate raw validator shares complete syntax, authority and CFG checks.
+
+The caller-owned machine retains 128 descriptors and 1,024 cumulative scalar
+elements, at most 256 per literal, until execution ends. Aliases and returned
+arrays remain valid alongside computed text; empty literals consume descriptors.
+Preflight checks precede allocation, exhaustion is explicit and every exit
+scrubs storage. Out-of-range reads return typed defaults under the pinned
+reference's default bounds semantics. Mutation and raw pointers remain outside
+this profile.
+
+The new 87-case proof passes, and all five earlier proofs pass unchanged. Eight
+of 45 raw corpus invocations match, including five of 38 root cases; 37 remain
+unmet coverage. The complete `control-flow.matrix` edition now runs unchanged.
+Production still refuses all 45 independently. The
+[Typed Arrays Log](../../notebook/Development/2026-11-13%20Typed%20Arrays%20Log.md)
+records qualification evidence and remaining limits. Full corpus qualification
+and native execution remain closed gates. All 35 final jobs pass on 692
+unchanged source files, with independent proof and artifact audits. Native
+admission bytes and Linux-loader behavior remain unchanged.
+
+## Bounded computed text and hexadecimal integers (2026-11-13)
+
+[ADR 0108](../adr/0108-add-bounded-computed-text-and-hexadecimal-integers.md)
+adds explicitly selected profile 4 for text/text `STR_CONCAT` and signed-i64
+hexadecimal constants. Earlier profiles keep their grammars and refuse the new
+package tags. Production admission still requires authored main intent; the
+separate raw text validator keeps the same whole-file authority and CFG checks.
+
+Computed text occupies a fixed 65,536-byte cumulative decoded arena. Immutable
+handles survive calls and preserve aliases; no storage is reclaimed until the
+execution boundary. Literal operands decode once, and computed results never
+re-enter the literal decoder. Complete length/capacity checks precede writes,
+resource exhaustion is explicit, and every exit clears all arena bytes. Console
+publication preserves its existing authority, payload, output and failure rules.
+
+The new proof compares 55 boundary cases and all unchanged corpus invocations.
+Seven of 45 raw invocations match reference output and exit status, including
+four of 38 root cases; 38 remain unmet coverage. Production admission independently
+refuses all 45. The [Computed Text Log](../../notebook/Development/2026-11-13%20Computed%20Text%20Log.md)
+records exact evidence and limits. Full corpus qualification and native execution
+remain closed gates. All 32 final qualification jobs pass on 685 unchanged
+source files, with independent proof/artifact audits. The four earlier proofs
+pass unchanged; native admission bytes and Linux behavior remain identical.
+
+## Host conformance separated from production admission (2026-11-13)
+
+[ADR 0107](../adr/0107-separate-host-conformance-from-production-admission.md)
+adds the opt-in `host_conformance` feature and a distinct raw `checked_edition`.
+It uses the profile-3 grammar and the same whole-file authority, reference and
+CFG checks, allowing only absence of authored-main intent. Present annotations
+remain strict. Production encoding/admission always requires intent, and a raw
+witness cannot enter production dispatch or become a production package.
+The feature explicitly refuses freestanding builds.
+
+The new proof records 27 boundary cases and independently attempts both paths
+on every unchanged corpus edition. Four of 45 raw interpreter invocations match
+reference output and exit status: one root case and three auxiliary selections
+of the same second edition. The other 41 refuse (32 unsupported forms and nine
+edition limits/formats). Production admission still refuses all 45, with its
+previous refusal inventory. The original 126-, 77- and 61-case proofs pass
+unchanged. Refusals receive no semantic coverage credit.
+
+Raw host execution shares private bounded dispatch, storage clearing and
+identity-bound console mediation with the admitted path. It adds no wire
+profile, native loader operation or service family. The new proof keeps raw
+semantics and production admission in separate ledgers over identical complete
+upstream editions. Full interpreter qualification and native execution remain
+closed gates.
+All 29 final qualification jobs pass on 678 unchanged source files; independent
+audits confirm the evidence and original checkout preservation. The [Host Conformance Boundary Log](../../notebook/Development/2026-11-13%20Host%20Conformance%20Boundary%20Log.md)
+records measured coverage and qualification evidence.
+
+## Qualified bounded compiler scalar control-flow prerequisite (2026-11-12)
+
+Accepted [ADR 0106](../adr/0106-admit-bounded-compiler-scalar-control-flow.md)
+adds explicitly selected profile 3 in both envelope headers. Profile-1 and
+profile-2 entry points keep their accepted contracts and reject profile-3
+packages; the new entry point rejects their packages. A shared private parser
+policy retains the same immutable witness, identity/intent checks, authority
+union and fixed validation storage. There is no parser autodetection.
+
+Only local operands gain `$ny.temp.<ASCII_identifier>.<decimal>` names, bounded
+to 128 bytes including the prefix and canonical decimal counter. These are
+ordinary function-local slots sharing the existing local cap and definite
+initialization rules. Other symbol positions and dotted temporary prefixes
+remain outside the profile. Bare `ADD` normalizes to the existing `i64` binary
+operation; reachable flow must prove two integer operands. Dead instructions
+still receive syntax, reference and authority checks without invented operand
+states. The extension does not admit array/floating addition or other untyped
+arithmetic.
+
+The same iterative executor and runtime storage/limits are reused. All 27 final
+jobs passed on their first attempts, with an independent audit of 672 unchanged
+source files. Host suites pass 648 default-kernel, 731 all-feature kernel, 425
+xtask, 37 native-runtime, 18 manifest, 37 executor and 38 flow tests. Python
+harnesses pass six profile-1, five profile-2 and four profile-3 tests.
+
+The profile-3 proof passes 61 cases: 27 exact semantic matches, one fuel-policy
+refusal against a completed finite reference run and 33 admission refusals.
+Seven complete pinned-compiler outputs match exactly; the eighth supplies the
+finite-reference fuel refusal. Another 28 checks preserve profile-2 raw-syntax
+refusals. The existing 126-case
+profile-1 and 77-case profile-2 proofs pass unchanged. Each profile's unchanged
+corpus run still refuses all 45 candidate interpreter invocations.
+
+Fresh TCG native admission, native delivery and Linux regressions pass at
+96/320 MiB. Five retained native admission artifacts are byte-identical to the
+prior KVM-qualified checkpoint, preserving its emitted review; historical KVM
+evidence remains separate from this increment's fresh runs. Native NIL execution
+remains zero, and Linux stops at unanswered sequence-12 `mmap` after eleven
+returns. The
+[Compiler Scalar Flow Log](../../notebook/Development/2026-11-12%20Compiler%20Scalar%20Flow%20Log.md)
+records the final evidence. The accepted profile-2 evidence below remains
+historical. No native integration or geometry change is added, and full corpus
+qualification and native mediated execution remain gated. Missing authored
+intent is not invented or waived to admit the unmodified corpus.
+
+## Qualified bounded host function/control-flow prerequisite (2026-11-11)
+
+Accepted [ADR 0105](../adr/0105-validate-bounded-function-control-flow-before-host-execution.md)
+adds separate profile-2 admission and host execution. Both envelope headers
+must select profile 2; each profile refuses the other's packages. The new
+validator resolves the whole artifact, unions authority across dead code and
+unused functions, and checks reachable flow independently from every function
+entry. Stack joins require identical shapes and kinds; local loads require
+initialization on every incoming path. Dead instructions receive syntax,
+reference and authority checks without invented operand states.
+
+The private witness holds the immutable edition and validated plan. Iterative
+execution supports static integer/text calls, integer conditions, loops and
+bounded recursion, with at most 16 frames, 256 operand values and 65,536 steps.
+Validation has its own fixed storage and transfer bound. Console payloads are
+fully checked before sink calls; earlier effects are not rolled back on a later
+refusal. Caller-owned host workspaces establish no native stack geometry.
+Profile-1 parsing and the native admission loader are unchanged; no native
+feature or executable integration is added.
+
+All 25 final jobs passed on their first attempts, with an independent audit of
+651 unchanged source files. Host suites pass 648 default-kernel, 731 all-feature
+kernel, 425 xtask, 37 native-runtime, 18 manifest, 31 executor and 22 flow tests;
+the Python harnesses pass six profile-1 and five flow tests. The existing
+126-case profile-1 proof passes unchanged.
+
+The profile-2 proof passes 77 cases: 38 exact semantic comparisons, two exact
+traps, four finite policy contrasts, four candidate bounded cases and 29
+admission refusals, plus eighteen profile-1 raw-syntax refusals. The retained
+reference run captures 97 compiler calls and 45 interpreter calls across 38 root
+fixtures. All 45 candidate corpus attempts remain admission refusals. The full
+unmodified corpus and native mediated-execution gates remain closed.
+
+Fresh TCG native admission, native delivery and Linux regressions pass at
+96/320 MiB. Five retained native admission artifacts are byte-identical to the
+previous KVM-qualified checkpoint, preserving its emitted review; there is no
+fresh KVM run in this increment. Native NIL execution remains zero, and Linux
+still stops at unanswered sequence-12 `mmap` after eleven returns. The
+[Program Flow Executor Log](../../notebook/Development/2026-11-11%20Program%20Flow%20Executor%20Log.md)
+records the final evidence and retained development attempts. The prior
+accepted profile-1 and native evidence below remains separate.
+
+## Previous bounded host NIL execution prerequisite (2026-11-11)
+
+Accepted [ADR 0104](../adr/0104-develop-a-bounded-host-executor-behind-the-corpus-gate.md) adds an experimental `no_std`, unsafe-free executor
+for the admitted profile-1 NIL subset. It consumes the immutable admission
+witness, runs `main`, preserves full-width integer results and mediates every
+console request through explicit identity, authority and output limits. It is
+host-only; no native vessel links the executor.
+
+All 24 final qualification jobs pass on 631 unchanged source files. The rebuilt
+native admission loader also passes TCG/KVM regressions, with 18,666 RX bytes
+and a 13,440-byte conservative stack estimate inside its existing profile.
+The bounded differential proof passes 126 cases: 100 exact semantic matches,
+20 matching arithmetic refusals and six explicit output-policy refusals. The
+three complete compiler fixtures return 42, 0 and 79, with exact console bytes.
+The unchanged reference suite passes all 38 root fixtures and its auxiliary
+checks. Every one of its 45 interpreter invocations is retained and attempted
+by the candidate; all remain admission refusals, not compatibility passes.
+
+This checkpoint did not qualify function or control-flow semantics. The newer
+profile-2 work above addresses a bounded subset; full corpus qualification,
+aggregates, faults and wider service families remain open. Native effect
+mediation and execution are also unqualified. The
+[Host Program Executor Log](../../notebook/Development/2026-11-11%20Host%20Program%20Executor%20Log.md) records the bounded evidence, reproduction
+commands and remaining gates. Linux remains at its unanswered sequence-12
+`mmap` boundary.
+
+## Qualified native compiler-to-manifest admission (2026-11-11)
+
+Accepted [ADR 0103](../adr/0103-admit-compiler-produced-manifests-in-a-native-loader.md)
+connects complete compiler output to manifest admission in ring 3. An explicit
+compiler option preserves authored context while omitting generated external
+registration. The loader reads an immutable package, rederives identity, intent
+and authority, and applies an explicit workload ceiling. Bootstrap delivery
+grants and diagnostic reports do not become workload authority.
+
+All 24 final qualification jobs passed on 624 unchanged source files. The same
+image passed TCG and AMD KVM at 96/320 MiB: four admissions, six semantic refusals,
+twelve reads and one witness-gated loader marker per boot, with complete cleanup.
+Three provisioning refusals per backend also passed. The existing delivery
+profile passed fresh TCG/KVM regressions, and Linux remains at its unanswered
+sequence-12 mmap boundary. Eight focused compiler tests passed.
+
+The measured 18,874-byte loader uses five RX pages, a 128 KiB arena and a guarded
+32 KiB stack. The reviewed stack sum is 13,424 bytes for this exact artifact.
+The kernel shares the qualified ownership/delivery lifecycle and does not parse
+NIL. No NIL edition executes in that native loader; interpreter corpus qualification
+and mediated execution remain separate. The
+[Native Manifest Loader Log](../../notebook/Development/2026-11-11%20Native%20Manifest%20Loader%20Log.md)
+records artifact identities, limitations and retained attempts.
+
+Reproduce the retained proof with `make native-manifest-smoke`.
+`make native-manifest-image` builds its inspected image and external packages;
+`make native-manifest-inspect` inspects the loader artifact. The installed SDK
+is unchanged; fixture provenance identifies the separately qualified compiler.
+
+## Previous host program-manifest admission (2026-11-11)
+
+Accepted [ADR 0102](../adr/0102-admit-bounded-program-semantic-manifests.md)
+implements a shared `no_std` derivation and admission component with host
+pack/inspect commands. The bounded textual NIL profile derives console
+authority from every accepted function, retains one plain authored main intent
+and binds both to the exact edition's SHA-256. An unsigned `.re` envelope must
+match independent rederivation and an explicit workload ceiling. Its borrowed
+admission witness is a host policy result, not a live native grant.
+
+All 25 final jobs passed on their first attempts against 608 unchanged source
+files. Host suites passed eighteen manifest, nine focused tooling, 644 default
+kernel, 727 all-feature kernel, 411 xtask and 35 native runtime tests, together
+with 1,659 mutation refusals and twenty CLI cases. Fresh TCG native and Linux
+regressions passed at 96/320 MiB; the native image is byte-identical to qualified
+edition-delivery baseline `914d942`, and Linux's sequence-12 boundary is
+unchanged. This increment reran TCG only; the earlier TCG/KVM native evidence
+remains separate below. The
+[Program Manifest Admission Log](../../notebook/Development/2026-11-11%20Program%20Manifest%20Admission%20Log.md)
+records the separate evidence.
+
+Positive fixtures are hand-authored NIL checked by the SDK context inspector.
+Complete compiler outputs remain negative fixtures because their external
+`nilaix` registration helper is outside the admitted profile. That checkpoint left compiler integration, native admission and interpreter
+qualification open. ADR 0103 above now supplies the bounded compiler bridge and
+native admission; interpreter corpus qualification remains next. This increment executes no edition and changes no
+Linux execution boundary or stable public ABI.
+
+## Qualified native program edition reads (2026-11-11)
+
+Accepted [ADR 0101](../adr/0101-deliver-bounded-native-program-edition-bytes.md)
+adds bounded positional reads from one controller-bound immutable edition to
+the experimental ANPG gate. Complete destination preflight precedes source
+access, exact copied bytes precede receipt commitment, and EOF consumes a
+sequence without copying. Live task/handle checks, unchanged destinations on
+rejection, scratch clearing and explicit source release bound the service.
+
+The measured client is 5,605 bytes, admitted as two RX pages only through the
+named program profile. Its 64 KiB arena and the native application's eight RX
+pages and 32 KiB arena retain their bounds. Preparation ends its allocator
+borrow before guest entry; teardown validates the resumed continuation before
+fresh allocator acquisition. The service probe checks reacquisition and nested
+denial while preserving the complete saved frame.
+
+All 30 final jobs passed on 598 unchanged source files. The same reviewed image
+passed at 96 MiB and 320 MiB under TCG/Nehalem and AMD KVM/host: seven committed
+edition reads, seventeen rejections, 8,203 delivered bytes including repeated
+ranges, preserved caller frames and complete source/allocator restoration per
+successful boot. Three provisioning refusals per backend also passed. Host
+suites passed 644 default-kernel, 727 all-feature-kernel, 402 xtask and 35 native
+runtime tests; focused program and tooling suites passed 24 and 12 respectively.
+Evidence, artifact identities and preliminary attempts are recorded in the
+[Edition Read Log](../../notebook/Development/2026-11-11%20Native%20Program%20Edition%20Read%20Log.md).
+The source contains synthetic binary bytes. Native semantic-manifest integration
+and the selected Rust interpreter's corpus qualification remain open; the host
+admission increment is recorded above. Linux remains
+at the unanswered sequence-12 boundary recorded below; no additional Linux
+execution or stable public ABI is established.
+
+## Qualified native program console baseline (2026-11-11)
+
+Proposed [ADR 0100](../adr/0100-qualify-native-program-console-transport.md)
+connects the ANPG console grant to a bounded `int 0xf4` service. The retained
+live task/handle binding admits a complete owned-memory copy, validates UTF-8
+and control characters, and commits sequence/length only after synchronous
+publication. Rejections preserve output and sequence; exit revokes the binding.
+The native fixture verifies two exact messages totaling 60 bytes, sixteen
+rejected requests across two arena bases, checked application replies and full
+cleanup. All 27 final jobs passed on 503 unchanged source files, including the
+96 MiB and 320 MiB proofs under TCG/Nehalem and AMD KVM/host with an identical
+image. Exact evidence and failed attempts are recorded in the
+[Native Program Console Log](../../notebook/Development/2026-11-11%20Native%20Program%20Console%20Log.md).
+The isolated change is based on upstream `main` at `87e365d`, retaining the
+existing Ny input, visible-failure and address-space-yield work together with
+the Linux loader-input re-pin. Qualification covers that combined baseline;
+the earlier development-checkout proof remains separate preliminary evidence.
+
+No edition is mapped or executed by this proof. The
+[Runtime Owner Reply](../../notebook/Development/2026-10-15%20NIL%20Runtime%20into%20Anomalous%20%E2%80%94%20Runtime%20Owner%20Reply.md)
+selects a bounded Rust interpreter with differential corpus qualification.
+The qualified baseline above adds bounded edition delivery; ADR 0093's native
+semantic-manifest integration remains open. The pre-existing handwritten
+interpreter is preserved unlinked;
+its permissive parsing does not establish application readiness. The service is
+experimental and does not stabilize the native application ABI.
+
+The Linux regression for this native console checkpoint preserves sequence-12
+`mmap(0x100028000, 0x189000, 5, 0x812, 3, 0x28000)` at both RAM sizes, after
+eleven returns. This is an unanswered interpreter request, before main entry;
+the historical length was `0x198000` before the package re-pin.
+[ADR 0098](../adr/0098-model-source-backed-executable-replacement.md) adds a
+host-only permission model. [ADR 0120](../adr/0120-return-the-pinned-linux-executable-mapping.md)
+records the subsequent live adapter and authenticated reply. The native ANEL
+ELF route and Linux image planning are implemented subsets. Dynamic linking,
+main executable entry and Linux
+exit remain separate gates.
+
+## Existing Linux execution evidence
+
+Historical product direction (2026-10-07):
+[ADR 0073](../adr/0073-run-linux-antimatter-through-the-linux-veil.md) selected the
+existing Linux Antimatter build through the Linux veil. Its loader and
+Linux personality prerequisites inform the Antimatter Next ELF comparison in
+[ADR 0131](../adr/0131-prioritize-native-antimatter-next.md).
 
 [ADR 0074](../adr/0074-plan-linux-images-and-initial-stacks.md) now supplies
 opt-in, allocation-free Linux ELF64 multi-segment/PIE planning and initial-stack
@@ -330,7 +1373,9 @@ The [Mapping Publication Log](../../notebook/Development/2026-10-15%20Mapping%20
 records the source, emitted review, physical evidence and current baseline image
 comparison, including its runtime coverage limits.
 
-The caller remains suspended at sequence 11 after ten Linux returns. The
+At that historical publication checkpoint, the caller remained suspended at
+sequence 11 after ten Linux returns. ADR 0097 and the current checkpoint above
+subsequently qualify the first mmap return and the next request. The
 read-only, non-executable candidate is never selected as a running caller
 mapping. This slice adds no post-publication guest fault injection and proves
 no Linux mmap return, main `true` entry, dynamic linking, Linux exit or Antimatter

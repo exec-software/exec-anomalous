@@ -21,6 +21,7 @@ impl owned_execution_group<3> {
     /// published. Every returning path has completed explicit candidate cleanup;
     /// a cleanup failure halts with the owner and reader still in this frame.
     #[inline(never)]
+    #[cfg_attr(feature = "source_mapping_execute_test", allow(dead_code))]
     pub(in crate::arch::x86_64) unsafe fn probe_loader_mapping(
         &mut self,
         allocator: &mut frame_allocator<'_>,

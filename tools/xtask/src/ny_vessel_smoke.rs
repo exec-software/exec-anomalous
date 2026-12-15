@@ -6,10 +6,9 @@
 //! build stage measured, so a vessel that sends something else, or exits with
 //! something else, fails rather than being reported as whatever arrived.
 //!
-//! The vessel also reads. It asks for a line, the kernel delivers one, and the
-//! third write is the answer Ny built around it -- so the byte counts here are
-//! what pins that the delivered text reached Ny and came back out, since the
-//! third count is only reachable by a vessel that received those bytes.
+//! Ny reads a line from the kernel, yields, then calls Matrix to compose the
+//! third write. The kernel checks the reply against exact bytes. The oracle
+//! checks its byte count, language attribution and place in the rite sequence.
 //!
 //! And it fails. The same image is entered twice: once to do its work, once to
 //! exhaust the region on purpose, because one run cannot be both and the first
@@ -136,11 +135,11 @@ pub(super) fn smoke() -> Result<(), String> {
         verify_records(transcript)
     })?;
     println!(
-        "Ny vessel booted and issued its own rites: {expected_first_bytes} bytes it \
+        "Ny vessel booted and issued its own rites. Ny wrote {expected_first_bytes} bytes it \
          composed in the host's region, then {expected_second_bytes} more after reading \
-         the first rite's result, then {expected_delivered_bytes} delivered bytes it had \
-         never contained answered with {expected_third_bytes}, and exited \
-         {expected_exit_code}; then the same image exhausted its region on purpose, \
+         the first rite's result, then Matrix composed a {expected_third_bytes}-byte \
+         reply to the {expected_delivered_bytes} delivered bytes and Ny exited \
+         {expected_exit_code}. The same image exhausted its region on purpose, \
          spoke the runtime's {expected_failure_message_bytes}-byte failure as a rite, \
          and exited {expected_failure_exit_code} instead of spinning; a second task \
          in its own address space spoke {expected_peer_bytes} bytes and exited \
@@ -236,19 +235,19 @@ fn verify_records(transcript: &str) -> Result<(), String> {
     // Three committed console writes, all issued from inside Ny. The first
     // carries the message Ny composed in the region the kernel installed; the
     // second is the one Ny only sends because the first returned its count;
-    // the third is the answer it composed around the delivered line, so it is
-    // both in the region and carrying the delivery.
-    for (index, sequence, bytes, from_region, carries_delivery) in [
-        (9usize, 1u64, expected_first_bytes, true, false),
-        (10usize, 2u64, expected_second_bytes, false, false),
-        (13usize, 5u64, expected_third_bytes, true, true),
+    // Matrix composes the third around the delivered line. It is in the
+    // region and carries the delivery.
+    for (index, sequence, bytes, composed_by, from_region, carries_delivery) in [
+        (9usize, 1u64, expected_first_bytes, "ny", true, false),
+        (10usize, 2u64, expected_second_bytes, "ny", false, false),
+        (13usize, 5u64, expected_third_bytes, "matrix", true, true),
     ] {
         let console = &records[index];
         let event = expected_events[index];
         require_number(console, event, "sequence", sequence)?;
         require_string(console, event, "status", "ok")?;
         require_number(console, event, "bytes", bytes)?;
-        require_string(console, event, "composed_by", "ny")?;
+        require_string(console, event, "composed_by", composed_by)?;
         require_string(console, event, "issued_by", "ny")?;
         require_boolean(console, event, "from_region", from_region)?;
         require_boolean(console, event, "carries_delivery", carries_delivery)?;

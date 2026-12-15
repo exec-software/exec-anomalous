@@ -26,14 +26,17 @@ const events: [&str; 19] = [
     "kernel.linux_loader_entry_test.file_source",
     "kernel.linux_loader_entry_test.passed",
 ];
-// Seven complete source-import/service lifetimes also run under KVM.
-const timeout: Duration = Duration::from_secs(180);
-// Local proof budgets, including eight clean service lifetimes and bounded
-// actual caller/stage byte witnesses. They are not global path or file limits.
-pub(super) const transcript_byte_limit: usize = 512 * 1024;
+// The fifteen-lifetime KVM baseline took up to 1,185 seconds while repository
+// checks ran. The sixteenth repeats those checks and adds a TID registration.
+const timeout: Duration = Duration::from_secs(1800);
+// Local proof budget for sixteen lifetimes and their caller/stage witnesses.
+pub(super) const transcript_byte_limit: usize = 704 * 1024;
 
 pub(super) fn selected(features: &[&str]) -> bool {
     features.contains(&feature)
+        && !features.contains(&source_execute_smoke::feature)
+        && !features.contains(&source_write_smoke::feature)
+        && !features.contains(&source_zero_smoke::feature)
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -143,7 +146,7 @@ pub(super) fn smoke() -> Result<(), String> {
         return Err("loader entry96/320MiB frame delta changed".into());
     }
     println!(
-        "Unchanged interpreter file open/read/pread64/fstat, sequence11 mmap return, fresh request observation and post-resume containment verified at 96/320 MiB; no policy is executed for the observed next request, with no libc startup or true completion claim"
+        "Verified interpreter file, mapping, FS and TID replies through sequence19 at 96/320 MiB. The actual sequence20 is captured pending retirement"
     );
     Ok(())
 }

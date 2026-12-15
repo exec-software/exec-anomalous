@@ -90,9 +90,17 @@ use core::fmt::Write;
 use core::panic::PanicInfo;
 use core::ptr;
 
-// Make the automated smoke image cross stage 2's 32 KiB disk-read boundary so
-// every CI boot exercises multi-chunk kernel loading. Normal images omit it.
-#[cfg(feature = "smoke_test")]
+// Make the automated smoke image cross stage 2's 32 KiB disk-read boundary.
+// The full Linux loader proof already crosses that boundary with its actual
+// kernel and embedded interpreter plan. Keep the probe in the controlled
+// source-mapping builds, which select their own workload.
+#[cfg(all(
+    feature = "smoke_test",
+    any(
+        not(feature = "linux_loader_entry_test"),
+        feature = "source_mapping_execute_test"
+    )
+))]
 #[used]
 #[unsafe(link_section = ".rodata.loader_chunk_probe")]
 static loader_chunk_probe: [u8; 40 * 1024] = [0xa5; 40 * 1024];

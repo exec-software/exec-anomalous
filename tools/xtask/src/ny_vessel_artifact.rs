@@ -53,7 +53,7 @@ pub(super) const page_size: u64 = 0x1000;
 /// What the vessel is expected to produce, stated once. The vessel writes
 /// three times: the message it composed, a line saying it saw the first rite
 /// commit what it sent -- which it only does if the returned count matched --
-/// and an answer composed around the line the kernel delivered to it. The
+/// and a Matrix answer composed around the line the kernel delivered. The
 /// transcript oracle takes its byte counts from these rather than repeating
 /// them, so a change to what the vessel says cannot pass by agreeing with
 /// itself in one place and not the other.
@@ -138,12 +138,14 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
             "--output".into(),
             nil.as_os_str().into(),
             source.join("vessel.ny").into_os_string(),
+            source.join("reply.matrix").into_os_string(),
         ],
         &output,
         "compiler",
         0,
         120,
     )?;
+    check_matrix_response(&nil)?;
     // --freestanding emits __ny_entry and no C main. --no-red-zone is separate
     // and is required here because this kernel's interrupt entry does not
     // switch stacks for the vessel's own frames. --code-model large is what
@@ -287,6 +289,45 @@ fn checked_sdk(root: &Path) -> Result<PathBuf, String> {
         return Err("Ny freestanding runtime archive differs from the vessel pin".into());
     }
     Ok(sdk)
+}
+
+fn check_matrix_response(nil: &Path) -> Result<(), String> {
+    let edition =
+        fs::read_to_string(nil).map_err(|error| format!("read mixed Ny/Matrix NIL: {error}"))?;
+    let body = |header: &str| {
+        edition
+            .split_once(header)?
+            .1
+            .split_once("\nend function")
+            .map(|(body, _)| body)
+    };
+    let reply = body("\nfunction anomalous__vessel_reply__reply(heard: text) -> text:\n")
+        .ok_or("compiled vessel is missing the Matrix reply paragraph")?;
+    if !reply
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("STR_CONCAT"))
+    {
+        return Err("compiled Matrix reply does not concatenate text".into());
+    }
+    let main = body("\nfunction main -> i64:\n").ok_or("compiled vessel is missing main")?;
+    let mut calls = main.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        match words.next()? {
+            "CALL" => words.next(),
+            "INTEROP_CALL" if words.next() == Some("host") => words.next(),
+            _ => None,
+        }
+    });
+    if !calls.any(|symbol| symbol == "anomalous_rite_yield")
+        || calls.next() != Some("anomalous__vessel_reply__reply")
+        || calls.next() != Some("anomalous_rite_console_write")
+    {
+        return Err(
+            "compiled vessel must call the Matrix reply after yield and before console write"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn check_object_imports(root: &Path, object: &Path) -> Result<(), String> {
