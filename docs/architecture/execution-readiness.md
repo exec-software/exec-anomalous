@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded typed faults (2026-12-14)
+
+Host profile 41 qualifies nominal fault payloads, guarded handlers
+and bounded unwind for textual NIL and binary v5. Three unchanged
+fault-handling editions now match the pinned SDK. The raw Matrix corpus
+reaches 31 of 45 execution invocations and 24 of 38 roots. All 45
+unchanged editions still refuse production admission.
+[ADR 0159](../adr/0159-qualify-bounded-nil-typed-faults.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Typed%20Faults%20Log.md)
+
 ## Task-bound native monotonic clock (2026-12-14)
 
 The opt-in native program delivery profile now serves a scalar monotonic

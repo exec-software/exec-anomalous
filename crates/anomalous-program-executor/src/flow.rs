@@ -17,6 +17,8 @@ mod record;
 use record::{record_arena, record_handle};
 mod enumeration;
 use enumeration::enum_value;
+#[cfg(not(target_os = "none"))]
+mod fault;
 mod float_console;
 #[cfg(not(target_os = "none"))]
 mod nildata;
@@ -101,6 +103,8 @@ struct frame<'a> {
     floor: usize,
     resume: usize,
     locals: [Option<value<'a>>; maximum_locals],
+    #[cfg(not(target_os = "none"))]
+    faults: fault::frame_state,
 }
 
 impl frame<'_> {
@@ -110,6 +114,8 @@ impl frame<'_> {
             floor: 0,
             resume: 0,
             locals: [None; maximum_locals],
+            #[cfg(not(target_os = "none"))]
+            faults: fault::frame_state::new(),
         }
     }
 }
@@ -120,6 +126,8 @@ impl frame<'_> {
 pub struct execution_workspace<'a> {
     frames: [frame<'a>; maximum_frames],
     frame_count: usize,
+    #[cfg(not(target_os = "none"))]
+    pending_fault: Option<fault::payload>,
     values: [value<'a>; maximum_values],
     depth: usize,
     pc: usize,
@@ -144,6 +152,8 @@ impl<'a> execution_workspace<'a> {
         Self {
             frames: [frame::empty(); maximum_frames],
             frame_count: 0,
+            #[cfg(not(target_os = "none"))]
+            pending_fault: None,
             values: [value::integer(0); maximum_values],
             depth: 0,
             pc: 0,
@@ -166,6 +176,10 @@ impl<'a> execution_workspace<'a> {
         self.frames.fill(frame::empty());
         self.values.fill(value::integer(0));
         self.frame_count = 0;
+        #[cfg(not(target_os = "none"))]
+        {
+            self.pending_fault = None;
+        }
         self.depth = 0;
         self.pc = 0;
         self.stats = statistics::default();
@@ -204,8 +218,17 @@ impl<'a> execution_workspace<'a> {
         Ok(())
     }
 
+    fn operand_floor(&self) -> Result<usize, error> {
+        let frame = self.current()?;
+        #[cfg(not(target_os = "none"))]
+        if let Some(region) = frame.faults.top() {
+            return Ok(region.height);
+        }
+        Ok(frame.floor)
+    }
+
     fn pop(&mut self) -> Result<value<'a>, error> {
-        if self.depth <= self.current()?.floor {
+        if self.depth <= self.operand_floor()? {
             return Err(error::invalid_state);
         }
         self.depth -= 1;
@@ -243,7 +266,7 @@ impl<'a> execution_workspace<'a> {
         layout: u8,
         payload: Option<kind>,
     ) -> Result<(), error> {
-        if self.depth <= self.current()?.floor {
+        if self.depth <= self.operand_floor()? {
             return Err(error::invalid_state);
         }
         let value::enumeration(item) = self.values[self.depth - 1] else {
@@ -272,7 +295,7 @@ impl<'a> execution_workspace<'a> {
             .ok_or(error::invalid_state)?;
         let count = callee.parameter_kinds().len();
         let floor = self.depth.checked_sub(count).ok_or(error::invalid_state)?;
-        if self.frame_count > 0 && floor < self.current()?.floor {
+        if self.frame_count > 0 && floor < self.operand_floor()? {
             return Err(error::invalid_state);
         }
         if self.frame_count >= budget.frames {
@@ -307,9 +330,37 @@ impl<'a> execution_workspace<'a> {
             floor,
             resume,
             locals: [None; maximum_locals],
+            #[cfg(not(target_os = "none"))]
+            faults: fault::frame_state::new(),
         };
         self.frame_count += 1;
         self.pc = callee.start;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn propagate_fault(&mut self) -> Result<(), error> {
+        let payload = self.pending_fault.ok_or(error::invalid_state)?;
+        let Some((index, region)) = self.frames[..self.frame_count]
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, frame)| frame.faults.top().map(|region| (index, region)))
+        else {
+            // Rethrowing still reports the source of the original raise.
+            self.line = payload.line;
+            return Err(error::unhandled_fault);
+        };
+        let target = &mut self.frames[index];
+        if !(target.floor..=self.depth).contains(&region.height) {
+            return Err(error::invalid_state);
+        }
+        target.faults.unwind(region)?;
+        self.frames[index + 1..self.frame_count].fill(frame::empty());
+        self.frame_count = index + 1;
+        self.values[region.height..self.depth].fill(value::integer(0));
+        self.depth = region.height;
+        self.pc = region.landing;
         Ok(())
     }
 
@@ -353,9 +404,20 @@ impl<'a> execution_workspace<'a> {
                 return Err(error::instruction_limit);
             }
             self.stats.instructions += 1;
+            #[cfg(not(target_os = "none"))]
+            if self.pending_fault.is_some()
+                && !matches!(
+                    instruction.operation,
+                    operation::label | operation::fault_save(_)
+                )
+            {
+                return Err(error::invalid_state);
+            }
             let next = self.pc + 1;
             match instruction.operation {
                 operation::integer(number) => self.push(value::integer(number))?,
+                #[cfg(not(target_os = "none"))]
+                operation::fault_bool_argument(flag) => self.push(value::boolean(flag))?,
                 operation::float(bits) => self.push(value::float(bits))?,
                 operation::scalar_cast(target) => {
                     let item = self.pop()?;
@@ -446,7 +508,7 @@ impl<'a> execution_workspace<'a> {
                     )?))?;
                 }
                 operation::enum_is { layout, variant } => {
-                    if self.depth <= self.current()?.floor {
+                    if self.depth <= self.operand_floor()? {
                         return Err(error::invalid_state);
                     }
                     let value::enumeration(item) = self.values[self.depth - 1] else {
@@ -516,7 +578,7 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::class_upcast(view) => {
                     let slot = self.depth.checked_sub(1).ok_or(error::invalid_state)?;
-                    if slot < self.current()?.floor {
+                    if slot < self.operand_floor()? {
                         return Err(error::invalid_state);
                     }
                     let value::record(handle) = self.values[slot] else {
@@ -525,7 +587,7 @@ impl<'a> execution_workspace<'a> {
                     self.values[slot] = value::record(self.records.upcast(program, handle, view)?);
                 }
                 operation::record_get(field) => {
-                    if self.depth <= self.current()?.floor {
+                    if self.depth <= self.operand_floor()? {
                         return Err(error::invalid_state);
                     }
                     let value::record(handle) = self.values[self.depth - 1] else {
@@ -537,7 +599,7 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::record_set(field) => {
                     let item = self.pop()?;
-                    if self.depth <= self.current()?.floor {
+                    if self.depth <= self.operand_floor()? {
                         return Err(error::invalid_state);
                     }
                     let value::record(handle) = self.values[self.depth - 1] else {
@@ -547,7 +609,7 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::array_literal { count, element } => {
                     let start = self.depth.checked_sub(count).ok_or(error::invalid_state)?;
-                    if start < self.current()?.floor {
+                    if start < self.operand_floor()? {
                         return Err(error::invalid_state);
                     }
                     if start >= maximum_values {
@@ -692,6 +754,68 @@ impl<'a> execution_workspace<'a> {
                     self.pop()?;
                 }
                 operation::nop | operation::label => {}
+                #[cfg(not(target_os = "none"))]
+                operation::fault_enter { region, landing } => {
+                    if landing <= function.start
+                        || landing >= function.end
+                        || !matches!(program.instructions()[landing].operation, operation::label)
+                    {
+                        return Err(error::invalid_state);
+                    }
+                    let height = self.depth;
+                    self.current_mut()?.faults.enter(region, landing, height)?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_leave(region) => self.current_mut()?.faults.leave(region)?,
+                #[cfg(not(target_os = "none"))]
+                operation::fault_raise(layout) => {
+                    let value::record(record) = self.pop()? else {
+                        return Err(error::invalid_state);
+                    };
+                    self.records
+                        .validate_fault_payload(program, record, layout)?;
+                    self.pending_fault = Some(fault::payload {
+                        record,
+                        line: self.line,
+                    });
+                    self.propagate_fault()?;
+                    continue;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_save(slot) => {
+                    let payload = self.pending_fault.ok_or(error::invalid_state)?;
+                    self.current_mut()?.faults.save(slot, payload)?;
+                    self.pending_fault = None;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_match { slot, layout } => {
+                    let payload = self.current()?.faults.saved(slot)?;
+                    self.push(value::integer(i64::from(payload.record.view() == layout)))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_bind { slot, layout } => {
+                    let payload = self.current()?.faults.saved(slot)?;
+                    if payload.record.view() != layout {
+                        return Err(error::invalid_state);
+                    }
+                    self.push(value::record(payload.record))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_drop(slot) => {
+                    self.current_mut()?.faults.take(slot)?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::fault_resume(slot) | operation::fault_rethrow(slot) => {
+                    let faults = &mut self.current_mut()?.faults;
+                    let payload = if matches!(instruction.operation, operation::fault_resume(_)) {
+                        faults.take(slot)?
+                    } else {
+                        faults.saved(slot)?
+                    };
+                    self.pending_fault = Some(payload);
+                    self.propagate_fault()?;
+                    continue;
+                }
                 operation::jump(target) => {
                     self.pc = target;
                     continue;
@@ -731,7 +855,7 @@ impl<'a> execution_workspace<'a> {
                         .depth
                         .checked_sub(arguments)
                         .ok_or(error::invalid_state)?;
-                    if receiver_slot < self.current()?.floor || receiver_slot >= self.depth {
+                    if receiver_slot < self.operand_floor()? || receiver_slot >= self.depth {
                         return Err(error::invalid_state);
                     }
                     let value::record(handle) = self.values[receiver_slot] else {
@@ -753,7 +877,13 @@ impl<'a> execution_workspace<'a> {
                     self.call(program, target, next, budget, None)?;
                     continue;
                 }
-                operation::generated_fallthrough => return Err(error::generated_fallthrough),
+                operation::generated_fallthrough => {
+                    #[cfg(not(target_os = "none"))]
+                    if !self.current()?.faults.idle() {
+                        return Err(error::invalid_state);
+                    }
+                    return Err(error::generated_fallthrough);
+                }
                 operation::program_panic => {
                     if value_kind(self.pop()?) != kind::text {
                         return Err(error::invalid_state);
@@ -827,6 +957,10 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::ret => {
                     let frame = self.current()?;
+                    #[cfg(not(target_os = "none"))]
+                    if !frame.faults.idle() {
+                        return Err(error::invalid_state);
+                    }
                     let function = program
                         .functions()
                         .get(frame.function)
