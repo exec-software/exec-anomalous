@@ -238,10 +238,99 @@ impl byte_wrappers {
     }
 }
 
+// The extensions catalogue has two static function groups surrounding the
+// ordinary application functions. The core, collections, pattern and text
+// definitions are all covered, including uncalled definitions and annotations.
+const extension_constants_unit: unit = unit {
+    bytes: 1918,
+    lines: 55,
+    digest: [
+        0x7c, 0x6b, 0xbb, 0xb3, 0x49, 0x59, 0xb8, 0x9d, 0x8b, 0x5b, 0x27, 0x51, 0x18, 0x0f, 0xa0,
+        0x8f, 0xa2, 0x88, 0x48, 0xdd, 0x18, 0x1f, 0xbd, 0x84, 0x8b, 0x76, 0x7f, 0x5f, 0xcc, 0x0c,
+        0x4d, 0xf0,
+    ],
+};
+
+const extension_tail_constants_unit: unit = unit {
+    bytes: 137,
+    lines: 3,
+    digest: [
+        0xf6, 0x3c, 0x91, 0x7e, 0xcf, 0x4d, 0x5e, 0x4b, 0x3f, 0xd0, 0x17, 0x92, 0xe9, 0x1d, 0x0f,
+        0xcd, 0x3b, 0xb5, 0x35, 0x35, 0xef, 0xf6, 0x98, 0xc0, 0x7f, 0x9b, 0x0d, 0x21, 0x8e, 0x99,
+        0x04, 0x6d,
+    ],
+};
+
+const extension_records_unit: unit = unit {
+    bytes: 947,
+    lines: 51,
+    digest: [
+        0x4f, 0x66, 0xcb, 0x78, 0x5c, 0x43, 0xd1, 0x2c, 0x82, 0xf7, 0x9b, 0x0c, 0xc4, 0x26, 0x32,
+        0xd3, 0x9a, 0x07, 0x86, 0x75, 0x85, 0x36, 0xe0, 0xea, 0x6c, 0xbb, 0x23, 0xc3, 0x04, 0x58,
+        0x95, 0x8d,
+    ],
+};
+
+const extension_vector_unit: unit = unit {
+    bytes: 103,
+    lines: 5,
+    digest: [
+        0x52, 0x98, 0xac, 0x2e, 0xd1, 0x54, 0xbf, 0xa0, 0x54, 0x0d, 0xff, 0xd1, 0xc6, 0x45, 0x32,
+        0x74, 0xd8, 0x7f, 0xac, 0x07, 0xb7, 0xc9, 0xfe, 0x5d, 0x55, 0x9b, 0x55, 0xa3, 0x77, 0x64,
+        0x51, 0x9c,
+    ],
+};
+
+const extension_enums_unit: unit = unit {
+    bytes: 1268,
+    lines: 72,
+    digest: [
+        0x97, 0xe2, 0xa8, 0x3e, 0xe9, 0x21, 0x1f, 0x32, 0xfa, 0x11, 0x0e, 0x34, 0xba, 0x44, 0xa4,
+        0x59, 0x11, 0xad, 0x55, 0x17, 0x2b, 0xd8, 0x84, 0x8c, 0x87, 0x6d, 0xa3, 0x89, 0x09, 0xe6,
+        0xb4, 0xfc,
+    ],
+};
+
+const extension_functions_unit: unit = unit {
+    bytes: 342069,
+    lines: 8579,
+    digest: [
+        0x13, 0x8e, 0x6f, 0x84, 0x46, 0xb8, 0x5d, 0x16, 0x28, 0x96, 0x34, 0x58, 0x77, 0x88, 0xf2,
+        0xc5, 0x43, 0xbf, 0xc6, 0x03, 0xeb, 0xa3, 0xe4, 0x3e, 0x6f, 0x56, 0x50, 0x3f, 0x90, 0xcf,
+        0xdc, 0x82,
+    ],
+};
+
+const extension_tail_functions_unit: unit = unit {
+    bytes: 64329,
+    lines: 1422,
+    digest: [
+        0xd8, 0x58, 0x6c, 0xae, 0x42, 0x49, 0x56, 0xd1, 0x65, 0x7d, 0xd6, 0x7b, 0xaa, 0x54, 0x6e,
+        0x7f, 0x6d, 0x07, 0xfe, 0x9a, 0x15, 0xf1, 0x84, 0x6a, 0x27, 0xb6, 0x2c, 0x4d, 0x38, 0xc4,
+        0xee, 0x9b,
+    ],
+};
+
+const extension_pattern_alias_suffix: &str = "::Option_nil__std__text__PatternMatch_";
+
+// Unqualified specializations from the verified Result/Option tail.
+const extension_choice_symbols: &[&str] = &[
+    "Result__is_error__nil__std__core__Option_nil__std__text__PatternMatch___String",
+    "Result__unwrap_error__nil__std__core__Option_nil__std__text__PatternMatch___String",
+    "Result__unwrap__nil__std__core__Option_nil__std__text__PatternMatch___String",
+    "Option__is_none__nil__std__text__PatternMatch",
+    "Option__unwrap__nil__std__text__PatternMatch",
+    "Option__unwrap__i64",
+    "Result__is_error__array_i64___String",
+    "Result__unwrap_error__array_i64___String",
+    "Result__unwrap__array_i64___String",
+];
+
 pub(super) struct catalogue<'a> {
     spans: [(usize, usize); 7],
     live_options: [Option<&'a str>; 2],
     byte: Option<byte_wrappers>,
+    extensions_alias: Option<&'a str>,
 }
 
 impl<'a> catalogue<'a> {
@@ -250,6 +339,7 @@ impl<'a> catalogue<'a> {
             spans: [(0, 0); 7],
             live_options: [None; 2],
             byte: None,
+            extensions_alias: None,
         }
     }
 
@@ -294,6 +384,31 @@ impl<'a> catalogue<'a> {
             .is_some_and(|byte| byte.operations.contains(&index))
     }
 
+    pub(super) fn scan_extensions(text: &'a str) -> Result<Self, error> {
+        let mut result = Self::new();
+        let mut rows = input::new(text)?;
+        // The app's repetition helper shares the stock empty string.
+        if rows.next_line()? != "const S1 = \"\"" {
+            return Err(error::unsupported);
+        }
+        result.spans[0] = rows.verify(&extension_constants_unit)?;
+        rows.find_unit("const S62 = ")?;
+        result.spans[1] = rows.verify(&extension_tail_constants_unit)?;
+        rows.find_marker("# Struct definitions")?;
+        result.spans[2] = rows.verify(&extension_records_unit)?;
+        rows.find_unit("struct nil::std::collections::vec<text>\n")?;
+        result.spans[3] = rows.verify(&extension_vector_unit)?;
+        rows.find_marker("# Enum definitions")?;
+        let (enums, _) = rows.verify(&extension_enums_unit)?;
+        result.extensions_alias = Some(rows.extension_pattern_aliases()?);
+        let (_, enums_end) = rows.verify(&last_enums_unit)?;
+        result.spans[4] = (enums, enums_end);
+        result.spans[5] = rows.verify(&extension_functions_unit)?;
+        rows.find_after_function(sort_header)?;
+        result.spans[6] = rows.verify(&extension_tail_functions_unit)?;
+        Ok(result)
+    }
+
     fn scan_edition(text: &'a str, with_map: bool) -> Result<Self, error> {
         let mut result = Self::new();
         let mut rows = input::new(text)?;
@@ -334,6 +449,9 @@ impl<'a> catalogue<'a> {
         }
         let separator =
             |ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | ':' | '.' | '$');
+        let byte_catalogue = self.byte.is_some();
+        let extensions = self.extensions_alias.is_some();
+        let text_catalogue = byte_catalogue || extensions;
         loop {
             text = text.trim_start_matches(separator);
             if text.is_empty() {
@@ -352,7 +470,6 @@ impl<'a> catalogue<'a> {
             }
             let end = text.find(separator).unwrap_or(text.len());
             let (part, rest) = text.split_at(end);
-            let byte_catalogue = self.byte.is_some();
             if byte_catalogue && byte_wrapper_symbols.contains(&part) {
                 text = rest;
                 continue;
@@ -360,18 +477,32 @@ impl<'a> catalogue<'a> {
             if part.starts_with("nil__std__core__")
                 || part.starts_with("nil::std::core::")
                 || part == "i32__to_text"
-                || ((self.live_options[0].is_some() || byte_catalogue)
+                || ((self.live_options[0].is_some() || text_catalogue)
                     && collections_symbols.contains(&part))
-                || (byte_catalogue
+                || (text_catalogue
                     && (part.starts_with("nil__std__text__")
                         || part.starts_with("nil::std::text::")
                         || byte_vector_symbols.contains(&part)))
+                || (extensions
+                    && (self.extensions_alias.is_some_and(|alias| {
+                        part.strip_prefix(alias)
+                            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with("::"))
+                    }) || extension_choice_symbols.iter().any(|name| {
+                        part == *name
+                            || part
+                                .strip_prefix(*name)
+                                .is_some_and(|suffix| suffix.starts_with("__L_"))
+                    })))
                 || part.strip_prefix('S').is_some_and(|number| {
                     !number.starts_with('0')
                         && number.bytes().all(|byte| byte.is_ascii_digit())
                         && number.parse::<u8>().is_ok_and(|number| {
-                            (1..=33).contains(&number)
-                                || (byte_catalogue && (35..=49).contains(&number))
+                            if extensions {
+                                (2..=56).contains(&number) || (62..=64).contains(&number)
+                            } else {
+                                (1..=33).contains(&number)
+                                    || (byte_catalogue && (35..=49).contains(&number))
+                            }
                         })
                 })
             {
@@ -421,6 +552,13 @@ impl<'a> input<'a> {
         Ok(())
     }
 
+    fn find_unit(&mut self, first_row: &str) -> Result<(), error> {
+        while !self.remaining.starts_with(first_row) {
+            self.next_line()?;
+        }
+        Ok(())
+    }
+
     fn option(&mut self) -> Result<(&'a str, &'a str), error> {
         let name = self
             .next_line()?
@@ -437,6 +575,24 @@ impl<'a> input<'a> {
             return Err(error::unsupported);
         }
         Ok((name, payload))
+    }
+
+    fn extension_pattern_aliases(&mut self) -> Result<&'a str, error> {
+        let (name, payload) = self.option()?;
+        let book = name
+            .strip_suffix(extension_pattern_alias_suffix)
+            .ok_or(error::unsupported)?;
+        record_identifier(book)?;
+        if payload != "nil::std::text::PatternMatch" {
+            return Err(error::unsupported);
+        }
+        // The compiler emits this same descriptive alias seven times.
+        for _ in 1..7 {
+            if self.option()? != (name, payload) {
+                return Err(error::unsupported);
+            }
+        }
+        Ok(name)
     }
 
     fn live_options(&mut self) -> Result<[&'a str; 2], error> {

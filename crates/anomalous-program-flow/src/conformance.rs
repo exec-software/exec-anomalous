@@ -741,6 +741,29 @@ pub fn validate_bundled_byte_access<'a, 'w>(
     )
 }
 
+/// Validate the bounded extensions edition against an explicit service ceiling.
+pub fn validate_bundled_extensions<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::bundled_extensions::derivation_profile,
+        |workspace, edition| {
+            crate::bundled_extensions::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,
