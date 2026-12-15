@@ -56,10 +56,16 @@ fn cleared(workspace: &execution_workspace<'_>) {
         assert_eq!((frame.function, frame.floor, frame.resume), (0, 0, 0));
         assert!(frame.locals.iter().all(Option::is_none));
         #[cfg(not(target_os = "none"))]
-        assert!(frame.faults.idle());
+        {
+            assert!(frame.faults.idle());
+            assert!(frame.memory.idle());
+        }
     }
     #[cfg(not(target_os = "none"))]
-    assert!(workspace.pending_fault.is_none());
+    {
+        assert!(workspace.pending_fault.is_none());
+        assert!(workspace.memory.is_clear());
+    }
 }
 
 fn on_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
@@ -592,6 +598,88 @@ end function
             (limits::default(), Ok(7), 17),
         ] {
             let result = execute(&checked, budget, &mut workspace, &mut sink);
+            assert_eq!(result.outcome, expected);
+            assert_eq!(result.statistics.instructions, instructions);
+            cleared(&workspace);
+        }
+        assert_eq!(sink.requests, 0);
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn owned_buffers_are_cleared_at_each_interrupted_lifecycle_stage() {
+    use anomalous_program_flow::owned_memory;
+
+    on_stack(|| {
+        let edition = source(
+            "OWN_ENTER
+PUSH_CONST 2
+OWN_ALLOC i64
+STORE_LOCAL owner
+OWN_BIND owner
+LOAD_LOCAL owner
+PUSH_CONST 1
+PTR_ADD
+PUSH_CONST 83
+WRITE_PTR
+LOAD_LOCAL owner
+PUSH_CONST 1
+PTR_ADD
+CALL helper 0
+POP
+READ_PTR
+OWN_LEAVE
+RET",
+            "# declaration_line 2
+function helper -> i64:
+OWN_ENTER
+PUSH_CONST 1
+OWN_ALLOC i64
+STORE_LOCAL owner
+OWN_BIND owner
+LOAD_LOCAL owner
+PUSH_CONST 99
+WRITE_PTR
+OWN_LEAVE
+PUSH_CONST 0
+RET
+end function",
+        );
+        let mut image = vec![0; maximum_image_bytes];
+        let length = {
+            let mut scratch = vec![0; owned_memory::maximum_decoded_bytes];
+            let mut validation = Box::new(validation_workspace::new());
+            owned_memory::encode(
+                edition.as_bytes(),
+                &mut image,
+                &mut scratch,
+                &mut validation,
+            )
+            .unwrap()
+        };
+        let mut scratch = vec![0; owned_memory::maximum_decoded_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let admitted =
+            owned_memory::admit(&image[..length], 0, &mut scratch, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        for (instructions, expected) in [
+            (3, Err(error::instruction_limit)),
+            (10, Err(error::instruction_limit)),
+            (21, Err(error::instruction_limit)),
+            (27, Err(error::instruction_limit)),
+            (29, Ok(83)),
+        ] {
+            let result = execute(
+                &admitted,
+                limits {
+                    instructions,
+                    ..limits::default()
+                },
+                &mut workspace,
+                &mut sink,
+            );
             assert_eq!(result.outcome, expected);
             assert_eq!(result.statistics.instructions, instructions);
             cleared(&workspace);

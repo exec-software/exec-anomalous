@@ -151,7 +151,7 @@ impl<'a> record_arena<'a> {
     }
 
     #[cfg(not(target_os = "none"))]
-    pub(super) fn validate_fault_payload(
+    pub(super) fn validate_exact(
         &self,
         program: &program<'_>,
         handle: record_handle,

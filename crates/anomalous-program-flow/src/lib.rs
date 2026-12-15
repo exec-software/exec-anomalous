@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-41 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-42 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -39,6 +39,8 @@ pub const maximum_declared_enum_variants: usize = 256;
 pub const maximum_fault_regions: usize = 8;
 #[cfg(not(target_os = "none"))]
 pub const maximum_fault_slots: usize = 16;
+#[cfg(not(target_os = "none"))]
+pub const maximum_owned_scopes: usize = 1;
 
 #[cfg(not(target_os = "none"))]
 const genuine_sse_edition_bytes: usize = 128 * 1024;
@@ -128,12 +130,19 @@ enum edition_syntax {
     binary_monotonic_clock,
     #[cfg(not(target_os = "none"))]
     binary_typed_faults,
+    #[cfg(not(target_os = "none"))]
+    binary_owned_memory,
 }
 
 impl edition_syntax {
     #[cfg(not(target_os = "none"))]
     const fn typed_faults(self) -> bool {
-        matches!(self, Self::binary_typed_faults)
+        matches!(self, Self::binary_typed_faults | Self::binary_owned_memory)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn owned_memory(self) -> bool {
+        matches!(self, Self::binary_owned_memory)
     }
 
     const fn decoded_limit(self) -> usize {
@@ -926,6 +935,13 @@ mod binary_execution;
 #[cfg(not(target_os = "none"))]
 mod typed_fault_flow;
 
+#[cfg(not(target_os = "none"))]
+mod owned_memory_flow;
+
+/// Explicit profile-42 admission for bounded owned memory in textual or v5 NIL.
+#[cfg(not(target_os = "none"))]
+pub mod owned_memory;
+
 /// Explicit profile-41 admission for bounded typed faults in textual or v5 NIL.
 #[cfg(not(target_os = "none"))]
 pub mod typed_faults;
@@ -959,6 +975,12 @@ pub enum kind {
     enumeration(u8),
     /// Opaque i64 storage from ALLOC, with no source-level signature spelling.
     buffer_integer,
+    /// A frame-local bounded handle to program-owned i64 storage.
+    #[cfg(not(target_os = "none"))]
+    pointer_integer,
+    /// A frame-local handle to explicitly released program-owned byte storage.
+    #[cfg(not(target_os = "none"))]
+    buffer_byte,
 }
 
 /// Explicit profile-11 conversions. Floating-point identity is the only
@@ -1018,6 +1040,26 @@ pub enum operation {
     buffer_alloc,
     /// Consume an opaque integer buffer; aliases are checked by the executor.
     buffer_free,
+    #[cfg(not(target_os = "none"))]
+    own_enter(u16),
+    #[cfg(not(target_os = "none"))]
+    own_leave,
+    #[cfg(not(target_os = "none"))]
+    own_alloc,
+    #[cfg(not(target_os = "none"))]
+    own_bind(usize),
+    #[cfg(not(target_os = "none"))]
+    own_move(usize),
+    #[cfg(not(target_os = "none"))]
+    pointer_add,
+    #[cfg(not(target_os = "none"))]
+    pointer_read,
+    #[cfg(not(target_os = "none"))]
+    pointer_write,
+    #[cfg(not(target_os = "none"))]
+    byte_buffer_alloc,
+    #[cfg(not(target_os = "none"))]
+    reference_local(usize),
     record_new(u8),
     /// Global field-name identity; membership is proved against the receiver.
     record_get(u8),
@@ -1403,6 +1445,8 @@ struct flow_state {
     locals: [Option<local_type>; maximum_locals],
     #[cfg(not(target_os = "none"))]
     faults: typed_fault_flow::fault_state,
+    #[cfg(not(target_os = "none"))]
+    memory: owned_memory_flow::memory_state,
 }
 
 impl flow_state {
@@ -1413,6 +1457,8 @@ impl flow_state {
             locals: [None; maximum_locals],
             #[cfg(not(target_os = "none"))]
             faults: typed_fault_flow::fault_state::empty(),
+            #[cfg(not(target_os = "none"))]
+            memory: owned_memory_flow::memory_state::empty(),
         }
     }
     fn push(&mut self, value: kind) -> Result<(), error> {
@@ -2213,7 +2259,53 @@ impl<'a> validation_workspace<'a> {
             ["GET_INDEX"] if profile.array_forms() => operation::array_get,
             ["SET_INDEX"] if profile.indexed_storage_forms() => operation::array_set,
             ["ALLOC", "i64"] if profile.indexed_storage_forms() => operation::buffer_alloc,
+            #[cfg(not(target_os = "none"))]
+            ["ALLOC", "u8"] if syntax.owned_memory() => operation::byte_buffer_alloc,
             ["FREE"] if profile.indexed_storage_forms() => operation::buffer_free,
+            #[cfg(not(target_os = "none"))]
+            ["OWN_ENTER"] if syntax.owned_memory() => operation::own_enter(pc as u16),
+            #[cfg(not(target_os = "none"))]
+            ["OWN_LEAVE"] if syntax.owned_memory() => operation::own_leave,
+            #[cfg(not(target_os = "none"))]
+            ["OWN_ALLOC", "i64"] if syntax.owned_memory() => operation::own_alloc,
+            #[cfg(not(target_os = "none"))]
+            ["OWN_ALLOC", _] if syntax.owned_memory() => return Err(error::unsupported),
+            #[cfg(not(target_os = "none"))]
+            ["OWN_BIND", name] if syntax.owned_memory() => {
+                operation::own_bind(self.local(owner, name, false, profile)?)
+            }
+            #[cfg(not(target_os = "none"))]
+            ["OWN_MOVE", name] if syntax.owned_memory() => {
+                operation::own_move(self.local(owner, name, false, profile)?)
+            }
+            #[cfg(not(target_os = "none"))]
+            ["PTR_ADD"] if syntax.owned_memory() => operation::pointer_add,
+            #[cfg(not(target_os = "none"))]
+            ["READ_PTR"] if syntax.owned_memory() => operation::pointer_read,
+            #[cfg(not(target_os = "none"))]
+            ["WRITE_PTR"] if syntax.owned_memory() => operation::pointer_write,
+            #[cfg(not(target_os = "none"))]
+            ["REF_LOCAL", name] if syntax.owned_memory() => {
+                operation::reference_local(self.local(owner, name, false, profile)?)
+            }
+            #[cfg(not(target_os = "none"))]
+            [opcode, ..]
+                if syntax.owned_memory()
+                    && matches!(
+                        *opcode,
+                        "OWN_ENTER"
+                            | "OWN_LEAVE"
+                            | "OWN_ALLOC"
+                            | "OWN_BIND"
+                            | "OWN_MOVE"
+                            | "PTR_ADD"
+                            | "READ_PTR"
+                            | "WRITE_PTR"
+                            | "REF_LOCAL"
+                    ) =>
+            {
+                return Err(error::syntax);
+            }
             ["PUSH_FN_PTR", name] if profile.callable_forms() => {
                 identifier(name)?;
                 self.references[pc] = (name, 0);
@@ -2451,7 +2543,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_chat_json_decoder
                     | edition_syntax::binary_genuine_json_sse
                     | edition_syntax::binary_monotonic_clock
-                    | edition_syntax::binary_typed_faults,
+                    | edition_syntax::binary_typed_faults
+                    | edition_syntax::binary_owned_memory,
                     line,
                 ) => line,
             },
@@ -2655,6 +2748,10 @@ impl<'a> validation_workspace<'a> {
     }
 
     fn resolve(&mut self, profile: parse_profile, syntax: edition_syntax) -> Result<(), error> {
+        #[cfg(not(target_os = "none"))]
+        if syntax.owned_memory() {
+            self.validate_owned_memory()?;
+        }
         #[cfg(not(target_os = "none"))]
         if syntax.typed_faults() {
             self.validate_fault_buffer_separation()?;
@@ -2870,6 +2967,10 @@ impl<'a> validation_workspace<'a> {
             let old = &mut self.states[index];
             #[cfg(not(target_os = "none"))]
             if old.faults != state.faults {
+                return Err(error::syntax);
+            }
+            #[cfg(not(target_os = "none"))]
+            if old.memory != state.memory {
                 return Err(error::syntax);
             }
             if old.depth != state.depth || old.stack[..old.depth] != state.stack[..state.depth] {
@@ -3131,6 +3232,8 @@ impl<'a> validation_workspace<'a> {
                         state.integer()?;
                         let element = match state.pop()? {
                             kind::array_integer | kind::buffer_integer => kind::integer,
+                            #[cfg(not(target_os = "none"))]
+                            kind::buffer_byte => kind::integer,
                             kind::array_text => kind::text,
                             kind::array_record(layout) => kind::record(layout),
                             _ => return Err(error::syntax),
@@ -3138,10 +3241,13 @@ impl<'a> validation_workspace<'a> {
                         state.push(element)?;
                     }
                     operation::array_set => {
+                        let item = state.pop()?;
                         state.integer()?;
-                        state.integer()?;
-                        if !matches!(state.pop()?, kind::array_integer | kind::buffer_integer) {
-                            return Err(error::syntax);
+                        match (state.pop()?, item) {
+                            (kind::array_integer | kind::buffer_integer, kind::integer) => {}
+                            #[cfg(not(target_os = "none"))]
+                            (kind::buffer_byte, kind::byte) => {}
+                            _ => return Err(error::syntax),
                         }
                     }
                     operation::array_push => {
@@ -3170,10 +3276,59 @@ impl<'a> validation_workspace<'a> {
                         state.integer()?;
                         state.push(kind::buffer_integer)?;
                     }
-                    operation::buffer_free => {
-                        if state.pop()? != kind::buffer_integer {
+                    operation::buffer_free => match state.pop()? {
+                        kind::buffer_integer => {}
+                        #[cfg(not(target_os = "none"))]
+                        kind::buffer_byte => state.free_byte_buffer()?,
+                        _ => return Err(error::syntax),
+                    },
+                    #[cfg(not(target_os = "none"))]
+                    operation::own_enter(scope) => state.memory.enter(scope)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::own_leave => state.leave_owned_scope()?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::own_alloc => {
+                        state.memory.require_available_owner()?;
+                        state.integer()?;
+                        state.push(kind::pointer_integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::own_bind(index) => {
+                        if state.locals[index] != Some(local_type::exact(kind::pointer_integer)) {
                             return Err(error::syntax);
                         }
+                        state.memory.bind(index)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::own_move(index) => state.move_owned_local(index)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::pointer_add => {
+                        state.integer()?;
+                        state.pop_owned_pointer()?;
+                        state.push(kind::pointer_integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::pointer_read => {
+                        state.pop_owned_pointer()?;
+                        state.push(kind::integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::pointer_write => {
+                        state.integer()?;
+                        state.pop_owned_pointer()?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::byte_buffer_alloc => state.allocate_byte_buffer()?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::reference_local(index) => {
+                        let Some(local_type::exact(kind::record(layout))) = state.locals[index]
+                        else {
+                            return Err(error::syntax);
+                        };
+                        if self.plan.classes.is_class(layout) {
+                            return Err(error::unsupported);
+                        }
+                        state.push(kind::record(layout))?;
                     }
                     operation::load(index) => {
                         let value = match state.locals[index].ok_or(error::syntax)? {
@@ -3199,6 +3354,10 @@ impl<'a> validation_workspace<'a> {
                         state.push(value)?;
                     }
                     operation::store(index) => {
+                        #[cfg(not(target_os = "none"))]
+                        if state.memory.owns(index) {
+                            return Err(error::syntax);
+                        }
                         let incoming = local_type::exact(state.pop()?);
                         self.store_conflicts[pc] = false;
                         if let Some(old) = state.locals[index] {
@@ -3281,7 +3440,7 @@ impl<'a> validation_workspace<'a> {
                         arguments,
                     } => {
                         #[cfg(not(target_os = "none"))]
-                        if state.faults.has_region() {
+                        if state.faults.has_region() || !state.memory.idle() {
                             return Err(error::unsupported);
                         }
                         let signature = self
@@ -3302,7 +3461,7 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::call_local { local, arguments } => {
                         #[cfg(not(target_os = "none"))]
-                        if state.faults.has_region() {
+                        if state.faults.has_region() || !state.memory.idle() {
                             return Err(error::unsupported);
                         }
                         let Some(local_type::exact(kind::function(signature))) =
@@ -3327,7 +3486,7 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::ret => {
                         #[cfg(not(target_os = "none"))]
-                        if !state.faults.clean() {
+                        if !state.faults.clean() || !state.memory.idle() {
                             return Err(error::syntax);
                         }
                         match self.plan.functions[owner].return_kind {
@@ -3339,7 +3498,7 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::generated_fallthrough => {
                         #[cfg(not(target_os = "none"))]
-                        if !state.faults.clean() {
+                        if !state.faults.clean() || !state.memory.idle() {
                             return Err(error::syntax);
                         }
                         terminal = true;
@@ -3925,7 +4084,7 @@ fn parse_function<'a>(
             if function.parameter_count == maximum_parameters {
                 return Err(error::limit);
             }
-            let (name, kind) = trim(argument).split_once(':').ok_or(error::syntax)?;
+            let (name, parameter_type) = trim(argument).split_once(':').ok_or(error::syntax)?;
             let name = trim(name);
             identifier(name)?;
             if builtin(name).is_some()
@@ -3934,10 +4093,26 @@ fn parse_function<'a>(
                 return Err(error::unsupported);
             }
             function.parameter_names[function.parameter_count] = name;
+            let parameter_type = trim(parameter_type);
+            #[cfg(not(target_os = "none"))]
+            if syntax.owned_memory()
+                && let Some(nominal) = owned_memory_flow::reference_nominal(parameter_type)
+            {
+                record_identifier(nominal)?;
+                let layout = records
+                    .iter()
+                    .position(|record| record.name == nominal)
+                    .ok_or(error::unsupported)? as u8;
+                function.parameters[function.parameter_count] = kind::record(layout);
+                function.signature_types[function.parameter_count] =
+                    owned_memory_flow::reference_signature(layout);
+                function.parameter_count += 1;
+                continue;
+            }
             function.parameters[function.parameter_count] =
-                value_kind(trim(kind), profile, syntax, records, enumerations)?;
+                value_kind(parameter_type, profile, syntax, records, enumerations)?;
             function.signature_types[function.parameter_count] =
-                signature_type_code(trim(kind), profile, syntax, records, enumerations)?;
+                signature_type_code(parameter_type, profile, syntax, records, enumerations)?;
             function.parameter_count += 1;
         }
     }

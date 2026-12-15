@@ -406,6 +406,7 @@ check:
 	python3 scripts/program_binary_v3_genuine_json_sse_proof.py --self-test
 	python3 scripts/program_binary_v3_monotonic_clock_proof.py --self-test
 	python3 scripts/program_typed_faults_proof.py --self-test
+	python3 scripts/program_owned_memory_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

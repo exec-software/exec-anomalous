@@ -5,6 +5,23 @@ use super::{
     operation, parse_profile, validation_workspace,
 };
 
+impl operation {
+    pub(super) const fn is_typed_fault(self) -> bool {
+        matches!(
+            self,
+            Self::fault_enter { .. }
+                | Self::fault_leave(_)
+                | Self::fault_raise(_)
+                | Self::fault_save(_)
+                | Self::fault_match { .. }
+                | Self::fault_bind { .. }
+                | Self::fault_drop(_)
+                | Self::fault_resume(_)
+                | Self::fault_rethrow(_)
+        )
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct region {
     id: u16,
@@ -187,15 +204,7 @@ impl validation_workspace<'_> {
         for instruction in self.plan.instructions() {
             match instruction.operation {
                 operation::buffer_alloc | operation::buffer_free => buffers = true,
-                operation::fault_enter { .. }
-                | operation::fault_leave(_)
-                | operation::fault_raise(_)
-                | operation::fault_save(_)
-                | operation::fault_match { .. }
-                | operation::fault_bind { .. }
-                | operation::fault_drop(_)
-                | operation::fault_resume(_)
-                | operation::fault_rethrow(_) => faults = true,
+                op if op.is_typed_fault() => faults = true,
                 _ => {}
             }
             if faults && buffers {

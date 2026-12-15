@@ -21,6 +21,8 @@ use enumeration::enum_value;
 mod fault;
 mod float_console;
 #[cfg(not(target_os = "none"))]
+mod memory;
+#[cfg(not(target_os = "none"))]
 mod nildata;
 mod text;
 mod typed_scalar;
@@ -39,6 +41,12 @@ pub const maximum_array_elements: usize = 1024;
 /// Mutable records retain descriptors and typed fields for one run.
 pub const maximum_records: usize = 128;
 pub const maximum_record_fields: usize = 1024;
+/// Program-owned scalar allocation descriptors are charged for a full run.
+#[cfg(not(target_os = "none"))]
+pub const maximum_memory_allocations: usize = 128;
+/// Shared cumulative logical cells for owned i64 and raw u8 buffers.
+#[cfg(not(target_os = "none"))]
+pub const maximum_memory_cells: usize = 1024;
 
 /// A function-table identity and its validated canonical signature. Never an
 /// address or a name derived from text; values remain private to one run.
@@ -61,6 +69,8 @@ enum value<'a> {
     function(function_handle),
     record(record_handle),
     enumeration(enum_value<'a>),
+    #[cfg(not(target_os = "none"))]
+    memory(memory::handle),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,6 +115,8 @@ struct frame<'a> {
     locals: [Option<value<'a>>; maximum_locals],
     #[cfg(not(target_os = "none"))]
     faults: fault::frame_state,
+    #[cfg(not(target_os = "none"))]
+    memory: memory::frame_state,
 }
 
 impl frame<'_> {
@@ -116,6 +128,8 @@ impl frame<'_> {
             locals: [None; maximum_locals],
             #[cfg(not(target_os = "none"))]
             faults: fault::frame_state::new(),
+            #[cfg(not(target_os = "none"))]
+            memory: memory::frame_state::new(),
         }
     }
 }
@@ -136,6 +150,8 @@ pub struct execution_workspace<'a> {
     text: text_arena,
     #[cfg(not(target_os = "none"))]
     nildata: nildata::workspace,
+    #[cfg(not(target_os = "none"))]
+    memory: memory::arena,
     arrays: array_arena<'a>,
     records: record_arena<'a>,
     globals: [Option<i64>; maximum_global_slots],
@@ -166,6 +182,8 @@ impl<'a> execution_workspace<'a> {
             text: text_arena::new(),
             #[cfg(not(target_os = "none"))]
             nildata: nildata::workspace::new(),
+            #[cfg(not(target_os = "none"))]
+            memory: memory::arena::new(),
             arrays: array_arena::new(),
             records: record_arena::new(),
             globals: [None; maximum_global_slots],
@@ -187,6 +205,8 @@ impl<'a> execution_workspace<'a> {
         self.text.clear();
         #[cfg(not(target_os = "none"))]
         self.nildata.clear();
+        #[cfg(not(target_os = "none"))]
+        self.memory.clear();
         self.arrays.clear();
         self.records.clear();
         self.globals.fill(None);
@@ -240,15 +260,7 @@ impl<'a> execution_workspace<'a> {
     fn integer(&mut self) -> Result<i64, error> {
         match self.pop()? {
             value::integer(number) => Ok(number),
-            value::boolean(_)
-            | value::byte(_)
-            | value::float(_)
-            | value::text(_)
-            | value::computed_text(_)
-            | value::array(_)
-            | value::function(_)
-            | value::record(_)
-            | value::enumeration(_) => Err(error::invalid_state),
+            _ => Err(error::invalid_state),
         }
     }
 
@@ -258,6 +270,34 @@ impl<'a> execution_workspace<'a> {
             value::boolean(flag) => Ok(flag),
             _ => Err(error::invalid_state),
         }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn owned_pointer(&mut self) -> Result<memory::handle, error> {
+        let value::memory(pointer) = self.pop()? else {
+            return Err(error::invalid_state);
+        };
+        let state = &self.current()?.memory;
+        if state.owner_local.is_none() || state.owned.is_none_or(|base| !pointer.aliases(base)) {
+            return Err(error::invalid_state);
+        }
+        Ok(pointer)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn release_memory(&mut self, base: memory::handle) -> Result<(), error> {
+        let floor = self.current()?.floor;
+        let aliases = |item: value<'a>| matches!(item, value::memory(other) if other.aliases(base));
+        if self.values[floor..self.depth].iter().copied().any(aliases) {
+            return Err(error::invalid_state);
+        }
+        self.memory.release(base)?;
+        for local in &mut self.current_mut()?.locals {
+            if local.is_some_and(aliases) {
+                *local = None;
+            }
+        }
+        Ok(())
     }
 
     fn unwrap_enum(
@@ -329,9 +369,7 @@ impl<'a> execution_workspace<'a> {
             function,
             floor,
             resume,
-            locals: [None; maximum_locals],
-            #[cfg(not(target_os = "none"))]
-            faults: fault::frame_state::new(),
+            ..frame::empty()
         };
         self.frame_count += 1;
         self.pc = callee.start;
@@ -651,18 +689,31 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::array_get => {
                     let index = self.integer()?;
-                    let value::array(handle) = self.pop()? else {
-                        return Err(error::invalid_state);
+                    let item = match self.pop()? {
+                        value::array(handle) => self.arrays.get(handle, index)?,
+                        #[cfg(not(target_os = "none"))]
+                        value::memory(handle) if self.current()?.memory.raw == Some(handle) => {
+                            value::integer(self.memory.read_byte(handle, index)?)
+                        }
+                        _ => return Err(error::invalid_state),
                     };
-                    self.push(self.arrays.get(handle, index)?)?;
+                    self.push(item)?;
                 }
                 operation::array_set => {
-                    let number = self.integer()?;
+                    let item = self.pop()?;
                     let index = self.integer()?;
-                    let value::array(handle) = self.pop()? else {
-                        return Err(error::invalid_state);
-                    };
-                    self.arrays.set(handle, index, number)?;
+                    match (self.pop()?, item) {
+                        (value::array(handle), value::integer(number)) => {
+                            self.arrays.set(handle, index, number)?;
+                        }
+                        #[cfg(not(target_os = "none"))]
+                        (value::memory(handle), value::byte(byte))
+                            if self.current()?.memory.raw == Some(handle) =>
+                        {
+                            self.memory.write_byte(handle, index, byte)?;
+                        }
+                        _ => return Err(error::invalid_state),
+                    }
                 }
                 op @ (operation::array_push
                 | operation::array_push_text
@@ -689,11 +740,107 @@ impl<'a> execution_workspace<'a> {
                     let handle = self.arrays.allocate_buffer(count)?;
                     self.push(value::array(handle))?;
                 }
-                operation::buffer_free => {
-                    let value::array(handle) = self.pop()? else {
+                operation::buffer_free => match self.pop()? {
+                    value::array(handle) => self.arrays.release(handle)?,
+                    #[cfg(not(target_os = "none"))]
+                    value::memory(handle) if self.current()?.memory.raw == Some(handle) => {
+                        self.release_memory(handle)?;
+                        self.current_mut()?.memory.raw = None;
+                    }
+                    _ => return Err(error::invalid_state),
+                },
+                #[cfg(not(target_os = "none"))]
+                operation::byte_buffer_alloc => {
+                    if self.current()?.memory.raw.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    let count = self.integer()?;
+                    let handle = self
+                        .memory
+                        .allocate(count, memory::storage_kind::byte_buffer)?;
+                    self.current_mut()?.memory.raw = Some(handle);
+                    self.push(value::memory(handle))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::own_enter(scope) => {
+                    if usize::from(scope) != self.pc || self.current()?.memory.scope.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    self.current_mut()?.memory.scope = Some(scope);
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::own_leave => {
+                    let state = self.current()?.memory;
+                    if state.scope.is_none() || state.owned.is_some() != state.owner_local.is_some()
+                    {
+                        return Err(error::invalid_state);
+                    }
+                    if let Some(base) = state.owned {
+                        self.release_memory(base)?;
+                    }
+                    let state = &mut self.current_mut()?.memory;
+                    state.scope = None;
+                    state.owned = None;
+                    state.owner_local = None;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::own_alloc => {
+                    let state = self.current()?.memory;
+                    if state.scope.is_none() || state.owned.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    let count = self.integer()?;
+                    let handle = self
+                        .memory
+                        .allocate(count, memory::storage_kind::owned_integer)?;
+                    self.current_mut()?.memory.owned = Some(handle);
+                    self.push(value::memory(handle))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::own_bind(local) => {
+                    let frame = self.current_mut()?;
+                    let Some(value::memory(base)) = frame.locals.get(local).and_then(|item| *item)
+                    else {
                         return Err(error::invalid_state);
                     };
-                    self.arrays.release(handle)?;
+                    if frame.memory.owned != Some(base) || frame.memory.owner_local.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    frame.memory.owner_local = Some(local);
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::own_move(local) => {
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let frame = self.current_mut()?;
+                    let base = frame.memory.owned.ok_or(error::invalid_state)?;
+                    let source = frame.locals.get_mut(local).ok_or(error::invalid_state)?;
+                    if frame.memory.owner_local != Some(local)
+                        || !matches!(*source, Some(value::memory(handle)) if handle == base)
+                    {
+                        return Err(error::invalid_state);
+                    }
+                    *source = None;
+                    frame.memory.owner_local = None;
+                    self.push(value::memory(base))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::pointer_add => {
+                    let delta = self.integer()?;
+                    let pointer = self.owned_pointer()?;
+                    self.push(value::memory(self.memory.pointer_add(pointer, delta)?))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::pointer_read => {
+                    let pointer = self.owned_pointer()?;
+                    self.push(value::integer(self.memory.read_pointer(pointer)?))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::pointer_write => {
+                    let number = self.integer()?;
+                    let pointer = self.owned_pointer()?;
+                    self.memory.write_pointer(pointer, number)?;
                 }
                 operation::load(index) => {
                     let item = self
@@ -704,13 +851,25 @@ impl<'a> execution_workspace<'a> {
                         .ok_or(error::invalid_state)?;
                     self.push(item)?;
                 }
+                #[cfg(not(target_os = "none"))]
+                operation::reference_local(index) => {
+                    let Some(value::record(handle)) =
+                        self.current()?.locals.get(index).and_then(|item| *item)
+                    else {
+                        return Err(error::invalid_state);
+                    };
+                    self.records
+                        .validate_exact(program, handle, handle.view())?;
+                    self.push(value::record(handle))?;
+                }
                 operation::store(index) => {
                     let item = self.pop()?;
-                    *self
-                        .current_mut()?
-                        .locals
-                        .get_mut(index)
-                        .ok_or(error::invalid_state)? = Some(item);
+                    let frame = self.current_mut()?;
+                    #[cfg(not(target_os = "none"))]
+                    if frame.memory.owner_local == Some(index) {
+                        return Err(error::invalid_state);
+                    }
+                    *frame.locals.get_mut(index).ok_or(error::invalid_state)? = Some(item);
                 }
                 operation::cast(width) => {
                     let value = narrow(self.integer()?, width)?;
@@ -772,8 +931,7 @@ impl<'a> execution_workspace<'a> {
                     let value::record(record) = self.pop()? else {
                         return Err(error::invalid_state);
                     };
-                    self.records
-                        .validate_fault_payload(program, record, layout)?;
+                    self.records.validate_exact(program, record, layout)?;
                     self.pending_fault = Some(fault::payload {
                         record,
                         line: self.line,
@@ -879,7 +1037,7 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::generated_fallthrough => {
                     #[cfg(not(target_os = "none"))]
-                    if !self.current()?.faults.idle() {
+                    if !self.current()?.faults.idle() || !self.current()?.memory.idle() {
                         return Err(error::invalid_state);
                     }
                     return Err(error::generated_fallthrough);
@@ -926,6 +1084,8 @@ impl<'a> execution_workspace<'a> {
                         | value::enumeration(_) => {
                             return Err(error::invalid_state);
                         }
+                        #[cfg(not(target_os = "none"))]
+                        value::memory(_) => return Err(error::invalid_state),
                         value::computed_text(span) => publish_decoded_console(
                             self.text.bytes(span)?,
                             newline,
@@ -958,7 +1118,7 @@ impl<'a> execution_workspace<'a> {
                 operation::ret => {
                     let frame = self.current()?;
                     #[cfg(not(target_os = "none"))]
-                    if !frame.faults.idle() {
+                    if !frame.faults.idle() || !frame.memory.idle() {
                         return Err(error::invalid_state);
                     }
                     let function = program
@@ -1003,6 +1163,8 @@ fn value_kind(value: value<'_>) -> kind {
         value::function(handle) => kind::function(handle.signature),
         value::record(handle) => kind::record(handle.view()),
         value::enumeration(item) => kind::enumeration(item.layout()),
+        #[cfg(not(target_os = "none"))]
+        value::memory(handle) => handle.kind(),
     }
 }
 
