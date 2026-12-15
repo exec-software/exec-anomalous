@@ -19,6 +19,12 @@ impl console_sink for recorder {
 }
 
 pub(super) fn input() -> Result<(Vec<u8>, u64, flow::limits), Box<dyn std::error::Error>> {
+    input_with_limit(maximum_edition_bytes)
+}
+
+pub(super) fn input_with_limit(
+    maximum_edition: usize,
+) -> Result<(Vec<u8>, u64, flow::limits), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = std::env::args_os().collect();
     if !(3..=5).contains(&arguments.len()) {
         return Err("usage: <probe> <edition> <ceiling> [steps] [frames]".into());
@@ -33,7 +39,7 @@ pub(super) fn input() -> Result<(Vec<u8>, u64, flow::limits), Box<dyn std::error
     }
     let mut edition = Vec::new();
     std::fs::File::open(&arguments[1])?
-        .take(maximum_edition_bytes as u64 + 1)
+        .take(maximum_edition as u64 + 1)
         .read_to_end(&mut edition)?;
     Ok((edition, ceiling, budget))
 }

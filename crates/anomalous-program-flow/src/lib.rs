@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-38 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-39 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -34,6 +34,24 @@ pub const maximum_global_slots: usize = 128;
 pub const maximum_enum_layouts: usize = 64;
 pub const maximum_enum_variants: usize = 32;
 pub const maximum_declared_enum_variants: usize = 256;
+
+#[cfg(not(target_os = "none"))]
+const genuine_sse_edition_bytes: usize = 128 * 1024;
+#[cfg(not(target_os = "none"))]
+const genuine_sse_decoded_bytes: usize = 160 * 1024;
+#[cfg(not(target_os = "none"))]
+const genuine_sse_functions: usize = 80;
+#[cfg(not(target_os = "none"))]
+const genuine_sse_basic_blocks: usize = 512;
+
+#[cfg(not(target_os = "none"))]
+const function_slots: usize = genuine_sse_functions;
+#[cfg(target_os = "none")]
+const function_slots: usize = maximum_functions;
+#[cfg(not(target_os = "none"))]
+const validation_block_slots: usize = genuine_sse_basic_blocks;
+#[cfg(target_os = "none")]
+const validation_block_slots: usize = maximum_basic_blocks;
 
 const generated_fallthrough_marker: &str = "$ny.generated.nonvoid-fallthrough";
 const chat_event: &str = "antimatter::local_chat::Chat_event";
@@ -99,9 +117,35 @@ enum edition_syntax {
     binary_nildata_request,
     #[cfg(not(target_os = "none"))]
     binary_chat_json_decoder,
+    #[cfg(not(target_os = "none"))]
+    binary_genuine_json_sse,
 }
 
 impl edition_syntax {
+    const fn decoded_limit(self) -> usize {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_genuine_json_sse => genuine_sse_decoded_bytes,
+            _ => maximum_edition_bytes,
+        }
+    }
+
+    const fn function_limit(self) -> usize {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_genuine_json_sse => genuine_sse_functions,
+            _ => maximum_functions,
+        }
+    }
+
+    const fn block_limit(self) -> usize {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::binary_genuine_json_sse => genuine_sse_basic_blocks,
+            _ => maximum_basic_blocks,
+        }
+    }
+
     const fn text_byte_ops(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
@@ -117,7 +161,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -138,7 +183,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => Some(operation::array_push_text_or_record),
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -156,7 +202,8 @@ impl edition_syntax {
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
-                | Self::binary_chat_json_decoder,
+                | Self::binary_chat_json_decoder
+                | Self::binary_genuine_json_sse,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -170,7 +217,8 @@ impl edition_syntax {
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
-                | Self::binary_chat_json_decoder,
+                | Self::binary_chat_json_decoder
+                | Self::binary_genuine_json_sse,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -184,7 +232,8 @@ impl edition_syntax {
                 | Self::binary_accept_stream_conditions
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
-                | Self::binary_chat_json_decoder,
+                | Self::binary_chat_json_decoder
+                | Self::binary_genuine_json_sse,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -202,7 +251,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -217,7 +267,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -231,7 +282,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -244,7 +296,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -256,7 +309,8 @@ impl edition_syntax {
             | Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -267,7 +321,8 @@ impl edition_syntax {
             Self::binary_accept_stream_conditions
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -277,7 +332,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_chat_event_arrays
             | Self::binary_nildata_request
-            | Self::binary_chat_json_decoder => true,
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -285,7 +341,9 @@ impl edition_syntax {
     const fn nildata_request(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_nildata_request | Self::binary_chat_json_decoder => true,
+            Self::binary_nildata_request
+            | Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -293,7 +351,7 @@ impl edition_syntax {
     const fn chat_json_decoder(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_chat_json_decoder => true,
+            Self::binary_chat_json_decoder | Self::binary_genuine_json_sse => true,
             _ => false,
         }
     }
@@ -1115,7 +1173,7 @@ impl function<'_> {
 }
 
 pub struct program<'a> {
-    functions: [function<'a>; maximum_functions],
+    functions: [function<'a>; function_slots],
     function_count: usize,
     instructions: [instruction; maximum_instructions],
     instruction_count: usize,
@@ -1141,7 +1199,7 @@ pub struct program<'a> {
 impl<'a> program<'a> {
     const fn new() -> Self {
         Self {
-            functions: [function::empty(); maximum_functions],
+            functions: [function::empty(); function_slots],
             function_count: 0,
             instructions: [instruction {
                 operation: operation::nop,
@@ -1325,12 +1383,12 @@ pub struct validation_workspace<'a> {
     labels: [label<'a>; maximum_basic_blocks],
     label_count: usize,
     block_start: [bool; maximum_instructions],
-    blocks: [usize; maximum_basic_blocks],
+    blocks: [usize; validation_block_slots],
     block_count: usize,
-    states: [flow_state; maximum_basic_blocks],
-    seen: [bool; maximum_basic_blocks],
-    queued: [bool; maximum_basic_blocks],
-    queue: [usize; maximum_basic_blocks],
+    states: [flow_state; validation_block_slots],
+    seen: [bool; validation_block_slots],
+    queued: [bool; validation_block_slots],
+    queue: [usize; validation_block_slots],
     queue_head: usize,
     queue_length: usize,
     // A loop may widen a STORE's input after its first visit. Recheck these
@@ -1357,12 +1415,12 @@ impl<'a> validation_workspace<'a> {
             }; maximum_basic_blocks],
             label_count: 0,
             block_start: [false; maximum_instructions],
-            blocks: [0; maximum_basic_blocks],
+            blocks: [0; validation_block_slots],
             block_count: 0,
-            states: [flow_state::empty(); maximum_basic_blocks],
-            seen: [false; maximum_basic_blocks],
-            queued: [false; maximum_basic_blocks],
-            queue: [0; maximum_basic_blocks],
+            states: [flow_state::empty(); validation_block_slots],
+            seen: [false; validation_block_slots],
+            queued: [false; validation_block_slots],
+            queue: [0; validation_block_slots],
             queue_head: 0,
             queue_length: 0,
             store_conflicts: [false; maximum_instructions],
@@ -1412,7 +1470,7 @@ impl<'a> validation_workspace<'a> {
         syntax: edition_syntax,
     ) -> Result<(), error> {
         self.reset();
-        if edition.is_empty() || edition.len() > maximum_edition_bytes {
+        if edition.is_empty() || edition.len() > syntax.decoded_limit() {
             return Err(error::edition);
         }
         let text = core::str::from_utf8(edition).map_err(|_| error::edition)?;
@@ -1724,7 +1782,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::syntax);
                 }
                 let index = self.plan.function_count;
-                if index == maximum_functions {
+                if index == syntax.function_limit() {
                     return Err(error::limit);
                 }
                 if index == 0 && profile.nested_record_forms() {
@@ -2225,7 +2283,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_accept_stream_conditions
                     | edition_syntax::binary_chat_event_arrays
                     | edition_syntax::binary_nildata_request
-                    | edition_syntax::binary_chat_json_decoder,
+                    | edition_syntax::binary_chat_json_decoder
+                    | edition_syntax::binary_genuine_json_sse,
                     line,
                 ) => line,
             },
@@ -2589,7 +2648,7 @@ impl<'a> validation_workspace<'a> {
         }
         for pc in 0..self.plan.instruction_count {
             if self.block_start[pc] {
-                if self.block_count == maximum_basic_blocks {
+                if self.block_count == syntax.block_limit() {
                     return Err(error::limit);
                 }
                 self.blocks[self.block_count] = pc;
@@ -2635,10 +2694,10 @@ impl<'a> validation_workspace<'a> {
             }
         }
         if changed && !self.queued[index] {
-            if self.queue_length == maximum_basic_blocks {
+            if self.queue_length == self.queue.len() {
                 return Err(error::limit);
             }
-            let tail = (self.queue_head + self.queue_length) % maximum_basic_blocks;
+            let tail = (self.queue_head + self.queue_length) % self.queue.len();
             self.queue[tail] = index;
             self.queue_length += 1;
             self.queued[index] = true;
@@ -2664,7 +2723,7 @@ impl<'a> validation_workspace<'a> {
         let mut transfers = 0;
         while self.queue_length != 0 {
             let block = self.queue[self.queue_head];
-            self.queue_head = (self.queue_head + 1) % maximum_basic_blocks;
+            self.queue_head = (self.queue_head + 1) % self.queue.len();
             self.queue_length -= 1;
             self.queued[block] = false;
             let start = self.blocks[block];
@@ -3193,11 +3252,31 @@ fn admit_with<'a, 'w>(
     profile: u32,
     validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
 ) -> Result<admitted_program<'a, 'w>, error> {
+    admit_with_limit(
+        image,
+        ceiling,
+        workspace,
+        profile,
+        maximum_edition_bytes,
+        validate,
+    )
+}
+
+fn admit_with_limit<'a, 'w>(
+    image: &'a [u8],
+    ceiling: u64,
+    workspace: &'w mut validation_workspace<'a>,
+    profile: u32,
+    edition_limit: usize,
+    validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
+) -> Result<admitted_program<'a, 'w>, error> {
     workspace.reset();
     if ceiling & !authority::known != 0 {
         return Err(error::ceiling);
     }
-    if image.len() < image_header_bytes + manifest_header_bytes || image.len() > maximum_image_bytes
+    if image.len() < image_header_bytes + manifest_header_bytes
+        || image.len()
+            > image_header_bytes + manifest_header_bytes + maximum_intent_bytes + edition_limit
     {
         return Err(error::image);
     }
@@ -3221,7 +3300,7 @@ fn admit_with<'a, 'w>(
             ..=manifest_header_bytes as u64 + maximum_intent_bytes as u64)
             .contains(&manifest_length)
         || edition_offset != image_header_bytes as u64 + manifest_length
-        || !(1..=maximum_edition_bytes as u64).contains(&edition_length)
+        || !(1..=edition_limit as u64).contains(&edition_length)
         || edition_offset.checked_add(edition_length) != Some(image.len() as u64)
         || get64(image, 48) != image.len() as u64
     {

@@ -159,3 +159,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0153: Qualify bounded v3 chat packet Results](0153-qualify-bounded-v3-chat-packet-results.md) — Accepted experimental host profile 36 for the nominal Result consumed by `accept-packet`.
 - [0154: Qualify bounded v3 NILData requests](0154-qualify-bounded-v3-nildata-requests.md) — Accepted experimental host profile 37 for the JSON requests used by Antimatter's chat decoder.
 - [0155: Qualify bounded v3 chat JSON decoding](0155-qualify-bounded-v3-chat-json-decoding.md) — Accepted experimental host profile 38 for the retained Antimatter chat decoder.
+- [0156: Qualify bounded v3 JSON-over-SSE execution](0156-qualify-bounded-v3-genuine-json-sse.md) — Accepted experimental host profile 39 for the retained Antimatter stream and JSON decoder.

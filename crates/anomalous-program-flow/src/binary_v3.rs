@@ -46,6 +46,9 @@ pub mod nildata_request;
 /// Profile-38 v3 admission for the retained chat JSON decoder.
 pub mod chat_json_decoder;
 
+/// Profile-39 v3 admission for the composed JSON and SSE pipeline.
+pub mod genuine_json_sse;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 

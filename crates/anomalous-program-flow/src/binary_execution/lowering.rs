@@ -12,9 +12,8 @@ use crate::choice_records::{
 };
 use crate::{
     error, generated_fallthrough_marker, identifier, maximum_constants,
-    maximum_declared_record_fields, maximum_edition_bytes, maximum_functions, maximum_instructions,
-    maximum_intent_bytes, maximum_parameters, maximum_record_fields, maximum_record_layouts,
-    record_identifier, source_debug, trim,
+    maximum_declared_record_fields, maximum_instructions, maximum_intent_bytes, maximum_parameters,
+    maximum_record_fields, maximum_record_layouts, record_identifier, source_debug, trim,
 };
 
 mod event_option;
@@ -25,7 +24,7 @@ pub(super) fn lower<'a>(
     scratch: &'a mut [u8],
     profile: profile,
 ) -> Result<&'a [u8], error> {
-    let framed = framing::parse(edition, maximum_edition_bytes)?;
+    let framed = framing::parse(edition, profile.edition_bytes())?;
     let format = profile.wire_version();
     if framed.version != format {
         return Err(error::version);
@@ -54,7 +53,11 @@ pub(super) fn lower<'a>(
     empty_table(&mut module)?; // Test-entry metadata is outside this execution profile.
     module.finish()?;
 
-    let mut text = writer { scratch, length: 0 };
+    let capacity = scratch.len().min(profile.edition_syntax().decoded_limit());
+    let mut text = writer {
+        scratch: &mut scratch[..capacity],
+        length: 0,
+    };
     text.put(format_args!("# NIL Textual Module\nmodule {name}\n"))?;
     lower_constants(framed.section(section::constants)?, &mut text)?;
     lower_records(framed.section(section::types)?, &mut text, profile)?;
@@ -181,9 +184,10 @@ fn lower_functions(
     text: &mut writer<'_>,
     profile: profile,
 ) -> Result<(), error> {
-    let count = bounded_count(&mut rows, maximum_functions)?;
+    let function_limit = profile.edition_syntax().function_limit();
+    let count = bounded_count(&mut rows, function_limit)?;
     if let Some(debug) = debug.as_mut()
-        && bounded_count(debug, maximum_functions)? != count
+        && bounded_count(debug, function_limit)? != count
     {
         return Err(error::syntax);
     }
@@ -713,9 +717,6 @@ impl writer<'_> {
 impl Write for writer<'_> {
     fn write_str(&mut self, value: &str) -> fmt::Result {
         let end = self.length.checked_add(value.len()).ok_or(fmt::Error)?;
-        if end > maximum_edition_bytes {
-            return Err(fmt::Error);
-        }
         self.scratch
             .get_mut(self.length..end)
             .ok_or(fmt::Error)?
