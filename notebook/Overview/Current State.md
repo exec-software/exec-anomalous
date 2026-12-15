@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 49 runs unchanged `extensions.matrix` through statically
+resolved calls with checked receivers for scalar and concrete generic
+record types. Raw Matrix conformance reaches 41 of 45 invocations across
+34 of 38 roots.
+[ADR 0167](../../docs/adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Extensions%20Log.md)
+
 Host profile 48 runs unchanged `byte-access.matrix` with verified
 SDK wrappers for byte and character operations. Raw Matrix conformance
 reaches 40 of 45 invocations across 33 of 38 roots.

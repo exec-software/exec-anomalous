@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded extensions (2026-12-15)
+
+Host profile 49 runs unchanged `extensions.matrix` with the complete
+compiler catalogue. Extensions use ordinary checked calls, including a
+receiver with a concrete generic record type. Raw conformance reaches
+41 of 45 invocations across 34 of 38 roots. All 45 unchanged editions
+refuse packaged admission.
+[ADR 0167](../adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Extensions%20Log.md)
+
 ## Bounded byte and character access (2026-12-15)
 
 Host profile 48 runs unchanged `byte-access.matrix` through the pinned
