@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded context and console interop (2026-12-15)
+
+Host profile 45 runs both unchanged context-and-interop editions with
+the existing console grant. It validates the unused registration and
+native-only declarations and keeps them outside the executable plan.
+Raw conformance reaches 37 of 45 invocations across 30 of 38 roots.
+All 45 unchanged editions still refuse packaged admission.
+[ADR 0163](../adr/0163-qualify-bounded-nil-context-interop.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Context%20Interop%20Log.md)
+
 ## Bounded ownership during faults (2026-12-15)
 
 Host profile 44 runs unchanged `faults-and-ownership.matrix` with owned

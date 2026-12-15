@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-44 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-45 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -138,6 +138,8 @@ enum edition_syntax {
     binary_parallel_time,
     #[cfg(not(target_os = "none"))]
     binary_fault_ownership,
+    #[cfg(not(target_os = "none"))]
+    binary_context_interop,
 }
 
 impl edition_syntax {
@@ -153,15 +155,20 @@ impl edition_syntax {
 
     #[cfg(not(target_os = "none"))]
     const fn parallel_time(self) -> bool {
-        matches!(
-            self,
-            Self::binary_parallel_time | Self::binary_fault_ownership
-        )
+        matches!(self, Self::binary_parallel_time) || self.fault_ownership()
     }
 
     #[cfg(not(target_os = "none"))]
     const fn fault_ownership(self) -> bool {
-        matches!(self, Self::binary_fault_ownership)
+        matches!(
+            self,
+            Self::binary_fault_ownership | Self::binary_context_interop
+        )
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn context_interop(self) -> bool {
+        matches!(self, Self::binary_context_interop)
     }
 
     const fn decoded_limit(self) -> usize {
@@ -960,6 +967,13 @@ mod owned_memory_flow;
 #[cfg(not(target_os = "none"))]
 mod parallel_time_flow;
 
+#[cfg(not(target_os = "none"))]
+mod context_interop_flow;
+
+/// Explicit profile-45 admission for bounded context metadata and console interop.
+#[cfg(not(target_os = "none"))]
+pub mod context_interop;
+
 /// Explicit profile-44 admission for typed faults across bounded owned scopes.
 #[cfg(not(target_os = "none"))]
 pub mod fault_ownership;
@@ -1559,6 +1573,8 @@ pub struct validation_workspace<'a> {
     faults: typed_fault_flow::fault_validation<'a>,
     #[cfg(not(target_os = "none"))]
     time_wrappers: parallel_time_flow::time_wrappers<'a>,
+    #[cfg(not(target_os = "none"))]
+    context_declarations: context_interop_flow::context_declarations<'a>,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
     labels: [label<'a>; maximum_basic_blocks],
@@ -1591,6 +1607,8 @@ impl<'a> validation_workspace<'a> {
             faults: typed_fault_flow::fault_validation::new(),
             #[cfg(not(target_os = "none"))]
             time_wrappers: parallel_time_flow::time_wrappers::new(),
+            #[cfg(not(target_os = "none"))]
+            context_declarations: context_interop_flow::context_declarations::new(),
             references: [("", 0); maximum_instructions],
             record_field_types: [""; maximum_declared_record_fields],
             labels: [label {
@@ -1618,6 +1636,7 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         {
             self.time_wrappers = parallel_time_flow::time_wrappers::new();
+            self.context_declarations = context_interop_flow::context_declarations::new();
         }
         self.plan.function_count = 0;
         self.plan.instruction_count = 0;
@@ -1675,6 +1694,10 @@ impl<'a> validation_workspace<'a> {
         if lines.next().map(|(_, line)| line) != Some("# NIL Textual Module") {
             return Err(error::syntax);
         }
+        #[cfg(not(target_os = "none"))]
+        if syntax.context_interop() {
+            self.context_declarations = context_interop_flow::context_declarations::scan(text)?;
+        }
         let (mut module, mut constants, mut declaration, mut records) =
             (false, false, false, false);
         let mut pending_context: Option<&'a str> = None;
@@ -1689,6 +1712,21 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         let mut pending_time_wrapper: Option<parallel_time_flow::pending_wrapper<'a>> = None;
         for (line_number, raw) in lines {
+            #[cfg(not(target_os = "none"))]
+            if syntax.context_interop() && self.context_declarations.skip_line(line_number) {
+                if !module
+                    || active.is_some()
+                    || active_record.is_some()
+                    || active_class.is_some()
+                    || active_enum.is_some()
+                    || pending_time_wrapper.is_some()
+                    || pending_context.is_some()
+                    || declaration
+                {
+                    return Err(error::syntax);
+                }
+                continue;
+            }
             let line = trim(raw);
             if line.is_empty() {
                 continue;
@@ -2145,6 +2183,15 @@ impl<'a> validation_workspace<'a> {
             return Err(error::intent);
         }
         if profile.class_dispatch_forms() {
+            #[cfg(not(target_os = "none"))]
+            if syntax.context_interop()
+                && methods
+                    .iter()
+                    .filter_map(class_dispatch::method_declaration::implementation)
+                    .any(|name| self.context_declarations.contains(name))
+            {
+                return Err(error::unsupported);
+            }
             self.plan.classes.bind(
                 profile,
                 &self.plan.records[..self.plan.record_count],
@@ -2638,7 +2685,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_typed_faults
                     | edition_syntax::binary_owned_memory
                     | edition_syntax::binary_parallel_time
-                    | edition_syntax::binary_fault_ownership,
+                    | edition_syntax::binary_fault_ownership
+                    | edition_syntax::binary_context_interop,
                     line,
                 ) => line,
             },
@@ -2864,7 +2912,7 @@ impl<'a> validation_workspace<'a> {
         }
         for function in self.plan.functions() {
             #[cfg(not(target_os = "none"))]
-            if syntax.parallel_time() && self.time_wrappers.contains(function.name) {
+            if self.inert_function_name(function.name, syntax) {
                 return Err(error::unsupported);
             }
             for name in function.local_names[..function.local_count]
@@ -2884,6 +2932,10 @@ impl<'a> validation_workspace<'a> {
             }
         }
         for label in &self.labels[..self.label_count] {
+            #[cfg(not(target_os = "none"))]
+            if syntax.context_interop() && self.context_declarations.contains(label.name) {
+                return Err(error::unsupported);
+            }
             if self
                 .plan
                 .functions()
@@ -2892,6 +2944,16 @@ impl<'a> validation_workspace<'a> {
             {
                 return Err(error::syntax);
             }
+        }
+        #[cfg(not(target_os = "none"))]
+        if syntax.context_interop()
+            && self
+                .plan
+                .global_names()
+                .iter()
+                .any(|name| self.context_declarations.contains(name))
+        {
+            return Err(error::unsupported);
         }
         for owner in 0..self.plan.function_count {
             let start = self.plan.functions[owner].start;
@@ -2905,12 +2967,10 @@ impl<'a> validation_workspace<'a> {
                 let (name, count) = self.references[pc];
                 let old = self.plan.instructions[pc].operation;
                 #[cfg(not(target_os = "none"))]
-                if syntax.parallel_time()
-                    && matches!(
-                        old,
-                        operation::call(_) | operation::function(_) | operation::parallel_map(_)
-                    )
-                    && self.time_wrappers.contains(name)
+                if matches!(
+                    old,
+                    operation::call(_) | operation::function(_) | operation::parallel_map(_)
+                ) && self.inert_function_name(name, syntax)
                 {
                     return Err(error::unsupported);
                 }
@@ -3123,6 +3183,12 @@ impl<'a> validation_workspace<'a> {
             self.queued[index] = true;
         }
         Ok(())
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn inert_function_name(&self, name: &str, syntax: edition_syntax) -> bool {
+        (syntax.parallel_time() && self.time_wrappers.contains(name))
+            || (syntax.context_interop() && self.context_declarations.contains(name))
     }
 
     fn validate_flow(
@@ -3851,7 +3917,9 @@ const fn allowed_authority(profile: u32) -> u64 {
             authority::known | authority::monotonic_clock_read
         }
         #[cfg(not(target_os = "none"))]
-        parallel_time::derivation_profile | fault_ownership::derivation_profile => {
+        parallel_time::derivation_profile
+        | fault_ownership::derivation_profile
+        | context_interop::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,

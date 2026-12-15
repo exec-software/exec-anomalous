@@ -21,6 +21,7 @@ pub(super) enum profile {
     v5_owned_memory,
     v5_parallel_time,
     v5_fault_ownership,
+    v5_context_interop,
     v3,
     v3_integer_text,
     v3_text_bytes,
@@ -50,6 +51,7 @@ impl profile {
             Self::v5_owned_memory => super::owned_memory::derivation_profile,
             Self::v5_parallel_time => super::parallel_time::derivation_profile,
             Self::v5_fault_ownership => super::fault_ownership::derivation_profile,
+            Self::v5_context_interop => super::context_interop::derivation_profile,
             Self::v3 => 22,
             Self::v3_integer_text => 23,
             Self::v3_text_bytes => 24,
@@ -78,7 +80,8 @@ impl profile {
             | Self::v5_typed_faults
             | Self::v5_owned_memory
             | Self::v5_parallel_time
-            | Self::v5_fault_ownership => version::v5,
+            | Self::v5_fault_ownership
+            | Self::v5_context_interop => version::v5,
             Self::v3
             | Self::v3_integer_text
             | Self::v3_text_bytes
@@ -110,11 +113,15 @@ impl profile {
     }
 
     const fn parallel_time(self) -> bool {
-        matches!(self, Self::v5_parallel_time | Self::v5_fault_ownership)
+        matches!(self, Self::v5_parallel_time) || self.fault_ownership()
     }
 
     const fn fault_ownership(self) -> bool {
-        matches!(self, Self::v5_fault_ownership)
+        matches!(self, Self::v5_fault_ownership | Self::v5_context_interop)
+    }
+
+    const fn context_interop(self) -> bool {
+        matches!(self, Self::v5_context_interop)
     }
 
     const fn integer_text_ops(self) -> bool {
@@ -290,6 +297,7 @@ impl profile {
             Self::v5_owned_memory => edition_syntax::binary_owned_memory,
             Self::v5_parallel_time => edition_syntax::binary_parallel_time,
             Self::v5_fault_ownership => edition_syntax::binary_fault_ownership,
+            Self::v5_context_interop => edition_syntax::binary_context_interop,
             Self::v3_text_bytes => edition_syntax::binary_text_bytes,
             Self::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
             Self::v3_text_array_append => edition_syntax::binary_text_array_append,

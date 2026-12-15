@@ -100,6 +100,11 @@ pub(super) struct method_declaration<'a> {
 }
 
 impl method_declaration<'_> {
+    #[cfg(not(target_os = "none"))]
+    pub(super) const fn implementation(&self) -> Option<&str> {
+        self.implementation
+    }
+
     pub(super) const fn empty() -> Self {
         Self {
             implementation: None,
