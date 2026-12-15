@@ -46,6 +46,17 @@ impl text_arena {
             .ok_or(error::invalid_state)
     }
 
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+    pub(super) fn copy_bytes(&mut self, bytes: &[u8]) -> Result<text_span, error> {
+        let start = self.used;
+        let length = bytes.len();
+        let end = start.checked_add(length).ok_or(error::text_limit)?;
+        let available = self.storage.get_mut(start..end).ok_or(error::text_limit)?;
+        available.copy_from_slice(bytes);
+        self.used = end;
+        Ok(text_span::new(start, length))
+    }
+
     pub(super) fn equal(&self, left: value<'_>, right: value<'_>) -> Result<bool, error> {
         match (left, right) {
             (value::text(left), value::text(right)) => {

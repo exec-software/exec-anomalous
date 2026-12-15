@@ -5,18 +5,23 @@
 
 //! Read one external immutable package and admit its semantic manifest in
 //! userspace. The admission vessel reports its witness and the separately
-//! enabled execution vessel runs profile 1 or the typed setup witness against
-//! a task-bound console.
+//! enabled execution vessel runs admitted programs against task-bound services.
 
+#[cfg(not(feature = "native_setup_state"))]
+use anomalous_native_runtime::program_descriptor;
 use anomalous_native_runtime::{
     console_error, console_transport, edition_error, edition_reader, edition_receipt,
-    edition_transport, manifest_report as wire, maximum_read_bytes, program_descriptor,
-    program_startup_size, program_status,
+    edition_transport, manifest_report as wire, maximum_read_bytes, program_startup_size,
+    program_status,
 };
 #[cfg(not(feature = "native_execution"))]
 use anomalous_native_runtime::{console_writer, service};
-#[cfg(feature = "native_setup")]
+#[cfg(feature = "native_setup_state")]
+use anomalous_native_runtime::{setup_state_launch, setup_state_read_bytes};
+#[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_flow::setup_response::maximum_image_bytes;
+#[cfg(feature = "native_setup_state")]
+use anomalous_program_flow::setup_response::state::maximum_image_bytes;
 #[cfg(all(feature = "native_execution", not(feature = "native_setup")))]
 use anomalous_program_manifest::maximum_image_bytes;
 #[cfg(not(feature = "native_execution"))]
@@ -31,6 +36,8 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 
 #[cfg(feature = "native_execution")]
 mod native_execution;
+#[cfg(feature = "native_setup_state")]
+mod native_setup_state;
 #[cfg(feature = "native_setup")]
 mod setup_storage;
 
@@ -231,6 +238,11 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     // SAFETY: Startup admits this exact private, initialized ANPG span. Copy
     // it once; subsequent service and policy decisions use only the snapshot.
     unsafe { ptr::copy_nonoverlapping(pointer, descriptor_bytes.as_mut_ptr(), length) };
+    #[cfg(feature = "native_setup_state")]
+    let state_launch = setup_state_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(feature = "native_setup_state")]
+    let startup = *state_launch.program();
+    #[cfg(not(feature = "native_setup_state"))]
     let startup = program_descriptor::decode(&descriptor_bytes).unwrap();
     #[cfg(not(feature = "native_execution"))]
     assert_eq!(
@@ -244,7 +256,11 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         _ => panic!("manifest ceiling argument"),
     };
     #[cfg(feature = "native_execution")]
-    let policy = native_execution::policy::from_startup(&startup);
+    let policy = native_execution::policy::from_startup(
+        &startup,
+        #[cfg(feature = "native_setup_state")]
+        state_launch.state().is_some(),
+    );
     let image_length = usize::try_from(startup.edition_length()).unwrap();
     assert!((1..=maximum_image_bytes).contains(&image_length));
     let arena_length = usize::try_from(startup.arena_length()).unwrap();
@@ -260,6 +276,9 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         assert_eq!(unsafe { ptr::read_volatile(byte) }, 0);
     }
     let (report_page, package_storage) = storage.split_at_mut(wire::package_offset);
+    #[cfg(feature = "native_setup_state")]
+    let (package_storage, state_scratch) =
+        package_storage.split_at_mut(package_storage.len() - setup_state_read_bytes);
     let (report_storage, scratch) = report_page.split_at_mut(wire::console_scratch_offset);
     #[cfg(not(feature = "native_execution"))]
     let report = &mut report_storage[..wire::report_bytes];
@@ -306,7 +325,14 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         scratch,
         (reader.reads(), reader.bytes_read()),
         #[cfg(feature = "native_setup")]
-        workspace_storage,
+        setup_storage::arenas {
+            workspaces: workspace_storage,
+            #[cfg(feature = "native_setup_state")]
+            state: native_setup_state::transport {
+                grant: state_launch.state(),
+                scratch: state_scratch,
+            },
+        },
     );
     // The fixed diagnostic remains in the private arena for the terminal gate
     // to copy. Opcode5 revokes services; it cannot return into this task.

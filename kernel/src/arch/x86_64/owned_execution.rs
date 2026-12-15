@@ -449,8 +449,13 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     ) -> Result<(), &'static str> {
         #[cfg(not(feature = "native_setup_test"))]
         let profile = arena_profile::execution;
-        #[cfg(feature = "native_setup_test")]
+        #[cfg(all(
+            feature = "native_setup_test",
+            not(feature = "native_setup_state_test")
+        ))]
         let profile = arena_profile::setup;
+        #[cfg(feature = "native_setup_state_test")]
+        let profile = arena_profile::setup_state;
         if task_count != 1 || !profile.admits_base(arena_base) {
             return Err("owned_execution_profile");
         }
@@ -503,13 +508,12 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         );
         #[cfg(not(feature = "native_execution_test"))]
         let (execution_profile, execution_code_pages) = (false, 0);
-        #[cfg(feature = "native_setup_test")]
-        let (setup_profile, setup_code_pages) = (
-            matches!(arena, Some((_, arena_profile::setup))),
-            arena_profile::setup.code_pages(),
-        );
-        #[cfg(not(feature = "native_setup_test"))]
-        let (setup_profile, setup_code_pages) = (false, 0);
+        #[cfg(feature = "native_runtime_test")]
+        let setup_code_pages = arena
+            .filter(|(_, profile)| profile.is_setup())
+            .map(|(_, profile)| profile.code_pages());
+        #[cfg(not(feature = "native_runtime_test"))]
+        let setup_code_pages = None::<u64>;
         // Exceptional widths and the single-task shape belong to retained
         // named profiles, never to the generic page-count API or feature alone.
         let code_profile = if program_profile {
@@ -518,15 +522,18 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             task_count == 1 && code_pages == 5
         } else if execution_profile {
             task_count == 1 && code_pages == execution_code_pages
-        } else if setup_profile {
-            task_count == 1 && code_pages == setup_code_pages
+        } else if let Some(required_pages) = setup_code_pages {
+            task_count == 1 && code_pages == required_pages
         } else {
             matches!(code_pages, 1 | 8)
         };
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
             || (task_count == 1
-                && (program_profile || manifest_profile || execution_profile || setup_profile)))
+                && (program_profile
+                    || manifest_profile
+                    || execution_profile
+                    || setup_code_pages.is_some())))
             || !code_profile
         {
             return Err("owned_code_profile");

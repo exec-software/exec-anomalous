@@ -66,6 +66,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                             | "native_manifest_test"
                             | native_execution_smoke::feature
                             | native_setup_smoke::feature
+                            | native_setup_state_smoke::feature
                     )
                 })
                 .chain(core::iter::once(native_application_smoke::feature))

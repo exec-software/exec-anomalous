@@ -418,6 +418,8 @@ mod program_clock;
 mod program_console;
 #[cfg(any(feature = "native_program_test", feature = "native_manifest_test"))]
 mod program_edition;
+#[cfg(feature = "native_setup_state_test")]
+mod program_setup_state;
 #[cfg(any(test, feature = "owned_tls_test", feature = "linux_tls_test"))]
 mod task_tls;
 mod user_copy;

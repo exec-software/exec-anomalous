@@ -9,6 +9,12 @@ pub(super) const alignment: usize = align_of::<validation_workspace<'static>>();
 const validation_bytes: usize = size_of::<validation_workspace<'static>>();
 const execution_bytes: usize = size_of::<execution_workspace<'static>>();
 
+pub(super) struct arenas<'a> {
+    pub(super) workspaces: &'a mut [u8],
+    #[cfg(feature = "native_setup_state")]
+    pub(super) state: super::native_setup_state::transport<'a>,
+}
+
 const _: () = {
     assert!(alignment == align_of::<execution_workspace<'static>>());
     assert!(validation_bytes.is_multiple_of(alignment));

@@ -20,6 +20,8 @@ use crate::startup::user_end;
 /// They do not grant authority or map memory; the kernel's live binding for
 /// each opaque handle remains authoritative.
 pub const program_startup_size: usize = 256;
+/// ANPG v2 uses the same fixed span with an independent setup-state handle.
+pub const setup_state_startup_size: usize = program_startup_size;
 
 /// Arena bounds for a program-bearing task.
 ///
@@ -50,10 +52,11 @@ pub mod service {
     pub const console_write: u64 = 1 << 0;
     pub const file_read: u64 = 1 << 1;
     pub const clock_read: u64 = 1 << 2;
+    /// Read the one immutable setup-state entry bound by an ANPG v2 launch.
+    pub const setup_state_read: u64 = 1 << 3;
 
-    /// Every family this contract knows. A bit outside it is refused rather
-    /// than ignored, so a descriptor written against a newer vocabulary fails
-    /// loudly on an older runtime instead of silently losing a grant.
+    /// Families understood by the v1 descriptor. Its decoder refuses an
+    /// extended grant so the caller must explicitly select the newer launch.
     pub const known: u64 = console_write | file_read | clock_read;
 }
 
@@ -92,15 +95,15 @@ impl granted_handle {
     }
 }
 
-/// The header before the argument block: eight words and eight reserved
-/// bytes. With the length byte that follows, the argument capacity is exactly
-/// what remains of the published size.
+/// The fixed header ends with the v1 reserved word or the v2 state handle.
+/// The one-byte argument length precedes the remaining argument storage.
 const header_size: usize = 64;
 const arguments_offset: usize = header_size + 1;
 const magic: [u8; 4] = *b"ANPG";
 /// Format version, then the published size little-endian. A reader checks the
 /// size it was compiled against rather than trusting a length it was handed.
 const version: [u8; 4] = [1, 0, 0, 1];
+const setup_state_version: [u8; 4] = [2, 0, 0, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum program_startup_error {
@@ -112,6 +115,7 @@ pub enum program_startup_error {
     console,
     services,
     arguments,
+    setup_state,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -313,6 +317,94 @@ impl program_descriptor {
     }
 }
 
+/// A task-bound handle for one setup-state snapshot. It has no path, offset
+/// selection, or edition-read authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct setup_state_grant(u64);
+
+impl setup_state_grant {
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+/// Explicit ANPG v2 launch selected by the setup-state vessel and controller.
+/// The original program descriptor remains usable with its original service mask.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct setup_state_launch {
+    program: program_descriptor,
+    state: Option<setup_state_grant>,
+}
+
+impl setup_state_launch {
+    pub fn try_new(
+        program: program_descriptor,
+        handle: Option<u64>,
+    ) -> Result<Self, program_startup_error> {
+        if handle.is_some_and(|handle| {
+            handle == 0 || handle == program.edition_handle || handle == program.console_handle
+        }) {
+            return Err(program_startup_error::setup_state);
+        }
+        Ok(Self {
+            program,
+            state: handle.map(setup_state_grant),
+        })
+    }
+
+    pub const fn program(&self) -> &program_descriptor {
+        &self.program
+    }
+
+    pub const fn state(&self) -> Option<setup_state_grant> {
+        self.state
+    }
+
+    pub const fn granted_services(&self) -> u64 {
+        self.program.granted_services()
+            | if self.state.is_some() {
+                service::setup_state_read
+            } else {
+                0
+            }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, program_startup_error> {
+        if bytes.len() != setup_state_startup_size
+            || bytes[..4] != magic
+            || bytes[4..8] != setup_state_version
+        {
+            return Err(program_startup_error::encoding);
+        }
+        let grants = u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+        let handle = u64::from_le_bytes(bytes[56..64].try_into().unwrap());
+        if (grants & service::setup_state_read != 0) != (handle != 0) {
+            return Err(program_startup_error::setup_state);
+        }
+
+        // Validate the unchanged descriptor after removing only the extension.
+        // Unknown legacy grants, arguments and their padding are still checked.
+        let mut original: [u8; program_startup_size] = bytes.try_into().unwrap();
+        original[4..8].copy_from_slice(&version);
+        original[48..56].copy_from_slice(&(grants & !service::setup_state_read).to_le_bytes());
+        original[56..64].fill(0);
+        Self::try_new(
+            program_descriptor::decode(&original)?,
+            (handle != 0).then_some(handle),
+        )
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> [u8; setup_state_startup_size] {
+        let mut bytes = self.program.encode();
+        bytes[4..8].copy_from_slice(&setup_state_version);
+        bytes[48..56].copy_from_slice(&self.granted_services().to_le_bytes());
+        let handle = self.state.map_or(0, setup_state_grant::value);
+        bytes[56..64].copy_from_slice(&handle.to_le_bytes());
+        bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +430,64 @@ mod tests {
         assert_eq!(descriptor.arena_length(), minimum_arena_bytes);
         assert_eq!(descriptor.edition_length(), 334);
         assert_eq!(descriptor.arguments(), b"scanner-cli\0--quiet");
+    }
+
+    #[test]
+    fn setup_state_launch_round_trips_without_widening_v1() {
+        let program = valid();
+        for handle in [None, Some(11)] {
+            let launch = setup_state_launch::try_new(program, handle).unwrap();
+            let encoded = launch.encode();
+            let decoded = setup_state_launch::decode(&encoded).unwrap();
+            assert_eq!(decoded, launch);
+            assert_eq!(decoded.program(), &program);
+            assert_eq!(decoded.state().map(setup_state_grant::value), handle);
+            assert_eq!(
+                decoded.granted_services(),
+                service::console_write
+                    | if handle.is_some() {
+                        service::setup_state_read
+                    } else {
+                        0
+                    }
+            );
+            assert!(program_descriptor::decode(&encoded).is_err());
+        }
+        assert!(setup_state_launch::decode(&program.encode()).is_err());
+        let mut forged_v1 = program.encode();
+        forged_v1[48..56]
+            .copy_from_slice(&(service::console_write | service::setup_state_read).to_le_bytes());
+        assert_eq!(
+            program_descriptor::decode(&forged_v1),
+            Err(program_startup_error::services)
+        );
+    }
+
+    #[test]
+    fn setup_state_launch_refuses_mismatched_and_shared_handles() {
+        let program = valid();
+        for handle in [0, 7, 9] {
+            assert_eq!(
+                setup_state_launch::try_new(program, Some(handle)),
+                Err(program_startup_error::setup_state)
+            );
+        }
+        let mut encoded = setup_state_launch::try_new(program, Some(11))
+            .unwrap()
+            .encode();
+        for forged_handle in [0u64, 7, 9] {
+            encoded[56..64].copy_from_slice(&forged_handle.to_le_bytes());
+            assert_eq!(
+                setup_state_launch::decode(&encoded),
+                Err(program_startup_error::setup_state)
+            );
+        }
+        encoded[56..64].copy_from_slice(&11u64.to_le_bytes());
+        encoded[48..56].copy_from_slice(&service::console_write.to_le_bytes());
+        assert_eq!(
+            setup_state_launch::decode(&encoded),
+            Err(program_startup_error::setup_state)
+        );
     }
 
     #[test]

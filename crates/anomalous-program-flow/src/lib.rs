@@ -1262,6 +1262,10 @@ pub enum operation {
     nildata_request {
         boolean: bool,
     },
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+    setup_state_read {
+        layout: u8,
+    },
     /// Read one signed millisecond value from the granted monotonic clock service.
     #[cfg(not(target_os = "none"))]
     monotonic_clock_read,
@@ -2796,6 +2800,21 @@ impl<'a> validation_workspace<'a> {
             {
                 operation::nildata_request { boolean: true }
             }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.setup_state.read",
+                "0",
+                result @ "nil::std::core::Option<text>",
+            ] if syntax
+                .setup_metadata()
+                .is_some_and(|metadata| metadata.state_at(physical_line - 1)) =>
+            {
+                operation::setup_state_read {
+                    layout: self.enum_reference(result, profile, syntax)?,
+                }
+            }
             #[cfg(not(target_os = "none"))]
             [
                 "INTEROP_CALL",
@@ -3146,6 +3165,10 @@ impl<'a> validation_workspace<'a> {
         };
         match operation {
             operation::console { .. } => self.plan.authority |= authority::console_write,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            operation::setup_state_read { .. } => {
+                self.plan.authority |= authority::setup_state_read;
+            }
             #[cfg(not(target_os = "none"))]
             operation::monotonic_clock_read => {
                 self.plan.authority |= authority::monotonic_clock_read;
@@ -4014,6 +4037,10 @@ impl<'a> validation_workspace<'a> {
                         }
                         state.push(kind::array_text)?;
                     }
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+                    operation::setup_state_read { layout } => {
+                        state.push(kind::enumeration(layout))?;
+                    }
                     operation::convert_try_to_i64 { layout } => {
                         if state.pop()? != kind::text {
                             return Err(error::syntax);
@@ -4579,6 +4606,8 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+        setup_response::state::derivation_profile => authority::known | authority::setup_state_read,
         #[cfg(not(target_os = "none"))]
         bundled_file_time::derivation_profile => {
             authority::known

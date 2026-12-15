@@ -59,6 +59,8 @@ pub(super) const execution_code_pages: u64 = 8;
 pub(super) const setup_arena_bases: [u64; 2] = [0xa04000, 0xc04000];
 #[cfg(feature = "native_setup_test")]
 pub(super) const setup_code_pages: u64 = 36;
+#[cfg(feature = "native_setup_state_test")]
+pub(super) const setup_state_code_pages: u64 = 36;
 
 #[cfg(any(
     test,
@@ -129,6 +131,8 @@ pub(super) enum arena_profile {
     /// Private Flow validation and execution workspaces for the setup fixture.
     #[cfg(feature = "native_setup_test")]
     setup,
+    #[cfg(feature = "native_setup_state_test")]
+    setup_state,
 }
 
 #[cfg(any(
@@ -150,6 +154,8 @@ impl arena_profile {
             Self::execution => execution_code_pages,
             #[cfg(feature = "native_setup_test")]
             Self::setup => setup_code_pages,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => setup_state_code_pages,
         }
     }
 
@@ -165,6 +171,8 @@ impl arena_profile {
             Self::execution => 32,
             #[cfg(feature = "native_setup_test")]
             Self::setup => 320,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => 320,
         }
     }
 
@@ -180,6 +188,8 @@ impl arena_profile {
             Self::execution => 8,
             #[cfg(feature = "native_setup_test")]
             Self::setup => 256,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => 256,
         }
     }
 
@@ -206,6 +216,18 @@ impl arena_profile {
             Self::execution => manifest_loader_arena_bases.contains(&base),
             #[cfg(feature = "native_setup_test")]
             Self::setup => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => setup_arena_bases.contains(&base),
+        }
+    }
+
+    pub(super) const fn is_setup(self) -> bool {
+        match self {
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => true,
+            #[cfg(feature = "native_setup_state_test")]
+            Self::setup_state => true,
+            _ => false,
         }
     }
 
@@ -296,14 +318,7 @@ pub(super) fn arena_mapping_plan(
     // literal, so a geometry change cannot quietly exceed a stale number. It
     // reproduces the native application's long-standing 20 exactly.
     let data_pages = code_pages + 2 + arena_pages + stack_pages;
-    #[cfg(feature = "native_setup_test")]
-    let table_frames = if profile == arena_profile::setup {
-        9
-    } else {
-        8
-    };
-    #[cfg(not(feature = "native_setup_test"))]
-    let table_frames = 8;
+    let table_frames = if profile.is_setup() { 9 } else { 8 };
     mapping_plan::new(
         &requests,
         &reserved,

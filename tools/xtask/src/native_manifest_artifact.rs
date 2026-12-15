@@ -60,6 +60,17 @@ const setup_profile: artifact_profile = artifact_profile {
     vessel_feature: Some("native_setup"),
 };
 
+const setup_state_profile: artifact_profile = artifact_profile {
+    directory: "native-setup-state",
+    tag: "native_setup_state_v1",
+    symbol_prefix: "x86_64_native_setup_state",
+    section: ".rodata.native_setup_state",
+    code_limit: 36 * 4096,
+    arena_bytes: 320 * 4096,
+    stack_bytes: 256 * 4096,
+    vessel_feature: Some("native_setup_state"),
+};
+
 const startup_entry: [u8; 10] = [0xfc, 0x48, 0xc7, 0xc0, 0, 0, 0, 0, 0xcd, 0xf4];
 const transport_entry: [u8; 29] = [
     0x53, 0x48, 0x89, 0xfb, 0x48, 0x8b, 0x03, 0x48, 0x8b, 0x7b, 0x08, 0x48, 0x8b, 0x73, 0x10, 0x48,
@@ -220,6 +231,10 @@ pub(super) fn package_execution_image(root: &Path, build: &Path) -> Result<artif
 
 pub(super) fn package_setup_image(root: &Path, build: &Path) -> Result<artifact, String> {
     package_profile(root, build, setup_profile)
+}
+
+pub(super) fn package_setup_state_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_profile(root, build, setup_state_profile)
 }
 
 fn package_profile(
