@@ -1,0 +1,16 @@
+[package]
+name = "anomalous-program-flow"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Experimental bounded program admission and control-flow validation for profiles 2 through 47"
+publish = false
+
+[features]
+default = []
+host_conformance = []
+
+[dependencies]
+anomalous-program-manifest.workspace = true

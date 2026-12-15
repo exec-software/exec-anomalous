@@ -1,0 +1,619 @@
+//! Bounded host implementation of the JSON operations used by the NILData
+//! chat decoder. Scratch is run-local and replies occupy ordinary arenas.
+
+use super::{
+    array_arena, array_handle, error, kind, maximum_text_bytes, text_arena, text_span, value,
+};
+use crate::escaped_text;
+
+mod json;
+
+const maximum_nodes: usize = 1024;
+const maximum_work: usize = 1_048_576;
+const maximum_diagnostic_bytes: usize = 4096;
+const none: u16 = u16::MAX;
+
+#[derive(Clone, Copy)]
+struct span {
+    start: usize,
+    end: usize,
+}
+
+impl span {
+    const fn empty() -> Self {
+        Self { start: 0, end: 0 }
+    }
+
+    fn bytes(self, input: &[u8]) -> &[u8] {
+        &input[self.start..self.end]
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum json_kind {
+    null,
+    boolean,
+    integer,
+    decimal,
+    text,
+    array,
+    object,
+}
+
+impl json_kind {
+    fn name(self) -> &'static [u8] {
+        match self {
+            Self::null => b"null",
+            Self::boolean => b"boolean",
+            Self::integer => b"integer",
+            Self::decimal => b"decimal",
+            Self::text => b"text",
+            Self::array => b"array",
+            Self::object => b"object",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct node {
+    kind: json_kind,
+    text: span,
+    key: span,
+    child: u16,
+    next: u16,
+    count: usize,
+}
+
+impl node {
+    const fn empty() -> Self {
+        Self {
+            kind: json_kind::null,
+            text: span::empty(),
+            key: span::empty(),
+            child: none,
+            next: none,
+            count: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum diagnostic {
+    plain(&'static str),
+    offset(&'static str, usize),
+    duplicate(span, usize),
+    missing(span),
+}
+
+#[derive(Clone, Copy)]
+enum failure {
+    runtime(error),
+    semantic(diagnostic),
+}
+
+impl From<error> for failure {
+    fn from(error: error) -> Self {
+        Self::runtime(error)
+    }
+}
+
+impl From<diagnostic> for failure {
+    fn from(diagnostic: diagnostic) -> Self {
+        Self::semantic(diagnostic)
+    }
+}
+
+struct work(usize);
+
+impl work {
+    fn charge(&mut self, amount: usize) -> Result<(), failure> {
+        self.0 = self.0.checked_sub(amount).ok_or(error::nildata_limit)?;
+        Ok(())
+    }
+}
+
+enum reply {
+    literal(&'static [u8]),
+    canonical(u16),
+    decoded(span),
+    size(usize),
+}
+
+pub(super) struct arguments<'a> {
+    pub(super) operation: value<'a>,
+    pub(super) source: value<'a>,
+    pub(super) argument: value<'a>,
+    pub(super) index: i64,
+}
+
+pub(super) struct workspace {
+    input: [u8; maximum_text_bytes],
+    nodes: [node; maximum_nodes],
+    budget: work,
+}
+
+impl workspace {
+    pub(super) const fn new() -> Self {
+        Self {
+            input: [0; maximum_text_bytes],
+            nodes: [node::empty(); maximum_nodes],
+            budget: work(maximum_work),
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.input.fill(0);
+        self.nodes.fill(node::empty());
+        self.budget = work(maximum_work);
+    }
+
+    pub(super) fn request<'a>(
+        &mut self,
+        arguments: arguments<'a>,
+        text: &mut text_arena,
+        arrays: &mut array_arena<'a>,
+    ) -> Result<array_handle, error> {
+        let result = self.read_reply(arguments, text);
+        let start = text.used;
+        let mut writer = writer {
+            output: &mut text.storage[start..],
+            used: 0,
+            budget: &mut self.budget,
+        };
+        let cells = match result {
+            Ok(reply) => writer
+                .reply(reply, &self.input, &self.nodes)
+                .map(|()| false),
+            Err(failure::semantic(diagnostic)) => {
+                writer.diagnostic(diagnostic, &self.input).map(|()| true)
+            }
+            Err(failure::runtime(failure)) => return Err(failure),
+        }
+        .and_then(|failed| {
+            let message = if writer.used == 0 {
+                value::text("")
+            } else {
+                value::computed_text(text_span::new(start, writer.used))
+            };
+            let empty = value::text("");
+            arrays.allocate(
+                &if failed {
+                    [message, empty]
+                } else {
+                    [empty, message]
+                },
+                kind::text,
+            )
+        });
+        match cells {
+            Ok(handle) => {
+                text.used += writer.used;
+                Ok(handle)
+            }
+            Err(failure) => {
+                writer.output[..writer.used].fill(0);
+                Err(failure)
+            }
+        }
+    }
+
+    fn read_reply(
+        &mut self,
+        arguments: arguments<'_>,
+        text: &text_arena,
+    ) -> Result<reply, failure> {
+        let mut end = 0;
+        let source = self.stage(text, arguments.source, &mut end)?;
+        let operation = self.stage(text, arguments.operation, &mut end)?;
+        let argument = self.stage(text, arguments.argument, &mut end)?;
+        self.budget.charge(end + 1)?;
+        if self.input[..end].contains(&0) {
+            return Err(diagnostic::plain(
+                "runtime input contains raw NUL; encode it as a JSON Unicode escape",
+            )
+            .into());
+        }
+        match operation.bytes(&self.input) {
+            b"null" => return Ok(reply::literal(b"null")),
+            b"load"
+            | b"legacy"
+            | b"import_legacy_compiler"
+            | b"legacy_compiler"
+            | b"object"
+            | b"array"
+            | b"string"
+            | b"integer"
+            | b"decimal"
+            | b"flag" => return Err(error::nildata_operation.into()),
+            _ => {}
+        }
+        // Keeping JSON first makes the parser's locations relative to the
+        // actual source. In-place decoding cannot overwrite operation or key.
+        json::parser::parse(
+            &mut self.input[..source.end],
+            &mut self.nodes,
+            &mut self.budget,
+        )?;
+        let root = self.nodes[0];
+        match operation.bytes(&self.input) {
+            b"from_json" => Ok(reply::canonical(0)),
+            b"kind" => Ok(reply::literal(root.kind.name())),
+            b"text" => {
+                require(root.kind == json_kind::text, "expected text")?;
+                require(
+                    !root.text.bytes(&self.input).contains(&0),
+                    "text containing NUL cannot be extracted; use its JSON representation",
+                )?;
+                Ok(reply::decoded(root.text))
+            }
+            b"size" => {
+                require(
+                    matches!(root.kind, json_kind::array | json_kind::object),
+                    "expected array or object",
+                )?;
+                Ok(reply::size(root.count))
+            }
+            b"get" | b"has" => {
+                require(root.kind == json_kind::object, "expected object")?;
+                let key = argument.bytes(&self.input);
+                require(
+                    core::str::from_utf8(key).is_ok(),
+                    "JSON requires valid UTF-8",
+                )?;
+                let found = self.find_member(root, argument)?;
+                if operation.bytes(&self.input) == b"has" {
+                    Ok(reply::literal(if found == none {
+                        b"false"
+                    } else {
+                        b"true"
+                    }))
+                } else if found == none {
+                    Err(diagnostic::missing(argument).into())
+                } else {
+                    Ok(reply::canonical(found))
+                }
+            }
+            b"at" => {
+                require(root.kind == json_kind::array, "expected array")?;
+                let index = usize::try_from(arguments.index).unwrap_or(usize::MAX);
+                require(index < root.count, "array index out of range")?;
+                self.budget.charge(index)?;
+                let mut next = root.child;
+                for _ in 0..index {
+                    next = self.nodes[usize::from(next)].next;
+                }
+                Ok(reply::canonical(next))
+            }
+            b"to_json" | b"dump" | b"number" | b"boolean" | b"erase_key" | b"replace"
+            | b"erase_at" | b"key" | b"set" | b"append" => Err(error::nildata_operation.into()),
+            _ => Err(diagnostic::plain("unknown NILData operation").into()),
+        }
+    }
+
+    fn stage(
+        &mut self,
+        text: &text_arena,
+        item: value<'_>,
+        end: &mut usize,
+    ) -> Result<span, failure> {
+        let start = *end;
+        let mut append = |bytes: &[u8]| -> Result<(), failure> {
+            let next = end.checked_add(bytes.len()).ok_or(error::nildata_limit)?;
+            self.input
+                .get_mut(*end..next)
+                .ok_or(error::nildata_limit)?
+                .copy_from_slice(bytes);
+            *end = next;
+            Ok(())
+        };
+        match item {
+            value::text(literal) => {
+                for ch in escaped_text::new(literal) {
+                    append(ch?.encode_utf8(&mut [0; 4]).as_bytes())?;
+                }
+            }
+            value::computed_text(span) => append(text.bytes(span)?)?,
+            _ => return Err(error::invalid_state.into()),
+        }
+        Ok(span { start, end: *end })
+    }
+
+    fn find_member(&mut self, root: node, argument: span) -> Result<u16, failure> {
+        let key = argument.bytes(&self.input);
+        let mut next = root.child;
+        while next != none {
+            let item = self.nodes[usize::from(next)];
+            let candidate = item.key.bytes(&self.input);
+            self.budget.charge(candidate.len().min(key.len()) + 1)?;
+            match candidate.cmp(key) {
+                core::cmp::Ordering::Less => next = item.next,
+                core::cmp::Ordering::Equal => return Ok(next),
+                core::cmp::Ordering::Greater => break,
+            }
+        }
+        Ok(none)
+    }
+}
+
+fn require(condition: bool, message: &'static str) -> Result<(), failure> {
+    if condition {
+        Ok(())
+    } else {
+        Err(diagnostic::plain(message).into())
+    }
+}
+
+struct writer<'a> {
+    output: &'a mut [u8],
+    used: usize,
+    budget: &'a mut work,
+}
+
+impl writer<'_> {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), error> {
+        self.budget
+            .charge(bytes.len())
+            .map_err(|_| error::nildata_limit)?;
+        let end = self
+            .used
+            .checked_add(bytes.len())
+            .ok_or(error::text_limit)?;
+        self.output
+            .get_mut(self.used..end)
+            .ok_or(error::text_limit)?
+            .copy_from_slice(bytes);
+        self.used = end;
+        Ok(())
+    }
+
+    fn quote(&mut self, bytes: &[u8]) -> Result<(), error> {
+        self.append(b"\"")?;
+        for &byte in bytes {
+            self.append(quote_byte(byte, &mut [0; 6]))?;
+        }
+        self.append(b"\"")
+    }
+
+    fn reply(&mut self, reply: reply, input: &[u8], nodes: &[node]) -> Result<(), error> {
+        match reply {
+            reply::literal(bytes) => self.append(bytes),
+            reply::decoded(span) => self.append(span.bytes(input)),
+            reply::size(number) => self.append(decimal(number, &mut [0; 20])),
+            reply::canonical(index) => self.canonical(index, input, nodes),
+        }
+    }
+
+    fn canonical(&mut self, index: u16, input: &[u8], nodes: &[node]) -> Result<(), error> {
+        #[derive(Clone, Copy)]
+        struct frame {
+            next: u16,
+            object: bool,
+            comma: bool,
+        }
+        // A depth-32 empty container is valid, so the root plus all 32
+        // descendants may each require a serialization frame.
+        let mut frames = [frame {
+            next: none,
+            object: false,
+            comma: false,
+        }; 33];
+        let mut depth = 0;
+        let mut next = index;
+        loop {
+            let item = nodes[usize::from(next)];
+            match item.kind {
+                json_kind::null => self.append(b"null")?,
+                json_kind::boolean | json_kind::integer | json_kind::decimal => {
+                    self.append(item.text.bytes(input))?;
+                }
+                json_kind::text => self.quote(item.text.bytes(input))?,
+                json_kind::array | json_kind::object => {
+                    let object = item.kind == json_kind::object;
+                    self.append(if object { b"{" } else { b"[" })?;
+                    frames[depth] = frame {
+                        next: item.child,
+                        object,
+                        comma: false,
+                    };
+                    depth += 1;
+                }
+            }
+            loop {
+                if depth == 0 {
+                    return Ok(());
+                }
+                let parent = &mut frames[depth - 1];
+                if parent.next == none {
+                    self.append(if parent.object { b"}" } else { b"]" })?;
+                    depth -= 1;
+                    continue;
+                }
+                if parent.comma {
+                    self.append(b",")?;
+                }
+                next = parent.next;
+                let child = &nodes[usize::from(next)];
+                parent.next = child.next;
+                parent.comma = true;
+                if parent.object {
+                    self.quote(child.key.bytes(input))?;
+                    self.append(b":")?;
+                }
+                break;
+            }
+        }
+    }
+
+    fn diagnostic(&mut self, diagnostic: diagnostic, input: &[u8]) -> Result<(), error> {
+        match diagnostic {
+            diagnostic::plain(message) => self.append(message.as_bytes())?,
+            diagnostic::offset(message, position) => {
+                self.append(message.as_bytes())?;
+                self.append(b" at JSON byte ")?;
+                self.append(decimal(position, &mut [0; 20]))?;
+            }
+            diagnostic::duplicate(key, position) => {
+                self.append(b"duplicate JSON field: ")?;
+                let key = key.bytes(input);
+                if let Some(end) = key.iter().position(|byte| *byte == 0) {
+                    // The SDK treats the exception message as a C string
+                    // before escaping diagnostic controls.
+                    self.safe_diagnostic(&key[..end])?;
+                } else {
+                    self.safe_diagnostic(key)?;
+                    self.safe_diagnostic(b" at JSON byte ")?;
+                    self.safe_diagnostic(decimal(position, &mut [0; 20]))?;
+                }
+            }
+            diagnostic::missing(key) => {
+                self.append(b"missing object member \"")?;
+                for &byte in key.bytes(input) {
+                    if self.used > maximum_diagnostic_bytes {
+                        break;
+                    }
+                    self.safe_diagnostic(quote_byte(byte, &mut [0; 6]))?;
+                }
+                self.safe_diagnostic(b"\"")?;
+            }
+        }
+        if let Err(error) = core::str::from_utf8(&self.output[..self.used]) {
+            self.output[error.valid_up_to()..self.used].fill(0);
+            self.used = error.valid_up_to();
+        }
+        Ok(())
+    }
+
+    fn safe_diagnostic(&mut self, bytes: &[u8]) -> Result<(), error> {
+        for &byte in bytes {
+            if self.used > maximum_diagnostic_bytes {
+                break;
+            }
+            if byte < 32 || byte == 127 {
+                self.append(&unicode_escape(byte))?;
+            } else {
+                self.append(&[byte])?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn decimal(mut number: usize, digits: &mut [u8; 20]) -> &[u8] {
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            return &digits[at..];
+        }
+    }
+}
+
+fn unicode_escape(byte: u8) -> [u8; 6] {
+    let hex = b"0123456789abcdef";
+    [
+        b'\\',
+        b'u',
+        b'0',
+        b'0',
+        hex[usize::from(byte >> 4)],
+        hex[usize::from(byte & 15)],
+    ]
+}
+
+fn quote_byte(byte: u8, output: &mut [u8; 6]) -> &[u8] {
+    match byte {
+        b'"' | b'\\' => {
+            output[..2].copy_from_slice(&[b'\\', byte]);
+            &output[..2]
+        }
+        0..=31 => {
+            *output = unicode_escape(byte);
+            output
+        }
+        _ => {
+            output[0] = byte;
+            &output[..1]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow::maximum_arrays;
+
+    #[test]
+    fn refused_reply_leaves_committed_text_and_arrays_intact() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let request = || arguments {
+            operation: value::text("from_json"),
+            source: value::text(r#"["abc"]"#),
+            argument: value::text(""),
+            index: 0,
+        };
+
+        text.used = maximum_text_bytes - 2;
+        text.storage[text.used - 1] = 42;
+        assert!(matches!(
+            requests.request(request(), &mut text, &mut arrays),
+            Err(error::text_limit)
+        ));
+        assert_eq!(text.used, maximum_text_bytes - 2);
+        assert_eq!(text.storage[text.used - 1..], [42, 0, 0]);
+        assert!(arrays.is_clear());
+
+        text.clear();
+        let first = arrays.allocate(&[value::text("keep")], kind::text).unwrap();
+        for _ in 1..maximum_arrays {
+            arrays.allocate(&[], kind::text).unwrap();
+        }
+        assert!(matches!(
+            requests.request(request(), &mut text, &mut arrays),
+            Err(error::array_limit)
+        ));
+        assert_eq!(text.used, 0);
+        assert!(text.storage.iter().all(|byte| *byte == 0));
+        assert!(matches!(arrays.get(first, 0), Ok(value::text("keep"))));
+    }
+
+    #[test]
+    fn request_work_exhaustion_is_cumulative_and_resets_with_the_run() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let source_bytes = 16_384;
+        text.storage[..source_bytes].fill(b'a');
+        text.storage[0] = b'"';
+        text.storage[source_bytes - 1] = b'"';
+        text.used = source_bytes;
+        let request = || arguments {
+            operation: value::text("kind"),
+            source: value::computed_text(text_span::new(0, source_bytes)),
+            argument: value::text(""),
+            index: 0,
+        };
+        let first = requests.request(request(), &mut text, &mut arrays).unwrap();
+        for _ in 1..21 {
+            requests.request(request(), &mut text, &mut arrays).unwrap();
+        }
+        assert!(matches!(
+            requests.request(request(), &mut text, &mut arrays),
+            Err(error::nildata_limit)
+        ));
+        assert_eq!(text.used, source_bytes + 21 * b"text".len());
+        assert!(matches!(
+            arrays.get(first, 1),
+            Ok(value::computed_text(span)) if text.bytes(span) == Ok(&b"text"[..])
+        ));
+
+        requests.clear();
+        assert_eq!(requests.budget.0, maximum_work);
+        assert!(requests.input.iter().all(|byte| *byte == 0));
+        assert!(requests.nodes.iter().all(|node| node.child == none));
+        requests.request(request(), &mut text, &mut arrays).unwrap();
+    }
+}

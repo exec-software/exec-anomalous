@@ -12,7 +12,7 @@ const armed: u8 = 2;
 const consumed: u8 = 3;
 const frame_bytes: u64 = 22 * 8;
 const stack_headroom: u64 = 4096;
-const permitted_flags: u64 = 0x0001_08d7;
+const permitted_flags: u64 = 0x0021_08d7;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum probe_kind {
@@ -515,8 +515,44 @@ mod tests {
     }
 
     #[test]
+    fn inherited_identification_flag_preserves_exact_probe_and_flag_exclusions() {
+        // Firmware may leave the CPUID-identification bit set. Threshold
+        // preserves it; it neither changes permissions nor enables interrupts.
+        // Both admission and exception matching use the same permitted mask.
+        for kind in [
+            probe_kind::read_only_write,
+            probe_kind::guard_read,
+            probe_kind::no_execute,
+        ] {
+            for identification in [0, 1 << 21] {
+                let (expected, mut actual) = fixture(kind);
+                actual.flags |= identification;
+                let phase = AtomicU8::new(armed);
+                assert_eq!(claim(&phase, expected, actual), Some(expected.resume));
+                assert_eq!(claim(&phase, expected, actual), None);
+                for bit in 0..64 {
+                    if matches!(bit, 0 | 1 | 2 | 4 | 6 | 7 | 11 | 16 | 21) {
+                        continue;
+                    }
+                    let mut changed = actual;
+                    changed.flags |= 1 << bit;
+                    phase.store(armed, Ordering::Release);
+                    assert_eq!(claim(&phase, expected, changed), None, "flag {bit}");
+                    assert_eq!(phase.load(Ordering::Acquire), armed);
+                }
+                actual.flags &= !2;
+                assert!(!matches(expected, actual));
+            }
+            let (expected, mut actual) = fixture(kind);
+            actual.flags = 0x0020_0006;
+            assert!(matches(expected, actual));
+        }
+    }
+
+    #[test]
     fn containment_rewrites_only_the_instruction_pointer_in_the_full_frame() {
         let mut words = [0xa5a5_a5a5_a5a5_a5a5_u64; 22];
+        words[19] = 0x0021_0046;
         let before = words;
         // SAFETY: The array owns the complete naturally aligned hardware frame.
         unsafe { replace_instruction_pointer(words.as_mut_ptr().cast(), 0x110010) };

@@ -1,0 +1,197 @@
+[package]
+name = "anomalous-program-executor"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Experimental bounded host qualification core for admitted NIL"
+publish = false
+
+[features]
+host_conformance = ["anomalous-program-flow/host_conformance"]
+
+[[example]]
+name = "program_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_text_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_array_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_callable_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_record_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_global_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_enum_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_source_debug_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_typed_scalars_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_nested_records_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_hygienic_locals_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_indexed_storage_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_boolean_control_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_cross_book_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_cross_language_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_class_twins_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_disjoint_classes_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_choice_records_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v5_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_integer_text_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_text_bytes_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_immutable_arrays_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_text_array_append_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_typed_record_fields_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_byte_substring_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_event_option_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_text_from_byte_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_sse_process_line_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_sse_feed_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_sse_batch_helpers_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_accept_stream_conditions_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_chat_event_arrays_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_chat_packet_results_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_nildata_request_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_chat_json_decoder_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_genuine_json_sse_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_binary_v3_monotonic_clock_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_typed_faults_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_owned_memory_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_parallel_time_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_fault_ownership_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_context_interop_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_bundled_contracts_conformance_probe"
+required-features = ["host_conformance"]
+
+[[example]]
+name = "program_bundled_stdlib_map_conformance_probe"
+required-features = ["host_conformance"]
+
+[dependencies]
+anomalous-program-manifest = { workspace = true, features = ["execution_view"] }
+anomalous-native-runtime.workspace = true
+anomalous-program-flow.workspace = true

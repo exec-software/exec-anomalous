@@ -12,7 +12,7 @@ use super::owned_mapping::mapping_memory;
 use super::paging::{self, entries_per_table, huge_page, no_execute, page_size, present, writable};
 use super::physical_window::planned_physical_window;
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -24,6 +24,9 @@ const window_slot: usize = 288;
 const accessed: u64 = 1 << 5;
 const dirty: u64 = 1 << 6;
 const bootstrap_table_count: u64 = 6;
+
+#[cfg(feature = "linux_loader_entry_test")]
+pub(super) mod return_observation;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum access_error {
@@ -46,7 +49,7 @@ pub(super) struct bootstrap_physical_access_group<const task_count: usize> {
 }
 
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -60,7 +63,7 @@ struct byte_span {
 /// Construction is unsafe because alias geometry alone grants no RAM access.
 /// The copying methods perform no fallible checks after their first byte.
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -73,7 +76,7 @@ pub(super) struct physical_byte_spans<'a, const task_count: usize> {
 }
 
 #[cfg(any(
-    test,
+    any(test, feature = "memory_test"),
     feature = "application_profile_test",
     feature = "owned_source_test"
 ))]
@@ -160,7 +163,10 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
             || (cfg!(feature = "owned_workspace_test") && task_count == 1)
-            || (cfg!(feature = "native_program_test") && task_count == 1))
+            || (cfg!(any(
+                feature = "native_program_test",
+                feature = "native_manifest_test"
+            )) && task_count == 1))
             || self.window.is_some()
         {
             return Err(access_error::invalid_state);
@@ -286,7 +292,10 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
             || (cfg!(feature = "owned_workspace_test") && task_count == 1)
-            || (cfg!(feature = "native_program_test") && task_count == 1))
+            || (cfg!(any(
+                feature = "native_program_test",
+                feature = "native_manifest_test"
+            )) && task_count == 1))
             || root == 0
             || !root.is_multiple_of(page_size)
             || root >= paging::identity_map_limit
@@ -336,7 +345,7 @@ impl<const task_count: usize> bootstrap_physical_access_group<task_count> {
     /// before the operation is consumed. A privileged hardware fault is fatal,
     /// not a recoverable copy error or a promise of rollback after mutation.
     #[cfg(any(
-        test,
+        any(test, feature = "memory_test"),
         feature = "application_profile_test",
         feature = "owned_source_test"
     ))]
@@ -921,7 +930,13 @@ mod tests {
 // SAFETY: The alias owner preflights the complete bounded RAM extent before
 // reading/writing. Source owners independently retain its physical lease. No
 // alias pointer survives the synchronous operation or root/owner withdrawal.
-#[cfg(any(test, feature = "owned_source_test"))]
+#[cfg(any(
+    test,
+    feature = "memory_test",
+    feature = "owned_source_test",
+    feature = "native_program_test",
+    feature = "native_manifest_test"
+))]
 unsafe impl<const task_count: usize> super::owned_source::source_memory
     for bootstrap_physical_access_group<task_count>
 {

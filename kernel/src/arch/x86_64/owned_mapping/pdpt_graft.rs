@@ -13,6 +13,13 @@ const window_end: u64 = window_base + (1 << 30);
 const parent_slot: usize = 4;
 const accessed: u64 = 1 << 5;
 
+struct directory_edge {
+    table: u64,
+    slot: usize,
+    entry: u64,
+    permitted: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::arch::x86_64) enum graft_phase {
     prepared,
@@ -20,6 +27,90 @@ pub(in crate::arch::x86_64) enum graft_phase {
     published,
     detached,
     withdrawn,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_prepared,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_detached,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_changing,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_changed,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_published,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_ready,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute_uncertain,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_prepared,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_detached,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_changing,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_changed,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_published,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_ready,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write_uncertain,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_prepared,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_detached,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_changing,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_changed,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_published,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_ready,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero_uncertain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +122,8 @@ pub(in crate::arch::x86_64) enum graft_error {
     mapping(mapping_error),
     publication_unknown,
     withdrawal_unknown,
+    #[cfg(feature = "linux_loader_entry_test")]
+    replacement_unknown,
 }
 
 /// An exact external-reference receipt, never a substitute for either owner.
@@ -47,6 +140,61 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
     populated_end: u64,
     phase: graft_phase,
     hardware_admitted: bool,
+    #[cfg(feature = "linux_loader_entry_test")]
+    execute: Option<execute::execute_state>,
+    #[cfg(feature = "linux_loader_entry_test")]
+    write: Option<write::write_state>,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    zero: Option<zero::zero_state>,
+}
+
+/// The single candidate-entry expectation used by inspection, copies and
+/// withdrawal. A pending alternative is terminal-only; it never permits use.
+struct candidate_expectation {
+    exact: u64,
+    terminal_alternative: Option<u64>,
+    runtime_bits: u64,
+    #[cfg(any(
+        feature = "source_mapping_zero_test",
+        all(
+            feature = "linux_loader_entry_test",
+            not(feature = "source_mapping_execute_test")
+        )
+    ))]
+    strict_alternative: bool,
+}
+
+impl candidate_expectation {
+    fn matches(&self, actual: u64) -> bool {
+        let canonical = actual & !self.runtime_bits;
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        let alternative = if self.strict_alternative {
+            actual
+        } else {
+            canonical
+        };
+        #[cfg(not(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        )))]
+        let alternative = canonical;
+        canonical == self.exact || self.terminal_alternative == Some(alternative)
+    }
 }
 
 impl pdpt_graft {
@@ -106,6 +254,18 @@ impl pdpt_graft {
             populated_end,
             phase: graft_phase::prepared,
             hardware_admitted: false,
+            #[cfg(feature = "linux_loader_entry_test")]
+            execute: None,
+            #[cfg(feature = "linux_loader_entry_test")]
+            write: None,
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
+            zero: None,
         })
     }
 
@@ -259,10 +419,7 @@ impl pdpt_graft {
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
     ) -> Result<(), graft_error> {
-        if !matches!(
-            self.phase,
-            graft_phase::published | graft_phase::uncertain | graft_phase::detached
-        ) {
+        if !self.can_begin_terminal() {
             return Err(graft_error::invalid_state);
         }
         self.phase = graft_phase::uncertain;
@@ -274,12 +431,12 @@ impl pdpt_graft {
             Some(0) => {
                 // SAFETY: An earlier uncertain attempt may have removed the
                 // edge, but retained candidate entries still require validation.
-                unsafe { self.verify_candidate(candidate, memory) }?;
+                unsafe { self.verify_candidate(candidate, memory, true) }?;
             }
             Some(entry) if self.matches_external_entry(entry) => {
                 // SAFETY: Every candidate table remains owned and inactive;
                 // only the admitted subtree may contain hardware A additions.
-                unsafe { self.verify_candidate(candidate, memory) }?;
+                unsafe { self.verify_candidate(candidate, memory, true) }?;
                 // SAFETY: All consumers are blocked and the entry is our exact
                 // retained reference. False may still have stored zero.
                 if !unsafe { memory.write_entry(self.parent_table, parent_slot, 0) } {
@@ -292,6 +449,9 @@ impl pdpt_graft {
             }
             _ => return Err(graft_error::withdrawal_unknown),
         }
+        // SAFETY: The original caller tree and the exact recorded candidate
+        // mixture must both be valid before terminal detachment is confirmed.
+        unsafe { self.verify_composition(caller, candidate, memory, false, true) }?;
         self.phase = graft_phase::detached;
         Ok(())
     }
@@ -323,8 +483,47 @@ impl pdpt_graft {
         if unsafe { memory.read_entry(self.parent_table, parent_slot) } != Some(0) {
             return Err(graft_error::withdrawal_unknown);
         }
+        // SAFETY: All consumers remain barred; inspect both retained trees
+        // again, including any one pending old/new leaf, before release advice.
+        unsafe { self.verify_composition(caller, candidate, memory, false, true) }?;
         self.phase = graft_phase::withdrawn;
         Ok(())
+    }
+
+    fn can_begin_terminal(&self) -> bool {
+        match self.phase {
+            graft_phase::published | graft_phase::uncertain | graft_phase::detached => true,
+            #[cfg(feature = "linux_loader_entry_test")]
+            graft_phase::execute_prepared
+            | graft_phase::execute_detached
+            | graft_phase::execute_changing
+            | graft_phase::execute_changed
+            | graft_phase::execute_published
+            | graft_phase::execute_ready
+            | graft_phase::execute_uncertain
+            | graft_phase::write_prepared
+            | graft_phase::write_detached
+            | graft_phase::write_changing
+            | graft_phase::write_changed
+            | graft_phase::write_published
+            | graft_phase::write_ready
+            | graft_phase::write_uncertain => true,
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
+            graft_phase::zero_prepared
+            | graft_phase::zero_detached
+            | graft_phase::zero_changing
+            | graft_phase::zero_changed
+            | graft_phase::zero_published
+            | graft_phase::zero_ready
+            | graft_phase::zero_uncertain => true,
+            _ => false,
+        }
     }
 
     /// Compose ordinary caller regions and the owned runtime prefix. Each page
@@ -420,13 +619,20 @@ impl pdpt_graft {
         {
             return Err(user_copy_error::non_user_address);
         }
-        // SAFETY: The edge is in the retained caller table, not an actual-entry
-        // supplied address. Check it even for copies of original caller pages.
+        // SAFETY: Refuse a known-bad external edge before reading any other
+        // table. This exact caller-owned address never follows an observed PTE.
         if !unsafe { memory.read_entry(self.parent_table, parent_slot) }
             .is_some_and(|entry| self.matches_external_entry(entry))
         {
             return Err(user_copy_error::translation_mismatch);
         }
+        // SAFETY: The public entry point authenticated either the current
+        // caller root or its inactive owner beneath an independent current root.
+        // Complete composition must hold even outside the requested paths,
+        // including absent entries and private candidate ancestry. This reads
+        // only retained table frames and does not rehash or copy source bytes.
+        unsafe { self.verify_composition_trees(caller, candidate, memory, true, false) }
+            .map_err(|_| user_copy_error::translation_mismatch)?;
         let mut result = checked_copy_spans {
             ranges: [physical_range::new(0, 0); copy_span_capacity],
             count: 0,
@@ -508,12 +714,43 @@ impl pdpt_graft {
         actual & !self.external_runtime_bits() == self.directory_entry
     }
 
+    fn external_edge(&self) -> directory_edge {
+        directory_edge {
+            table: self.parent_table,
+            slot: parent_slot,
+            entry: self.directory_entry,
+            permitted: self.external_runtime_bits(),
+        }
+    }
+
     fn candidate_runtime_bits(
         &self,
         candidate: &staged_mapping,
         table_index: usize,
+        slot: usize,
         expected: u64,
     ) -> u64 {
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        if let Some(state) = self
+            .zero
+            .as_ref()
+            .filter(|state| state.replaced(table_index, slot))
+        {
+            // No hardware can have observed the new leaf before its actual
+            // scheduler completion. After admission its exact RW/NX flags
+            // permit only these two architectural leaf updates.
+            return if state.admitted {
+                accessed | (1 << 6)
+            } else {
+                0
+            };
+        }
         if self.hardware_admitted
             && expected & present != 0
             && candidate
@@ -524,16 +761,99 @@ impl pdpt_graft {
                     matches!(node.level(), table_level::directory | table_level::leaf)
                 })
         {
-            accessed
+            let allowed = accessed;
+            #[cfg(feature = "linux_loader_entry_test")]
+            let allowed = if expected & writable != 0
+                && expected & paging::no_execute != 0
+                && candidate.plan.tables()[table_index].level() == table_level::leaf
+                && self
+                    .write
+                    .as_ref()
+                    .is_some_and(|state| state.permits_dirty(table_index, slot))
+            {
+                allowed | (1 << 6)
+            } else {
+                allowed
+            };
+            #[cfg(not(feature = "linux_loader_entry_test"))]
+            let _ = slot;
+            allowed
         } else {
             0
         }
+    }
+
+    fn candidate_expectation(
+        &self,
+        candidate: &staged_mapping,
+        index: usize,
+        slot: usize,
+        allow_pending: bool,
+    ) -> Result<candidate_expectation, graft_error> {
+        let original = candidate
+            .expected_entry(index, slot)
+            .map_err(graft_error::mapping)?;
+        #[cfg(feature = "linux_loader_entry_test")]
+        let (exact, terminal_alternative) = if let Some(state) = self.execute.as_ref() {
+            state.expected(index, slot, original, allow_pending)?
+        } else {
+            (original, None)
+        };
+        #[cfg(feature = "linux_loader_entry_test")]
+        let (exact, terminal_alternative) = if let Some(state) = self.write.as_ref() {
+            // Write preparation requires the exact prior RX transaction complete;
+            // its earlier uncertain alternative can never coexist with this one.
+            if terminal_alternative.is_some() {
+                return Err(graft_error::invalid_state);
+            }
+            state.expected(index, slot, exact, allow_pending)?
+        } else {
+            (exact, terminal_alternative)
+        };
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        let (exact, terminal_alternative, strict_alternative) =
+            if let Some(state) = self.zero.as_ref() {
+                // Earlier complete replacement histories cannot contribute a
+                // second uncertain leaf to this terminal observation.
+                if terminal_alternative.is_some() {
+                    return Err(graft_error::invalid_state);
+                }
+                let (exact, alternative) = state.expected(index, slot, exact, allow_pending)?;
+                (exact, alternative, alternative.is_some())
+            } else {
+                (exact, terminal_alternative, false)
+            };
+        #[cfg(not(feature = "linux_loader_entry_test"))]
+        let (exact, terminal_alternative) = {
+            let _ = allow_pending;
+            (original, None)
+        };
+        Ok(candidate_expectation {
+            exact,
+            terminal_alternative,
+            runtime_bits: self.candidate_runtime_bits(candidate, index, slot, exact),
+            #[cfg(any(
+                feature = "source_mapping_zero_test",
+                all(
+                    feature = "linux_loader_entry_test",
+                    not(feature = "source_mapping_execute_test")
+                )
+            ))]
+            strict_alternative,
+        })
     }
 
     unsafe fn verify_candidate(
         &self,
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
+        allow_pending: bool,
     ) -> Result<(), graft_error> {
         candidate
             .verify_lease_geometry()
@@ -543,15 +863,12 @@ impl pdpt_graft {
                 .table_address(index)
                 .map_err(graft_error::mapping)?;
             for slot in 0..entries_per_table {
-                let expected = candidate
-                    .expected_entry(index, slot)
-                    .map_err(graft_error::mapping)?;
-                let permitted = self.candidate_runtime_bits(candidate, index, expected);
+                let expected = self.candidate_expectation(candidate, index, slot, allow_pending)?;
                 // SAFETY: The address comes from the retained candidate lease;
                 // no observed parent value selects a subsequent table address.
                 let actual = unsafe { memory.read_entry(table, slot) }
                     .ok_or(graft_error::mapping(mapping_error::read_failed))?;
-                if actual & !permitted != expected {
+                if !expected.matches(actual) {
                     return Err(graft_error::mapping(mapping_error::entry_mismatch));
                 }
             }
@@ -565,40 +882,51 @@ impl pdpt_graft {
         candidate: &staged_mapping,
         memory: &mut impl mapping_memory,
     ) -> Result<u64, graft_error> {
+        // SAFETY: The caller preserves the complete retained composition.
+        unsafe { self.verify_composition(caller, candidate, memory, true, false) }
+    }
+
+    unsafe fn verify_composition(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+        published: bool,
+        allow_pending: bool,
+    ) -> Result<u64, graft_error> {
         self.validate_identity(caller, candidate)?;
         require_inactive(caller, candidate, memory)?;
-        caller
-            .verify_lease_geometry()
-            .map_err(graft_error::mapping)?;
-        // SAFETY: Both complete owners are inactive and their retained geometry
-        // is checked separately from any actual table contents.
-        unsafe { self.verify_candidate(candidate, memory) }?;
-        for index in 0..caller.table_count() {
-            let table = caller.table_address(index).map_err(graft_error::mapping)?;
-            for slot in 0..entries_per_table {
-                let external = table == self.parent_table && slot == parent_slot;
-                let expected = if external {
-                    self.directory_entry
-                } else {
-                    caller
-                        .expected_entry(index, slot)
-                        .map_err(graft_error::mapping)?
-                };
-                let permitted = if external {
-                    self.external_runtime_bits()
-                } else {
-                    caller.permitted_runtime_bits(index, expected)
-                };
-                // SAFETY: Only retained caller-owned table pages are read; the
-                // one external edge is fixed by the authenticated graft receipt.
-                let actual = unsafe { memory.read_entry(table, slot) }
-                    .ok_or(graft_error::mapping(mapping_error::read_failed))?;
-                if actual & !permitted != expected {
-                    return Err(graft_error::mapping(mapping_error::entry_mismatch));
-                }
-            }
+        // SAFETY: This caller requires both roots inactive. Copy preflight uses
+        // the same observer after separately authenticating its current root.
+        unsafe {
+            self.verify_composition_trees(caller, candidate, memory, published, allow_pending)
         }
-        caller.root_address().ok_or(graft_error::owner_mismatch)
+    }
+
+    /// Inspect all retained entries independently of current-root mode. The
+    /// calling entry point must authenticate either two inactive roots or the
+    /// exact admitted current caller; the private candidate root is never current.
+    /// Actual ownership, physical alias and sole-BSP exclusion remain retained.
+    unsafe fn verify_composition_trees(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+        published: bool,
+        allow_pending: bool,
+    ) -> Result<u64, graft_error> {
+        self.validate_identity(caller, candidate)?;
+        // SAFETY: Both complete owners and the authenticated current-root mode
+        // remain retained; geometry is checked independently of actual entries.
+        unsafe { self.verify_candidate(candidate, memory, allow_pending) }?;
+        let external = self.external_edge();
+        let edges = if published {
+            core::slice::from_ref(&external)
+        } else {
+            &[]
+        };
+        // SAFETY: The exact edge has been authenticated against both owners.
+        unsafe { verify_caller_tree(caller, memory, edges) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -611,33 +939,58 @@ impl pdpt_graft {
         address: u64,
         length: usize,
     ) -> Result<physical_range, user_copy_error> {
-        let plan = copy_plan::new(candidate.plan(), direction, address, length)?;
-        let span = plan.spans().first().ok_or(user_copy_error::unmapped)?;
-        if plan.spans().len() != 1 || span.region != 0 {
-            return Err(user_copy_error::translation_mismatch);
-        }
-        let data = candidate.data[0]
-            .as_ref()
-            .ok_or(user_copy_error::owner_unavailable)?;
-        let pages = (self.populated_end - window_base) / page_size;
-        let range = checked_range(&data.lease, frame_purpose::data, pages as usize)
-            .map_err(|_| user_copy_error::owner_unavailable)?;
-        if !data.bound || range != self.candidate_data {
-            return Err(user_copy_error::owner_unavailable);
-        }
-        let physical = range
-            .base
-            .checked_add(span.region_offset)
-            .ok_or(user_copy_error::owner_unavailable)?;
-        if span
-            .region_offset
-            .checked_add(length as u64)
-            .is_none_or(|end| end > range.length)
-        {
-            return Err(user_copy_error::owner_unavailable);
-        }
+        #[cfg(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        ))]
+        let fresh = self.fresh_copy_address(address, length)?;
+        #[cfg(not(any(
+            feature = "source_mapping_zero_test",
+            all(
+                feature = "linux_loader_entry_test",
+                not(feature = "source_mapping_execute_test")
+            )
+        )))]
+        let fresh = None;
+        let physical = if let Some(physical) = fresh {
+            physical
+        } else {
+            // The immutable RO plan establishes original geometry only.
+            // Permissions come from the exact composed path below.
+            let plan =
+                copy_plan::new(candidate.plan(), copy_direction::from_user, address, length)?;
+            let span = plan.spans().first().ok_or(user_copy_error::unmapped)?;
+            if plan.spans().len() != 1 || span.region != 0 {
+                return Err(user_copy_error::translation_mismatch);
+            }
+            let data = candidate.data[0]
+                .as_ref()
+                .ok_or(user_copy_error::owner_unavailable)?;
+            let pages = (self.populated_end - window_base) / page_size;
+            let range = checked_range(&data.lease, frame_purpose::data, pages as usize)
+                .map_err(|_| user_copy_error::owner_unavailable)?;
+            if !data.bound || range != self.candidate_data {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            let physical = range
+                .base
+                .checked_add(span.region_offset)
+                .ok_or(user_copy_error::owner_unavailable)?;
+            if span
+                .region_offset
+                .checked_add(length as u64)
+                .is_none_or(|end| end > range.length)
+            {
+                return Err(user_copy_error::owner_unavailable);
+            }
+            physical
+        };
         let indexes = paging::indexes(address);
         let mut path = [0; 4];
+        let mut expected_path = [0; 4];
         for (depth, (owner, level, prefix, slot)) in [
             (caller, table_level::root, 0, indexes.pml4),
             (caller, table_level::directory_pointer, 0, parent_slot),
@@ -654,6 +1007,10 @@ impl pdpt_graft {
                 .map_err(|_| user_copy_error::owner_unavailable)?;
             let expected = if depth == 1 {
                 self.directory_entry
+            } else if depth >= 2 {
+                self.candidate_expectation(candidate, index, slot, false)
+                    .map_err(|_| user_copy_error::owner_unavailable)?
+                    .exact
             } else {
                 owner
                     .expected_entry(index, slot)
@@ -662,7 +1019,7 @@ impl pdpt_graft {
             let permitted = if depth == 1 {
                 self.external_runtime_bits()
             } else if depth >= 2 {
-                self.candidate_runtime_bits(candidate, index, expected)
+                self.candidate_runtime_bits(candidate, index, slot, expected)
             } else {
                 owner.permitted_runtime_bits(index, expected)
             };
@@ -674,18 +1031,68 @@ impl pdpt_graft {
                 return Err(user_copy_error::translation_mismatch);
             }
             path[depth] = actual;
+            expected_path[depth] = expected;
         }
         let permissions = paging::effective_permissions_from_path(&path);
         if !permissions.present
             || !permissions.user
-            || permissions.writable
-            || permissions.executable
+            || permissions != paging::effective_permissions_from_path(&expected_path)
             || paging::entry_address(path[3]) != physical & !(page_size - 1)
         {
             return Err(user_copy_error::translation_mismatch);
         }
+        if direction == copy_direction::to_user && (!permissions.writable || permissions.executable)
+        {
+            return Err(user_copy_error::permission_denied);
+        }
         Ok(physical_range::new(physical, length as u64))
     }
+}
+
+/// Validate every base entry with only the independently identified external
+/// edges overlaid. An edge must name a distinct baseline-zero entry in a
+/// retained PDPT; actual PTEs never influence checked addresses or policy.
+unsafe fn verify_caller_tree(
+    caller: &staged_mapping,
+    memory: &mut impl mapping_memory,
+    edges: &[directory_edge],
+) -> Result<u64, graft_error> {
+    caller
+        .verify_lease_geometry()
+        .map_err(graft_error::mapping)?;
+    let mut matched = 0;
+    for index in 0..caller.table_count() {
+        let table = caller.table_address(index).map_err(graft_error::mapping)?;
+        for slot in 0..entries_per_table {
+            let baseline = caller
+                .expected_entry(index, slot)
+                .map_err(graft_error::mapping)?;
+            let (expected, permitted) = if let Some(edge) = edges
+                .iter()
+                .find(|edge| edge.table == table && edge.slot == slot)
+            {
+                if baseline != 0
+                    || caller.plan.tables()[index].level() != table_level::directory_pointer
+                {
+                    return Err(graft_error::invalid_geometry);
+                }
+                matched += 1;
+                (edge.entry, edge.permitted)
+            } else {
+                (baseline, caller.permitted_runtime_bits(index, baseline))
+            };
+            // SAFETY: The address derives only from the retained base lease.
+            let actual = unsafe { memory.read_entry(table, slot) }
+                .ok_or(graft_error::mapping(mapping_error::read_failed))?;
+            if actual & !permitted != expected {
+                return Err(graft_error::mapping(mapping_error::entry_mismatch));
+            }
+        }
+    }
+    if matched != edges.len() {
+        return Err(graft_error::invalid_geometry);
+    }
+    caller.root_address().ok_or(graft_error::owner_mismatch)
 }
 
 fn table_index(
@@ -746,6 +1153,7 @@ fn validate_geometry(
             return Err(graft_error::owner_mismatch);
         }
     }
+    require_disjoint(caller, candidate)?;
     let region = candidate
         .plan
         .regions()
@@ -778,5 +1186,55 @@ fn validate_geometry(
     Ok(populated_end)
 }
 
+/// Different allocator lineages can contain equal physical addresses. Every
+/// caller/candidate table and data extent must be disjoint independently of
+/// their roots, virtual exclusions and per-owner lease geometry.
+fn require_disjoint(
+    caller: &staged_mapping,
+    candidate: &staged_mapping,
+) -> Result<(), graft_error> {
+    for left in caller.tables.iter().chain(caller.data.iter().flatten()) {
+        let left = left.lease.range().ok_or(graft_error::owner_mismatch)?;
+        let end = left.end().ok_or(graft_error::invalid_geometry)?;
+        for right in candidate
+            .tables
+            .iter()
+            .chain(candidate.data.iter().flatten())
+        {
+            let right = right.lease.range().ok_or(graft_error::owner_mismatch)?;
+            let right_end = right.end().ok_or(graft_error::invalid_geometry)?;
+            if left.base < right_end && right.base < end {
+                return Err(graft_error::invalid_geometry);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "linux_loader_entry_test")]
+mod execute;
+#[cfg(feature = "linux_loader_entry_test")]
+mod replacement;
+#[cfg(feature = "linux_loader_entry_test")]
+mod write;
+#[cfg(feature = "linux_loader_entry_test")]
+pub(in crate::arch::x86_64) use write::retained_content_view;
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+mod zero;
+
+#[cfg(any(
+    test,
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    )
+))]
+pub(in crate::arch::x86_64) mod anonymous;
 #[cfg(test)]
 mod tests;

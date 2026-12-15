@@ -85,6 +85,19 @@ fn request(option: u64, argument: u64) -> invocation {
 }
 
 #[test]
+fn set_fs_recognition_preserves_the_linux_widths_and_base_limit() {
+    let base = 0x1_4000_1180;
+    let current = request(0xface_0000_0000_1002, base);
+    assert_eq!(set_fs_base(current), Some(base));
+    let narrowed = invocation::new(7, (1 << 32) | 158, current.arguments()).unwrap();
+    assert_eq!(set_fs_base(narrowed), Some(base));
+    assert_eq!(set_fs_base(request(0x1003, base)), None);
+    assert_eq!(set_fs_base(request(0x1002, linux_task_size_max)), None);
+    let unrelated = invocation::new(7, 9, current.arguments()).unwrap();
+    assert_eq!(set_fs_base(unrelated), None);
+}
+
+#[test]
 fn fs_values_are_full_width_staged_and_zero_or_unmapped_bases_are_valid() {
     assert_eq!(linux_task_size_max, 0x7fff_ffff_f000);
     for base in [0, 0x800020, 0x7fff12345000, linux_task_size_max - 1] {

@@ -1,4 +1,4 @@
-.PHONY: owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
+.PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
 .PHONY: elf-relaunch-inspect elf-relaunch-image elf-relaunch-smoke native-relaunch-inspect native-relaunch-image native-relaunch-smoke elf-document-inspect elf-document-image elf-document-smoke native-runtime-inspect native-runtime-image native-runtime-smoke native-program-inspect native-program-image native-program-smoke native-document-inspect native-document-image native-document-smoke shared-veil-inspect shared-veil-image shared-veil-smoke veil-application-inspect veil-application-image veil-application-smoke linux-application-inspect linux-application-image linux-application-smoke elf-application-inspect elf-application-image elf-application-smoke native-application-inspect native-application-image native-application-smoke ny-object-inspect ny-object-image ny-object-smoke application-profile-image application-profile-smoke owned-dispatcher-image owned-dispatcher-smoke dispatcher-image dispatcher-smoke workspace-image workspace-run workspace-smoke workspace-editor-smoke workspace-virtualbox check circle-smoke clean control-smoke desktop-image desktop-run desktop-smoke desktop-virtualbox display-demo display-vessel-smoke fault-smoke image input-wait-smoke interrupt-smoke memory-smoke normal-exclusion rite-smoke run scheduler-smoke semantic-presentation-all-features-link semantic-presentation-inspect semantic-presentation-smoke semantic-surface-transport-all-features-link semantic-surface-transport-inspect semantic-surface-transport-smoke shell-smoke shell-vessel-smoke smoke supervised-renderer-all-features-link supervised-renderer-demo supervised-renderer-inspect supervised-renderer-smoke supervision-smoke virtualbox
 
@@ -28,6 +28,33 @@ dispatcher-image:
 
 dispatcher-smoke:
 	cargo xtask dispatcher-smoke
+
+.PHONY: source-mapping-zero-image source-mapping-zero-smoke
+source-mapping-zero-image:
+	cargo xtask source-mapping-zero-image
+
+source-mapping-zero-smoke:
+	cargo xtask source-mapping-zero-smoke
+
+.PHONY: source-mapping-write-inspect source-mapping-write-image source-mapping-write-smoke
+source-mapping-write-inspect:
+	cargo xtask source-mapping-write-inspect
+
+source-mapping-write-image:
+	cargo xtask source-mapping-write-image
+
+source-mapping-write-smoke:
+	cargo xtask source-mapping-write-smoke
+
+.PHONY: source-mapping-execute-inspect source-mapping-execute-image source-mapping-execute-smoke
+source-mapping-execute-inspect:
+	cargo xtask source-mapping-execute-inspect
+
+source-mapping-execute-image:
+	cargo xtask source-mapping-execute-image
+
+source-mapping-execute-smoke:
+	cargo xtask source-mapping-execute-smoke
 
 .PHONY: linux-loader-entry-inspect linux-loader-entry-image linux-loader-entry-smoke
 linux-loader-entry-inspect:
@@ -130,6 +157,15 @@ native-runtime-image:
 native-runtime-smoke:
 	cargo xtask smoke-native-runtime
 
+native-manifest-inspect:
+	cargo xtask native-manifest-inspect
+
+native-manifest-image:
+	cargo xtask build-native-manifest
+
+native-manifest-smoke:
+	cargo xtask smoke-native-manifest
+
 native-program-inspect:
 	cargo xtask native-program-inspect
 
@@ -138,6 +174,10 @@ native-program-image:
 
 native-program-smoke:
 	cargo xtask smoke-native-program
+
+.PHONY: program-manifest-proof
+program-manifest-proof:
+	cargo xtask program-manifest-proof
 
 native-application-inspect:
 	cargo xtask native-application-inspect
@@ -318,6 +358,60 @@ check:
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-editor-contract --features remote_editor
 	cargo test --package anomalous-native-runtime
+	cargo test --package anomalous-program-manifest --all-features
+	cargo test --package anomalous-program-executor
+	cargo test --package anomalous-program-flow
+	cargo test --package anomalous-program-flow --features host_conformance
+	cargo test --package anomalous-program-executor --features host_conformance
+	python3 scripts/program_execution_proof.py --self-test
+	python3 scripts/program_flow_proof.py --self-test
+	python3 scripts/program_scalar_flow_proof.py --self-test
+	python3 scripts/program_conformance_proof.py --self-test
+	python3 scripts/program_text_proof.py --self-test
+	python3 scripts/program_array_proof.py --self-test
+	python3 scripts/program_callable_proof.py --self-test
+	python3 scripts/program_record_proof.py --self-test
+	python3 scripts/program_global_proof.py --self-test
+	python3 scripts/program_enum_proof.py --self-test
+	python3 scripts/program_source_debug_proof.py --self-test
+	python3 scripts/program_typed_scalars_proof.py --self-test
+	python3 scripts/program_nested_records_proof.py --self-test
+	python3 scripts/program_hygienic_locals_proof.py --self-test
+	python3 scripts/program_indexed_storage_proof.py --self-test
+	python3 scripts/program_boolean_control_proof.py --self-test
+	python3 scripts/program_cross_book_proof.py --self-test
+	python3 scripts/program_cross_language_proof.py --self-test
+	python3 scripts/program_class_twins_proof.py --self-test
+	python3 scripts/program_disjoint_classes_proof.py --self-test
+	python3 scripts/program_choice_records_proof.py --self-test
+	python3 scripts/program_binary_v5_proof.py --self-test
+	python3 scripts/program_binary_v3_proof.py --self-test
+	python3 scripts/program_binary_v3_execution_proof.py --self-test
+	python3 scripts/program_binary_v3_integer_text_proof.py --self-test
+	python3 scripts/program_binary_v3_text_bytes_proof.py --self-test
+	python3 scripts/program_binary_v3_immutable_arrays_proof.py --self-test
+	python3 scripts/program_binary_v3_text_array_append_proof.py --self-test
+	python3 scripts/program_binary_v3_typed_record_fields_proof.py --self-test
+	python3 scripts/program_binary_v3_byte_substring_proof.py --self-test
+	python3 scripts/program_binary_v3_event_option_proof.py --self-test
+	python3 scripts/program_binary_v3_text_from_byte_proof.py --self-test
+	python3 scripts/program_binary_v3_sse_process_line_proof.py --self-test
+	python3 scripts/program_binary_v3_sse_feed_proof.py --self-test
+	python3 scripts/program_binary_v3_sse_batch_helpers_proof.py --self-test
+	python3 scripts/program_binary_v3_accept_stream_conditions_proof.py --self-test
+	python3 scripts/program_binary_v3_chat_event_arrays_proof.py --self-test
+	python3 scripts/program_binary_v3_chat_packet_results_proof.py --self-test
+	python3 scripts/program_binary_v3_nildata_request_proof.py --self-test
+	python3 scripts/program_binary_v3_chat_json_decoder_proof.py --self-test
+	python3 scripts/program_binary_v3_genuine_json_sse_proof.py --self-test
+	python3 scripts/program_binary_v3_monotonic_clock_proof.py --self-test
+	python3 scripts/program_typed_faults_proof.py --self-test
+	python3 scripts/program_owned_memory_proof.py --self-test
+	python3 scripts/program_parallel_time_proof.py --self-test
+	python3 scripts/program_fault_ownership_proof.py --self-test
+	python3 scripts/program_context_interop_proof.py --self-test
+	python3 scripts/program_bundled_contracts_proof.py --self-test
+	python3 scripts/program_bundled_stdlib_map_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter
@@ -328,6 +422,7 @@ check:
 	cargo test --package anomalous-veil-protocol --features linux-loader-policy
 	cargo test --package anomalous-veil-protocol --features read-only-files
 	cargo test --package anomalous-veil-protocol --features source-read
+	cargo test --package anomalous-veil-protocol --features linux-loader-policy,read-only-files,source-mapping
 	cargo test --package anomalous-desktop-renderer
 	cargo test --package anomalous-desktop-renderer --features scene_conformance
 	cargo test --package anomalous-desktop-renderer --features transport
@@ -377,6 +472,11 @@ check:
 	cargo test --package kernel --lib --features linux_loader_entry_test,linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,application_profile_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,native_editor_workspace_test
+	cargo test --package kernel --lib --features source_mapping_execute_test
+	cargo test --package kernel --lib --features source_mapping_write_test
+	cargo test --package kernel --lib --features source_mapping_zero_test
+	cargo test --package kernel --lib --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test
+	cargo test --package kernel --lib --features source_mapping_execute_test,fault_test
 	cargo test --package kernel --lib --features linux_tls_test,workspace_dev
 	cargo test --package kernel --lib --features linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_tls_test,application_profile_test
@@ -439,12 +539,23 @@ check:
 	cargo xtask build-shared-veil
 	cargo xtask build-linux-tls
 	cargo xtask build-linux-loader-entry
+	cargo xtask source-mapping-execute-image
+	cargo xtask source-mapping-write-image
+	cargo xtask source-mapping-zero-image
 	cargo xtask build-veil-application
 	cargo clippy --package anomalous-abi --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets -- -D warnings
 	cargo clippy --package anomalous-editor-contract --all-targets --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-editor-contract --target x86_64-unknown-none --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
+	cargo clippy --package anomalous-program-manifest --all-targets --all-features -- -D warnings
+	cargo clippy --package anomalous-program-flow --all-targets -- -D warnings
+	cargo clippy --package anomalous-program-flow --all-targets --features host_conformance -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-program-executor --all-targets -- -D warnings
+	cargo clippy --package anomalous-program-executor --all-targets --features host_conformance -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-program-manifest --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets --features remote_workspace -- -D warnings
 	cargo clippy --package anomalous-elf-adapter --all-targets -- -D warnings
@@ -455,6 +566,7 @@ check:
 	cargo clippy --package anomalous-native-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-runtime-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-program-client --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings
@@ -594,6 +706,11 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,application_profile_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,native_editor_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_write_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_zero_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,workspace_dev,linux_tls_test,shared_veil_test,application_profile_test,native_editor_workspace_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features source_mapping_execute_test,fault_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test,application_profile_test -- -D warnings

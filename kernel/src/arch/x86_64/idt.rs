@@ -14,9 +14,26 @@ pub(super) const interrupt_gate_attributes: u8 = 0x8e;
     feature = "display_vessel_test",
     feature = "supervised_renderer_test",
     feature = "semantic_surface_transport_test",
-    feature = "workspace_dev",
-    feature = "dispatcher_test",
-    feature = "ny_vessel_test"
+    feature = "ny_vessel_test",
+    all(
+        any(feature = "workspace_dev", feature = "dispatcher_test"),
+        not(any(
+            feature = "fault_test",
+            feature = "circle_test",
+            feature = "control_test",
+            feature = "rite_test",
+            feature = "memory_test",
+            feature = "interrupt_test",
+            feature = "supervision_test",
+            feature = "shell_vessel_test",
+            feature = "input_wait_test",
+            feature = "display_vessel_test",
+            feature = "supervised_renderer_test",
+            feature = "semantic_surface_transport_test",
+            feature = "semantic_surface_presentation_test",
+            feature = "desktop_dev"
+        ))
+    )
 ))]
 pub(super) const user_interrupt_gate_attributes: u8 = 0xee;
 

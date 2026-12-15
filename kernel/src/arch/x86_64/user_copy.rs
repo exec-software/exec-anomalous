@@ -163,6 +163,21 @@ pub(super) fn validate_loader_mapping_copy_binding(
     validate_profile_copy_binding::<10>(retained, bounds, tasks, circles, scheduler, identity)
 }
 
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) fn validate_loader_anonymous_copy_binding(
+    retained: task_identity,
+    bounds: task_bounds,
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    identity: task_identity,
+) -> Result<(), user_copy_error> {
+    validate_profile_copy_binding::<11>(retained, bounds, tasks, circles, scheduler, identity)
+}
+
 /// The retained native-arena owner selects this exact four-mapping profile.
 /// A user descriptor or an observed circle count must never select it.
 #[cfg(any(
@@ -311,6 +326,28 @@ pub(super) fn validate_loader_mapping_suspended_copy_binding(
     authorization: &scheduler_call_authorization,
 ) -> Result<(), user_copy_error> {
     validate_loader_profile_suspended_copy_binding::<10>(
+        retained_caller,
+        retained_veil,
+        tasks,
+        circles,
+        scheduler,
+        authorization,
+    )
+}
+
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    not(feature = "source_mapping_execute_test")
+))]
+pub(super) fn validate_loader_anonymous_suspended_copy_binding(
+    retained_caller: (task_identity, task_bounds),
+    retained_veil: (task_identity, task_bounds),
+    tasks: &task_table,
+    circles: &circle_table,
+    scheduler: &scheduler_table,
+    authorization: &scheduler_call_authorization,
+) -> Result<(), user_copy_error> {
+    validate_loader_profile_suspended_copy_binding::<11>(
         retained_caller,
         retained_veil,
         tasks,

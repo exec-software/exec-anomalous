@@ -11,6 +11,7 @@ const native_user_limit: u64 = 1 << 47;
 // Linux v6.17 task_size_max(), four-level paging, reserves the top canonical
 // page. This userspace policy limit is narrower than native FS ownership.
 const linux_task_size_max: u64 = native_user_limit - 4096;
+const arch_prctl: i32 = 158;
 const arch_set_fs: i32 = 0x1002;
 const arch_get_fs: i32 = 0x1003;
 
@@ -26,11 +27,24 @@ pub enum policy_error {
     invalid_fs_observation,
 }
 
+/// Recognize a Linux SET_FS request without staging a native effect.
+pub fn set_fs_base(request: invocation) -> Option<u64> {
+    let arguments = request.arguments();
+    if request.number() as u32 as i32 != arch_prctl || arguments[0] as u32 as i32 != arch_set_fs {
+        return None;
+    }
+    admitted_fs_base(arguments[1])
+}
+
+fn admitted_fs_base(base: u64) -> Option<u64> {
+    (base < linux_task_size_max).then_some(base)
+}
+
 pub fn evaluate(
     request: invocation,
     backend: &mut impl backend,
 ) -> Result<completion, policy_error> {
-    if request.number() as u32 as i32 != 158 {
+    if request.number() as u32 as i32 != arch_prctl {
         return linux_policy::evaluate(request, backend).map_err(policy_error::legacy);
     }
     let arguments = request.arguments();
@@ -38,10 +52,10 @@ pub fn evaluate(
         arch_set_fs => {
             // This qualified lower-48-bit profile follows Linux's EPERM for a
             // base outside TASK_SIZE_MAX. Zero and unmapped user bases are valid.
-            if arguments[1] >= linux_task_size_max {
+            let Some(base) = admitted_fs_base(arguments[1]) else {
                 return Ok(completion::returned(-1));
-            }
-            match backend.caller_fs_stage(arguments[1]) {
+            };
+            match backend.caller_fs_stage(base) {
                 Ok(receipt) => staged(request.sequence(), receipt, 0),
                 Err(native_status::invalid) => Ok(completion::returned(-1)),
                 Err(error) => Ok(completion::returned(native_error(error))),

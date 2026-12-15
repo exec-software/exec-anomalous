@@ -194,6 +194,7 @@ fn exercise(run: impl FnOnce(&mut replacement_model<'_>, &mut snapshots)) {
         source_origin: source_origin::provisioned(NonZeroU64::new(source_grant).unwrap()),
         retained: retained(),
         request: request(retained(), 40, 408),
+        write: None,
         caller_root: caller.root_address().unwrap(),
         candidate_root: candidate.root_address().unwrap(),
         graft_hardware_admitted: true,
@@ -365,8 +366,11 @@ fn fork<'a>(model: &replacement_model<'a>) -> replacement_model<'a> {
         phase: model.phase,
         confirmed_pages: model.confirmed_pages,
         pending: model.pending,
+        write_admitted: model.write_admitted,
     }
 }
+
+mod write_tests;
 
 #[test]
 fn exact_408_page_overlay_preserves_ancestry_neighbors_source_and_original_plan() {

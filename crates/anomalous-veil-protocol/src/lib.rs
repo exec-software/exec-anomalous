@@ -13,6 +13,12 @@ pub mod linux_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_anonymous_policy;
+
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_tid_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 
@@ -21,6 +27,12 @@ pub mod source_read;
 
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping;
+
+#[cfg(feature = "source-mapping")]
+pub mod anonymous_mapping;
+
+#[cfg(feature = "source-mapping")]
+pub mod exit_word_stage;
 
 #[cfg(feature = "source-mapping")]
 pub mod source_mapping_lifetime;
@@ -330,3 +342,30 @@ pub mod source_mapping_execute;
     feature = "source-mapping"
 ))]
 pub mod loader_execute_policy;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_readonly_policy;
+
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping_write;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_writable_policy;
+
+#[cfg(feature = "source-mapping")]
+pub mod source_mapping_zero;
+
+#[cfg(all(
+    feature = "linux-loader-policy",
+    feature = "read-only-files",
+    feature = "source-mapping"
+))]
+pub mod loader_zero_policy;

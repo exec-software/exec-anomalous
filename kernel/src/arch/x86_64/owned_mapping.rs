@@ -134,6 +134,25 @@ impl checked_copy_spans<'_> {
 }
 
 impl staged_mapping {
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(super) fn disjoint_from(&self, other: physical_range) -> bool {
+        other.end().is_some_and(|other_end| {
+            self.tables
+                .iter()
+                .chain(self.data.iter().flatten())
+                .all(|owner| {
+                    owner.lease.range().is_some_and(|range| {
+                        range
+                            .end()
+                            .is_some_and(|end| end <= other.base || other_end <= range.base)
+                    })
+                })
+        })
+    }
+
     pub(super) fn new(plan: mapping_plan) -> Self {
         Self {
             plan,
@@ -573,7 +592,16 @@ impl staged_mapping {
     /// Actual allocator and independently live access remain retained. This
     /// original owner is inactive, all external grafts are detached, and no
     /// concurrent caller, hardware walker or owner mutation can intervene.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "linux_loader_entry_test",
+        all(
+            feature = "memory_test",
+            not(feature = "input_wait_test"),
+            not(feature = "supervised_renderer_test"),
+            not(feature = "semantic_surface_transport_test")
+        )
+    ))]
     pub(super) unsafe fn verify_inactive(
         &self,
         allocator: &frame_allocator<'_>,
@@ -2443,3 +2471,19 @@ mod tests {
 // A host-only specification model; no runtime permission adapter is admitted.
 #[cfg(all(test, feature = "linux_loader_entry_test"))]
 mod permission_replacement;
+
+#[cfg(any(
+    test,
+    feature = "source_mapping_zero_test",
+    all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ),
+    all(
+        feature = "memory_test",
+        not(feature = "input_wait_test"),
+        not(feature = "supervised_renderer_test"),
+        not(feature = "semantic_surface_transport_test")
+    )
+))]
+pub(super) mod zero_backing;

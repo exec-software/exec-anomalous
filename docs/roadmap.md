@@ -4,16 +4,20 @@ Anomalous advances when a capability has evidence, not when a date arrives.
 Each milestone must preserve boot diagnostics, document its invariants and
 failure modes, and expose equivalent truth to human and machine clients.
 
-## Current selected sequence — kernel foundations, then Linux Antimatter
+## Current selected sequence — native Antimatter Next, then Linux ELF
 
-**Current product Milestone 1 is the existing Linux Antimatter application
-running, rendering and receiving input inside Anomalous.**
-[ADR 0073](adr/0073-run-linux-antimatter-through-the-linux-veil.md) supersedes the
-native frontend port expectation. Start with ordinary Linux executables and
-their unchanged interpreter/libraries; progress to Electron and the real
-Antimatter bundle. Native proofs remain the ownership/service baseline; Windows
-and macOS follow Linux. A fixed ABI fixture does not meet the application
-milestone. The numbered milestones farther below retain historical names.
+**Product Milestone 1 is Antimatter Next running, rendering and receiving
+input inside Anomalous through the native ABI and NIL.**
+[ADR 0131](adr/0131-prioritize-native-antimatter-next.md) defines the native
+milestone and subsequent comparison with its Linux ELF build. Qualify the
+native interpreter, connect the actual application and renderer, and test a
+workspace edit and save through native services.
+
+### Paused Linux ELF work
+
+The [pause checkpoint](../notebook/Overview/Current%20State.md#paused-linux-elf-checkpoint--task-id-registration)
+records the branch, commit and first pending request. The numbered milestones
+farther below retain historical names.
 
 [ADR 0074](adr/0074-plan-linux-images-and-initial-stacks.md) established host
 image and startup planning; accepted
@@ -30,14 +34,38 @@ checks and the final audit pass. The
 [Mapping Resume Log](../notebook/Development/2026-10-18%20Mapping%20Resume%20Log.md)
 records evidence, substantial development-image differences and retained failures.
 
-The caller is suspended at sequence 12 after eleven Linux returns. The next
-request is `mmap(0x100028000, 0x198000, 5, 0x812, 3, 0x28000)`, requesting a
-fixed private read/execute mapping. Select the next bounded userspace Linux
-policy from that observation while preserving retained ownership and fault
-cleanup. Further mapping/protection, dynamic linking, main `true` entry, Linux
-exit and Electron/Antimatter execution remain open. Candidate-leaf Accessed
-evidence is separate from proof that the interpreter resumed. Foreign syscall
-and ELF policy remain in userspace; Windows and macOS follow the Linux baseline.
+[ADR 0120](adr/0120-return-the-pinned-linux-executable-mapping.md) advances the
+current pinned loader through its 393-page read/execute libc request.
+[ADR 0121](adr/0121-return-the-pinned-linux-read-only-mapping.md) confirms the
+following 79 retained read-only pages and returns their base.
+[ADR 0122](adr/0122-return-the-pinned-linux-writable-mapping.md) returns the
+six private writable pages from file bytes one page earlier than the
+destination offset. At that checkpoint the caller received fourteen replies
+and stopped at sequence 15. [ADR 0123](adr/0123-prepare-pinned-linux-zero-backing.md)
+qualifies the current request model and detached physical backing, including
+an exact snapshot of the six earlier writable pages.
+[ADR 0124](adr/0124-publish-and-withdraw-a-zero-backed-graft.md) exercises two
+replacements and eleven new leaves in the controlled caller, with checked
+copies, an NX fault, and verified withdrawal.
+[ADR 0125](adr/0125-return-the-pinned-linux-anonymous-mapping.md) answers
+sequence 15, `mmap(0x100206000, 0xcd90, 3, 0x32, 0xffffffff, 0)`, with the
+same owned mechanism. [ADR 0126](adr/0126-return-the-pinned-linux-loader-close.md)
+returns success for `close(3)` at sequence 16 and retains the source and
+mapping independently of the closed descriptor. The interpreter next
+requests an 8 KiB anonymous mapping with no prescribed address.
+[ADR 0127](adr/0127-plan-a-disjoint-anonymous-mapping.md) qualifies placement
+and two independent mapping owners in the host model.
+[ADR 0128](adr/0128-return-the-pinned-linux-loader-unplaced-mapping.md)
+publishes both anonymous pages under the held sequence-17 reply. The
+interpreter writes to the new allocation and reaches the thread-pointer
+request. [ADR 0129](adr/0129-return-the-pinned-linux-loader-set-fs.md)
+commits the sequence-18 FS update and observes `set_tid_address` under
+that new base. [ADR 0130](adr/0130-return-the-pinned-linux-loader-tid.md)
+returns the namespace TID at sequence 19 and captures the pending
+`set_robust_list` invocation. Further syscall handling, dynamic linking,
+main `true` entry, Linux exit, and Electron/Antimatter execution remain open.
+Foreign syscall and ELF policy remain in userspace.
+Windows and macOS follow the Linux baseline.
 
 The desktop launcher and simplified bottom panel are qualified for the five
 available built-ins, with exact QEMU interaction frames and a matching
@@ -303,15 +331,15 @@ boundaries and the source evidence. The next gates are:
    through separate evidence. Live growth,
    threads/TLS, asynchronous events, queues and service restart retain independent
    gates. ELF parsing confers no execution authority.
-3. Preserve the qualified authenticated mapping prepare/cancel boundary, then
-   qualify combined mapping ownership, publication, withdrawal and exact Linux
-   replies. Follow the unchanged interpreter through the remaining mapping,
-   protection, file and TLS/libc startup services to a real small-program exit.
-   Then qualify the process, file, synchronization, signal and display services
-   needed by the selected Electron build. Preserve the native baseline.
-4. Launch the existing Linux Antimatter bundle and compare its actual interface,
-   input and open/edit/save/relaunch behavior with the same host build. Windows
-   and macOS, Reliquary framing, inference and HAG acceleration follow separately.
+3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
+   and desktop provider to the native services. Compare window, input and
+   open/edit/save/relaunch behavior with its Linux host build.
+4. Resume the pinned Linux loader at request 20. Follow the unchanged
+   interpreter through the remaining startup services to a small-program
+   exit. Qualify the services needed by the Antimatter Next Linux bundle,
+   then compare its behavior in the guest with the native application.
+   Windows and macOS, Reliquary framing, inference and HAG acceleration
+   follow separately.
 
 Permanent kernel placement, unsupported CPU/fault classes, and migration of
 legacy runtime owners remain separate gates. Rich parsers and foreign-platform

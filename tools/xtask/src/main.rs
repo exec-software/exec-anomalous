@@ -42,6 +42,8 @@ mod native_durable_failure_smoke;
 mod native_durable_smoke;
 mod native_editor_workspace;
 mod native_interactive_smoke;
+mod native_manifest_artifact;
+mod native_manifest_smoke;
 mod native_program_artifact;
 mod native_program_smoke;
 mod native_relaunch_artifact;
@@ -59,7 +61,13 @@ mod owned_source_smoke;
 mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
+mod program_manifest;
 mod shared_veil_smoke;
+mod source_execute_artifact;
+mod source_execute_smoke;
+mod source_write_artifact;
+mod source_write_smoke;
+mod source_zero_smoke;
 mod supervised_renderer_oracle;
 mod veil_application_artifact;
 mod veil_application_smoke;
@@ -629,6 +637,7 @@ const expected_input_wait_serial_events: &[&str] = &[
 ];
 const memory_event_prefix: &str = "kernel.memory_test.";
 const memory_failed_event: &str = "kernel.memory_test.failed";
+const memory_transcript_byte_limit: usize = 1024 * 1024;
 const memory_frame_size: u64 = 4096;
 const memory_address_limit: u64 = 4 * 1024 * 1024 * 1024;
 const memory_total_frames: u64 = memory_address_limit / memory_frame_size;
@@ -823,6 +832,7 @@ const all_kernel_features: &[&str] = &[
     ny_object_smoke::feature,
     native_application_smoke::feature,
     native_runtime_smoke::feature,
+    native_manifest_smoke::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -838,6 +848,9 @@ const all_kernel_features: &[&str] = &[
     shared_veil_smoke::feature,
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
+    source_execute_smoke::feature,
+    source_write_smoke::feature,
+    source_zero_smoke::feature,
 ];
 const semantic_surface_target_name: &str = "x86_64-anomalous-semantic-surface";
 const semantic_surface_target_spec: &str = "targets/x86_64-anomalous-semantic-surface.json";
@@ -2271,6 +2284,31 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     // These host-only inspectors never build, map, or execute foreign images.
     match env::args_os().nth(1).as_deref().and_then(OsStr::to_str) {
+        Some("program-manifest-pack") => {
+            let mut arguments = env::args_os().skip(2);
+            let input = arguments
+                .next()
+                .ok_or("program-manifest-pack requires INPUT_NIL OUTPUT.re")?;
+            let output = arguments
+                .next()
+                .ok_or("program-manifest-pack requires INPUT_NIL OUTPUT.re")?;
+            reject_extra_arguments(arguments)?;
+            return program_manifest::pack(Path::new(&input), Path::new(&output));
+        }
+        Some("program-manifest-inspect") => {
+            let mut arguments = env::args_os().skip(2);
+            let input = arguments
+                .next()
+                .ok_or("program-manifest-inspect requires PACKAGE CEILING")?;
+            let ceiling = arguments
+                .next()
+                .ok_or("program-manifest-inspect requires PACKAGE CEILING")?;
+            reject_extra_arguments(arguments)?;
+            let ceiling = ceiling
+                .to_str()
+                .ok_or("ceiling must be none or console_write")?;
+            return program_manifest::inspect(Path::new(&input), ceiling);
+        }
         Some("linux-image-inspect") => {
             return linux_process::inspect_image(env::args_os().skip(2).collect());
         }
@@ -2294,6 +2332,11 @@ fn run() -> Result<(), String> {
     let workspace_guard = acquire_workspace_lock()?;
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
+        Some("program-manifest-proof") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            program_manifest::proof(&root, &root.join("build"))
+        }
         Some("image") => {
             reject_extra_arguments(arguments)?;
             let image = build_image(&[])?;
@@ -2518,6 +2561,27 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_runtime_smoke::verify_transcript(&transcript)
         }
+        Some("native-manifest-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-native-manifest" | "native-manifest-image") => {
+            reject_extra_arguments(arguments)?;
+            native_manifest_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-manifest" | "native-manifest-smoke") => {
+            reject_extra_arguments(arguments)?;
+            native_manifest_smoke::smoke()
+        }
+        Some("verify-native-manifest-log" | "verify-native-manifest-transcript") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-manifest-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_manifest_smoke::verify_transcript(&transcript)
+        }
         Some("native-program-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -2538,6 +2602,72 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_program_smoke::verify_transcript(&transcript)
+        }
+        Some("source-mapping-zero-image") => {
+            reject_extra_arguments(arguments)?;
+            source_zero_smoke::build().map(|_| ())
+        }
+        Some("source-mapping-zero-smoke") => {
+            reject_extra_arguments(arguments)?;
+            source_zero_smoke::smoke()
+        }
+        Some("verify-source-mapping-zero-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-source-mapping-zero-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript =
+                read_bounded_optional_utf8_file(&path, source_zero_smoke::transcript_byte_limit)?;
+            source_zero_smoke::verify_transcript(&transcript)
+        }
+        Some("source-mapping-write-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            source_write_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("source-mapping-write-image") => {
+            reject_extra_arguments(arguments)?;
+            source_write_smoke::build().map(|_| ())
+        }
+        Some("source-mapping-write-smoke") => {
+            reject_extra_arguments(arguments)?;
+            source_write_smoke::smoke()
+        }
+        Some("verify-source-mapping-write-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-source-mapping-write-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript =
+                read_bounded_optional_utf8_file(&path, source_write_smoke::transcript_byte_limit)?;
+            source_write_smoke::verify_transcript(&transcript)
+        }
+        Some("source-mapping-execute-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            source_execute_artifact::package_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("source-mapping-execute-image") => {
+            reject_extra_arguments(arguments)?;
+            source_execute_smoke::build().map(|_| ())
+        }
+        Some("source-mapping-execute-smoke") => {
+            reject_extra_arguments(arguments)?;
+            source_execute_smoke::smoke()
+        }
+        Some("verify-source-mapping-execute-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-source-mapping-execute-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                source_execute_smoke::transcript_byte_limit,
+            )?;
+            source_execute_smoke::verify_transcript(&transcript)
         }
         Some("linux-loader-entry-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -3171,17 +3301,49 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("memory-image") => {
+            reject_extra_arguments(arguments)?;
+            let image = build_image(&["memory_test"])?;
+            println!("memory-test image: {}", image.display());
+            Ok(())
+        }
+        Some("verify-memory-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-memory-transcript requires LOG KERNEL_ELF [SECOND_LOG]")?;
+            let kernel_elf = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-memory-transcript requires LOG KERNEL_ELF [SECOND_LOG]")?;
+            let second_path = arguments.next().map(PathBuf::from);
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            let bounds = memory_bounds_from_elf(&root, &kernel_elf)?;
+            let transcript = read_bounded_optional_utf8_file(&path, memory_transcript_byte_limit)?;
+            let first = verify_memory_transcript(&transcript, bounds)?;
+            if let Some(second_path) = second_path {
+                let second =
+                    read_bounded_optional_utf8_file(&second_path, memory_transcript_byte_limit)?;
+                verify_memory_size_evidence(first, verify_memory_transcript(&second, bounds)?)?;
+                println!(
+                    "memory transcripts verified: exact lifecycle, unpublished zero backing, cleanup, and 96M-to-320M allocator delta"
+                );
+            } else {
+                println!(
+                    "memory transcript verified: exact lifecycle, unpublished zero backing, and cleanup (initial free frames: {})",
+                    first.initial_free_frames
+                );
+            }
+            Ok(())
+        }
         Some("memory-smoke") => {
             reject_extra_arguments(arguments)?;
             build_and_inspect_normal_image()?;
             let image = build_image(&["memory_test"])?;
             let root = repository_root()?;
             let kernel_elf = root.join("build/kernel.elf");
-            let bounds = memory_image_bounds {
-                kernel_start: symbol_u64(&root, &kernel_elf, "kernel_image_start")?,
-                kernel_end: symbol_u64(&root, &kernel_elf, "kernel_memory_end")?,
-            };
-            validate_memory_image_bounds(bounds)?;
+            let bounds = memory_bounds_from_elf(&root, &kernel_elf)?;
             run_qemu_memory_smoke(&image, bounds)
         }
         Some("interrupt-smoke") => {
@@ -3297,10 +3459,35 @@ fn build_semantic_presentation_image(
     build_image_with_context(&[semantic_surface_presentation_feature], Some(host))
 }
 
+fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
+    let mut expanded = features.to_vec();
+    if expanded.contains(&source_zero_smoke::feature)
+        && !expanded.contains(&source_write_smoke::feature)
+    {
+        expanded.push(source_write_smoke::feature);
+    }
+    if expanded.contains(&source_write_smoke::feature)
+        && !expanded.contains(&source_execute_smoke::feature)
+    {
+        expanded.push(source_execute_smoke::feature);
+    }
+    // Cargo enables the retained-loader machinery for the controlled execute
+    // proof. Give payload selectors the same dependency view so lower proof
+    // payloads remain excluded even when only the new feature is requested.
+    if expanded.contains(&source_execute_smoke::feature)
+        && !expanded.contains(&linux_loader_entry_smoke::feature)
+    {
+        expanded.push(linux_loader_entry_smoke::feature);
+    }
+    expanded
+}
+
 fn build_image_with_context(
     kernel_features: &[&str],
     semantic_presentation_host: Option<&semantic_presentation_host_run>,
 ) -> Result<built_image, String> {
+    let expanded_features = build_feature_dependencies(kernel_features);
+    let kernel_features = expanded_features.as_slice();
     let root = repository_root()?;
     let build = root.join("build");
     fs::create_dir_all(&build).map_err(|error| format!("create {}: {error}", build.display()))?;
@@ -3346,7 +3533,21 @@ fn build_image_with_context(
     } else {
         None
     };
-    let linux_loader_entry_payload = if linux_loader_entry_smoke::selected(kernel_features) {
+    let source_write_payload = if source_zero_smoke::selected(kernel_features) {
+        Some(source_write_artifact::package_zero_image(&root, &build)?)
+    } else if source_write_smoke::selected(kernel_features) {
+        Some(source_write_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let source_execute_payload = if source_execute_smoke::selected(kernel_features) {
+        Some(source_execute_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
+    let linux_loader_entry_payload = if source_execute_payload.is_none()
+        && linux_loader_entry_smoke::selected(kernel_features)
+    {
         Some(linux_loader_entry_artifact::package_image(&root, &build)?)
     } else {
         None
@@ -3422,6 +3623,11 @@ fn build_image_with_context(
     } else {
         None
     };
+    let native_manifest_payload = if native_manifest_smoke::selected(kernel_features) {
+        Some(native_manifest_artifact::package_image(&root, &build)?)
+    } else {
+        None
+    };
     let native_program_payload = if native_program_smoke::selected(kernel_features) {
         Some(native_program_artifact::package_image(&root, &build)?)
     } else {
@@ -3458,9 +3664,19 @@ fn build_image_with_context(
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
             }),
-        linux_loader_entry_payload
+        source_write_payload
             .as_ref()
             .map(|artifact| artifact.object.as_path())
+            .or_else(|| {
+                source_execute_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
+                linux_loader_entry_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
             .or_else(|| {
                 native_editor_workspace_payload
                     .as_ref()
@@ -3522,6 +3738,11 @@ fn build_image_with_context(
                     .map(|artifact| artifact.object.as_path())
             })
             .or_else(|| {
+                native_manifest_payload
+                    .as_ref()
+                    .map(|artifact| artifact.object.as_path())
+            })
+            .or_else(|| {
                 native_program_payload
                     .as_ref()
                     .map(|artifact| artifact.object.as_path())
@@ -3550,17 +3771,27 @@ fn build_image_with_context(
             || shared_veil_smoke::selected(kernel_features)
             || linux_tls_smoke::selected(kernel_features)
             || linux_loader_entry_smoke::selected(kernel_features)
+            || source_execute_smoke::selected(kernel_features)
+            || source_write_smoke::selected(kernel_features)
+            || source_zero_smoke::selected(kernel_features)
             || native_durable_failure_smoke::selected(kernel_features)
             || native_durable_smoke::selected(kernel_features)
             || native_repeated_smoke::selected(kernel_features)
             || native_interactive_smoke::selected(kernel_features)
             || native_runtime_smoke::selected(kernel_features)
+            || native_manifest_smoke::selected(kernel_features)
             || native_program_smoke::selected(kernel_features)
             || native_document_smoke::selected(kernel_features)
             || elf_document_smoke::selected(kernel_features)
             || native_relaunch_smoke::selected(kernel_features)
             || elf_relaunch_smoke::selected(kernel_features),
     )?;
+    if let Some(artifact) = source_write_payload.as_ref() {
+        source_write_artifact::inspect_image(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = source_execute_payload.as_ref() {
+        source_execute_artifact::inspect_image(&root, &kernel_elf, artifact)?;
+    }
     if let Some(artifact) = linux_loader_entry_payload.as_ref() {
         linux_loader_entry_artifact::inspect_image(&root, &kernel_elf, artifact)?;
     }
@@ -3603,6 +3834,9 @@ fn build_image_with_context(
     }
     if let Some(artifact) = native_document_payload.as_ref() {
         native_document_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
+    }
+    if let Some(artifact) = native_manifest_payload.as_ref() {
+        native_manifest_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
     }
     if let Some(artifact) = native_program_payload.as_ref() {
         native_program_artifact::inspect_linked(&root, &kernel_elf, artifact)?;
@@ -3709,7 +3943,13 @@ fn build_image_with_context(
         .map_err(|error| format!("write {}: {error}", manifest_path.display()))?;
 
     let stage_1 = build_stage_1(&root, &build)?;
-    let image = build.join(if linux_loader_entry_smoke::selected(kernel_features) {
+    let image = build.join(if source_zero_smoke::selected(kernel_features) {
+        "source-mapping-zero-test.img"
+    } else if source_write_smoke::selected(kernel_features) {
+        "source-mapping-write-test.img"
+    } else if source_execute_smoke::selected(kernel_features) {
+        "source-mapping-execute-test.img"
+    } else if linux_loader_entry_smoke::selected(kernel_features) {
         "linux-loader-entry-test.img"
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
@@ -3737,6 +3977,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_manifest_smoke::selected(kernel_features) {
+        "native-manifest-test.img"
     } else if native_program_smoke::selected(kernel_features) {
         "native-program-test.img"
     } else if native_runtime_smoke::selected(kernel_features) {
@@ -6610,6 +6852,8 @@ fn inspect_normal_feature_exclusion(
     ny_object_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_runtime_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_manifest_artifact::verify_absent(&symbol_listing, &bytes)?;
+    native_manifest_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_program_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_program_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -6623,6 +6867,8 @@ fn inspect_normal_feature_exclusion(
     veil_application_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_tls_artifact::verify_absent(&symbol_listing, &bytes)?;
     linux_loader_entry_artifact::verify_absent(&symbol_listing, &bytes)?;
+    source_execute_artifact::verify_absent(&symbol_listing, &bytes)?;
+    source_write_artifact::verify_absent(&symbol_listing, &bytes)?;
     verify_circle_bytes_absent(&bytes)?;
     verify_control_bytes_absent(&bytes)?;
     verify_rite_bytes_absent(&bytes)?;
@@ -7163,6 +7409,7 @@ fn verify_memory_symbols_absent(listing: &str) -> Result<(), String> {
         };
         if symbol.contains("memory_test")
             || symbol.contains("user_mapping_test")
+            || symbol.contains("zero_backing_test")
             || symbol.starts_with("x86_64_owned_user_")
             || symbol.starts_with("owned_user_")
         {
@@ -8842,7 +9089,7 @@ fn run_qemu_memory_smoke(image: &Path, bounds: memory_image_bounds) -> Result<()
     let large = run_qemu_memory_size(image, "320M", bounds)?;
     verify_memory_size_evidence(small, large)?;
     println!(
-        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, prepared launch/cancellation, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
+        "memory smoke proved deterministic ownership, inactive construction, resident CPL0 root switching, prepared launch/cancellation, owned low-address ring-3 execution, exact protection faults, physical-alias preservation, unpublished zero backing with exact retained-byte snapshots, and cleanup/retry at 96M and 320M (free frames: {} -> {})",
         small.initial_free_frames, large.initial_free_frames
     );
     Ok(())
@@ -9321,6 +9568,15 @@ fn verify_smoke_output(
     Ok(())
 }
 
+fn memory_bounds_from_elf(root: &Path, kernel_elf: &Path) -> Result<memory_image_bounds, String> {
+    let bounds = memory_image_bounds {
+        kernel_start: symbol_u64(root, kernel_elf, "kernel_image_start")?,
+        kernel_end: symbol_u64(root, kernel_elf, "kernel_memory_end")?,
+    };
+    validate_memory_image_bounds(bounds)?;
+    Ok(bounds)
+}
+
 fn validate_memory_image_bounds(bounds: memory_image_bounds) -> Result<(), String> {
     if bounds.kernel_start != u64::from(kernel_load_address)
         || bounds.kernel_end <= bounds.kernel_start
@@ -9607,6 +9863,9 @@ const expected_memory_events: &[&str] = &[
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
     "kernel.memory_test.launch.verified",
+    "kernel.memory_test.zero_backing.ready",
+    "kernel.memory_test.zero_backing.verified",
+    "kernel.memory_test.zero_backing.released",
     "kernel.memory_test.passed",
 ];
 
@@ -9631,6 +9890,9 @@ const expected_memory_lifecycle_events: &[&str] = &[
     "kernel.memory_test.user.verified",
     "kernel.memory_test.user.released",
     "kernel.memory_test.launch.verified",
+    "kernel.memory_test.zero_backing.ready",
+    "kernel.memory_test.zero_backing.verified",
+    "kernel.memory_test.zero_backing.released",
     "kernel.memory_test.passed",
 ];
 
@@ -10179,6 +10441,9 @@ fn verify_memory_transcript(
         &lifecycle_records[18],
         &lifecycle_records[19],
         &lifecycle_records[20],
+        &lifecycle_records[21],
+        &lifecycle_records[22],
+        &lifecycle_records[23],
     ];
     let observed_memory_events = memory_records
         .iter()
@@ -10874,17 +11139,19 @@ fn verify_memory_transcript(
         require_bool(launch, launch_event, field, true)?;
     }
 
-    let passed = memory_records[17];
+    verify_zero_backing_memory_records(&memory_records[17..20], initial_free_frames)?;
+
+    let passed = memory_records[20];
     require_memory_header(
         passed,
-        expected_memory_events[17],
+        expected_memory_events[20],
         &["roots", "switches", "reused_frames"],
     )?;
-    require_number(passed, expected_memory_events[17], "roots", 2)?;
-    require_number(passed, expected_memory_events[17], "switches", 3)?;
+    require_number(passed, expected_memory_events[20], "roots", 2)?;
+    require_number(passed, expected_memory_events[20], "switches", 3)?;
     require_number(
         passed,
-        expected_memory_events[17],
+        expected_memory_events[20],
         "reused_frames",
         memory_test_data_frames,
     )?;
@@ -10898,6 +11165,141 @@ fn verify_memory_transcript(
         root_a,
         root_b,
     })
+}
+
+fn verify_zero_backing_memory_records(
+    records: &[&structured_record],
+    initial_free_frames: u64,
+) -> Result<(), String> {
+    const reservation_pages: u64 = 531;
+    const original_pages: u64 = 520;
+    const first_snapshot_page: u64 = 512;
+    const snapshot_pages: u64 = 6;
+    const first_zero_page: u64 = first_snapshot_page + snapshot_pages;
+    const replaced_pages: u64 = original_pages - first_zero_page;
+    const newly_backed_pages: u64 = reservation_pages - original_pages;
+    const fresh_pages: u64 = replaced_pages + newly_backed_pages;
+    const requested_bytes: u64 = 0xcd90;
+    const fresh_bytes: u64 = fresh_pages * memory_frame_size;
+    const table_frames: u64 = 5;
+    const data_frames: u64 = original_pages + fresh_pages + snapshot_pages;
+
+    let ready = records[0];
+    let backing_ready_event = "kernel.memory_test.zero_backing.ready";
+    require_memory_header(
+        ready,
+        backing_ready_event,
+        &[
+            "virtual_pages",
+            "original_pages",
+            "first_snapshot_page",
+            "first_zero_page",
+            "replaced_pages",
+            "newly_backed_pages",
+            "fresh_pages",
+            "snapshot_pages",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "free_frames",
+        ],
+    )?;
+    let remaining = initial_free_frames
+        .checked_sub(data_frames + table_frames)
+        .ok_or("zero backing exceeds initial free frames")?;
+    for (field, expected) in [
+        ("virtual_pages", reservation_pages),
+        ("original_pages", original_pages),
+        ("first_snapshot_page", first_snapshot_page),
+        ("first_zero_page", first_zero_page),
+        ("replaced_pages", replaced_pages),
+        ("newly_backed_pages", newly_backed_pages),
+        ("fresh_pages", fresh_pages),
+        ("snapshot_pages", snapshot_pages),
+        ("data_owned_frames", data_frames),
+        ("table_owned_frames", table_frames),
+        ("active_leases", 4),
+        ("bound_leases", 4),
+        ("free_frames", remaining),
+    ] {
+        require_number(ready, backing_ready_event, field, expected)?;
+    }
+
+    let verified = records[1];
+    let verified_event = "kernel.memory_test.zero_backing.verified";
+    require_memory_header(
+        verified,
+        verified_event,
+        &[
+            "requested_bytes",
+            "rounded_tail_bytes",
+            "zero_bytes",
+            "snapshot_bytes",
+            "original_bytes",
+            "fresh_corruption_rejections",
+            "snapshot_corruption_rejections",
+            "original_corruption_rejections",
+            "allocation_failures",
+            "snapshot_failures",
+            "cleanup_failures",
+            "cleanup_retries",
+            "scratch_cleared",
+            "original_preserved",
+            "unpublished",
+        ],
+    )?;
+    for (field, expected) in [
+        ("requested_bytes", requested_bytes),
+        ("rounded_tail_bytes", fresh_bytes - requested_bytes),
+        ("zero_bytes", fresh_bytes),
+        ("snapshot_bytes", snapshot_pages * memory_frame_size),
+        ("original_bytes", original_pages * memory_frame_size),
+        ("fresh_corruption_rejections", 1),
+        ("snapshot_corruption_rejections", 1),
+        ("original_corruption_rejections", 1),
+        ("allocation_failures", 2),
+        ("snapshot_failures", 1),
+        ("cleanup_failures", 2),
+        ("cleanup_retries", 2),
+    ] {
+        require_number(verified, verified_event, field, expected)?;
+    }
+    for field in ["scratch_cleared", "original_preserved", "unpublished"] {
+        require_bool(verified, verified_event, field, true)?;
+    }
+
+    let released = records[2];
+    let released_event = "kernel.memory_test.zero_backing.released";
+    require_memory_header(
+        released,
+        released_event,
+        &[
+            "free_frames",
+            "initial_free_frames",
+            "data_owned_frames",
+            "table_owned_frames",
+            "active_leases",
+            "bound_leases",
+            "window_removed",
+            "kernel_cr3_restored",
+        ],
+    )?;
+    for field in ["free_frames", "initial_free_frames"] {
+        require_number(released, released_event, field, initial_free_frames)?;
+    }
+    for field in [
+        "data_owned_frames",
+        "table_owned_frames",
+        "active_leases",
+        "bound_leases",
+    ] {
+        require_number(released, released_event, field, 0)?;
+    }
+    for field in ["window_removed", "kernel_cr3_restored"] {
+        require_bool(released, released_event, field, true)?;
+    }
+    Ok(())
 }
 
 fn require_memory_header(
@@ -16010,6 +16412,9 @@ fn print_help() {
     println!(
         "Anomalous development tasks\n\n\
 Usage:\n\
+  cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\
+  cargo xtask program-manifest-inspect PACKAGE CEILING rederive claims under none|console_write\n\
+  cargo xtask program-manifest-proof check bounded host-only admission and refusal fixtures\n\
   cargo xtask image        build a normal bootable raw disk\n\
   cargo xtask qemu         boot the normal image interactively in QEMU\n\
   cargo xtask smoke        build a test-only image and require boot.ready\n\
@@ -16045,6 +16450,17 @@ Usage:\n\
   cargo xtask build-native-runtime build the guarded native arena proof image\n\
   cargo xtask smoke-native-runtime prove startup, arena copies, faults and reclamation\n\
   cargo xtask verify-native-runtime-log <log> validate native startup and arena evidence\n\
+  cargo xtask source-mapping-zero-image build the controlled zero-backed mapping image\n\
+  cargo xtask source-mapping-zero-smoke prove zero-backed mapping, checked copies and withdrawal\n\
+  cargo xtask verify-source-mapping-zero-transcript LOG verify controlled zero-backed mapping evidence\n\
+  cargo xtask source-mapping-write-inspect package the controlled retained-source writable proof\n\
+  cargo xtask source-mapping-write-image build the controlled retained-source writable image\n\
+  cargo xtask source-mapping-write-smoke prove source RW writes, retained RX returns and protection faults\n\
+  cargo xtask verify-source-mapping-write-transcript LOG verify controlled writable evidence\n\
+  cargo xtask source-mapping-execute-inspect package the controlled retained-source execute proof\n\
+  cargo xtask source-mapping-execute-image build the controlled retained-source execute image\n\
+  cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
+  cargo xtask verify-source-mapping-execute-transcript LOG verify controlled execute evidence\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -16129,6 +16545,8 @@ Usage:\n\
   cargo xtask semantic-presentation-smoke prove exact native render, present, and host publication\n\
   cargo xtask verify-display-vessel-transcript LOG verify a captured display-vessel log\n\
   cargo xtask verify-display-vessel-frame PPM verify the complete public fixture frame\n\
+  cargo xtask memory-image build the memory proof image without booting\n\
+  cargo xtask verify-memory-transcript LOG KERNEL_ELF [SECOND_LOG] verify captured memory proof; optional 96M then 320M pair\n\
   cargo xtask memory-smoke prove bounded memory ownership at two RAM sizes\n\
   cargo xtask interrupt-smoke prove bounded IRQ, time, input, and loss delivery\n\
   cargo xtask normal-exclusion verify normal images exclude feature probes\n\
@@ -16510,6 +16928,9 @@ mod tests {
             r#"{"schema":1,"event":"kernel.memory_test.user.verified","level":"info","entries":2,"resumed_reports":4,"root_switches":3,"faulted_tasks":1,"exited_tasks":1,"supervisor_read_denied":true,"peer_continued":true,"private_data_isolated":true,"noninitial_stack_return":true,"bootstrap_restored":true,"ts_restored":true,"tss_restored":true,"continuations_cleared":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.user.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"active_tasks":0,"active_circles":0,"attached_contexts":0,"generations_retired":true,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.launch.verified","level":"info","allocation_failures":4,"table_write_failures":1,"payload_failures":1,"circle_failures":1,"prepared_cancellations":1,"unstarted_cancellations":5,"cleanup_failures":5,"cleanup_retries":5,"successful_commits":2,"prepared_without_tasks":true,"cancelled_before_cleanup":true,"commit_before_entry":true,"retry_restored":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.ready","level":"info","virtual_pages":531,"original_pages":520,"first_snapshot_page":512,"first_zero_page":518,"replaced_pages":2,"newly_backed_pages":11,"fresh_pages":13,"snapshot_pages":6,"data_owned_frames":539,"table_owned_frames":5,"active_leases":4,"bound_leases":4,"free_frames":19456}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.verified","level":"info","requested_bytes":52624,"rounded_tail_bytes":624,"zero_bytes":53248,"snapshot_bytes":24576,"original_bytes":2129920,"fresh_corruption_rejections":1,"snapshot_corruption_rejections":1,"original_corruption_rejections":1,"allocation_failures":2,"snapshot_failures":1,"cleanup_failures":2,"cleanup_retries":2,"scratch_cleared":true,"original_preserved":true,"unpublished":true}"#,
+            r#"{"schema":1,"event":"kernel.memory_test.zero_backing.released","level":"info","free_frames":20000,"initial_free_frames":20000,"data_owned_frames":0,"table_owned_frames":0,"active_leases":0,"bound_leases":0,"window_removed":true,"kernel_cr3_restored":true}"#,
             r#"{"schema":1,"event":"kernel.memory_test.passed","level":"info","roots":2,"switches":3,"reused_frames":2}"#,
         ]
         .join("\n")
@@ -18277,6 +18698,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let index = lines
                 .iter()
@@ -18322,6 +18746,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let line = valid
                 .lines()
@@ -18389,6 +18816,123 @@ mod tests {
     }
 
     #[test]
+    fn memory_transcript_rejects_partial_zero_backing_and_snapshot_evidence() {
+        let valid = valid_memory_transcript();
+        for (suffix, original, replacement) in [
+            ("ready", r#""virtual_pages":531"#, r#""virtual_pages":545"#),
+            (
+                "ready",
+                r#""first_snapshot_page":512"#,
+                r#""first_snapshot_page":511"#,
+            ),
+            (
+                "ready",
+                r#""first_zero_page":518"#,
+                r#""first_zero_page":519"#,
+            ),
+            ("ready", r#""replaced_pages":2"#, r#""replaced_pages":3"#),
+            (
+                "ready",
+                r#""newly_backed_pages":11"#,
+                r#""newly_backed_pages":10"#,
+            ),
+            ("ready", r#""fresh_pages":13"#, r#""fresh_pages":10"#),
+            (
+                "ready",
+                r#""data_owned_frames":539"#,
+                r#""data_owned_frames":533"#,
+            ),
+            ("ready", r#""active_leases":4"#, r#""active_leases":3"#),
+            ("ready", r#""free_frames":19456"#, r#""free_frames":19462"#),
+            (
+                "verified",
+                r#""requested_bytes":52624"#,
+                r#""requested_bytes":53248"#,
+            ),
+            (
+                "verified",
+                r#""rounded_tail_bytes":624"#,
+                r#""rounded_tail_bytes":0"#,
+            ),
+            ("verified", r#""zero_bytes":53248"#, r#""zero_bytes":52624"#),
+            (
+                "verified",
+                r#""snapshot_bytes":24576"#,
+                r#""snapshot_bytes":4096"#,
+            ),
+            (
+                "verified",
+                r#""original_bytes":2129920"#,
+                r#""original_bytes":2129424"#,
+            ),
+            (
+                "verified",
+                r#""fresh_corruption_rejections":1"#,
+                r#""fresh_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""snapshot_corruption_rejections":1"#,
+                r#""snapshot_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""original_corruption_rejections":1"#,
+                r#""original_corruption_rejections":0"#,
+            ),
+            (
+                "verified",
+                r#""allocation_failures":2"#,
+                r#""allocation_failures":1"#,
+            ),
+            (
+                "verified",
+                r#""snapshot_failures":1"#,
+                r#""snapshot_failures":0"#,
+            ),
+            (
+                "verified",
+                r#""cleanup_retries":2"#,
+                r#""cleanup_retries":1"#,
+            ),
+            (
+                "verified",
+                r#""unpublished":true"#,
+                r#""unpublished":false"#,
+            ),
+            (
+                "released",
+                r#""free_frames":20000"#,
+                r#""free_frames":19987"#,
+            ),
+            (
+                "released",
+                r#""free_frames":20000"#,
+                r#""free_frames":19994"#,
+            ),
+            (
+                "released",
+                r#""initial_free_frames":20000"#,
+                r#""initial_free_frames":19456"#,
+            ),
+            ("released", r#""bound_leases":0"#, r#""bound_leases":1"#),
+        ] {
+            let event = format!("kernel.memory_test.zero_backing.{suffix}");
+            let line = valid
+                .lines()
+                .find(|line| line.contains(&format!(r#""event":"{event}""#)))
+                .expect("zero backing proof event");
+            assert!(line.contains(original), "missing fixture field {original}");
+            let changed = line.replacen(original, replacement, 1);
+            assert!(
+                verify_memory_transcript(&valid.replacen(line, &changed, 1), test_memory_bounds)
+                    .is_err(),
+                "accepted {event} mutation {original} -> {replacement}"
+            );
+        }
+    }
+
+    #[test]
     fn memory_transcript_rejects_owned_mapping_private_fields() {
         let valid = valid_memory_transcript();
         for event in [
@@ -18402,6 +18946,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             let line = valid
                 .lines()
@@ -18668,6 +19215,12 @@ mod tests {
         assert!(verify_memory_symbols_absent("run_memory_test T 100000 10\n").is_err());
         assert!(
             verify_memory_symbols_absent(
+                "_ZN17anomalous_kernel17zero_backing_test3run17h1234567890abcdefE t 100000 10\n"
+            )
+            .is_err()
+        );
+        assert!(
+            verify_memory_symbols_absent(
                 "_ZN17anomalous_kernel17user_mapping_test3run17h1234567890abcdefE t 100000 10\n"
             )
             .is_err()
@@ -18693,6 +19246,9 @@ mod tests {
             "kernel.memory_test.user.verified",
             "kernel.memory_test.user.released",
             "kernel.memory_test.launch.verified",
+            "kernel.memory_test.zero_backing.ready",
+            "kernel.memory_test.zero_backing.verified",
+            "kernel.memory_test.zero_backing.released",
         ] {
             assert!(verify_memory_bytes_absent(event.as_bytes()).is_err());
         }
@@ -19701,6 +20257,166 @@ mod tests {
     }
 
     #[test]
+    fn source_execute_build_selection_matches_cargo_dependencies_and_proof_precedence() {
+        let execute = source_execute_smoke::feature;
+        let loader = linux_loader_entry_smoke::feature;
+        assert!(!source_execute_smoke::selected(
+            &build_feature_dependencies(&[])
+        ));
+        for requested in [vec![execute], vec![execute, loader], vec![loader, execute]] {
+            let features = build_feature_dependencies(&requested);
+            assert!(source_execute_smoke::selected(&features));
+            assert_eq!(features.iter().filter(|value| **value == loader).count(), 1);
+            assert_eq!(build_feature_dependencies(&features), features);
+        }
+        let lower = [
+            (
+                workspace_dev::feature,
+                workspace_dev::selected as fn(&[&str]) -> bool,
+            ),
+            (owned_workspace::feature, owned_workspace::selected),
+            (owned_workspace_cpu::feature, owned_workspace_cpu::selected),
+            (dispatcher_smoke::feature, dispatcher_smoke::selected),
+            (
+                owned_dispatcher_smoke::feature,
+                owned_dispatcher_smoke::selected,
+            ),
+            (
+                owned_multi_region_smoke::feature,
+                owned_multi_region_smoke::selected,
+            ),
+            (owned_source_smoke::feature, owned_source_smoke::selected),
+            (owned_tls_smoke::feature, owned_tls_smoke::selected),
+            (
+                application_profile_smoke::feature,
+                application_profile_smoke::selected,
+            ),
+            (mixed_workspace::feature, mixed_workspace::selected),
+            (
+                native_editor_workspace::feature,
+                native_editor_workspace::selected,
+            ),
+            (ny_object_smoke::feature, ny_object_smoke::selected),
+            (
+                native_application_smoke::feature,
+                native_application_smoke::selected,
+            ),
+            (
+                native_runtime_smoke::feature,
+                native_runtime_smoke::selected,
+            ),
+            (
+                native_durable_smoke::feature,
+                native_durable_smoke::selected,
+            ),
+            (
+                native_durable_failure_smoke::feature,
+                native_durable_failure_smoke::selected,
+            ),
+            (
+                native_repeated_smoke::feature,
+                native_repeated_smoke::selected,
+            ),
+            (
+                native_interactive_smoke::feature,
+                native_interactive_smoke::selected,
+            ),
+            (
+                native_document_smoke::feature,
+                native_document_smoke::selected,
+            ),
+            (elf_document_smoke::feature, elf_document_smoke::selected),
+            (
+                native_relaunch_smoke::feature,
+                native_relaunch_smoke::selected,
+            ),
+            (elf_relaunch_smoke::feature, elf_relaunch_smoke::selected),
+            (
+                elf_application_smoke::feature,
+                elf_application_smoke::selected,
+            ),
+            (
+                linux_application_smoke::feature,
+                linux_application_smoke::selected,
+            ),
+            (
+                veil_application_smoke::feature,
+                veil_application_smoke::selected,
+            ),
+            (shared_veil_smoke::feature, shared_veil_smoke::selected),
+            (linux_tls_smoke::feature, linux_tls_smoke::selected),
+        ];
+        for (name, selected) in lower {
+            let features = build_feature_dependencies(&[execute, name]);
+            assert!(source_execute_smoke::selected(&features), "{name}");
+            assert!(!selected(&features), "{name}");
+            // Direct helpers must honor the higher write profile even when
+            // the caller has not expanded its execute/loader dependencies.
+            let write = source_write_smoke::feature;
+            for features in [
+                vec![write, name],
+                build_feature_dependencies(&[write, name]),
+            ] {
+                assert!(source_write_smoke::selected(&features), "{name}");
+                assert!(!selected(&features), "write must precede {name}");
+            }
+            let zero = source_zero_smoke::feature;
+            for features in [vec![zero, name], build_feature_dependencies(&[zero, name])] {
+                assert!(source_zero_smoke::selected(&features), "{name}");
+                assert!(!selected(&features), "zero must precede {name}");
+            }
+        }
+        let combined = build_feature_dependencies(
+            &lower
+                .iter()
+                .map(|(name, _)| *name)
+                .chain([execute, loader])
+                .collect::<Vec<_>>(),
+        );
+        assert!(source_execute_smoke::selected(&combined));
+        for (name, selected) in lower {
+            assert!(!selected(&combined), "{name}");
+        }
+        let mut combined_write = combined.clone();
+        combined_write.push(source_write_smoke::feature);
+        assert!(source_write_smoke::selected(&combined_write));
+        assert!(!source_execute_smoke::selected(&combined_write));
+        assert!(!linux_loader_entry_smoke::selected(&combined_write));
+        for (name, selected) in lower {
+            assert!(
+                !selected(&combined_write),
+                "combined write must precede {name}"
+            );
+        }
+        for higher in [
+            "fault_test",
+            "circle_test",
+            "control_test",
+            "rite_test",
+            "memory_test",
+            "interrupt_test",
+            "supervision_test",
+            "shell_vessel_test",
+            "input_wait_test",
+            "display_vessel_test",
+            "supervised_renderer_test",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+            "desktop_dev",
+        ] {
+            let features = build_feature_dependencies(&[execute, loader, higher]);
+            assert!(!source_execute_smoke::selected(&features), "{higher}");
+            assert!(!linux_loader_entry_smoke::selected(&features), "{higher}");
+            let mut mixed = combined.clone();
+            mixed.push(higher);
+            assert!(!source_execute_smoke::selected(&mixed), "{higher}");
+        }
+        assert!(!source_execute_smoke::selected(all_kernel_features));
+        assert_eq!(build_feature_dependencies(&[loader]), [loader]);
+        assert!(linux_loader_entry_smoke::selected(&[loader]));
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -19747,6 +20463,7 @@ mod tests {
             ny_object_smoke::feature,
             native_application_smoke::feature,
             native_runtime_smoke::feature,
+            native_manifest_smoke::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,
@@ -19762,6 +20479,9 @@ mod tests {
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
+            source_execute_smoke::feature,
+            source_write_smoke::feature,
+            source_zero_smoke::feature,
         ];
         let (proof_features, development_tail) =
             all_kernel_features.split_at(all_kernel_features.len() - development_features.len());
@@ -20359,5 +21079,94 @@ mod tests {
         }
         drop(probes);
         fs::remove_dir_all(directory).expect("remove synthetic OUT_DIR");
+    }
+    #[test]
+    fn source_write_profile_is_separate_and_expands_its_exact_dependencies() {
+        let write = source_write_smoke::feature;
+        for (lower, selected) in [
+            (
+                source_execute_smoke::feature,
+                source_execute_smoke::selected as fn(&[&str]) -> bool,
+            ),
+            (
+                linux_loader_entry_smoke::feature,
+                linux_loader_entry_smoke::selected,
+            ),
+        ] {
+            assert!(source_write_smoke::selected(&[write, lower]));
+            assert!(
+                !selected(&[write, lower]),
+                "unexpanded write must precede {lower}"
+            );
+        }
+        for request in [
+            vec![write],
+            vec![write, source_execute_smoke::feature],
+            vec![linux_loader_entry_smoke::feature, write],
+        ] {
+            let features = build_feature_dependencies(&request);
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert_eq!(
+                features
+                    .iter()
+                    .filter(|v| **v == source_execute_smoke::feature)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                features
+                    .iter()
+                    .filter(|v| **v == linux_loader_entry_smoke::feature)
+                    .count(),
+                1
+            );
+            assert!(source_write_smoke::selected(&features));
+            assert!(!source_execute_smoke::selected(&features));
+            assert!(!linux_loader_entry_smoke::selected(&features));
+            assert!(!native_application_smoke::selected(&features));
+        }
+        assert!(!source_write_smoke::selected(&[
+            source_execute_smoke::feature
+        ]));
+        for higher in [
+            "fault_test",
+            "desktop_dev",
+            "semantic_surface_transport_test",
+            "semantic_surface_presentation_test",
+        ] {
+            assert!(!source_write_smoke::selected(&build_feature_dependencies(
+                &[write, higher]
+            )));
+        }
+        assert!(!source_write_smoke::selected(all_kernel_features));
+    }
+
+    #[test]
+    fn source_zero_profile_selects_its_fixture_after_dependency_expansion() {
+        let zero = source_zero_smoke::feature;
+        let features = build_feature_dependencies(&[zero]);
+        assert_eq!(
+            features,
+            [
+                zero,
+                source_write_smoke::feature,
+                source_execute_smoke::feature,
+                linux_loader_entry_smoke::feature
+            ]
+        );
+        assert_eq!(build_feature_dependencies(&features), features);
+        assert!(source_zero_smoke::selected(&features));
+        assert!(!source_write_smoke::selected(&features));
+        assert!(!source_execute_smoke::selected(&features));
+        assert!(!linux_loader_entry_smoke::selected(&features));
+        assert!(!source_execute_smoke::selected(&[
+            zero,
+            source_execute_smoke::feature
+        ]));
+        assert!(!linux_loader_entry_smoke::selected(&[
+            zero,
+            linux_loader_entry_smoke::feature
+        ]));
+        assert!(!source_zero_smoke::selected(all_kernel_features));
     }
 }

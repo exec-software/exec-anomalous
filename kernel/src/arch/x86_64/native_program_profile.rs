@@ -1,27 +1,34 @@
-//! A program-bearing launch: one task, one RX page, a 64 KiB arena (ADR 0094).
+//! Shared one-task delivery lifecycle for ADR 0101 and native admission ADR 0103.
 //!
-//! The task receives an `ANPG` descriptor in its own writable data, states
-//! back what it was granted at the head of its arena, and runs a textual NIL
-//! edition mapped into the arena. The kernel writes the edition bytes into the
-//! arena at a fixed offset before launch, admits console writes through gate
-//! operation 1 forwarded to the serial port, and compares the stated grant
-//! against what it actually wrote.
-//!
-//! The console grant now has a transport: gate operation 1 reads a text
-//! address and length from the frame and forwards the bytes to the serial
-//! port. `console_transport` is `true` when the grant was present.
+//! ANPG describes the launch; the controller separately binds the console to
+//! its exact live task. Requests use bounded owned user-copy, complete text
+//! preflight, and a monotonic success sequence before any serial publication.
+//! The client interprets the greeting from its task-bound read of a sealed source.
+//! Delivery can also read the granted BSP monotonic clock through the gate.
+//! The optional manifest specialization admits packages in userspace.
+//! Edition interpretation remains a separate qualification.
 //!
 //! The parent module lowers `dead_code` and `unused_imports` under this
 //! feature, because a program build leaves its two-task half unreachable.
 //! Re-denied here so the lowered level never reaches the code that does run.
 #![deny(dead_code, unused_imports)]
 
+#[cfg(not(feature = "native_manifest_test"))]
 use super::super::arena_profile::program_arena_bases;
+#[cfg(feature = "native_manifest_test")]
+#[path = "native_manifest_profile.rs"]
+mod manifest;
 use super::super::owned_execution::{owned_execution_group, user_data_base};
+#[cfg(not(feature = "native_manifest_test"))]
+use super::super::program_clock;
+use super::super::{linux_loader_source, program_console, program_edition};
 use super::*;
 use anomalous_native_runtime::{
-    minimum_arena_bytes, program_descriptor, program_startup_size, service,
+    maximum_read_bytes, maximum_write_bytes, program_descriptor, program_startup_size,
+    program_status, service,
 };
+#[cfg(feature = "native_manifest_test")]
+use manifest::{arena_bytes, expected_data_frames, program_code_pages, scenario};
 
 /// Where the descriptor sits in the task's private RW data. The vessel's
 /// linker script pins the same address, and startup admission compares the
@@ -35,48 +42,38 @@ const descriptor_address: u64 = user_data_base + descriptor_offset;
 /// Comparing the mapping against the profile that produced it would prove
 /// only that the two agree, and they can drift together while it passes; the
 /// contract `program_descriptor` enforces is the independent authority.
-const arena_bytes: u64 = minimum_arena_bytes;
-const program_code_pages: u64 = 1;
+#[cfg(not(feature = "native_manifest_test"))]
+const arena_bytes: u64 = anomalous_native_runtime::minimum_arena_bytes;
+#[cfg(not(feature = "native_manifest_test"))]
+const program_code_pages: u64 = 2;
+#[cfg(not(feature = "native_manifest_test"))]
+const edition_length: u64 = 8195;
+#[cfg(not(feature = "native_manifest_test"))]
+const _: usize = 3;
+#[cfg(not(feature = "native_manifest_test"))]
+const edition_source_fnv: u64 = 0x7248548fbe7383ac;
+#[cfg(not(feature = "native_manifest_test"))]
+const edition_source_name: &[u8] = b"opt/anomalous-program-edition";
 
 /// The arena offset and word count the vessel writes its grant record at.
 /// Offset zero: a program's first act is to state what it was given.
+#[cfg(not(feature = "native_manifest_test"))]
 const proof_offset: u64 = 0;
 const proof_words: usize = 6;
 
-/// Where the kernel writes the edition text in the arena, ahead of the
-/// task's first instruction. The vessel reads from this offset to find
-/// the textual NIL module it is to parse and execute.
-const edition_offset: u64 = 8192;
-
-/// A minimal textual NIL edition that prints a greeting and returns 0.
-/// The kernel maps this into the arena at `edition_offset` before launch.
-const edition_text: &[u8] = b"\
-# NIL Textual Module
-module root
-
-const S1 = \"Hello from NIL\"
-
-function main -> i32:
-    PUSH_CONST   S1
-    INTEROP_CALL intrinsic console.writeln 1 void
-    PUSH_CONST   0
-    CAST         i32
-    RET
-end function
-";
-
 /// Frame accounting for one program task, derived rather than measured.
 ///
-/// `data_pages` for this geometry is 1 code + 2 data + 16 arena + 2 stack =
-/// 21, and `prepare_profile` then allocates one `transition_pages` stack of
-/// 4, so 25 data frames. Nine table frames is the resident count the host
+/// `data_pages` for this geometry is 2 code + 2 data + 16 arena + 2 stack =
+/// 22, and `prepare_profile` then allocates one `transition_pages` stack of
+/// 4, so 26 data frames. Nine table frames is the resident count the host
 /// fixture brackets: the user plan needs eight and `resident_plan` adds one.
 /// Six leases is one per mapped region plus the table lease plus the
 /// transition stack.
 ///
 /// These are expectations, not receipts. The run below is what measures them,
 /// and it fails closed on any of them rather than reporting what it found.
-const expected_data_frames: usize = 25;
+#[cfg(not(feature = "native_manifest_test"))]
+const expected_data_frames: usize = 26;
 const expected_table_frames: usize = 9;
 const expected_leases: usize = 6;
 const program_frames: usize = expected_data_frames + expected_table_frames;
@@ -88,6 +85,7 @@ const program_frames: usize = expected_data_frames + expected_table_frames;
 /// a handle, and absent with none. `program_descriptor::try_new` refuses
 /// either one without the other, and the vessel checks the pairing again on
 /// the side of the boundary that would be lied to.
+#[derive(Clone, Copy)]
 struct scenario_profile {
     base: u64,
     console_handle: u64,
@@ -95,15 +93,20 @@ struct scenario_profile {
     edition_handle: u64,
     edition_length: u64,
     arguments: &'static [u8],
+    source_fnv: u64,
+    source_name: &'static [u8],
 }
+#[cfg(not(feature = "native_manifest_test"))]
 const scenarios: [scenario_profile; 2] = [
     scenario_profile {
         base: program_arena_bases[0],
         console_handle: 0x62,
-        granted_services: service::console_write,
+        granted_services: service::console_write | service::file_read | service::clock_read,
         edition_handle: 0x41,
-        edition_length: 4096,
+        edition_length,
         arguments: b"hello\0--once",
+        source_fnv: edition_source_fnv,
+        source_name: edition_source_name,
     },
     scenario_profile {
         base: program_arena_bases[1],
@@ -112,8 +115,23 @@ const scenarios: [scenario_profile; 2] = [
         edition_handle: 0x9f,
         edition_length: 64,
         arguments: b"",
+        source_fnv: 0,
+        source_name: b"",
     },
 ];
+
+#[cfg(not(feature = "native_manifest_test"))]
+const scenarios_count: usize = scenarios.len();
+#[cfg(not(feature = "native_manifest_test"))]
+fn scenario(index: usize) -> scenario_profile {
+    *scenarios
+        .get(index)
+        .unwrap_or_else(|| fail("program_scenario"))
+}
+#[cfg(not(feature = "native_manifest_test"))]
+const event_prefix: &str = "kernel.native_program_test";
+#[cfg(feature = "native_manifest_test")]
+const event_prefix: &str = "kernel.native_manifest_test";
 
 static active: AtomicPtr<program> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
@@ -124,9 +142,20 @@ unsafe impl Sync for retained_storage {}
 static storage: retained_storage =
     retained_storage(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
 
+#[cfg(not(feature = "native_manifest_test"))]
 unsafe extern "C" {
     static x86_64_native_program_payload_start: u8;
     static x86_64_native_program_payload_end: u8;
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+
+#[cfg(feature = "native_manifest_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_manifest_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_manifest_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_manifest_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
@@ -142,9 +171,8 @@ impl program_image {
             .checked_sub(source)
             .unwrap_or_else(|| fail("program_payload_extent"));
         let fault = address!(x86_64_native_program_user_fault_instruction);
-        // One code page, not the native application's eight. An image that
-        // outgrew its single mapped page must be refused here rather than
-        // copied into a mapping that cannot hold it.
+        // The selected named profile supplies an independent exact code bound.
+        // Refuse an oversized payload before acquiring or copying any mapping.
         if source < address!(kernel_rodata_start)
             || length == 0
             || length > program_code_pages * paging::page_size
@@ -176,7 +204,8 @@ struct program {
     execution: owned_execution_group<1>,
     cpu: application_cpu::cpu_session_group<1>,
     image: program_image,
-    /// The six words granted, in the order the vessel states them back.
+    /// Six controller-owned startup facts. The delivery fixture restates them;
+    /// the manifest fixture instead returns a separate bounded diagnostic.
     granted: [u64; proof_words],
     arena_base: u64,
     scenario: usize,
@@ -192,11 +221,28 @@ struct program {
     bootstrap_stack: u64,
     kernel_stack: u64,
     original_ts: u64,
-    /// Whether the console_write grant was present in this scenario.
-    console_transport: bool,
+    console: program_console::state,
+    console_scratch: [u8; maximum_write_bytes],
+    console_attempts: u64,
+    console_rejected: u64,
+    edition: program_edition::state,
+    edition_scratch: [u8; maximum_read_bytes],
+    source: Option<linux_loader_source::source_controller>,
+    live_accounting: Option<frame_accounting>,
+    edition_attempts: u64,
+    edition_rejected: u64,
+    edition_source_reads: u64,
+    allocator_service_borrows: u64,
+    allocator_nested_denials: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock: program_clock::state,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_attempts: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_rejected: u64,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct program_record {
     calls: u64,
     timer_ticks: u64,
@@ -205,6 +251,29 @@ struct program_record {
     zeroed_bytes: u64,
     granted: [u64; proof_words],
     stated: [u64; proof_words],
+    #[cfg(feature = "native_manifest_test")]
+    report: [u8; anomalous_native_runtime::manifest_report::report_bytes],
+    console_attempts: u64,
+    console_rejected: u64,
+    console_writes: u64,
+    console_bytes: u64,
+    edition_attempts: u64,
+    edition_rejected: u64,
+    edition_reads: u64,
+    edition_read_bytes: u64,
+    edition_source_reads: u64,
+    allocator_service_borrows: u64,
+    allocator_nested_denials: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_attempts: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_rejected: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_reads: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_first_ms: i64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_last_ms: i64,
 }
 
 impl program {
@@ -243,6 +312,7 @@ impl program {
     }
     /// The grant record the task wrote, read back through the kernel's own
     /// alias. Nothing in userspace is trusted to report it.
+    #[cfg(not(feature = "native_manifest_test"))]
     fn stated_grant(&self) -> [u64; proof_words] {
         core::array::from_fn(|word| {
             self.execution
@@ -307,7 +377,22 @@ unsafe fn initialize_storage(
         ptr::addr_of_mut!((*pointer).bootstrap_stack).write(bootstrap_stack);
         ptr::addr_of_mut!((*pointer).kernel_stack).write(0);
         ptr::addr_of_mut!((*pointer).original_ts).write(paging::read_cr0() & 8);
-        ptr::addr_of_mut!((*pointer).console_transport).write(false);
+        ptr::addr_of_mut!((*pointer).console_attempts).write(0);
+        ptr::addr_of_mut!((*pointer).console_rejected).write(0);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).console_scratch), 0, 1);
+        ptr::addr_of_mut!((*pointer).source).write(None);
+        ptr::addr_of_mut!((*pointer).live_accounting).write(None);
+        ptr::addr_of_mut!((*pointer).allocator_service_borrows).write(0);
+        ptr::addr_of_mut!((*pointer).allocator_nested_denials).write(0);
+        ptr::addr_of_mut!((*pointer).edition_attempts).write(0);
+        ptr::addr_of_mut!((*pointer).edition_rejected).write(0);
+        ptr::addr_of_mut!((*pointer).edition_source_reads).write(0);
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).edition_scratch), 0, 1);
+        #[cfg(not(feature = "native_manifest_test"))]
+        {
+            ptr::addr_of_mut!((*pointer).clock_attempts).write(0);
+            ptr::addr_of_mut!((*pointer).clock_rejected).write(0);
+        }
     }
 }
 
@@ -319,9 +404,7 @@ fn initialize(
     kernel_cr3: u64,
     bootstrap_stack: u64,
 ) -> &'static mut program {
-    let selected = scenarios
-        .get(scenario)
-        .unwrap_or_else(|| fail("program_scenario"));
+    let selected = self::scenario(scenario);
     if storage_busy.swap(true, Ordering::AcqRel) {
         fail("program_storage_busy");
     }
@@ -360,11 +443,70 @@ fn initialize(
             selected.base,
             granted,
         );
+        // Provision before installing the execution alias: both use slot 288.
+        // The retained BSS field owns partial imports through explicit cleanup.
+        if selected.granted_services & service::file_read != 0 {
+            let before = allocator.accounting();
+            let source = &mut *ptr::addr_of_mut!((*pointer).source);
+            *source = Some(
+                linux_loader_source::source_controller::new_configured(
+                    0x4544_0001,
+                    selected.edition_length,
+                    selected.source_fnv,
+                    selected.source_name,
+                    selected.edition_length,
+                )
+                .unwrap_or_else(|_| fail("program_source_configuration")),
+            );
+            let source = source
+                .as_mut()
+                .unwrap_or_else(|| fail("program_source_owner"));
+            if let Err(error) = source.import(allocator) {
+                let reason = match error {
+                    linux_loader_source::source_load_error::missing_entry => {
+                        "program_source_missing"
+                    }
+                    linux_loader_source::source_load_error::size => "program_source_size",
+                    linux_loader_source::source_load_error::hash => "program_source_hash",
+                    _ => error.as_str(),
+                };
+                source
+                    .finish(allocator)
+                    .unwrap_or_else(|_| fail("program_source_cleanup"));
+                if !source.is_released() || allocator.accounting() != before {
+                    fail("program_source_rejection_cleanup");
+                }
+                let mut serial = serial_port::com1();
+                let _ = writeln!(
+                    serial,
+                    r#"{{"schema":1,"event":"{}.source_rejected","level":"info","reason":"{}","source_released":true,"resources_restored":true}}"#,
+                    event_prefix, reason
+                );
+                fail(reason);
+            }
+            if !source.is_ready()
+                || source.length() != selected.edition_length
+                || source.observed_fnv64() != selected.source_fnv
+                || source.chunks() != selected.edition_length.div_ceil(4096)
+            {
+                fail("program_source_import_evidence");
+            }
+        }
         let execution = &mut *ptr::addr_of_mut!((*pointer).execution);
         let circles = &mut *ptr::addr_of_mut!((*pointer).circles);
         let tasks = &mut *ptr::addr_of_mut!((*pointer).tasks);
+        #[cfg(not(feature = "native_manifest_test"))]
         execution
             .prepare_program_arena(
+                allocator,
+                circles,
+                (image.source, image.length),
+                selected.base,
+            )
+            .unwrap_or_else(|e| fail(e));
+        #[cfg(feature = "native_manifest_test")]
+        execution
+            .prepare_manifest_arena(
                 allocator,
                 circles,
                 (image.source, image.length),
@@ -377,10 +519,18 @@ fn initialize(
             fail("program_arena_extent");
         }
         for offset in (0..8192).step_by(8) {
-            if execution.read_data(0, offset) != Some(0)
-                || execution.read_stack(0, offset) != Some(0)
-            {
+            if execution.read_data(0, offset) != Some(0) {
                 fail("program_initial_storage");
+            }
+        }
+        let stack_bytes = if cfg!(feature = "native_manifest_test") {
+            32768
+        } else {
+            8192
+        };
+        for offset in (0..stack_bytes).step_by(8) {
+            if execution.read_stack(0, offset) != Some(0) {
+                fail("program_initial_stack");
             }
         }
         let mut zeroed_bytes = 0;
@@ -410,31 +560,6 @@ fn initialize(
         if program_descriptor::decode(&readback) != Ok(descriptor) {
             fail("program_descriptor_readback");
         }
-        // Write the edition text into the arena at a fixed offset that the
-        // vessel's interpreter reads from. The edition is the kernel's choice;
-        // the task never selects its own. We write word-at-a-time because the
-        // arena writer is aligned-word-only.
-        if edition_offset + edition_text.len() as u64 > arena_bytes {
-            fail("program_edition_overflow");
-        }
-        for i in (0..edition_text.len()).step_by(8) {
-            let mut n = 0u64;
-            for j in 0..8.min(edition_text.len() - i) {
-                n |= (edition_text[i + j] as u64) << (j * 8);
-            }
-            execution
-                .write_arena(0, edition_offset + i as u64, n)
-                .unwrap_or_else(|e| fail(e));
-            // Read back and verify each word.
-            let readback = execution
-                .read_arena(0, edition_offset + i as u64)
-                .unwrap_or_else(|| fail("program_edition_readback"));
-            if readback != n {
-                fail("program_edition_mismatch");
-            }
-        }
-        // Record whether the console was granted for this scenario.
-        ptr::addr_of_mut!((*pointer).console_transport).write(selected.console_handle != 0);
         let frame = execution.frame(0).unwrap_or_else(|e| fail(e));
         if !execution.frame_owned(0, frame)
             || (*frame).flags != 2
@@ -448,75 +573,122 @@ fn initialize(
             .commit(0, tasks, circles, 701 + scenario as u64)
             .unwrap_or_else(|e| fail(e));
         ptr::addr_of_mut!((*pointer).identity).write(identity);
+        // Authority comes from the controller's retained launch selection,
+        // never from a descriptor that userspace may later rewrite.
+        let console = program_console::state::new(
+            identity,
+            (selected.console_handle != 0).then_some(selected.console_handle),
+            selected.base,
+            arena_bytes,
+        )
+        .unwrap_or_else(|_| fail("program_console_binding"));
+        ptr::addr_of_mut!((*pointer).console).write(console);
+        let edition = program_edition::state::new(
+            identity,
+            (selected.granted_services & service::file_read != 0)
+                .then_some(selected.edition_handle),
+            selected.edition_length,
+            selected.base,
+            arena_bytes,
+        )
+        .unwrap_or_else(|_| fail("program_edition_binding"));
+        ptr::addr_of_mut!((*pointer).edition).write(edition);
+        #[cfg(not(feature = "native_manifest_test"))]
+        ptr::addr_of_mut!((*pointer).clock).write(program_clock::state::new(
+            identity,
+            selected.granted_services & service::clock_read != 0,
+        ));
         &mut *pointer
     }
 }
 
 #[inline(never)]
 fn run_program(
-    allocator: &mut frame_allocator,
     image: program_image,
     scenario: usize,
     kernel_cr3: u64,
     bootstrap_stack: u64,
     initial: frame_accounting,
 ) -> (&'static str, program_record) {
-    if super::is_active()
-        || is_active()
-        || interrupts::interrupts_enabled()
-        || paging::read_cr3() != kernel_cr3
-        || !tls_bases_are_zero()
-        || allocator.accounting() != initial
-    {
-        fail("program_setup");
+    // Preparation returns before selection/publication or any guest transfer.
+    let pointer = memory::with_frame_allocator(|allocator| {
+        if super::is_active()
+            || is_active()
+            || interrupts::interrupts_enabled()
+            || paging::read_cr3() != kernel_cr3
+            || !tls_bases_are_zero()
+            || allocator.accounting() != initial
+        {
+            fail("program_setup");
+        }
+        let state = initialize(allocator, image, scenario, kernel_cr3, bootstrap_stack);
+        state
+            .scheduler
+            .admit(&mut state.circles, &mut state.tasks, state.identity)
+            .unwrap_or_else(|_| fail("program_admit"));
+        // SAFETY: The mapping owner remains at its final retained BSS location.
+        unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
+        let accounting = allocator.accounting();
+        let selected = self::scenario(scenario);
+        let source_leases = usize::from(selected.granted_services & service::file_read != 0);
+        let source_frames = if source_leases != 0 {
+            selected.edition_length.div_ceil(4096) as usize
+        } else {
+            0
+        };
+        if accounting.free.checked_add(program_frames + source_frames) != Some(initial.free)
+            || accounting.data_owned != expected_data_frames + source_frames
+            || accounting.table_owned != expected_table_frames
+            || accounting.active_leases != expected_leases + source_leases
+            || accounting.bound_leases != expected_leases + source_leases
+            || state.zeroed_bytes != arena_bytes
+        {
+            fail("program_live_ownership");
+        }
+        state.live_accounting = Some(accounting);
+        ptr::from_mut(state)
+    })
+    .unwrap_or_else(|e| fail(e.reason()));
+    let frame = {
+        // SAFETY: Stable initialized BSS, not yet published to handlers.
+        let state = unsafe { &mut *pointer };
+        // SAFETY: Stable sole-BSP CPU owner and unchanged native entry profile.
+        unsafe { state.cpu.prepare() }.unwrap_or_else(|e| fail(e));
+        let first = state
+            .scheduler
+            .start_next(&mut state.tasks)
+            .unwrap_or_else(|_| fail("program_start"));
+        if first.task() != state.identity || first.context() != scheduler_context::initial {
+            fail("program_first");
+        }
+        // SAFETY: Serialized dispatch retains the root, stack and alias.
+        unsafe { state.execution.select(0) }.unwrap_or_else(|reason| fail(reason));
+        let frame = state
+            .execution
+            .frame(0)
+            .unwrap_or_else(|reason| fail(reason));
+        if !state.frame_valid(frame) {
+            fail("program_selected_frame");
+        }
+        if active
+            .compare_exchange(
+                ptr::null_mut(),
+                pointer,
+                Ordering::Release,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            fail("program_publication");
+        }
+        frame
+    };
+    let entry_rsp: u64;
+    // SAFETY: Read the current bootstrap continuation without touching memory.
+    unsafe {
+        core::arch::asm!("mov {}, rsp", out(reg) entry_rsp, options(nomem, nostack, preserves_flags));
     }
-    let state = initialize(allocator, image, scenario, kernel_cr3, bootstrap_stack);
-    state
-        .scheduler
-        .admit(&mut state.circles, &mut state.tasks, state.identity)
-        .unwrap_or_else(|_| fail("program_admit"));
-    // SAFETY: The mapping owner remains at its final retained BSS location.
-    unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
-    let accounting = allocator.accounting();
-    if accounting.free.checked_add(program_frames) != Some(initial.free)
-        || accounting.data_owned != expected_data_frames
-        || accounting.table_owned != expected_table_frames
-        || accounting.active_leases != expected_leases
-        || accounting.bound_leases != expected_leases
-        || state.zeroed_bytes != arena_bytes
-    {
-        fail("program_live_ownership");
-    }
-    // SAFETY: Stable sole-BSP CPU owner and unchanged native entry profile.
-    unsafe { state.cpu.prepare() }.unwrap_or_else(|e| fail(e));
-    let first = state
-        .scheduler
-        .start_next(&mut state.tasks)
-        .unwrap_or_else(|_| fail("program_start"));
-    if first.task() != state.identity || first.context() != scheduler_context::initial {
-        fail("program_first");
-    }
-    // SAFETY: Serialized dispatch retains the root, stack and alias.
-    unsafe { state.execution.select(0) }.unwrap_or_else(|reason| fail(reason));
-    let frame = state
-        .execution
-        .frame(0)
-        .unwrap_or_else(|reason| fail(reason));
-    if !state.frame_valid(frame) {
-        fail("program_selected_frame");
-    }
-    let pointer = ptr::from_mut(&mut *state);
-    if active
-        .compare_exchange(
-            ptr::null_mut(),
-            pointer,
-            Ordering::Release,
-            Ordering::Relaxed,
-        )
-        .is_err()
-    {
-        fail("program_publication");
-    }
+    // No mutable program reference or allocator borrow crosses this transfer.
     // SAFETY: Serialized handlers alone borrow this stable owner until resume.
     let status = unsafe {
         if !(*pointer).cpu.restore_task(0) {
@@ -524,14 +696,26 @@ fn run_program(
         }
         x86_64_application_enter(frame, ptr::addr_of_mut!((*pointer).kernel_stack))
     };
-    if status != completion_status
+    let resumed_rsp: u64;
+    // SAFETY: Inspect the restored bootstrap continuation before reborrowing BSS.
+    unsafe {
+        core::arch::asm!("mov {}, rsp", out(reg) resumed_rsp, options(nomem, nostack, preserves_flags));
+    }
+    if entry_rsp != resumed_rsp
+        || status != completion_status
         || is_active()
         || dispatch_active.load(Ordering::Acquire)
         || paging::read_cr3() != kernel_cr3
-        || paging::read_cr0() & 8 != state.original_ts
-        // SAFETY: Sole-BSP TSS remains initialized and bootstrap restored.
-        || unsafe { descriptors::selected_privilege_stack_top() } != bootstrap_stack
         || interrupts::interrupts_enabled()
+        // SAFETY: Initialized sole-BSP TSS, bootstrap dispatch withdrawn.
+        || unsafe { descriptors::selected_privilege_stack_top() } != bootstrap_stack
+    {
+        fail("program_resume_ownership");
+    }
+    // SAFETY: Terminal dispatch withdrew all handler access and restored the
+    // bootstrap continuation before this fresh exclusive borrow.
+    let state = unsafe { &mut *pointer };
+    if paging::read_cr0() & 8 != state.original_ts
         || !tls_bases_are_zero()
         || !state.cpu.storage_is_cleared()
         || !state.terminal
@@ -539,16 +723,59 @@ fn run_program(
     {
         fail("program_continuation");
     }
-    // The interpreter may make additional gate calls beyond startup and exit,
-    // such as console writes. We check that the minimum expected calls were made
-    // and that the task terminated cleanly.
-    if state.calls < 2 || state.exits != 1 || state.invalid != 0 {
-        fail("program_evidence");
-    }
-    let stated = state.stated_grant();
-    if stated != state.granted {
-        fail("program_grant_mismatch");
-    }
+    #[cfg(not(feature = "native_manifest_test"))]
+    let stated = {
+        let (attempts, rejected, writes, bytes) = if scenario == 0 {
+            (17, 14, 3, 75)
+        } else {
+            (2, 2, 0, 0)
+        };
+        let (edition_attempts, edition_rejected, edition_reads, edition_bytes, source_reads) =
+            if scenario == 0 {
+                (21, 14, 7, 8203, 5)
+            } else {
+                (3, 3, 0, 0, 0)
+            };
+        let (clock_attempts, clock_rejected, clock_reads) =
+            if scenario == 0 { (9, 7, 2) } else { (3, 3, 0) };
+        if state.calls != attempts + edition_attempts + clock_attempts + 2
+            || state.exits != 1
+            || state.invalid != 0
+            || state.console_attempts != attempts
+            || state.console_rejected != rejected
+            || state.console.written() != writes
+            || state.console.bytes_written() != bytes
+            || !state.console.is_closed()
+            || state.console_scratch.iter().any(|byte| *byte != 0)
+            || state.edition_attempts != edition_attempts
+            || state.edition_rejected != edition_rejected
+            || state.edition.reads() != edition_reads
+            || state.edition.bytes_read() != edition_bytes
+            || state.edition_source_reads != source_reads
+            || state.allocator_service_borrows != if scenario == 0 { 2 } else { 0 }
+            || state.allocator_nested_denials != if scenario == 0 { 1 } else { 0 }
+            || !state.edition.is_closed()
+            || state.edition_scratch.iter().any(|byte| *byte != 0)
+            || state.clock_attempts != clock_attempts
+            || state.clock_rejected != clock_rejected
+            || state.clock.last_sequence() != clock_reads
+            || state.clock.first_ms() < 0
+            || state.clock.last_ms() < state.clock.first_ms()
+            || (clock_reads == 0 && (state.clock.first_ms() != 0 || state.clock.last_ms() != 0))
+            || !state.clock.is_revoked()
+        {
+            fail("program_evidence");
+        }
+        let stated = state.stated_grant();
+        if stated != state.granted {
+            fail("program_grant_mismatch");
+        }
+        stated
+    };
+    #[cfg(feature = "native_manifest_test")]
+    let report = manifest::validate_report(state);
+    #[cfg(feature = "native_manifest_test")]
+    let stated = state.granted;
     if !state
         .tasks
         .snapshot(state.identity)
@@ -556,34 +783,45 @@ fn run_program(
     {
         fail("program_terminal");
     }
-    state
-        .scheduler
-        .withdraw_terminal_context(&mut state.circles, &mut state.tasks, state.identity)
-        .unwrap_or_else(|_| fail("program_withdraw"));
-    // SAFETY: Bootstrap restored, the task is terminal and its context is
-    // withdrawn; every mapping, arena and alias lease stays retained until
-    // this explicit teardown.
-    unsafe {
+    memory::with_frame_allocator(|allocator| {
         state
-            .execution
-            .finish(allocator, &mut state.tasks, &mut state.circles)
-    }
-    .unwrap_or_else(|e| fail(e));
-    let snapshot = state
-        .scheduler
-        .snapshot(&state.tasks)
-        .unwrap_or_else(|_| fail("program_final_scheduler"));
-    if allocator.accounting() != initial
-        || state.circles.accounting() != circle_table::new().accounting()
-        || state.tasks.active_count() != 0
-        || state.tasks.attached_context_count() != 0
-        || snapshot.admitted() != 0
-        || snapshot.runnable() != 0
-        || snapshot.current().is_some()
-        || state.tasks.validate(state.identity).is_ok()
-    {
-        fail("program_final_accounting");
-    }
+            .scheduler
+            .withdraw_terminal_context(&mut state.circles, &mut state.tasks, state.identity)
+            .unwrap_or_else(|_| fail("program_withdraw"));
+        // SAFETY: Bootstrap restored, the task is terminal and its context is
+        // withdrawn; every mapping, arena and alias lease stays retained until
+        // this explicit teardown.
+        unsafe {
+            state
+                .execution
+                .finish(allocator, &mut state.tasks, &mut state.circles)
+        }
+        .unwrap_or_else(|e| fail(e));
+        if let Some(source) = state.source.as_mut() {
+            // SAFETY: All consumers and their aliases retired above; bootstrap root
+            // is exclusive. Retain the owner until source cleanup succeeds.
+            unsafe { source.finish(allocator) }.unwrap_or_else(|_| fail("program_source_cleanup"));
+            if !source.is_released() {
+                fail("program_source_not_released");
+            }
+        }
+        let snapshot = state
+            .scheduler
+            .snapshot(&state.tasks)
+            .unwrap_or_else(|_| fail("program_final_scheduler"));
+        if allocator.accounting() != initial
+            || state.circles.accounting() != circle_table::new().accounting()
+            || state.tasks.active_count() != 0
+            || state.tasks.attached_context_count() != 0
+            || snapshot.admitted() != 0
+            || snapshot.runnable() != 0
+            || snapshot.current().is_some()
+            || state.tasks.validate(state.identity).is_ok()
+        {
+            fail("program_final_accounting");
+        }
+    })
+    .unwrap_or_else(|e| fail(e.reason()));
     let record = program_record {
         calls: state.calls,
         timer_ticks: state.timer_ticks,
@@ -592,6 +830,29 @@ fn run_program(
         zeroed_bytes: state.zeroed_bytes,
         granted: state.granted,
         stated,
+        #[cfg(feature = "native_manifest_test")]
+        report,
+        console_attempts: state.console_attempts,
+        console_rejected: state.console_rejected,
+        console_writes: state.console.written(),
+        console_bytes: state.console.bytes_written(),
+        edition_attempts: state.edition_attempts,
+        edition_rejected: state.edition_rejected,
+        edition_reads: state.edition.reads(),
+        edition_read_bytes: state.edition.bytes_read(),
+        edition_source_reads: state.edition_source_reads,
+        allocator_service_borrows: state.allocator_service_borrows,
+        allocator_nested_denials: state.allocator_nested_denials,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_attempts: state.clock_attempts,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_rejected: state.clock_rejected,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_reads: state.clock.last_sequence(),
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_first_ms: state.clock.first_ms(),
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_last_ms: state.clock.last_ms(),
     };
     let vendor = state.cpu.cpu_vendor();
     storage_busy.store(false, Ordering::Release);
@@ -655,6 +916,94 @@ pub(super) fn fault(
     let _ = (state, frame, snapshot);
     fail("program_unexpected_fault")
 }
+// One exclusive current-task interval covers preflight, source read and copyout.
+// Neither the source reader nor the physical alias escapes an operation.
+struct edition_access<'a> {
+    execution: &'a mut owned_execution_group<1>,
+    source: Option<&'a linux_loader_source::source_controller>,
+    tasks: &'a task_table,
+    circles: &'a circle_table,
+    scheduler: &'a scheduler_table,
+    identity: task_identity,
+    source_reads: &'a mut u64,
+    live_accounting: frame_accounting,
+    allocator_service_borrows: &'a mut u64,
+    allocator_nested_denials: &'a mut u64,
+}
+impl program_edition::read_io for edition_access<'_> {
+    fn preflight(&mut self, address: u64, length: usize) -> Result<(), ()> {
+        self.execution
+            .preflight_to_user(
+                self.tasks,
+                self.circles,
+                self.scheduler,
+                self.identity,
+                address,
+                length,
+            )
+            .map_err(|_| ())?;
+        if *self.allocator_service_borrows == 0 {
+            memory::with_frame_allocator(|allocator| {
+                if allocator.accounting() != self.live_accounting {
+                    fail("program_allocator_changed");
+                }
+                let mut nested_entered = false;
+                let nested = memory::with_frame_allocator(|_| {
+                    nested_entered = true;
+                });
+                if nested_entered || nested != Err(memory::memory_error::allocator_busy) {
+                    fail("program_allocator_nested");
+                }
+                *self.allocator_nested_denials += 1;
+            })
+            .unwrap_or_else(|e| fail(e.reason()));
+            *self.allocator_service_borrows += 1;
+            memory::with_frame_allocator(|allocator| {
+                if allocator.accounting() != self.live_accounting {
+                    fail("program_allocator_changed");
+                }
+            })
+            .unwrap_or_else(|e| fail(e.reason()));
+            *self.allocator_service_borrows += 1;
+        }
+        Ok(())
+    }
+    fn read(&mut self, offset: u64, destination: &mut [u8]) -> Result<usize, ()> {
+        let reader = self.source.ok_or(())?.reader().map_err(|_| ())?;
+        *self.source_reads += 1;
+        // SAFETY: Live gate authenticated the exact task/root/frame; IF is clear
+        // and the retained immutable source outlives this scoped scratch read.
+        unsafe { self.execution.read_source(&reader, offset, destination) }.map_err(|_| ())?;
+        Ok(destination.len())
+    }
+    fn publish(&mut self, address: u64, bytes: &[u8]) -> Result<(), ()> {
+        // Complete revalidation precedes the first store. Recoverable errors
+        // change nothing; an unexpected hardware copy fault cannot return.
+        self.execution
+            .copy_to_user(
+                self.tasks,
+                self.circles,
+                self.scheduler,
+                self.identity,
+                address,
+                bytes,
+            )
+            .map_err(|_| ())
+    }
+}
+
+fn saved_frame_matches(current: &scheduler_frame, entry: &scheduler_frame) -> bool {
+    // All 22 C-layout fields are initialized u64s with no padding.
+    const bytes: usize = 22 * 8;
+    const _: () = assert!(core::mem::size_of::<scheduler_frame>() == bytes);
+    // SAFETY: The two references cover complete initialized frames. Neither
+    // byte slice escapes, and the dispatcher excludes mutation during comparison.
+    unsafe {
+        core::slice::from_raw_parts(ptr::from_ref(current).cast::<u8>(), bytes)
+            == core::slice::from_raw_parts(ptr::from_ref(entry).cast::<u8>(), bytes)
+    }
+}
+
 pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     let state = enter_dispatch();
     // SAFETY: Stable session exclusively owns the current aligned CPU image.
@@ -671,7 +1020,7 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
         fail("program_gate_vector");
     }
     state.calls += 1;
-    let mut reply = 0;
+    let mut reply = (program_status::ok, 0, 0);
     match value.accumulator {
         0 => {
             if state.started
@@ -694,53 +1043,120 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             }
         }
         1 => {
-            // Console write: RSI (source_index) carries the arena address
-            // of the text to emit; RDX (data) carries its length. The console
-            // grant must have been present for this scenario.
-            if !state.console_transport {
-                fail("program_console_ungranted");
+            state.console_attempts += 1;
+            let request = program_console::write_request {
+                caller: state.identity,
+                handle: value.destination_index,
+                address: value.source_index,
+                length: value.data,
+                sequence: value.counter,
+            };
+            let identity = state.identity;
+            let execution = &mut state.execution;
+            let tasks = &state.tasks;
+            let circles = &state.circles;
+            let scheduler = &state.scheduler;
+            let result = state.console.write(
+                request,
+                &mut state.console_scratch,
+                |address, destination| {
+                    execution
+                        .copy_from_user(tasks, circles, scheduler, identity, address, destination)
+                        .map_err(|_| ())
+                },
+                |text| {
+                    // The complete UTF-8 request has been copied and validated.
+                    // The current serial sink commits synchronously; a failure
+                    // must never return and allow a duplicate retry.
+                    let mut serial = serial_port::com1();
+                    serial
+                        .write_str(text)
+                        .unwrap_or_else(|_| fail("program_console_publish"));
+                },
+            );
+            if result.status != program_status::ok {
+                state.console_rejected += 1;
             }
-            let text_address = value.source_index;
-            let text_length = value.data;
-            // The address must land inside the task's arena.
-            let (arena_base, arena_len) = state
-                .execution
-                .arena_extent(0)
-                .unwrap_or_else(|| fail("program_arena_for_console"));
-            if text_address < arena_base
-                || text_address.checked_add(text_length).is_none()
-                || text_address + text_length > arena_base + arena_len
-            {
-                fail("program_console_address");
+            if state.console_scratch.iter().any(|byte| *byte != 0) {
+                fail("program_console_scratch");
             }
-            // Read each byte through the kernel's physical alias and forward
-            // to the serial port. The arena reader returns full 8-byte words;
-            // we extract the needed byte from each word.
-            let mut serial = crate::console::serial_port::com1();
-            use core::fmt::Write;
-            let mut offset = text_address;
-            let mut remaining = text_length;
-            while remaining > 0 {
-                // Find the 8-byte-aligned arena offset that contains this byte.
-                let rel = offset - arena_base;
-                let aligned_rel = rel & !7;
-                let word = state
-                    .execution
-                    .read_arena(0, aligned_rel)
-                    .unwrap_or_else(|| fail("program_console_read"));
-                let byte_in_word = (rel - aligned_rel) as usize;
-                let byte_val = ((word >> (byte_in_word * 8)) & 0xFF) as u8;
-                let _ = serial.write_str(core::str::from_utf8(&[byte_val]).unwrap_or("\u{FFFD}"));
-                offset += 1;
-                remaining -= 1;
+            reply = (result.status, result.sequence, result.length);
+        }
+        2 => {
+            state.edition_attempts += 1;
+            let request = program_edition::read_request {
+                caller: state.identity,
+                handle: value.destination_index,
+                address: value.source_index,
+                length: value.data,
+                sequence: value.counter,
+                offset: value.register_8,
+            };
+            let mut access = edition_access {
+                execution: &mut state.execution,
+                source: state.source.as_ref(),
+                tasks: &state.tasks,
+                circles: &state.circles,
+                scheduler: &state.scheduler,
+                identity: state.identity,
+                source_reads: &mut state.edition_source_reads,
+                live_accounting: state
+                    .live_accounting
+                    .unwrap_or_else(|| fail("program_accounting_missing")),
+                allocator_service_borrows: &mut state.allocator_service_borrows,
+                allocator_nested_denials: &mut state.allocator_nested_denials,
+            };
+            let result = state
+                .edition
+                .read(request, &mut state.edition_scratch, &mut access);
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("program_edition_frame_changed");
             }
-            // No reply value for console writes.
-            reply = 0;
+
+            if result.status != program_status::ok {
+                state.edition_rejected += 1;
+            }
+            if state.edition_scratch.iter().any(|byte| *byte != 0) {
+                fail("program_edition_scratch");
+            }
+            reply = (result.status, result.sequence, result.length);
+        }
+        #[cfg(not(feature = "native_manifest_test"))]
+        anomalous_native_runtime::program_monotonic_clock_operation => {
+            state.clock_attempts += 1;
+            let request = program_clock::read_request {
+                caller: state.identity,
+                sequence: value.counter,
+                reserved: [
+                    value.destination_index,
+                    value.source_index,
+                    value.data,
+                    value.register_8,
+                ],
+            };
+            let result = state.clock.read(request, || {
+                // SAFETY: The authenticated sole-BSP gate holds the dispatch
+                // latch with IF clear. No other CPU or NMI accesses this clock.
+                Some(unsafe { crate::time::now_if_disabled() })
+            });
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("program_clock_frame_changed");
+            }
+            if result.status != program_status::ok {
+                state.clock_rejected += 1;
+            }
+            reply = (result.status, result.sequence, result.milliseconds as u64);
         }
         5 => {
             if value.destination_index != 0 {
                 fail("program_user_status");
             }
+            state.console.close();
+            state.edition.close();
+            #[cfg(not(feature = "native_manifest_test"))]
+            state.clock.close();
             state.terminal = true;
             state.exits += 1;
             state
@@ -749,19 +1165,17 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                 .unwrap_or_else(|_| fail("program_complete"));
             state.finish();
         }
-        // Everything else is refused, including the console write the grant
-        // names: there is no transport behind it yet. A refusal is the honest
-        // answer, and the task's own evidence records that it was refused.
+        // Operations outside the selected profile carry no implicit grant.
         _ => {
-            reply = 4;
+            reply = (program_status::invalid, 0, 0);
             state.invalid += 1;
         }
     }
     // SAFETY: The current exact frame remains exclusively retained until IRETQ.
     unsafe {
-        (*frame).accumulator = reply;
-        (*frame).counter = 0;
-        (*frame).data = 0;
+        (*frame).accumulator = reply.0;
+        (*frame).counter = reply.1;
+        (*frame).data = reply.2;
     }
     leave_dispatch(state, frame)
 }
@@ -785,37 +1199,51 @@ pub(super) fn run() -> ! {
     let kernel_cr3 = paging::read_cr3();
     // SAFETY: Initialized sole-BSP descriptors remain exclusively owned.
     let bootstrap_stack = unsafe { descriptors::selected_privilege_stack_top() };
-    let (initial, vendor, records) = memory::with_frame_allocator(|allocator| {
-        let initial = allocator.accounting();
-        let mut records = [program_record::default(); scenarios.len()];
-        let mut vendor = "";
-        for (scenario, slot) in records.iter_mut().enumerate() {
-            let (current_vendor, record) = run_program(
-                allocator,
-                image,
-                scenario,
-                kernel_cr3,
-                bootstrap_stack,
-                initial,
-            );
-            if scenario == 0 {
-                vendor = current_vendor;
-            } else if current_vendor != vendor {
-                fail("program_cpu_comparison");
-            }
-            *slot = record;
+    let initial = memory::with_frame_allocator(|allocator| allocator.accounting())
+        .unwrap_or_else(|e| fail(e.reason()));
+    #[cfg(feature = "native_manifest_test")]
+    manifest::run(image, kernel_cr3, bootstrap_stack, initial);
+    #[cfg(not(feature = "native_manifest_test"))]
+    run_delivery(image, kernel_cr3, bootstrap_stack, initial)
+}
+#[cfg(not(feature = "native_manifest_test"))]
+fn run_delivery(
+    image: program_image,
+    kernel_cr3: u64,
+    bootstrap_stack: u64,
+    initial: frame_accounting,
+) -> ! {
+    let mut records: [Option<program_record>; scenarios_count] = [None; scenarios_count];
+    let mut vendor = "";
+    for (scenario, slot) in records.iter_mut().enumerate() {
+        let (current_vendor, record) =
+            run_program(image, scenario, kernel_cr3, bootstrap_stack, initial);
+        if scenario == 0 {
+            vendor = current_vendor;
+        } else if current_vendor != vendor {
+            fail("program_cpu_comparison");
         }
-        (initial, vendor, records)
-    })
-    .unwrap_or_else(|e| fail(e.reason()));
+        *slot = Some(record);
+    }
     interrupts::disable_external_interrupts();
     if !interrupts::scheduler_interrupts_are_masked() {
         fail("program_final_interrupts");
     }
+    let records = records.map(|record| record.unwrap_or_else(|| fail("program_record_missing")));
+    emit_program(vendor, initial, records);
+    super::super::qemu_exit_success();
+    super::super::halt_forever()
+}
+#[cfg(not(feature = "native_manifest_test"))]
+fn emit_program(
+    vendor: &str,
+    initial: frame_accounting,
+    records: [program_record; scenarios_count],
+) {
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":true,"console_transport":{}}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":false,"console_transport":true,"edition_transport":true,"clock_transport":true,"source_frames":3,"source_leases":1}}"#,
         vendor,
         scenarios.len(),
         program_code_pages,
@@ -825,18 +1253,13 @@ pub(super) fn run() -> ! {
         expected_table_frames,
         expected_leases,
         initial.free,
-        scenarios.iter().any(|s| s.console_handle != 0),
     );
-    let mut editions_executed = 0u64;
     let mut zeroed_bytes = 0;
     for (scenario, record) in records.into_iter().enumerate() {
         zeroed_bytes += record.zeroed_bytes;
-        if record.calls > 2 {
-            editions_executed += 1;
-        }
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"console_transport":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"console_transport":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{},"console_attempts":{},"console_writes":{},"console_rejected":{},"console_bytes":{},"console_last_sequence":{},"edition_granted":{},"edition_attempts":{},"edition_reads":{},"edition_rejected":{},"edition_read_bytes":{},"edition_last_sequence":{},"edition_source_reads":{},"allocator_service_borrows":{},"allocator_nested_denials":{},"clock_granted":{},"clock_attempts":{},"clock_reads":{},"clock_rejected":{},"clock_last_sequence":{},"clock_first_ms":{},"clock_last_ms":{}}}"#,
             scenario,
             scenarios[scenario].base,
             record.zeroed_bytes,
@@ -849,18 +1272,36 @@ pub(super) fn run() -> ! {
             record.granted[4] == 1,
             record.granted[3],
             record.granted[1],
-            record.stated == record.granted
+            record.stated == record.granted,
+            record.console_attempts,
+            record.console_writes,
+            record.console_rejected,
+            record.console_bytes,
+            record.console_writes,
+            u64::from(record.granted[2] & service::file_read != 0),
+            record.edition_attempts,
+            record.edition_reads,
+            record.edition_rejected,
+            record.edition_read_bytes,
+            record.edition_reads,
+            record.edition_source_reads,
+            record.allocator_service_borrows,
+            record.allocator_nested_denials,
+            u64::from(record.granted[2] & service::clock_read != 0),
+            record.clock_attempts,
+            record.clock_reads,
+            record.clock_rejected,
+            record.clock_reads,
+            record.clock_first_ms,
+            record.clock_last_ms,
         );
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":{},"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":1,"console_writes":3,"console_rejected":16,"console_bytes":75,"console_verified":true,"edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
         scenarios.len(),
         program_startup_size,
         arena_bytes,
-        zeroed_bytes,
-        editions_executed
+        zeroed_bytes
     );
-    super::super::qemu_exit_success();
-    super::super::halt_forever()
 }

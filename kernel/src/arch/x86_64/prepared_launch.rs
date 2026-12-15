@@ -43,6 +43,17 @@ enum launch_phase {
 struct multi_region_profile {
     mapping_count: u16,
     stack_region: usize,
+    #[cfg(any(test, feature = "source_mapping_execute_test"))]
+    controlled_source: bool,
+}
+
+/// Trusted controller selection, never decoded from source or executable bytes.
+#[cfg(any(test, feature = "owned_source_test"))]
+#[derive(Clone, Copy)]
+pub(super) enum source_launch_profile {
+    multi_region,
+    #[cfg(any(test, feature = "source_mapping_execute_test"))]
+    controlled_execute,
 }
 
 /// No fallible Drop: retain this value and its allocator/access/lifecycle tables
@@ -181,8 +192,31 @@ impl prepared_launch {
         launch.multi_region = Some(multi_region_profile {
             mapping_count,
             stack_region,
+            #[cfg(any(test, feature = "source_mapping_execute_test"))]
+            controlled_source: false,
         });
         launch
+    }
+
+    /// Preserve nine-region ownership while explicitly selecting either the
+    /// existing disjoint-code proof or the exact controlled single-code caller.
+    #[cfg(any(test, feature = "owned_source_test"))]
+    pub(super) fn new_source(
+        mapping: staged_mapping,
+        admission: user_entry_plan,
+        stack_region: usize,
+        profile: source_launch_profile,
+    ) -> Self {
+        let launch = Self::new_multi_region(mapping, admission, stack_region);
+        match profile {
+            source_launch_profile::multi_region => launch,
+            #[cfg(any(test, feature = "source_mapping_execute_test"))]
+            source_launch_profile::controlled_execute => {
+                let mut launch = launch;
+                launch.multi_region.as_mut().unwrap().controlled_source = true;
+                launch
+            }
+        }
     }
 
     #[cfg(feature = "owned_source_test")]
@@ -239,6 +273,18 @@ impl prepared_launch {
         {
             8
         }
+    }
+
+    fn stack_pages(&self) -> u64 {
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
+        if let Some(profile) = self.arena_kind {
+            return profile.stack_pages();
+        }
+        2
     }
 
     /// Geometry is informative, not a transferable access grant. Only a fully
@@ -509,10 +555,42 @@ impl prepared_launch {
         let mixed_workspace = false;
         #[cfg(any(test, feature = "mixed_workspace_test"))]
         let mixed_workspace = self.mixed_workspace_profile;
+        #[cfg(any(
+            test,
+            feature = "native_runtime_test",
+            feature = "mixed_workspace_test"
+        ))]
+        if self.arena_base.is_some() != self.arena_kind.is_some() {
+            return Err(launch_error::invalid_profile);
+        }
+        // Two code pages belong only to the controller-selected program
+        // arena. Enabling the feature cannot widen the generic page-count API.
+        #[cfg(any(test, feature = "native_program_test"))]
+        let program = self.arena_base.is_some()
+            && self.arena_kind == Some(super::arena_profile::arena_profile::program)
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(any(test, feature = "native_program_test")))]
+        let program = false;
+        #[cfg(any(test, feature = "native_manifest_test"))]
+        let manifest_loader = self.arena_base.is_some()
+            && self.arena_kind == Some(super::arena_profile::arena_profile::manifest_loader)
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(any(test, feature = "native_manifest_test")))]
+        let manifest_loader = false;
         if !(matches!(self.expected_code_pages, 1 | 8)
+            || (program && self.expected_code_pages == 2)
+            || (manifest_loader && self.expected_code_pages == 5)
             || ((workspace || mixed_workspace) && self.expected_code_pages == 32))
             || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
+        {
+            return Err(launch_error::invalid_profile);
+        }
+        if manifest_loader
+            && self.admission.bounds().initial_stack_pointer()
+                != super::mapping_plan::user_address_limit - 2 * page_size
         {
             return Err(launch_error::invalid_profile);
         }
@@ -587,11 +665,11 @@ impl prepared_launch {
         ))]
         if let Some(base) = self.arena_base {
             let arena = plan.regions().nth(2).ok_or(launch_error::invalid_profile)?;
-            let stack_base = super::mapping_plan::user_address_limit - 4 * page_size;
             // Revalidated against the profile the controller selected, never
             // against anything the task could have written.
             let profile = self.arena_kind.ok_or(launch_error::invalid_profile)?;
             let arena_pages = profile.arena_pages();
+            let stack_base = profile.stack_base();
             if mixed_workspace
                 || !profile.admits_base(base)
                 || !profile.is_coherent(base)
@@ -609,7 +687,7 @@ impl prepared_launch {
                     base - page_size,
                     base + arena_pages * page_size,
                     stack_base - page_size,
-                    stack_base + 2 * page_size,
+                    stack_base + profile.stack_pages() * page_size,
                 ]
                 .into_iter()
                 .all(|guard| {
@@ -631,6 +709,8 @@ impl prepared_launch {
                 self.expected_code_pages
             } else if self.mapping_count() == 4 && index == 2 {
                 self.arena_pages()
+            } else if index == self.stack_region() {
+                self.stack_pages()
             } else {
                 2
             };
@@ -711,7 +791,17 @@ impl prepared_launch {
                     })
             })
             .count();
-        if intervals.intervals().len() < 2 || initialized_regions < 2 {
+        #[cfg(not(any(test, feature = "source_mapping_execute_test")))]
+        let require_multiple = true;
+        #[cfg(any(test, feature = "source_mapping_execute_test"))]
+        let require_multiple = !profile.controlled_source;
+        #[cfg(any(test, feature = "source_mapping_execute_test"))]
+        if profile.controlled_source
+            && !super::controlled_source_plan::matches(plan, self.admission, profile.stack_region)
+        {
+            return Err(launch_error::invalid_profile);
+        }
+        if require_multiple && (intervals.intervals().len() < 2 || initialized_regions < 2) {
             return Err(launch_error::invalid_profile);
         }
         let admission = user_entry_plan::with_executable_intervals(
@@ -847,6 +937,344 @@ mod tests {
 
         fn active_root(&self) -> u64 {
             self.active
+        }
+    }
+
+    // SAFETY: Source and destination owners share the same isolated modeled
+    // RAM/allocator. Every byte access is bounded; no host pointer is used.
+    unsafe impl super::super::owned_source::source_memory for fake_memory {
+        unsafe fn clear_and_verify(&mut self, range: physical_range) -> bool {
+            // SAFETY: Same isolated complete-range clearing contract.
+            unsafe { mapping_memory::clear_and_verify(self, range) }
+        }
+
+        unsafe fn write(&mut self, range: physical_range, source: &[u8]) -> bool {
+            self.writes += 1;
+            let Some(end) = range.end().and_then(|end| usize::try_from(end).ok()) else {
+                return false;
+            };
+            let Ok(start) = usize::try_from(range.base) else {
+                return false;
+            };
+            if start >= end
+                || end > self.words.len() * 8
+                || end - start != source.len()
+                || self.fail_write == Some(self.writes)
+            {
+                return false;
+            }
+            for (offset, byte) in source.iter().enumerate() {
+                let address = start + offset;
+                let shift = (address % 8) * 8;
+                self.words[address / 8] =
+                    (self.words[address / 8] & !(0xff << shift)) | (u64::from(*byte) << shift);
+            }
+            true
+        }
+
+        unsafe fn read(&mut self, range: physical_range, destination: &mut [u8]) -> bool {
+            self.reads += 1;
+            let Some(end) = range.end().and_then(|end| usize::try_from(end).ok()) else {
+                return false;
+            };
+            let Ok(start) = usize::try_from(range.base) else {
+                return false;
+            };
+            if start >= end
+                || end > self.words.len() * 8
+                || end - start != destination.len()
+                || self.fail_read == Some(self.reads)
+            {
+                return false;
+            }
+            for (offset, byte) in destination.iter_mut().enumerate() {
+                let address = start + offset;
+                *byte = (self.words[address / 8] >> ((address % 8) * 8)) as u8;
+            }
+            true
+        }
+    }
+
+    fn controlled_mapping(plan: mapping_plan) -> staged_mapping {
+        let residency = resident_plan::new(
+            &plan,
+            &[resident_request {
+                virtual_address: 0x100000,
+                page_count: 1,
+                permissions: page_permissions { user: false, ..rx },
+            }],
+            frame_count as u64 * page_size
+                | paging::present
+                | paging::writable
+                | paging::no_execute,
+            32,
+        )
+        .unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    #[test]
+    fn controlled_source_exact_plan_prepares_populates_commits_and_cleans_up() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source::{owned_source, source_budget, source_memory};
+        use super::super::owned_source_plan::owned_source_image;
+
+        let mut ledger = [0; frame_count / 4];
+        let mut allocator = allocator(&mut ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut circles = circle_table::new_loader_runtime();
+        let mut tasks = task_table::new();
+        let bytes: Vec<_> = (0..controlled::source_length)
+            .map(|index| (index as u8).wrapping_mul(17) ^ 0xa5)
+            .collect();
+        // SAFETY: The test is the sole provisioning controller of modeled RAM.
+        let mut source = unsafe {
+            owned_source::new_provisioned(
+                71,
+                controlled::source_length,
+                source_budget {
+                    max_bytes: controlled::source_length,
+                    max_pages: 3,
+                },
+            )
+        }
+        .unwrap();
+        // SAFETY: Source ownership and its nonaliasing input remain local.
+        unsafe {
+            source.allocate(&mut allocator, &mut memory).unwrap();
+            for (index, chunk) in bytes.chunks(page_size as usize).enumerate() {
+                source
+                    .append_provisioned(71, index as u64 * page_size, chunk, &mut memory)
+                    .unwrap();
+            }
+            source.seal_provisioned(71).unwrap();
+        }
+        let after_source = allocator.accounting();
+        let image = owned_source_image::new(controlled::input(), source.reader().unwrap()).unwrap();
+        let (plan, admission, reader, spans, stack_region) = image.into_parts();
+        let mut owner = prepared_launch::new_source(
+            controlled_mapping(plan),
+            admission,
+            stack_region,
+            source_launch_profile::controlled_execute,
+        );
+        let tables = owner.mapping().residency().unwrap().table_count();
+        // SAFETY: Real sealed-reader calls populate every declared source byte
+        // into disjoint owned model ranges. Every word, including zero-fill,
+        // is written and independently read back before prepare can publish.
+        unsafe {
+            owner.prepare(
+                &mut allocator,
+                &mut memory,
+                &mut circles,
+                |mapping, memory| {
+                    for (index, region) in mapping.plan().regions().enumerate() {
+                        let range = mapping.data_range(index).unwrap();
+                        for offset in (0..range.length).step_by(8) {
+                            let destination = region.extent().start() + offset;
+                            let mut word = [0; 8];
+                            for span in spans {
+                                let start = destination.max(span.destination);
+                                let end = (destination + 8).min(span.destination + span.length);
+                                if start < end {
+                                    reader
+                                        .read(
+                                            span.source_offset + start - span.destination,
+                                            &mut word[(start - destination) as usize
+                                                ..(end - destination) as usize],
+                                            memory,
+                                        )
+                                        .unwrap();
+                                }
+                            }
+                            let physical = physical_range::new(range.base + offset, 8);
+                            assert!(source_memory::write(memory, physical, &word));
+                            let mut readback = [0; 8];
+                            assert!(source_memory::read(memory, physical, &mut readback));
+                            assert_eq!(readback, word);
+                        }
+                    }
+                    true
+                },
+            )
+        }
+        .unwrap();
+        assert_eq!(tasks.active_count(), 0);
+        assert_eq!(owner.mapping().retained_leases(), 10);
+        assert_eq!(circles.accounting().mappings, 9);
+        assert_eq!(
+            allocator.accounting().data_owned,
+            after_source.data_owned + 25
+        );
+        assert_eq!(allocator.accounting().table_owned, tables);
+        let ranges: Vec<_> = (0..9)
+            .map(|index| owner.mapping().data_range(index).unwrap())
+            .collect();
+        for (index, range) in ranges.iter().copied().enumerate() {
+            for (word_index, word) in memory.words[memory.range(range).unwrap()]
+                .iter()
+                .enumerate()
+            {
+                let expected = if index == 0 {
+                    u64::from_le_bytes(
+                        bytes[word_index * 8..word_index * 8 + 8]
+                            .try_into()
+                            .unwrap(),
+                    )
+                } else {
+                    0
+                };
+                assert_eq!(*word, expected, "region {index}, word {word_index}");
+            }
+        }
+        let task = commit(&mut owner, &mut tasks, &mut circles).unwrap();
+        assert_eq!(tasks.snapshot(task).unwrap().bounds(), admission.bounds());
+        assert_eq!(owner.stack_region(), controlled::stack_region);
+        assert!(admission.accepts_return(controlled::caller_code, controlled::caller_stack_end));
+        assert!(
+            admission.accepts_return(controlled::caller_code + 4095, controlled::caller_stack_end)
+        );
+        assert!(
+            !admission.accepts_return(controlled::caller_code + 4096, controlled::caller_stack_end)
+        );
+        assert!(!admission.accepts_return(0x1000000, controlled::caller_stack_end));
+        // SAFETY: This test never activates roots or attaches task contexts.
+        unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+        assert_released(&owner, &allocator, after_source, &tasks, &circles);
+        for range in ranges {
+            assert!(
+                memory.words[memory.range(range).unwrap()]
+                    .iter()
+                    .all(|word| *word == 0)
+            );
+        }
+        let mut preserved = [0; 4096];
+        // SAFETY: The source lease is still sealed and independent of cleanup.
+        unsafe { reader.read(0, &mut preserved, &mut memory) }.unwrap();
+        assert_eq!(preserved.as_slice(), &bytes[..4096]);
+        // SAFETY: The last reader use has ended; all destination owners withdrew.
+        unsafe { source.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(allocator.accounting(), initial);
+    }
+
+    #[test]
+    fn controlled_source_rejects_legacy_selection_and_inexact_geometry_before_allocation() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source_plan::owned_source_image;
+        use crate::task::{executable_interval, executable_interval_set};
+
+        for variant in 0..=9 {
+            let mut regions = controlled::regions;
+            let mut reservations = controlled::reservations;
+            let mut input = controlled::input();
+            match variant {
+                1 => regions[2].virtual_address += page_size,
+                2 => {
+                    regions[1].page_count = 3;
+                    input.budget.data_pages = 26;
+                }
+                3 => regions[2].permissions.writable = true,
+                4 => regions[2].permissions.executable = true,
+                5 => reservations[0].page_count += 1,
+                6 => {
+                    input.executable = executable_interval_set::new(&[executable_interval {
+                        start: controlled::caller_code,
+                        end: controlled::caller_code + page_size - 1,
+                    }])
+                    .unwrap();
+                }
+                7 => input.entry += 1,
+                8 => input.stack_pointer -= 16,
+                9 => {
+                    input.executable = executable_interval_set::new(&[
+                        executable_interval {
+                            start: controlled::caller_code,
+                            end: controlled::caller_code + 16,
+                        },
+                        executable_interval {
+                            start: controlled::caller_code + 32,
+                            end: controlled::caller_code + page_size,
+                        },
+                    ])
+                    .unwrap();
+                }
+                _ => {}
+            }
+            input.regions = &regions;
+            input.reservations = &reservations;
+            let mut owner =
+                super::super::owned_source::with_test_sealed_reader(&[0xa5; 12288], |reader| {
+                    let image = owned_source_image::new(input, reader).unwrap();
+                    let (plan, admission, _, _, stack_region) = image.into_parts();
+                    prepared_launch::new_source(
+                        controlled_mapping(plan),
+                        admission,
+                        stack_region,
+                        if variant == 0 {
+                            source_launch_profile::multi_region
+                        } else {
+                            source_launch_profile::controlled_execute
+                        },
+                    )
+                });
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_loader_runtime();
+            let mut tasks = task_table::new();
+            // SAFETY: Invalid profiles must reject before all model RAM access.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid controlled profile reached population")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            // SAFETY: Rejected preparation acquired no hardware consumers.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn controlled_source_rejects_uninitialized_intervals_before_launch_allocation() {
+        use super::super::controlled_source_plan as controlled;
+        use super::super::owned_source_plan::{image_error, owned_source_image};
+        use crate::task::{executable_interval, executable_interval_set};
+
+        for variant in 0..3 {
+            let mut spans = controlled::spans;
+            let mut input = controlled::input();
+            let expected = match variant {
+                0 => {
+                    spans[0].length -= 1;
+                    image_error::uninitialized_code
+                }
+                1 => {
+                    spans[0].source_offset = u64::MAX;
+                    image_error::source_extent
+                }
+                _ => {
+                    input.executable = executable_interval_set::new(&[executable_interval {
+                        start: controlled::caller_code,
+                        end: controlled::caller_code + page_size + 1,
+                    }])
+                    .unwrap();
+                    image_error::uninitialized_code
+                }
+            };
+            input.spans = &spans;
+            // This helper also verifies source cleanup/accounting. Rejection
+            // produces no image from which launch allocation could begin.
+            super::super::owned_source::with_test_sealed_reader(&[0xa5; 12288], |reader| {
+                assert_eq!(owned_source_image::new(input, reader).err(), Some(expected));
+            });
         }
     }
 
@@ -1891,14 +2319,22 @@ mod tests {
         staged_mapping::new_resident(plan, residency).unwrap()
     }
 
-    /// The program geometry of ADR 0094: one RX code page and a 64 KiB arena.
+    /// ADR 0101's program geometry: two RX code pages and a 64 KiB arena.
     ///
     /// Written out rather than derived from `arena_profile`, for the same
     /// reason the golden plan tests are: a fixture that asks the profile what
     /// to expect cannot notice the profile changing.
     fn program_arena_mapping(base: u64, arena_permissions: page_permissions) -> staged_mapping {
+        program_arena_mapping_with_code_pages(base, arena_permissions, 2)
+    }
+
+    fn program_arena_mapping_with_code_pages(
+        base: u64,
+        arena_permissions: page_permissions,
+        code_pages: u64,
+    ) -> staged_mapping {
         let requests = [
-            (code_base, 1, rx),
+            (code_base, code_pages, rx),
             (0x800000, 2, rw),
             (base, 16, arena_permissions),
             (stack_base, 2, rw),
@@ -1925,7 +2361,7 @@ mod tests {
             &requests,
             &guards,
             mapping_budget {
-                data_pages: 21,
+                data_pages: code_pages + 20,
                 table_frames: 8,
             },
         )
@@ -1962,12 +2398,73 @@ mod tests {
     fn program_owner(base: u64) -> prepared_launch {
         let mapping = program_arena_mapping(base, rw);
         let admission =
-            user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap();
+            user_entry_plan::new(mapping.plan(), 0, 2 * page_size, code_base, 3, stack_top)
+                .unwrap();
         prepared_launch::new_with_native_arena(
             mapping,
             admission,
             base,
             super::super::arena_profile::arena_profile::program,
+        )
+    }
+
+    /// Independent manifest-loader geometry; never ask the production profile
+    /// for the expected dimensions used to test that same profile.
+    fn manifest_loader_mapping(
+        base: u64,
+        widths: [u64; 3],
+        arena_permissions: page_permissions,
+        guarded: bool,
+    ) -> staged_mapping {
+        let [code_pages, arena_pages, stack_pages] = widths;
+        let loader_stack = stack_top - stack_pages * page_size;
+        let requests = [
+            (code_base, code_pages, rx),
+            (0x800000, 2, rw),
+            (base, arena_pages, arena_permissions),
+            (loader_stack, stack_pages, rw),
+        ]
+        .map(
+            |(virtual_address, page_count, permissions)| mapping_request {
+                virtual_address,
+                page_count,
+                permissions,
+            },
+        );
+        let guards = [
+            (0, 512),
+            (loader_stack - page_size, 1),
+            (stack_top, 1),
+            (base - page_size, 1),
+            (base + arena_pages * page_size, 1),
+        ]
+        .map(|(virtual_address, page_count)| reserved_request {
+            virtual_address,
+            page_count,
+        });
+        let plan = mapping_plan::new(
+            &requests,
+            &guards[..if guarded { 5 } else { 4 }],
+            mapping_budget {
+                data_pages: code_pages + 2 + arena_pages + stack_pages,
+                table_frames: 8,
+            },
+        )
+        .unwrap();
+        let residency = program_residency(&plan, 9).unwrap();
+        staged_mapping::new_resident(plan, residency).unwrap()
+    }
+
+    fn manifest_loader_owner(base: u64) -> prepared_launch {
+        let mapping = manifest_loader_mapping(base, [5, 32, 8], rw, true);
+        let admission =
+            user_entry_plan::new(mapping.plan(), 0, 5 * page_size, code_base, 3, stack_top)
+                .unwrap();
+        prepared_launch::new_with_native_arena(
+            mapping,
+            admission,
+            base,
+            super::super::arena_profile::arena_profile::manifest_loader,
         )
     }
 
@@ -2151,8 +2648,145 @@ mod tests {
             // native profile would report 32 KiB.
             assert_eq!(owner.arena_extent(), Some((base, 64 * 1024)));
             assert_eq!(owner.mapping_count(), 4);
-            assert_eq!(owner.expected_code_pages, 1);
+            assert_eq!(owner.expected_code_pages, 2);
+            assert_eq!(owner.mapping().retained_leases(), 5);
+            assert_eq!(allocator.accounting().data_owned, 22);
+            assert_eq!(allocator.accounting().table_owned, 9);
+            assert_eq!(initial.free - allocator.accounting().free, 31);
             // SAFETY: Cancellation must reclaim everything prepare acquired.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
+    }
+
+    #[test]
+    fn manifest_loader_owns_exact_memory_and_clears_dirty_arena_and_stack() {
+        for base in [0x804000, 0x828000] {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let mut tasks = task_table::new();
+            let mut owner = manifest_loader_owner(base);
+            // SAFETY: Isolated modeled inactive memory, no hardware accesses.
+            unsafe { owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| true) }
+                .unwrap();
+            assert_eq!(owner.arena_extent(), Some((base, 128 * 1024)));
+            assert_eq!(owner.mapping_count(), 4);
+            assert_eq!(owner.expected_code_pages, 5);
+            assert_eq!(owner.stack_pages(), 8);
+            assert_eq!(owner.mapping().retained_leases(), 5);
+            assert_eq!(allocator.accounting().data_owned, 47);
+            assert_eq!(allocator.accounting().table_owned, 9);
+            assert_eq!(initial.free - allocator.accounting().free, 56);
+            assert!(program_residency(owner.mapping().plan(), 9).is_ok());
+            assert!(matches!(
+                program_residency(owner.mapping().plan(), 8),
+                Err(resident_error::table_budget_exhausted)
+            ));
+            let arena = memory
+                .range(owner.mapping().data_range(2).unwrap())
+                .unwrap();
+            let stack = memory
+                .range(owner.mapping().data_range(3).unwrap())
+                .unwrap();
+            assert_eq!(arena.len() * 8, 128 * 1024);
+            assert_eq!(stack.len() * 8, 32 * 1024);
+            assert!(memory.words[arena.clone()].iter().all(|word| *word == 0));
+            assert!(memory.words[stack.clone()].iter().all(|word| *word == 0));
+            memory.words[arena.clone()].fill(0x4d41_4e49_4645_5354);
+            memory.words[stack.clone()].fill(0x5354_4143_4b5f_4c44);
+            // SAFETY: Cancellation retains and clears the complete owned spans.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+            assert!(memory.words[arena].iter().all(|word| *word == 0));
+            assert!(memory.words[stack].iter().all(|word| *word == 0));
+        }
+    }
+
+    #[test]
+    fn manifest_loader_refuses_wrong_geometry_and_unselected_wide_profiles_before_allocation() {
+        for variant in 0..22 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let initial_circles = circles.accounting();
+            let mut tasks = task_table::new();
+            let base = 0x804000;
+            let widths = match variant {
+                0 => [2, 32, 8],
+                1 => [8, 32, 8],
+                2 => [4, 32, 8],
+                3 => [6, 32, 8],
+                4 => [5, 31, 8],
+                5 => [5, 33, 8],
+                6 => [5, 32, 7],
+                7 => [5, 32, 9],
+                _ => [5, 32, 8],
+            };
+            let permissions = match variant {
+                8 => page_permissions {
+                    writable: false,
+                    ..rw
+                },
+                9 => rx,
+                _ => rw,
+            };
+            let mapping = manifest_loader_mapping(base, widths, permissions, variant != 10);
+            let admission = if variant == 21 {
+                let wider = manifest_loader_mapping(base, [6, 32, 8], rw, true);
+                user_entry_plan::new(wider.plan(), 0, 5 * page_size + 1, code_base, 3, stack_top)
+                    .unwrap()
+            } else {
+                let initial_stack = if variant == 20 {
+                    stack_top - 16
+                } else {
+                    stack_top
+                };
+                user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, initial_stack).unwrap()
+            };
+            let mut owner = prepared_launch::new_with_native_arena(
+                mapping,
+                admission,
+                base,
+                super::super::arena_profile::arena_profile::manifest_loader,
+            );
+            match variant {
+                11 => owner.expected_code_pages = 8,
+                12 => owner.arena_kind = None,
+                13 => owner.arena_base = None,
+                14 => {
+                    owner.arena_base = None;
+                    owner.arena_kind = None;
+                }
+                15 => owner.arena_kind = Some(super::super::arena_profile::arena_profile::program),
+                16 => {
+                    owner.arena_kind =
+                        Some(super::super::arena_profile::arena_profile::native_application)
+                }
+                17 => owner.workspace_profile = true,
+                18 => owner.mixed_workspace_profile = true,
+                19 => owner.arena_base = Some(0x818000),
+                _ => {}
+            }
+            // SAFETY: Invalid inert geometry must reject before access or allocation.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid manifest loader populated")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(circles.accounting(), initial_circles);
+            assert_eq!(tasks.active_count(), 0);
+            // SAFETY: Rejected preparation published no execution consumer.
             unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
             assert_released(&owner, &allocator, initial, &tasks, &circles);
         }
@@ -2173,6 +2807,76 @@ mod tests {
             program_residency(plan, 8),
             Err(resident_error::table_budget_exhausted)
         ));
+    }
+
+    #[test]
+    fn two_program_code_pages_require_exact_mapping_width_and_retained_kind() {
+        for variant in 0..13 {
+            let mut ledger = [0; frame_count / 4];
+            let mut allocator = allocator(&mut ledger);
+            let initial = allocator.accounting();
+            let mut memory = fake_memory::new();
+            let mut circles = circle_table::new_native_arenas();
+            let initial_circles = circles.accounting();
+            let mut tasks = task_table::new();
+            let base = 0x804000;
+            let pages = match variant {
+                0 => 1,
+                1 => 3,
+                2 => 8,
+                _ => 2,
+            };
+            let mapping = program_arena_mapping_with_code_pages(base, rw, pages);
+            let admission = if variant == 12 {
+                let wider = program_arena_mapping_with_code_pages(base, rw, 3);
+                user_entry_plan::new(wider.plan(), 0, 2 * page_size + 1, code_base, 3, stack_top)
+                    .unwrap()
+            } else {
+                user_entry_plan::new(mapping.plan(), 0, 4, code_base, 3, stack_top).unwrap()
+            };
+            let mut owner = prepared_launch::new_with_native_arena(
+                mapping,
+                admission,
+                base,
+                super::super::arena_profile::arena_profile::program,
+            );
+            match variant {
+                3 => owner.expected_code_pages = 1,
+                4 => owner.expected_code_pages = 3,
+                5 => owner.expected_code_pages = 8,
+                6 => owner.arena_kind = None,
+                7 => {
+                    owner.arena_kind =
+                        Some(super::super::arena_profile::arena_profile::native_application);
+                }
+                8 => owner.arena_base = None,
+                9 => {
+                    owner.arena_base = None;
+                    owner.arena_kind = None;
+                }
+                10 => owner.workspace_profile = true,
+                11 => owner.mixed_workspace_profile = true,
+                _ => {}
+            }
+            // SAFETY: Wrong geometry or retained selection must fail before
+            // memory access, allocation or publication of any lifecycle child.
+            assert_eq!(
+                unsafe {
+                    owner.prepare(&mut allocator, &mut memory, &mut circles, |_, _| {
+                        panic!("invalid program code profile populated")
+                    })
+                },
+                Err(launch_error::invalid_profile),
+                "variant {variant}"
+            );
+            assert_eq!(allocator.accounting(), initial);
+            assert_eq!((memory.clears, memory.writes, memory.reads), (0, 0, 0));
+            assert_eq!(circles.accounting(), initial_circles);
+            assert_eq!(tasks.active_count(), 0);
+            // SAFETY: Rejected preparation acquired no execution consumers.
+            unsafe { owner.cancel(&mut allocator, &mut memory, &mut tasks, &mut circles) }.unwrap();
+            assert_released(&owner, &allocator, initial, &tasks, &circles);
+        }
     }
 
     #[test]

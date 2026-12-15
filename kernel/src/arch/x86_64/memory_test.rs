@@ -233,6 +233,7 @@ fn run_with_allocator(
     super::owned_mapping_test::run(allocator, kernel_cr3);
     super::active_mapping_test::run(allocator, kernel_cr3);
     super::user_mapping_test::run(allocator, kernel_cr3);
+    super::zero_backing_test::run(allocator, kernel_cr3);
     Ok(())
 }
 

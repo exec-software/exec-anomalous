@@ -1,24 +1,92 @@
 //! Inert geometry for replacing read-only permissions within a retained source.
 //!
-//! This experimental twelve-word shape is not a stabilized ABI and has no
-//! native operation number or transport. All inputs and constructors are public
+//! This experimental twelve-word shape is not a stabilized ABI. Operation 30
+//! carries a pointer to exactly 96 little-endian bytes, copied in full before
+//! decoding or mutation. All inputs and constructors are public
 //! metadata: decoding authenticates neither a live owner nor an immutable source.
 //! Repeated decoding is permitted and does not consume a pending invocation.
-//! A future controller must separately authenticate the current veil, suspended
+//! The embedding controller must separately authenticate the current veil, suspended
 //! caller, source and mapping owners, and the complete current permission state.
 //! The current sealed call, saved frame and mutation epoch are not represented
-//! by these words and must be bound separately before any future effect.
+//! by these words and must be bound separately before any effect.
 //! It must retain those owners through mutation, uncertainty and withdrawal.
 //! This module neither changes permissions nor authorizes caller resumption.
 
 use crate::native_status;
-use crate::source_mapping::{page_size, source_mapping_request, user_read_only};
+use crate::source_mapping::{
+    page_size, source_mapping_request, user_address_limit, user_read_only,
+};
 use crate::source_mapping_lifetime::source_mapping_handle;
 use crate::source_read::source_binding;
 
 /// User-readable and executable, never writable. No other rights are admitted.
 pub const user_read_execute: u64 = 5;
 pub const execute_word_count: usize = 12;
+pub const execute_byte_count: usize = execute_word_count * 8;
+pub const source_mapping_execute_operation: u64 = 30;
+
+/// Bounded transport metadata. The pointer is in the current native service's
+/// address space; decoding does not inspect memory or authenticate its owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct source_mapping_execute_call {
+    sequence: u64,
+    address: u64,
+}
+
+impl source_mapping_execute_call {
+    pub fn decode(current_sequence: u64, arguments: [u64; 6]) -> Result<Self, native_status> {
+        let [
+            sequence,
+            address,
+            length,
+            reserved_a,
+            reserved_b,
+            reserved_c,
+        ] = arguments;
+        if current_sequence == 0
+            || sequence != current_sequence
+            || address == 0
+            || length != execute_byte_count as u64
+            || address
+                .checked_add(length)
+                .is_none_or(|end| end > user_address_limit)
+            || reserved_a != 0
+            || reserved_b != 0
+            || reserved_c != 0
+        {
+            return Err(native_status::invalid);
+        }
+        Ok(Self { sequence, address })
+    }
+
+    pub const fn sequence(self) -> u64 {
+        self.sequence
+    }
+
+    pub const fn address(self) -> u64 {
+        self.address
+    }
+
+    pub const fn arguments(self) -> [u64; 6] {
+        [
+            self.sequence,
+            self.address,
+            execute_byte_count as u64,
+            0,
+            0,
+            0,
+        ]
+    }
+}
+
+/// Decode a complete private copy, never a userspace slice or a partial prefix.
+pub fn execute_words(bytes: [u8; execute_byte_count]) -> [u64; execute_word_count] {
+    let mut words = [0; execute_word_count];
+    for (word, bytes) in words.iter_mut().zip(bytes.chunks_exact(8)) {
+        *word = u64::from_le_bytes(bytes.try_into().expect("eight-byte word"));
+    }
+    words
+}
 
 /// Correlated creation observations, not a retained owner or capability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,6 +256,55 @@ mod tests {
     use super::*;
     use crate::source_mapping::user_address_limit;
     use crate::source_read::source_grant;
+
+    #[test]
+    fn execute_transport_requires_complete_bounded_copy_and_current_sequence() {
+        let sequence = (1 << 32) | 12;
+        let arguments = [sequence, user_address_limit - 96, 96, 0, 0, 0];
+        let call = source_mapping_execute_call::decode(sequence, arguments).unwrap();
+        assert_eq!(call.arguments(), arguments);
+        assert_eq!(call.address(), user_address_limit - 96);
+        assert_eq!(call.sequence(), sequence);
+        for (slot, value) in [
+            (0, 0),
+            (0, 12),
+            (0, sequence - 1),
+            (1, 0),
+            (1, user_address_limit - 95),
+            (1, u64::MAX - 10),
+            (2, 0),
+            (2, 95),
+            (2, 97),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+        ] {
+            let mut invalid = arguments;
+            invalid[slot] = value;
+            assert_eq!(
+                source_mapping_execute_call::decode(sequence, invalid),
+                Err(native_status::invalid)
+            );
+        }
+        assert_eq!(
+            source_mapping_execute_call::decode(0, [0, 4096, 96, 0, 0, 0]),
+            Err(native_status::invalid)
+        );
+    }
+
+    #[test]
+    fn execute_transport_keeps_all_twelve_little_endian_words() {
+        let words = core::array::from_fn::<_, execute_word_count, _>(|i| {
+            0x8070_6050_4030_2010u64.wrapping_add(i as u64)
+        });
+        let mut bytes = [0; execute_byte_count];
+        for (word, destination) in words.iter().zip(bytes.chunks_exact_mut(8)) {
+            destination.copy_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(execute_words(bytes), words);
+        bytes[95] ^= 0x80;
+        assert_ne!(execute_words(bytes), words);
+    }
 
     fn binding() -> source_binding {
         source_binding::new(source_grant, 2_190_608, 0x1234).unwrap()

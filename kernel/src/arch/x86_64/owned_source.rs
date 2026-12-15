@@ -72,7 +72,12 @@ enum source_phase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum source_origin {
     task(task_identity),
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_program_test",
+        feature = "native_manifest_test",
+        feature = "linux_loader_entry_test"
+    ))]
     provisioned(core::num::NonZeroU64),
 }
 
@@ -119,7 +124,12 @@ impl owned_source {
     /// The caller is the explicitly selected boot provisioning controller, has
     /// assigned a fresh nonzero grant and retains the owner through cleanup.
     /// It must not attribute these bytes to a task or permit task upload APIs.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_program_test",
+        feature = "native_manifest_test",
+        feature = "linux_loader_entry_test"
+    ))]
     pub(super) unsafe fn new_provisioned(
         grant: u64,
         length: u64,
@@ -221,7 +231,12 @@ impl owned_source {
     /// The selected privileged controller supplies nonaliasing kernel bytes;
     /// it retains the independent source lease and physical-access owner under
     /// sole-BSP IF-clear/NMI-masked exclusion. This is not a task upload gate.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_program_test",
+        feature = "native_manifest_test",
+        feature = "linux_loader_entry_test"
+    ))]
     pub(super) unsafe fn append_provisioned(
         &mut self,
         grant: u64,
@@ -300,7 +315,12 @@ impl owned_source {
     /// Only the selected privileged provisioning controller may seal this
     /// source after checking its complete external-input contract. IF is clear
     /// and no importer or consumer can concurrently access the retained owner.
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_program_test",
+        feature = "native_manifest_test",
+        feature = "linux_loader_entry_test"
+    ))]
     pub(super) unsafe fn seal_provisioned(&mut self, grant: u64) -> Result<(), source_error> {
         self.validate_provisioned(grant)?;
         self.seal_complete()
@@ -324,6 +344,25 @@ impl owned_source {
         }
         self.owned_range()?;
         Ok(sealed_source_reader { owner: self })
+    }
+
+    /// Revalidate the sealed source against the authentic allocator while its
+    /// lexical reader and all destination owners remain retained. Numeric grant
+    /// equality or a readable physical range cannot establish allocator lineage.
+    #[cfg(feature = "linux_loader_entry_test")]
+    pub(super) fn verify_sealed_binding(
+        &self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<(), source_error> {
+        self.reader()?;
+        let retained = self.storage.as_ref().ok_or(source_error::invalid_state)?;
+        if !allocator
+            .is_bound(&retained.lease)
+            .map_err(source_error::frame)?
+        {
+            return Err(source_error::invalid_binding);
+        }
+        Ok(())
     }
 
     /// Withdraw access before the first fallible clear. A failed release keeps
@@ -377,7 +416,12 @@ impl owned_source {
     pub(super) const fn uploader(&self) -> Option<task_identity> {
         match self.origin {
             source_origin::task(identity) => Some(identity),
-            #[cfg(any(test, feature = "linux_loader_entry_test"))]
+            #[cfg(any(
+                test,
+                feature = "native_program_test",
+                feature = "native_manifest_test",
+                feature = "linux_loader_entry_test"
+            ))]
             source_origin::provisioned(_) => None,
         }
     }
@@ -414,7 +458,12 @@ impl owned_source {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "linux_loader_entry_test"))]
+    #[cfg(any(
+        test,
+        feature = "native_program_test",
+        feature = "native_manifest_test",
+        feature = "linux_loader_entry_test"
+    ))]
     fn validate_provisioned(&self, grant: u64) -> Result<(), source_error> {
         match self.origin {
             source_origin::provisioned(expected)
@@ -462,6 +511,18 @@ impl owned_source {
 }
 
 impl sealed_source_reader<'_> {
+    /// Revalidate this actual sealed lease against the retained mappings' own
+    /// allocator before inspecting physical independence. The returned extent
+    /// is geometry only: it grants no direct access or cleanup authority.
+    #[cfg(feature = "linux_loader_entry_test")]
+    pub(super) fn verified_retained_range(
+        &self,
+        allocator: &frame_allocator<'_>,
+    ) -> Result<physical_range, source_error> {
+        self.owner.verify_sealed_binding(allocator)?;
+        self.owner.owned_range()
+    }
+
     pub(super) const fn length(&self) -> u64 {
         self.owner.length
     }
@@ -1224,5 +1285,70 @@ mod tests {
                 Err(source_error::invalid_budget)
             ));
         }
+    }
+    #[cfg(feature = "linux_loader_entry_test")]
+    #[test]
+    fn sealed_binding_revalidation_requires_original_allocator_and_retained_sealed_lease() {
+        let mut ledger = [0; frames / 4];
+        let mut allocator = allocator(&mut ledger);
+        let mut foreign_ledger = [0; frames / 4];
+        let foreign = self::allocator(&mut foreign_ledger);
+        let initial = allocator.accounting();
+        let mut memory = fake_memory::new();
+        let mut owner = source(3);
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        // SAFETY: Private model RAM and one genuine allocator; source bytes do
+        // not alias their destination and no consumer survives the test.
+        unsafe {
+            owner.allocate(&mut allocator, &mut memory).unwrap();
+            owner
+                .append(uploader(), grant, 0, b"rx!", &mut memory)
+                .unwrap();
+        }
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        owner.seal(uploader(), grant).unwrap();
+        assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        let reader = owner.reader().unwrap();
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            owner.retained_range().ok_or(source_error::invalid_state)
+        );
+        assert!(matches!(
+            owner.verify_sealed_binding(&foreign),
+            Err(source_error::frame(_))
+        ));
+        assert!(matches!(
+            reader.verified_retained_range(&foreign),
+            Err(source_error::frame(_))
+        ));
+        let retained = owner.storage.as_ref().unwrap();
+        allocator.unbind(&retained.lease).unwrap();
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_binding)
+        );
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            Err(source_error::invalid_binding)
+        );
+        allocator.bind(&retained.lease).unwrap();
+        assert_eq!(owner.verify_sealed_binding(&allocator), Ok(()));
+        assert_eq!(
+            reader.verified_retained_range(&allocator),
+            owner.retained_range().ok_or(source_error::invalid_state)
+        );
+        // SAFETY: Reader borrows ended and the same real owner/allocator remain.
+        unsafe { owner.cleanup(&mut allocator, &mut memory) }.unwrap();
+        assert_eq!(
+            owner.verify_sealed_binding(&allocator),
+            Err(source_error::invalid_state)
+        );
+        assert_eq!(allocator.accounting(), initial);
     }
 }
