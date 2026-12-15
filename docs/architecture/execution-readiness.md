@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded entropy (2026-12-15)
+
+Host profile 52 runs unchanged `entropy.matrix` through the verified
+SDK random and text wrappers. The host grants an explicit bounded
+entropy provider and reproduces SDK output with deterministic fills.
+Raw conformance reaches 44 of 45 invocations across 37 of 38 roots.
+All 45 unchanged editions refuse packaged admission.
+[ADR 0170](../adr/0170-qualify-bounded-nil-entropy.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Entropy%20Log.md)
+
 ## Bounded telemetry relay (2026-12-15)
 
 Host profile 51 runs unchanged `telemetry-relay.matrix` using the

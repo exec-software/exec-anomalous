@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 52 runs unchanged `entropy.matrix` using a bounded host
+entropy provider and verified SDK Result wrappers. Raw Matrix
+conformance reaches 44 of 45 invocations across 37 of 38 roots.
+[ADR 0170](../../docs/adr/0170-qualify-bounded-nil-entropy.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Entropy%20Log.md)
+
 Host profile 51 runs unchanged `telemetry-relay.matrix` with typed
 globals, nominal layouts, a three-edge class branch and existing
 console and time services. Raw Matrix conformance reaches 43 of 45

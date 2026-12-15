@@ -3,7 +3,7 @@
 
 use crate::{console_sink, execution, flow};
 #[cfg(not(target_os = "none"))]
-use crate::{monotonic_clock, time_provider};
+use crate::{entropy_provider, monotonic_clock, time_provider};
 use anomalous_program_flow::conformance::checked_edition;
 
 /// Execute a raw validation witness using bounded dispatch and the supplied
@@ -71,5 +71,24 @@ pub fn execute_with_time<'a>(
         budget,
         workspace,
         flow::services::time(sink, time),
+    )
+}
+
+/// Execute a raw host witness with an explicit source of entropy.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_entropy<'a>(
+    checked: &checked_edition<'a, '_>,
+    budget: flow::limits,
+    workspace: &mut flow::execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    entropy: &mut impl entropy_provider,
+) -> execution {
+    flow::execute_checked(
+        checked.program(),
+        checked.identity(),
+        checked.granted_services(),
+        budget,
+        workspace,
+        flow::services::entropy(sink, entropy),
     )
 }

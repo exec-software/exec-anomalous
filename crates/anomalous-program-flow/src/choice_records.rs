@@ -114,6 +114,15 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
 }
 
 pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<choice<'_>>, error> {
+    #[cfg(not(target_os = "none"))]
+    if syntax.bundled_entropy()
+        && matches!(
+            name,
+            super::bundled_entropy::text_result | i64_result_schema
+        )
+    {
+        return schema(name, syntax);
+    }
     if syntax.chat_json_decoder() {
         match name {
             value_option_result_signature => return Ok(Some(value_option_result)),

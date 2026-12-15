@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-51 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-52 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -152,6 +152,8 @@ enum edition_syntax {
     text_bundled_guide_constructs,
     #[cfg(not(target_os = "none"))]
     text_telemetry_relay,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_entropy,
 }
 
 impl edition_syntax {
@@ -188,6 +190,16 @@ impl edition_syntax {
             Self::text_telemetry_relay => true,
             _ => false,
         }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn bundled_entropy(self) -> bool {
+        matches!(self, Self::text_bundled_entropy)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn verifies_catalogue(self) -> bool {
+        self.bundled_contracts() || self.bundled_entropy()
     }
 
     #[cfg(not(target_os = "none"))]
@@ -238,6 +250,8 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_entropy => bundled_entropy::entropy_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_telemetry_relay => telemetry_relay::telemetry_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -1078,6 +1092,10 @@ pub mod bundled_guide_constructs;
 #[cfg(not(target_os = "none"))]
 pub mod telemetry_relay;
 
+/// Explicit profile-52 host admission for the bounded bundled entropy edition.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_entropy;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1152,6 +1170,15 @@ pub enum scalar_cast {
     float_identity,
 }
 
+/// Exact provider operations exposed by the verified entropy wrappers.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum entropy_form {
+    bytes,
+    hex,
+    below,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum operation {
     integer(i64),
@@ -1169,6 +1196,12 @@ pub enum operation {
     text_byte_length,
     /// Consume an integer and return its one-byte text, or empty text out of range.
     text_from_byte,
+    /// Consume an integer and form the wrapper's declared Result layout.
+    #[cfg(not(target_os = "none"))]
+    entropy {
+        form: entropy_form,
+        layout: u8,
+    },
     /// Consume an integer Unicode scalar and return its UTF-8 bytes.
     #[cfg(not(target_os = "none"))]
     convert_i32_to_char,
@@ -1273,6 +1306,9 @@ pub enum operation {
     global_load(usize),
     global_store(usize),
     integer_text,
+    /// Format a validated boolean as the NIL integer spelling zero or one.
+    #[cfg(not(target_os = "none"))]
+    boolean_text,
     binary {
         opcode: &'static str,
         width: &'static str,
@@ -1848,8 +1884,11 @@ impl<'a> validation_workspace<'a> {
             return Err(error::syntax);
         }
         #[cfg(not(target_os = "none"))]
-        if syntax.bundled_contracts() {
+        if syntax.verifies_catalogue() {
             self.contracts_catalogue = match syntax {
+                edition_syntax::text_bundled_entropy => {
+                    contracts_catalogue::catalogue::scan_entropy(text)
+                }
                 edition_syntax::text_bundled_guide_constructs => {
                     contracts_catalogue::catalogue::scan_guide_constructs(text)
                 }
@@ -1895,7 +1934,7 @@ impl<'a> validation_workspace<'a> {
         for (line_number, raw) in lines {
             #[cfg(not(target_os = "none"))]
             if (syntax.context_interop() && self.context_declarations.skip_line(line_number))
-                || (syntax.bundled_contracts() && self.contracts_catalogue.skip_line(line_number))
+                || (syntax.verifies_catalogue() && self.contracts_catalogue.skip_line(line_number))
             {
                 if !module
                     || active.is_some()
@@ -1915,7 +1954,7 @@ impl<'a> validation_workspace<'a> {
                 continue;
             }
             #[cfg(not(target_os = "none"))]
-            if syntax.bundled_contracts() && self.denies_catalogue_reference(line) {
+            if syntax.verifies_catalogue() && self.denies_catalogue_reference(line) {
                 return Err(error::unsupported);
             }
             #[cfg(not(target_os = "none"))]
@@ -2464,6 +2503,17 @@ impl<'a> validation_workspace<'a> {
             #[cfg(target_os = "none")]
             false
         };
+        let entropy_wrapper_operation = {
+            #[cfg(not(target_os = "none"))]
+            {
+                syntax.bundled_entropy()
+                    && self
+                        .contracts_catalogue
+                        .entropy_operation_line(physical_line - 1)
+            }
+            #[cfg(target_os = "none")]
+            false
+        };
         let operation = match fields {
             ["PUSH_CONST", value] if profile.typed_scalar_forms() => typed_scalars::literal(value)?,
             ["PUSH_CONST", value] => operation::integer(integer_literal(value, profile)?),
@@ -2554,11 +2604,17 @@ impl<'a> validation_workspace<'a> {
                 width: "i64",
             },
             ["STR_CONCAT"] if profile.text_forms() => operation::concat,
-            ["STRLEN"] if syntax.text_byte_ops() || bundled_byte_operation => {
+            ["STRLEN"]
+                if syntax.text_byte_ops()
+                    || bundled_byte_operation
+                    || entropy_wrapper_operation =>
+            {
                 operation::text_byte_length
             }
             ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"]
-                if syntax.text_byte_ops() || bundled_byte_operation =>
+                if syntax.text_byte_ops()
+                    || bundled_byte_operation
+                    || entropy_wrapper_operation =>
             {
                 operation::text_byte_at
             }
@@ -2575,6 +2631,27 @@ impl<'a> validation_workspace<'a> {
                 "1",
                 "i64",
             ] if bundled_byte_operation => operation::convert_i32_to_char,
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                name @ ("random.bytes" | "random.hex" | "random.below"),
+                "1",
+                result,
+            ] if entropy_wrapper_operation => {
+                let (form, expected) = match *name {
+                    "random.bytes" => (entropy_form::bytes, bundled_entropy::text_result),
+                    "random.hex" => (entropy_form::hex, bundled_entropy::text_result),
+                    _ => (entropy_form::below, choice_records::i64_result_schema),
+                };
+                if *result != expected {
+                    return Err(error::unsupported);
+                }
+                operation::entropy {
+                    form,
+                    layout: self.enum_reference(result, profile, syntax)?,
+                }
+            }
             [
                 "INTEROP_CALL",
                 "intrinsic",
@@ -2933,6 +3010,8 @@ impl<'a> validation_workspace<'a> {
             operation::wall_clock_read => self.plan.authority |= authority::wall_clock_read,
             #[cfg(not(target_os = "none"))]
             operation::sleep => self.plan.authority |= authority::sleep,
+            #[cfg(not(target_os = "none"))]
+            operation::entropy { .. } => self.plan.authority |= authority::entropy_read,
             _ => {}
         }
         self.plan.instructions[pc] = instruction {
@@ -2967,7 +3046,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::text_bundled_byte_access
                     | edition_syntax::text_bundled_extensions
                     | edition_syntax::text_bundled_guide_constructs
-                    | edition_syntax::text_telemetry_relay,
+                    | edition_syntax::text_telemetry_relay
+                    | edition_syntax::text_bundled_entropy,
                     line,
                 ) => line,
             },
@@ -3627,8 +3707,26 @@ impl<'a> validation_workspace<'a> {
                     operation::global_store(_) => {
                         state.integer()?;
                     }
+                    #[cfg(not(target_os = "none"))]
+                    operation::integer_text if syntax.bundled_entropy() => {
+                        match state.pop()? {
+                            kind::integer => {}
+                            kind::boolean => {
+                                self.plan.instructions[pc].operation = operation::boolean_text;
+                            }
+                            _ => return Err(error::syntax),
+                        }
+                        state.push(kind::text)?;
+                    }
                     operation::integer_text => {
                         state.integer()?;
+                        state.push(kind::text)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::boolean_text => {
+                        if state.pop()? != kind::boolean {
+                            return Err(error::syntax);
+                        }
                         state.push(kind::text)?;
                     }
                     operation::text(_) => state.push(kind::text)?,
@@ -3725,6 +3823,11 @@ impl<'a> validation_workspace<'a> {
                     operation::text_from_byte => {
                         state.integer()?;
                         state.push(kind::text)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::entropy { layout, .. } => {
+                        state.integer()?;
+                        state.push(kind::enumeration(layout))?;
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::convert_i32_to_char => {
@@ -3929,6 +4032,11 @@ impl<'a> validation_workspace<'a> {
                                 }
                                 match self.plan.instructions[pc + 1].operation {
                                     operation::scalar_cast(scalar_cast::boolean) => {}
+                                    #[cfg(not(target_os = "none"))]
+                                    operation::not
+                                        if syntax.bundled_entropy()
+                                            && self.plan.functions[owner].local_names[index]
+                                                .starts_with("$ny.temp.logical_or.") => {}
                                     // Local identifiers already require a canonical
                                     // counter. This adjacent branch consumes the
                                     // value immediately and accepts both runtime kinds.
@@ -4297,6 +4405,13 @@ fn admit_with<'a, 'w>(
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
         #[cfg(not(target_os = "none"))]
+        bundled_entropy::derivation_profile => {
+            authority::known
+                | authority::wall_clock_read
+                | authority::sleep
+                | authority::entropy_read
+        }
+        #[cfg(not(target_os = "none"))]
         binary_v3::monotonic_clock::derivation_profile => {
             authority::known | authority::monotonic_clock_read
         }
@@ -4649,6 +4764,14 @@ fn instruction_fields(
                 "1",
                 choice_records::i64_result_schema,
             ] if syntax.chat_json_decoder() => Some(4),
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "random.bytes" | "random.hex" | "random.below",
+                "1",
+                bundled_entropy::text_result | choice_records::i64_result_schema,
+            ] if syntax.bundled_entropy() => Some(4),
             _ => None,
         };
         if !profile.choice_record_forms()
