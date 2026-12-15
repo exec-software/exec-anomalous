@@ -406,6 +406,14 @@ mod owned_tls_fixture;
 mod owned_tls_runtime;
 #[cfg(any(test, feature = "owned_workspace_test"))]
 mod owned_workspace_fault;
+#[cfg(all(
+    not(feature = "native_manifest_test"),
+    any(
+        feature = "native_program_test",
+        all(test, feature = "native_runtime_test")
+    )
+))]
+mod program_clock;
 #[cfg(any(feature = "native_program_test", feature = "native_manifest_test"))]
 mod program_console;
 #[cfg(any(feature = "native_program_test", feature = "native_manifest_test"))]

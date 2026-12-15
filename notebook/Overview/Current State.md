@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+The native program delivery vessel can now read the kernel's
+monotonic clock through a task-bound grant. The guest checks reply
+sequences and denial after forging the writable launch descriptor.
+The supervisor revokes the binding before task retirement.
+[ADR 0158](../../docs/adr/0158-qualify-task-bound-native-monotonic-clock.md) ·
+[Qualification log](../Development/2026-12-14%20Native%20Program%20Clock%20Log.md)
+
 Host profile 40 qualifies Antimatter's exact monotonic-clock call
 with a derived service grant and an injected provider. The retained
 two-read fixture matches the release VM. A standalone fixture also runs

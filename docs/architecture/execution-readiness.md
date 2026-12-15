@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Task-bound native monotonic clock (2026-12-14)
+
+The opt-in native program delivery profile now serves a scalar monotonic
+read from the kernel's PIT timebase. The supervisor binds the clock grant
+to the live task, checks its request sequence and revokes it before
+retirement. This qualifies the native clock transport for a future
+admitted NIL task.
+[ADR 0158](../adr/0158-qualify-task-bound-native-monotonic-clock.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20Native%20Program%20Clock%20Log.md)
+
 ## Bounded v3 monotonic clock (2026-12-14)
 
 Host profile 40 derives an explicit read grant for Antimatter's

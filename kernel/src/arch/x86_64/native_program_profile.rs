@@ -4,6 +4,7 @@
 //! its exact live task. Requests use bounded owned user-copy, complete text
 //! preflight, and a monotonic success sequence before any serial publication.
 //! Edition bytes are copied from a retained sealed source, never executed.
+//! Delivery can also read the granted BSP monotonic clock through the gate.
 //! The optional manifest specialization admits packages in userspace.
 //! Edition interpretation remains a separate qualification.
 //!
@@ -18,6 +19,8 @@ use super::super::arena_profile::program_arena_bases;
 #[path = "native_manifest_profile.rs"]
 mod manifest;
 use super::super::owned_execution::{owned_execution_group, user_data_base};
+#[cfg(not(feature = "native_manifest_test"))]
+use super::super::program_clock;
 use super::super::{linux_loader_source, program_console, program_edition};
 use super::*;
 use anomalous_native_runtime::{
@@ -98,7 +101,7 @@ const scenarios: [scenario_profile; 2] = [
     scenario_profile {
         base: program_arena_bases[0],
         console_handle: 0x62,
-        granted_services: service::console_write | service::file_read,
+        granted_services: service::console_write | service::file_read | service::clock_read,
         edition_handle: 0x41,
         edition_length,
         arguments: b"hello\0--once",
@@ -231,6 +234,12 @@ struct program {
     edition_source_reads: u64,
     allocator_service_borrows: u64,
     allocator_nested_denials: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock: program_clock::state,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_attempts: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_rejected: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -255,6 +264,16 @@ struct program_record {
     edition_source_reads: u64,
     allocator_service_borrows: u64,
     allocator_nested_denials: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_attempts: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_rejected: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_reads: u64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_first_ms: i64,
+    #[cfg(not(feature = "native_manifest_test"))]
+    clock_last_ms: i64,
 }
 
 impl program {
@@ -369,6 +388,11 @@ unsafe fn initialize_storage(
         ptr::addr_of_mut!((*pointer).edition_rejected).write(0);
         ptr::addr_of_mut!((*pointer).edition_source_reads).write(0);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).edition_scratch), 0, 1);
+        #[cfg(not(feature = "native_manifest_test"))]
+        {
+            ptr::addr_of_mut!((*pointer).clock_attempts).write(0);
+            ptr::addr_of_mut!((*pointer).clock_rejected).write(0);
+        }
     }
 }
 
@@ -569,6 +593,11 @@ fn initialize(
         )
         .unwrap_or_else(|_| fail("program_edition_binding"));
         ptr::addr_of_mut!((*pointer).edition).write(edition);
+        #[cfg(not(feature = "native_manifest_test"))]
+        ptr::addr_of_mut!((*pointer).clock).write(program_clock::state::new(
+            identity,
+            selected.granted_services & service::clock_read != 0,
+        ));
         &mut *pointer
     }
 }
@@ -707,7 +736,9 @@ fn run_program(
             } else {
                 (3, 3, 0, 0, 0)
             };
-        if state.calls != attempts + edition_attempts + 2
+        let (clock_attempts, clock_rejected, clock_reads) =
+            if scenario == 0 { (9, 7, 2) } else { (3, 3, 0) };
+        if state.calls != attempts + edition_attempts + clock_attempts + 2
             || state.exits != 1
             || state.invalid != 0
             || state.console_attempts != attempts
@@ -725,6 +756,13 @@ fn run_program(
             || state.allocator_nested_denials != if scenario == 0 { 1 } else { 0 }
             || !state.edition.is_closed()
             || state.edition_scratch.iter().any(|byte| *byte != 0)
+            || state.clock_attempts != clock_attempts
+            || state.clock_rejected != clock_rejected
+            || state.clock.last_sequence() != clock_reads
+            || state.clock.first_ms() < 0
+            || state.clock.last_ms() < state.clock.first_ms()
+            || (clock_reads == 0 && (state.clock.first_ms() != 0 || state.clock.last_ms() != 0))
+            || !state.clock.is_revoked()
         {
             fail("program_evidence");
         }
@@ -805,6 +843,16 @@ fn run_program(
         edition_source_reads: state.edition_source_reads,
         allocator_service_borrows: state.allocator_service_borrows,
         allocator_nested_denials: state.allocator_nested_denials,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_attempts: state.clock_attempts,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_rejected: state.clock_rejected,
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_reads: state.clock.last_sequence(),
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_first_ms: state.clock.first_ms(),
+        #[cfg(not(feature = "native_manifest_test"))]
+        clock_last_ms: state.clock.last_ms(),
     };
     let vendor = state.cpu.cpu_vendor();
     storage_busy.store(false, Ordering::Release);
@@ -944,6 +992,18 @@ impl program_edition::read_io for edition_access<'_> {
     }
 }
 
+fn saved_frame_matches(current: &scheduler_frame, entry: &scheduler_frame) -> bool {
+    // All 22 C-layout fields are initialized u64s with no padding.
+    const bytes: usize = 22 * 8;
+    const _: () = assert!(core::mem::size_of::<scheduler_frame>() == bytes);
+    // SAFETY: The two references cover complete initialized frames. Neither
+    // byte slice escapes, and the dispatcher excludes mutation during comparison.
+    unsafe {
+        core::slice::from_raw_parts(ptr::from_ref(current).cast::<u8>(), bytes)
+            == core::slice::from_raw_parts(ptr::from_ref(entry).cast::<u8>(), bytes)
+    }
+}
+
 pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
     let state = enter_dispatch();
     // SAFETY: Stable session exclusively owns the current aligned CPU image.
@@ -1049,16 +1109,8 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             let result = state
                 .edition
                 .read(request, &mut state.edition_scratch, &mut access);
-            // scheduler_frame is repr(C), all 22 words are initialized u64s,
-            // and the validated frame stays exclusively retained in this gate.
-            const _: () = assert!(core::mem::size_of::<scheduler_frame>() == 22 * 8);
-            // SAFETY: The exact authenticated saved frame and its initialized
-            // entry snapshot contain no padding; neither slice escapes.
-            let unchanged = unsafe {
-                core::slice::from_raw_parts(frame.cast::<u8>(), 22 * 8)
-                    == core::slice::from_raw_parts(ptr::from_ref(&value).cast::<u8>(), 22 * 8)
-            };
-            if !unchanged {
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
                 fail("program_edition_frame_changed");
             }
 
@@ -1070,12 +1122,41 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             }
             reply = (result.status, result.sequence, result.length);
         }
+        #[cfg(not(feature = "native_manifest_test"))]
+        anomalous_native_runtime::program_monotonic_clock_operation => {
+            state.clock_attempts += 1;
+            let request = program_clock::read_request {
+                caller: state.identity,
+                sequence: value.counter,
+                reserved: [
+                    value.destination_index,
+                    value.source_index,
+                    value.data,
+                    value.register_8,
+                ],
+            };
+            let result = state.clock.read(request, || {
+                // SAFETY: The authenticated sole-BSP gate holds the dispatch
+                // latch with IF clear. No other CPU or NMI accesses this clock.
+                Some(unsafe { crate::time::now_if_disabled() })
+            });
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("program_clock_frame_changed");
+            }
+            if result.status != program_status::ok {
+                state.clock_rejected += 1;
+            }
+            reply = (result.status, result.sequence, result.milliseconds as u64);
+        }
         5 => {
             if value.destination_index != 0 {
                 fail("program_user_status");
             }
             state.console.close();
             state.edition.close();
+            #[cfg(not(feature = "native_manifest_test"))]
+            state.clock.close();
             state.terminal = true;
             state.exits += 1;
             state
@@ -1084,8 +1165,7 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                 .unwrap_or_else(|_| fail("program_complete"));
             state.finish();
         }
-        // This experimental program profile exposes only startup, console
-        // output, bounded edition reads, and exit. Other operations carry no implicit service grant.
+        // Operations outside the selected profile carry no implicit grant.
         _ => {
             reply = (program_status::invalid, 0, 0);
             state.invalid += 1;
@@ -1163,7 +1243,7 @@ fn emit_program(
     let mut serial = serial_port::com1();
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":false,"console_transport":true,"edition_transport":true,"source_frames":3,"source_leases":1}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"{}","tasks":1,"scenarios":{},"code_pages":{},"descriptor_bytes":{},"arena_bytes":{},"mappings":4,"data_frames":{},"table_frames":{},"leases":{},"free_frames":{},"edition_mapped":false,"console_transport":true,"edition_transport":true,"clock_transport":true,"source_frames":3,"source_leases":1}}"#,
         vendor,
         scenarios.len(),
         program_code_pages,
@@ -1179,7 +1259,7 @@ fn emit_program(
         zeroed_bytes += record.zeroed_bytes;
         let _ = writeln!(
             serial,
-            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"console_transport":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{},"console_attempts":{},"console_writes":{},"console_rejected":{},"console_bytes":{},"console_last_sequence":{},"edition_granted":{},"edition_attempts":{},"edition_reads":{},"edition_rejected":{},"edition_read_bytes":{},"edition_last_sequence":{},"edition_source_reads":{},"allocator_service_borrows":{},"allocator_nested_denials":{}}}"#,
+            r#"{{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":{},"arena_base":{},"zeroed_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"granted_services":{},"console_granted":{},"console_transport":{},"argument_bytes":{},"edition_bytes":{},"grant_restated":{},"console_attempts":{},"console_writes":{},"console_rejected":{},"console_bytes":{},"console_last_sequence":{},"edition_granted":{},"edition_attempts":{},"edition_reads":{},"edition_rejected":{},"edition_read_bytes":{},"edition_last_sequence":{},"edition_source_reads":{},"allocator_service_borrows":{},"allocator_nested_denials":{},"clock_granted":{},"clock_attempts":{},"clock_reads":{},"clock_rejected":{},"clock_last_sequence":{},"clock_first_ms":{},"clock_last_ms":{}}}"#,
             scenario,
             scenarios[scenario].base,
             record.zeroed_bytes,
@@ -1207,11 +1287,18 @@ fn emit_program(
             record.edition_source_reads,
             record.allocator_service_borrows,
             record.allocator_nested_denials,
+            u64::from(record.granted[2] & service::clock_read != 0),
+            record.clock_attempts,
+            record.clock_reads,
+            record.clock_rejected,
+            record.clock_reads,
+            record.clock_first_ms,
+            record.clock_last_ms,
         );
     }
     let _ = writeln!(
         serial,
-        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
+        r#"{{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":{},"descriptor_bytes":{},"arena_bytes":{},"zeroed_bytes":{},"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust"}}"#,
         scenarios.len(),
         program_startup_size,
         arena_bytes,

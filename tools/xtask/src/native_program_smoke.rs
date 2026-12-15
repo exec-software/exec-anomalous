@@ -1,5 +1,6 @@
 //! Strict oracle for a program-bearing launch: one task, a 64 KiB arena, and
-//! an `ANPG` grant restated from inside it, console output and edition reads.
+//! an `ANPG` grant restated from inside it, console output, edition reads and
+//! monotonic clock reads.
 //!
 //! No framebuffer capture, deliberately. This proof's evidence is entirely in
 //! its serial transcript -- the kernel withdraws the aperture and presents
@@ -14,8 +15,8 @@ pub(super) const feature: &str = "native_program_test";
 const arena_bases: [u64; 2] = [0x804000, 0x818000];
 const arena_bytes: u64 = 64 * 1024;
 const descriptor_bytes: u64 = 256;
-/// Independently specified console-write and edition-read grant bits.
-const granted_services: u64 = 3;
+/// Independently specified console-write, edition-read and clock-read grant bits.
+const granted_services: u64 = 7;
 const edition_length: usize = 8195;
 const edition_fnv64: u64 = 0x84ca7df1efd6b401;
 const edition_item: &str = "opt/anomalous-program-edition";
@@ -104,7 +105,7 @@ pub(super) fn smoke() -> Result<(), String> {
     let large = run_size(&image.path, &source, "320M", &logs[1])?;
     verify_size_evidence(small, large)?;
     println!(
-        "program launch proved task-bound console output and bounded external edition reads at both arena bases, with checked replies, rejected requests, source cleanup and no edition execution, at 96M and 320M (free frames: {} -> {})",
+        "program launch proved task-bound console writes, bounded external edition reads and monotonic clock reads at both arena bases, with checked replies, rejected requests, source cleanup and zero edition executions, at 96M and 320M (free frames: {} -> {})",
         small.free_frames, large.free_frames
     );
     Ok(())
@@ -255,6 +256,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "native_program_profile",
         "program_console",
         "program_edition",
+        "program_clock",
         edition_item,
         "Native console: ready",
         "Native console: reply checked",
@@ -370,6 +372,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
             "edition_mapped",
             "console_transport",
             "edition_transport",
+            "clock_transport",
             "source_frames",
             "source_leases",
         ],
@@ -400,6 +403,7 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
     require_bool(&records[8], expected_events[8], "edition_mapped", false)?;
     require_bool(&records[8], expected_events[8], "console_transport", true)?;
     require_bool(&records[8], expected_events[8], "edition_transport", true)?;
+    require_bool(&records[8], expected_events[8], "clock_transport", true)?;
     for scenario in 0..2 {
         verify_scenario(
             &records[9 + scenario],
@@ -426,6 +430,11 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
             "edition_read_bytes",
             "edition_verified",
             "edition_frame_preserved",
+            "clock_reads",
+            "clock_rejected",
+            "clock_verified",
+            "clock_frame_preserved",
+            "clock_revoked",
             "source_released",
             "allocator_available",
             "resources_restored",
@@ -445,6 +454,8 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         ("edition_reads", 7),
         ("edition_rejected", 17),
         ("edition_read_bytes", 8203),
+        ("clock_reads", 2),
+        ("clock_rejected", 10),
     ] {
         require_number(&records[11], expected_events[11], field, value)?;
     }
@@ -457,6 +468,14 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
         "edition_frame_preserved",
         true,
     )?;
+    require_bool(&records[11], expected_events[11], "clock_verified", true)?;
+    require_bool(
+        &records[11],
+        expected_events[11],
+        "clock_frame_preserved",
+        true,
+    )?;
+    require_bool(&records[11], expected_events[11], "clock_revoked", true)?;
     require_bool(&records[11], expected_events[11], "source_released", true)?;
     require_bool(
         &records[11],
@@ -481,50 +500,68 @@ fn verify_records(transcript: &str) -> Result<run_evidence, String> {
 
 /// One scenario: a launch at one admitted base with one grant shape.
 ///
-/// Scenario 0 grants console output and edition reads with twelve argument
-/// bytes; scenario 1 grants neither and passes no arguments. The first commits
-/// two writes and seven reads (including EOF), while raw hostile calls prove
-/// refusal without publication or sequence consumption. The second rejects
-/// stale, absent and inert metadata handles. Neither executes an edition.
+/// Scenario 0 grants console output, edition reads and clock reads with twelve
+/// argument bytes. It commits two writes, seven edition reads (including EOF)
+/// and two clock reads. Scenario 1 passes no arguments or grants and rejects
+/// stale, absent and inert metadata handles. Both scenarios prove refusal
+/// without publication or sequence consumption and execute zero editions.
 /// `console_transport` is `true` only where the grant was present.
 fn verify_scenario(record: &structured_record, event: &str, scenario: usize) -> Result<(), String> {
-    let console = scenario == 0;
+    let granted = scenario == 0;
     let numbers = [
         ("scenario", scenario as u64),
         ("arena_base", arena_bases[scenario]),
         ("zeroed_bytes", arena_bytes),
-        ("calls", if console { 39 } else { 7 }),
-        ("console_attempts", if console { 16 } else { 2 }),
-        ("console_writes", if console { 2 } else { 0 }),
-        ("console_rejected", if console { 14 } else { 2 }),
-        ("console_bytes", if console { console_bytes } else { 0 }),
-        ("console_last_sequence", if console { 2 } else { 0 }),
-        ("edition_attempts", if console { 21 } else { 3 }),
-        ("edition_reads", if console { 7 } else { 0 }),
-        ("edition_rejected", if console { 14 } else { 3 }),
-        ("edition_read_bytes", if console { 8203 } else { 0 }),
-        ("edition_last_sequence", if console { 7 } else { 0 }),
-        ("edition_source_reads", if console { 5 } else { 0 }),
-        ("edition_granted", u64::from(console)),
-        ("allocator_service_borrows", if console { 2 } else { 0 }),
-        ("allocator_nested_denials", if console { 1 } else { 0 }),
+        ("calls", if granted { 48 } else { 10 }),
+        ("console_attempts", if granted { 16 } else { 2 }),
+        ("console_writes", if granted { 2 } else { 0 }),
+        ("console_rejected", if granted { 14 } else { 2 }),
+        ("console_bytes", if granted { console_bytes } else { 0 }),
+        ("console_last_sequence", if granted { 2 } else { 0 }),
+        ("edition_attempts", if granted { 21 } else { 3 }),
+        ("edition_reads", if granted { 7 } else { 0 }),
+        ("edition_rejected", if granted { 14 } else { 3 }),
+        ("edition_read_bytes", if granted { 8203 } else { 0 }),
+        ("edition_last_sequence", if granted { 7 } else { 0 }),
+        ("edition_source_reads", if granted { 5 } else { 0 }),
+        ("edition_granted", u64::from(granted)),
+        ("clock_granted", u64::from(granted)),
+        ("clock_attempts", if granted { 9 } else { 3 }),
+        ("clock_reads", if granted { 2 } else { 0 }),
+        ("clock_rejected", if granted { 7 } else { 3 }),
+        ("clock_last_sequence", if granted { 2 } else { 0 }),
+        ("allocator_service_borrows", if granted { 2 } else { 0 }),
+        ("allocator_nested_denials", if granted { 1 } else { 0 }),
         ("invalid", 0),
         ("exits", 1),
         (
             "granted_services",
-            if console { granted_services } else { 0 },
+            if granted { granted_services } else { 0 },
         ),
-        ("console_granted", u64::from(console)),
-        ("argument_bytes", if console { 12 } else { 0 }),
-        ("edition_bytes", if console { 8195 } else { 64 }),
+        ("console_granted", u64::from(granted)),
+        ("argument_bytes", if granted { 12 } else { 0 }),
+        ("edition_bytes", if granted { 8195 } else { 64 }),
     ];
     let mut fields = numbers.iter().map(|(f, _)| *f).collect::<Vec<_>>();
-    fields.extend(["timer_ticks", "grant_restated", "console_transport"]);
+    fields.extend([
+        "timer_ticks",
+        "grant_restated",
+        "console_transport",
+        "clock_first_ms",
+        "clock_last_ms",
+    ]);
     require_control_header(record, event, &fields)?;
     for (field, value) in numbers {
         require_number(record, event, field, value)?;
     }
-    require_bool(record, event, "console_transport", console)?;
+    require_bool(record, event, "console_transport", granted)?;
+    let clock_first = required_number(record, event, "clock_first_ms")?;
+    let clock_last = required_number(record, event, "clock_last_ms")?;
+    if clock_last > i64::MAX as u64 || clock_first > clock_last || (!granted && clock_last != 0) {
+        return Err(
+            "program launch clock samples disagree with the scenario grant or order".into(),
+        );
+    }
     if required_number(record, event, "timer_ticks")? > 10_000 {
         return Err("program launch timer bound exceeded".into());
     }
@@ -679,19 +716,19 @@ mod tests {
         lines.push("Native console: ready — ✓".to_owned());
         lines.push("Native console: reply checked".to_owned());
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":2,"descriptor_bytes":256,"arena_bytes":65536,"mappings":4,"data_frames":26,"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":false,"console_transport":true,"edition_transport":true,"source_frames":3,"source_leases":1}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.ready","level":"info","vendor":"GenuineIntel","tasks":1,"scenarios":2,"code_pages":2,"descriptor_bytes":256,"arena_bytes":65536,"mappings":4,"data_frames":26,"table_frames":9,"leases":6,"free_frames":20000,"edition_mapped":false,"console_transport":true,"edition_transport":true,"clock_transport":true,"source_frames":3,"source_leases":1}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":39,"console_attempts":16,"console_writes":2,"console_rejected":14,"console_bytes":60,"console_last_sequence":2,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":3,"console_granted":1,"console_transport":true,"argument_bytes":12,"edition_bytes":8195,"grant_restated":true,"edition_attempts":21,"edition_reads":7,"edition_rejected":14,"edition_read_bytes":8203,"edition_last_sequence":7,"edition_source_reads":5,"edition_granted":1,"allocator_service_borrows":2,"allocator_nested_denials":1}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":0,"arena_base":8404992,"zeroed_bytes":65536,"calls":48,"console_attempts":16,"console_writes":2,"console_rejected":14,"console_bytes":60,"console_last_sequence":2,"timer_ticks":3,"invalid":0,"exits":1,"granted_services":7,"console_granted":1,"console_transport":true,"argument_bytes":12,"edition_bytes":8195,"grant_restated":true,"edition_attempts":21,"edition_reads":7,"edition_rejected":14,"edition_read_bytes":8203,"edition_last_sequence":7,"edition_source_reads":5,"edition_granted":1,"clock_granted":1,"clock_attempts":9,"clock_reads":2,"clock_rejected":7,"clock_last_sequence":2,"clock_first_ms":11,"clock_last_ms":17,"allocator_service_borrows":2,"allocator_nested_denials":1}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":1,"arena_base":8486912,"zeroed_bytes":65536,"calls":7,"console_attempts":2,"console_writes":0,"console_rejected":2,"console_bytes":0,"console_last_sequence":0,"timer_ticks":0,"invalid":0,"exits":1,"granted_services":0,"console_granted":0,"console_transport":false,"argument_bytes":0,"edition_bytes":64,"grant_restated":true,"edition_attempts":3,"edition_reads":0,"edition_rejected":3,"edition_read_bytes":0,"edition_last_sequence":0,"edition_source_reads":0,"edition_granted":0,"allocator_service_borrows":0,"allocator_nested_denials":0}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.scenario","level":"info","scenario":1,"arena_base":8486912,"zeroed_bytes":65536,"calls":10,"console_attempts":2,"console_writes":0,"console_rejected":2,"console_bytes":0,"console_last_sequence":0,"timer_ticks":0,"invalid":0,"exits":1,"granted_services":0,"console_granted":0,"console_transport":false,"argument_bytes":0,"edition_bytes":64,"grant_restated":true,"edition_attempts":3,"edition_reads":0,"edition_rejected":3,"edition_read_bytes":0,"edition_last_sequence":0,"edition_source_reads":0,"edition_granted":0,"clock_granted":0,"clock_attempts":3,"clock_reads":0,"clock_rejected":3,"clock_last_sequence":0,"clock_first_ms":0,"clock_last_ms":0,"allocator_service_borrows":0,"allocator_nested_denials":0}"#
                 .to_owned(),
         );
         lines.push(
-            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust","edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"source_released":true,"allocator_available":true}"#
+            r#"{"schema":1,"event":"kernel.native_program_test.passed","level":"info","program_tasks":2,"descriptor_bytes":256,"arena_bytes":65536,"zeroed_bytes":131072,"grants_restated":true,"editions_executed":0,"console_writes":2,"console_rejected":16,"console_bytes":60,"console_verified":true,"resources_restored":true,"authority_revoked":true,"source_language":"rust","edition_reads":7,"edition_rejected":17,"edition_read_bytes":8203,"edition_verified":true,"edition_frame_preserved":true,"clock_reads":2,"clock_rejected":10,"clock_verified":true,"clock_frame_preserved":true,"clock_revoked":true,"source_released":true,"allocator_available":true}"#
                 .to_owned(),
         );
         lines.join("\n")
@@ -714,11 +751,12 @@ mod tests {
     }
 
     #[test]
-    fn normal_image_excludes_console_implementation_and_output() {
+    fn normal_image_excludes_program_transports_and_console_output() {
         assert!(verify_absent("ordinary_kernel", b"ordinary boot").is_ok());
         for marker in [
             "program_console::state::write",
             "program_edition::state::read",
+            "program_clock::state::read",
             "opt/anomalous-program-edition",
             "Native console: ready",
             "Native console: reply checked",
@@ -812,7 +850,7 @@ mod tests {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         // Lines: 0-7 boot, 8-9 console output, 10 ready, 11-12 scenarios,
-        // 13 passed. Every proof field, including console accounting, is exact.
+        // 13 passed. The exact-field checks also cover clock accounting.
         for index in 10..14 {
             let record = json_parser::new(&lines[index]).parse_record().unwrap();
             for (field, value) in &record {
@@ -841,6 +879,8 @@ mod tests {
                 }
                 if let json_scalar::number(value) = value
                     && field != "timer_ticks"
+                    && !(index == 11
+                        && matches!(field.as_str(), "clock_first_ms" | "clock_last_ms"))
                 {
                     let mut changed = record.clone();
                     changed.insert(
@@ -869,6 +909,26 @@ mod tests {
                 assert!(verify_transcript(&changed_lines.join("\n")).is_err());
             }
         }
+    }
+
+    #[test]
+    fn clock_samples_are_nondecreasing_within_the_signed_range_and_zero_without_a_grant() {
+        let valid = valid_transcript();
+        let samples = r#""clock_first_ms":11,"clock_last_ms":17"#;
+        for (first, last) in [(0, 0), (11, 11), (11, 17), (i64::MAX, i64::MAX)] {
+            let accepted = format!(r#""clock_first_ms":{first},"clock_last_ms":{last}"#);
+            verify_transcript(&valid.replace(samples, &accepted)).unwrap();
+        }
+        for rejected in [
+            r#""clock_first_ms":11,"clock_last_ms":10"#,
+            r#""clock_first_ms":-1,"clock_last_ms":17"#,
+            r#""clock_first_ms":11,"clock_last_ms":9223372036854775808"#,
+        ] {
+            assert!(verify_transcript(&valid.replace(samples, rejected)).is_err());
+        }
+        let denied = r#""clock_first_ms":0,"clock_last_ms":0"#;
+        let nonzero = r#""clock_first_ms":1,"clock_last_ms":1"#;
+        assert!(verify_transcript(&valid.replace(denied, nonzero)).is_err());
     }
 
     #[test]
