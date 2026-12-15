@@ -4,15 +4,19 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
 //! Read one external immutable package and admit its semantic manifest in
-//! userspace. This loader does not interpret or execute the admitted edition.
-//! A fixed console marker proves an accepted console witness reached the helper;
-//! it is a loader diagnostic, never the edition's authored output.
+//! userspace. The admission vessel reports its witness and the separately
+//! enabled execution vessel runs profile 1 against a task-bound console.
 
 use anomalous_native_runtime::{
-    console_error, console_transport, console_writer, edition_error, edition_reader,
-    edition_receipt, edition_transport, manifest_report as wire, maximum_read_bytes,
-    program_descriptor, program_startup_size, program_status, service,
+    console_error, console_transport, edition_error, edition_reader, edition_receipt,
+    edition_transport, manifest_report as wire, maximum_read_bytes, program_descriptor,
+    program_startup_size, program_status,
 };
+#[cfg(not(feature = "native_execution"))]
+use anomalous_native_runtime::{console_writer, service};
+#[cfg(feature = "native_execution")]
+use anomalous_program_manifest::maximum_image_bytes;
+#[cfg(not(feature = "native_execution"))]
 use anomalous_program_manifest::{admit, admitted_edition, authority, error, maximum_image_bytes};
 use core::{
     arch::{asm, global_asm},
@@ -21,6 +25,9 @@ use core::{
 };
 
 global_asm!(include_str!("entry.S"), options(att_syntax));
+
+#[cfg(feature = "native_execution")]
+mod native_execution;
 
 #[repr(C)]
 struct call_record {
@@ -131,6 +138,7 @@ fn put_u64(report: &mut [u8], offset: usize, value: u64) {
     report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
+#[cfg(not(feature = "native_execution"))]
 fn begin_report(report: &mut [u8], ceiling: u64, image_length: usize, reads: u64, bytes: u64) {
     assert_eq!(report.len(), wire::report_bytes);
     report.fill(0);
@@ -147,6 +155,7 @@ fn begin_report(report: &mut [u8], ceiling: u64, image_length: usize, reads: u64
 
 /// Only a complete admission witness can reach this publication helper.
 /// Its image remains immutably borrowed throughout the marker and report.
+#[cfg(not(feature = "native_execution"))]
 fn accepted(
     witness: &admitted_edition<'_>,
     startup: &program_descriptor,
@@ -185,6 +194,7 @@ fn accepted(
     report[wire::offset::intent..wire::offset::intent + intent.len()].copy_from_slice(intent);
 }
 
+#[cfg(not(feature = "native_execution"))]
 fn refused(report: &mut [u8], failure: error) {
     let reason = match failure {
         error::edition => wire::reason::edition,
@@ -217,15 +227,19 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     // it once; subsequent service and policy decisions use only the snapshot.
     unsafe { ptr::copy_nonoverlapping(pointer, descriptor_bytes.as_mut_ptr(), length) };
     let startup = program_descriptor::decode(&descriptor_bytes).unwrap();
+    #[cfg(not(feature = "native_execution"))]
     assert_eq!(
         startup.granted_services(),
         service::file_read | service::console_write
     );
+    #[cfg(not(feature = "native_execution"))]
     let ceiling = match startup.arguments() {
         b"ceiling=0" => 0,
         b"ceiling=1" => authority::console_write,
         _ => panic!("manifest ceiling argument"),
     };
+    #[cfg(feature = "native_execution")]
+    let policy = native_execution::policy::from_startup(&startup);
     let image_length = usize::try_from(startup.edition_length()).unwrap();
     assert!((1..=maximum_image_bytes).contains(&image_length));
     let arena_length = usize::try_from(startup.arena_length()).unwrap();
@@ -242,7 +256,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     }
     let (report_page, package_storage) = storage.split_at_mut(wire::package_offset);
     let (report_storage, scratch) = report_page.split_at_mut(wire::console_scratch_offset);
+    #[cfg(not(feature = "native_execution"))]
     let report = &mut report_storage[..wire::report_bytes];
+    #[cfg(feature = "native_execution")]
+    let report = &mut report_storage[..native_execution::report_bytes];
     let image = &mut package_storage[..image_length];
     let mut reader = edition_reader::new(
         startup.edition().unwrap(),
@@ -256,19 +273,31 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         offset += chunk.len() as u64;
     }
     assert_eq!(reader.bytes_read(), image_length as u64);
-    begin_report(
-        report,
-        ceiling,
-        image_length,
-        reader.reads(),
-        reader.bytes_read(),
-    );
     // Complete transport precedes hashing/derivation, and the admitted witness
     // borrows this immutable snapshot until all dependent actions finish.
-    match admit(image, ceiling) {
-        Ok(witness) => accepted(&witness, &startup, report, scratch),
-        Err(failure) => refused(report, failure),
+    #[cfg(not(feature = "native_execution"))]
+    {
+        begin_report(
+            report,
+            ceiling,
+            image_length,
+            reader.reads(),
+            reader.bytes_read(),
+        );
+        match admit(image, ceiling) {
+            Ok(witness) => accepted(&witness, &startup, report, scratch),
+            Err(failure) => refused(report, failure),
+        }
     }
+    #[cfg(feature = "native_execution")]
+    native_execution::run(
+        image,
+        &startup,
+        policy,
+        report,
+        scratch,
+        (reader.reads(), reader.bytes_read()),
+    );
     // The fixed diagnostic remains in the private arena for the terminal gate
     // to copy. Opcode5 revokes services; it cannot return into this task.
     call(5, 0, 0, 0, 0, 0);

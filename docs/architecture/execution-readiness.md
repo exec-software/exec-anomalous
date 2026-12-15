@@ -5,16 +5,27 @@
 [ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
 NIL application on the native ABI and preserves the current Linux ELF
 checkpoint. Native source delivery and semantic admission are qualified for
-bounded editions. The interpreter candidate passes the unchanged
-Matrix execution corpus in the raw host lane. Native execution still
-requires a measured interpreter artifact, admitted-witness dispatch,
-task-bound effects and verified cleanup.
+bounded editions. The host interpreter passes the unchanged Matrix
+execution corpus. An opt-in native profile now executes admitted
+profile-1 NIL editions in the guest and verifies task-bound console
+output, the signed NIL result and resource cleanup.
 
 The opt-in native vessel compiles Ny and Matrix together, receives session
 input through the native rite ABI, yields and dispatches through Matrix before
 publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
+
+## First admitted native NIL execution (2026-12-15)
+
+The default-off interpreter vessel executes the sealed, authored
+console and arithmetic fixtures in userspace. The proof verifies exact
+greeting bytes, returns of zero and 42, preservation of output after
+fuel exhaustion, refusal under a missing service grant, and complete
+task retirement. The host's wider Matrix profiles remain separate
+from this native profile-1 proof.
+[ADR 0172](../adr/0172-run-an-admitted-nil-edition-in-a-native-task.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20NIL%20Execution%20Log.md)
 
 ## Bounded file time (2026-12-15)
 

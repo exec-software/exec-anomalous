@@ -136,6 +136,7 @@ name = "anomalous-native-manifest-loader"
 version = "0.1.0"
 dependencies = [
  "anomalous-native-runtime",
+ "anomalous-program-executor",
  "anomalous-program-manifest",
 ]
 

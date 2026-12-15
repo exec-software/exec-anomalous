@@ -30,7 +30,10 @@ pub(super) fn selected(features: &[&str]) -> bool {
                 .filter(|v| {
                     !matches!(
                         *v,
-                        "native_document_test" | "native_program_test" | "native_manifest_test"
+                        "native_document_test"
+                            | "native_program_test"
+                            | "native_manifest_test"
+                            | native_execution_smoke::feature
                     )
                 })
                 .chain(core::iter::once(native_runtime_smoke::feature))

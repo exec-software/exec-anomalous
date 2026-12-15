@@ -15,9 +15,15 @@
 
 #[cfg(not(feature = "native_manifest_test"))]
 use super::super::arena_profile::program_arena_bases;
-#[cfg(feature = "native_manifest_test")]
+#[cfg(all(
+    feature = "native_manifest_test",
+    not(feature = "native_execution_test")
+))]
 #[path = "native_manifest_profile.rs"]
 mod manifest;
+#[cfg(feature = "native_execution_test")]
+#[path = "native_execution_profile.rs"]
+mod native_execution;
 use super::super::owned_execution::{owned_execution_group, user_data_base};
 #[cfg(not(feature = "native_manifest_test"))]
 use super::super::program_clock;
@@ -27,8 +33,13 @@ use anomalous_native_runtime::{
     maximum_read_bytes, maximum_write_bytes, program_descriptor, program_startup_size,
     program_status, service,
 };
-#[cfg(feature = "native_manifest_test")]
+#[cfg(all(
+    feature = "native_manifest_test",
+    not(feature = "native_execution_test")
+))]
 use manifest::{arena_bytes, expected_data_frames, program_code_pages, scenario};
+#[cfg(feature = "native_execution_test")]
+use native_execution::{arena_bytes, expected_data_frames, program_code_pages, scenario};
 
 /// Where the descriptor sits in the task's private RW data. The vessel's
 /// linker script pins the same address, and startup admission compares the
@@ -130,8 +141,13 @@ fn scenario(index: usize) -> scenario_profile {
 }
 #[cfg(not(feature = "native_manifest_test"))]
 const event_prefix: &str = "kernel.native_program_test";
-#[cfg(feature = "native_manifest_test")]
+#[cfg(all(
+    feature = "native_manifest_test",
+    not(feature = "native_execution_test")
+))]
 const event_prefix: &str = "kernel.native_manifest_test";
+#[cfg(feature = "native_execution_test")]
+const event_prefix: &str = "kernel.native_execution_test";
 
 static active: AtomicPtr<program> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
@@ -149,13 +165,26 @@ unsafe extern "C" {
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
-#[cfg(feature = "native_manifest_test")]
+#[cfg(all(
+    feature = "native_manifest_test",
+    not(feature = "native_execution_test")
+))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_manifest_payload_start"]
     static x86_64_native_program_payload_start: u8;
     #[link_name = "x86_64_native_manifest_payload_end"]
     static x86_64_native_program_payload_end: u8;
     #[link_name = "x86_64_native_manifest_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+
+#[cfg(feature = "native_execution_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_execution_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_execution_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_execution_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
@@ -251,8 +280,15 @@ struct program_record {
     zeroed_bytes: u64,
     granted: [u64; proof_words],
     stated: [u64; proof_words],
-    #[cfg(feature = "native_manifest_test")]
+    #[cfg(all(
+        feature = "native_manifest_test",
+        not(feature = "native_execution_test")
+    ))]
     report: [u8; anomalous_native_runtime::manifest_report::report_bytes],
+    #[cfg(feature = "native_execution_test")]
+    report: [u8; anomalous_native_runtime::execution_report::report_bytes],
+    #[cfg(feature = "native_execution_test")]
+    stack_touched_bytes: u64,
     console_attempts: u64,
     console_rejected: u64,
     console_writes: u64,
@@ -504,9 +540,21 @@ fn initialize(
                 selected.base,
             )
             .unwrap_or_else(|e| fail(e));
-        #[cfg(feature = "native_manifest_test")]
+        #[cfg(all(
+            feature = "native_manifest_test",
+            not(feature = "native_execution_test")
+        ))]
         execution
             .prepare_manifest_arena(
+                allocator,
+                circles,
+                (image.source, image.length),
+                selected.base,
+            )
+            .unwrap_or_else(|e| fail(e));
+        #[cfg(feature = "native_execution_test")]
+        execution
+            .prepare_execution_arena(
                 allocator,
                 circles,
                 (image.source, image.length),
@@ -772,8 +820,13 @@ fn run_program(
         }
         stated
     };
-    #[cfg(feature = "native_manifest_test")]
+    #[cfg(all(
+        feature = "native_manifest_test",
+        not(feature = "native_execution_test")
+    ))]
     let report = manifest::validate_report(state);
+    #[cfg(feature = "native_execution_test")]
+    let (report, stack_touched_bytes) = native_execution::validate_report(state);
     #[cfg(feature = "native_manifest_test")]
     let stated = state.granted;
     if !state
@@ -832,6 +885,8 @@ fn run_program(
         stated,
         #[cfg(feature = "native_manifest_test")]
         report,
+        #[cfg(feature = "native_execution_test")]
+        stack_touched_bytes,
         console_attempts: state.console_attempts,
         console_rejected: state.console_rejected,
         console_writes: state.console.written(),
@@ -1201,8 +1256,13 @@ pub(super) fn run() -> ! {
     let bootstrap_stack = unsafe { descriptors::selected_privilege_stack_top() };
     let initial = memory::with_frame_allocator(|allocator| allocator.accounting())
         .unwrap_or_else(|e| fail(e.reason()));
-    #[cfg(feature = "native_manifest_test")]
+    #[cfg(all(
+        feature = "native_manifest_test",
+        not(feature = "native_execution_test")
+    ))]
     manifest::run(image, kernel_cr3, bootstrap_stack, initial);
+    #[cfg(feature = "native_execution_test")]
+    native_execution::run(image, kernel_cr3, bootstrap_stack, initial);
     #[cfg(not(feature = "native_manifest_test"))]
     run_delivery(image, kernel_cr3, bootstrap_stack, initial)
 }

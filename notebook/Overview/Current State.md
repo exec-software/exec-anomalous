@@ -22,12 +22,18 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+The default-off native interpreter runs admitted profile-1 console and
+arithmetic editions in the guest. It verifies exact output and both
+zero and nonzero NIL results, checks fuel and ceiling failures, and
+restores task and allocator state. Antimatter Next remains the target
+for qualifying the application's required language and native services.
+[ADR 0172](../../docs/adr/0172-run-an-admitted-nil-edition-in-a-native-task.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20NIL%20Execution%20Log.md)
+
 Host profile 53 matches all 45 raw Matrix execution invocations
 across 38 roots. It finishes the host execution corpus with
 `file-time.matrix` and an explicit single-file provider. All 45
 unchanged editions require authored entry intent for packaged admission.
-The next native step is a measured, production-admitted NIL edition
-with task-bound output, exit and cleanup in the guest.
 [ADR 0171](../../docs/adr/0171-qualify-bounded-nil-file-time.md) ·
 [Qualification log](../Development/2026-12-15%20NIL%20Bundled%20File%20Time%20Log.md)
 
