@@ -649,6 +649,29 @@ pub fn validate_fault_ownership<'a, 'w>(
     )
 }
 
+/// Validate bounded context declarations and console interop against a service ceiling.
+pub fn validate_context_interop<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::context_interop::derivation_profile,
+        |workspace, edition| {
+            crate::context_interop::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

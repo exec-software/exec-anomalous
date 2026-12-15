@@ -220,7 +220,8 @@ fn lower_functions(
             || parameters[..parameter_count]
                 .iter()
                 .any(|(_, kind)| *kind == crate::choice_records::sse_result_signature);
-        if rows.u32()? != 0 {
+        let flags = rows.u32()?;
+        if flags != 0 && !(profile.context_interop() && flags == 1) {
             return Err(error::unsupported); // Inline and test metadata are outside this profile.
         }
         let declaration_line = line(&mut rows)?;
@@ -231,6 +232,7 @@ fn lower_functions(
             name,
             &parameters[..parameter_count],
             result,
+            flags,
         )?;
         text.put(format_args!(
             "# declaration_line {declaration_line}\nfunction {name}"
@@ -296,32 +298,44 @@ fn lower_annotations(
     name: &str,
     parameters: &[(&str, &str)],
     result: &str,
+    flags: u32,
 ) -> Result<Option<compiler_wrapper>, error> {
-    match rows.u32()? {
+    let count = rows.u32()?;
+    if flags != 0 {
+        if count != 1 || rows.string()? != "@inline" {
+            return Err(error::unsupported);
+        }
+        text.put(format_args!("@inline\n"))?;
+        return Ok(None);
+    }
+    match count {
         0 => Ok(None),
         1 if name == "main" => {
-            let annotation = rows.string()?;
-            let intent = annotation
-                .strip_prefix("@ai_context(\"")
-                .and_then(|value| value.strip_suffix("\")"))
-                .ok_or(error::unsupported)?;
-            if intent.is_empty()
-                || intent
-                    .chars()
-                    .any(|ch| ch.is_control() || matches!(ch, '"' | '\\'))
-            {
-                return Err(error::intent);
-            }
-            if intent.len() > maximum_intent_bytes {
-                return Err(error::limit);
-            }
-            text.put(format_args!("{annotation}\n"))?;
+            lower_context_annotation(rows.string()?, text)?;
+            Ok(None)
+        }
+        2 if profile.context_interop() && name != "main" => {
+            lower_context_annotation(rows.string()?, text)?;
+            lower_context_annotation(rows.string()?, text)?;
             Ok(None)
         }
         1 if profile.parallel_time() => {
-            let wrapper = crate::parallel_time_flow::time_wrapper::for_name(name)
-                .ok_or(error::unsupported)?;
-            if !wrapper.signature(parameters, result) || rows.string()? != wrapper.annotation() {
+            let time_wrapper = crate::parallel_time_flow::time_wrapper::for_name(name);
+            if !profile.context_interop()
+                && time_wrapper.is_none_or(|wrapper| !wrapper.signature(parameters, result))
+            {
+                return Err(error::unsupported);
+            }
+            let annotation = rows.string()?;
+            if profile.context_interop() && annotation == "@intrinsic(\"console.writeln\")" {
+                if parameters != [("line", "text")] || result != "void" {
+                    return Err(error::unsupported);
+                }
+                text.put(format_args!("{annotation}\n"))?;
+                return Ok(None);
+            }
+            let wrapper = time_wrapper.ok_or(error::unsupported)?;
+            if !wrapper.signature(parameters, result) || annotation != wrapper.annotation() {
                 return Err(error::unsupported);
             }
             // The common textual validator verifies the complete declaration
@@ -400,6 +414,24 @@ fn lower_annotations(
         }
         _ => Err(error::unsupported),
     }
+}
+
+fn lower_context_annotation(annotation: &str, text: &mut writer<'_>) -> Result<(), error> {
+    let context = annotation
+        .strip_prefix("@ai_context(\"")
+        .and_then(|value| value.strip_suffix("\")"))
+        .ok_or(error::unsupported)?;
+    if context.is_empty()
+        || context
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '"' | '\\'))
+    {
+        return Err(error::intent);
+    }
+    if context.len() > maximum_intent_bytes {
+        return Err(error::limit);
+    }
+    text.put(format_args!("{annotation}\n"))
 }
 
 #[derive(Clone, Copy)]
@@ -627,6 +659,14 @@ fn lower_instruction_operands(
             let row = match args {
                 ["intrinsic", "time.now", "0", "i64"] => "intrinsic time.now 0 i64",
                 ["intrinsic", "time.sleep", "1", "void"] => "intrinsic time.sleep 1 void",
+                ["intrinsic", "console.writeln", "1", "void"] if profile.context_interop() => {
+                    "intrinsic console.writeln 1 void"
+                }
+                ["nilaix", "register_ai_context_internal", "5", "void"]
+                    if profile.context_interop() =>
+                {
+                    "nilaix register_ai_context_internal 5 void"
+                }
                 _ => return Err(error::unsupported),
             };
             text.put(format_args!("    INTEROP_CALL {row}"))?;
@@ -677,6 +717,7 @@ fn lower_standard_instruction(
         "LEN" | "GET_INDEX" if profile.array_ops() || profile.parallel_time() => 0,
         "PARALLEL_MAP" if profile.parallel_time() => 3,
         "TIME_NOW" | "TIME_SLEEP" if profile.parallel_time() => 0,
+        "INLINE_ASM" if profile.context_interop() => 4,
         "OWN_ENTER" | "OWN_LEAVE" | "PTR_ADD" | "READ_PTR" | "WRITE_PTR" | "GET_INDEX"
         | "SET_INDEX" | "FREE"
             if profile.owned_memory() =>
