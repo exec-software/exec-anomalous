@@ -49,6 +49,9 @@ pub mod chat_json_decoder;
 /// Profile-39 v3 admission for the composed JSON and SSE pipeline.
 pub mod genuine_json_sse;
 
+/// Profile-40 v3 admission for a caller-granted monotonic clock read.
+pub mod monotonic_clock;
+
 /// Profile-26 v3 admission with bounded text-array append.
 pub mod text_array_append;
 

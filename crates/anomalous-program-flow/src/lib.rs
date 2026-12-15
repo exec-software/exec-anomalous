@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-39 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-40 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -119,13 +119,17 @@ enum edition_syntax {
     binary_chat_json_decoder,
     #[cfg(not(target_os = "none"))]
     binary_genuine_json_sse,
+    #[cfg(not(target_os = "none"))]
+    binary_monotonic_clock,
 }
 
 impl edition_syntax {
     const fn decoded_limit(self) -> usize {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_genuine_json_sse => genuine_sse_decoded_bytes,
+            Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
+                genuine_sse_decoded_bytes
+            }
             _ => maximum_edition_bytes,
         }
     }
@@ -133,7 +137,7 @@ impl edition_syntax {
     const fn function_limit(self) -> usize {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_genuine_json_sse => genuine_sse_functions,
+            Self::binary_genuine_json_sse | Self::binary_monotonic_clock => genuine_sse_functions,
             _ => maximum_functions,
         }
     }
@@ -141,7 +145,9 @@ impl edition_syntax {
     const fn block_limit(self) -> usize {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_genuine_json_sse => genuine_sse_basic_blocks,
+            Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
+                genuine_sse_basic_blocks
+            }
             _ => maximum_basic_blocks,
         }
     }
@@ -162,7 +168,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -184,7 +191,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => Some(operation::array_push_text_or_record),
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => Some(operation::array_push_text_or_record),
             _ => Some(operation::array_push),
         }
     }
@@ -203,7 +211,8 @@ impl edition_syntax {
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
                 | Self::binary_chat_json_decoder
-                | Self::binary_genuine_json_sse,
+                | Self::binary_genuine_json_sse
+                | Self::binary_monotonic_clock,
                 "text",
             ) => Some(kind::text),
             #[cfg(not(target_os = "none"))]
@@ -218,7 +227,8 @@ impl edition_syntax {
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
                 | Self::binary_chat_json_decoder
-                | Self::binary_genuine_json_sse,
+                | Self::binary_genuine_json_sse
+                | Self::binary_monotonic_clock,
                 "bool",
             ) => Some(kind::boolean),
             #[cfg(not(target_os = "none"))]
@@ -233,7 +243,8 @@ impl edition_syntax {
                 | Self::binary_chat_event_arrays
                 | Self::binary_nildata_request
                 | Self::binary_chat_json_decoder
-                | Self::binary_genuine_json_sse,
+                | Self::binary_genuine_json_sse
+                | Self::binary_monotonic_clock,
                 "array<text>" | "array<String>",
             ) => Some(kind::array_text),
             _ => None,
@@ -252,7 +263,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -268,7 +280,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -283,7 +296,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -297,7 +311,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -310,7 +325,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -322,7 +338,8 @@ impl edition_syntax {
             | Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -333,7 +350,8 @@ impl edition_syntax {
             Self::binary_chat_event_arrays
             | Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -343,7 +361,8 @@ impl edition_syntax {
             #[cfg(not(target_os = "none"))]
             Self::binary_nildata_request
             | Self::binary_chat_json_decoder
-            | Self::binary_genuine_json_sse => true,
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
     }
@@ -351,9 +370,16 @@ impl edition_syntax {
     const fn chat_json_decoder(self) -> bool {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_chat_json_decoder | Self::binary_genuine_json_sse => true,
+            Self::binary_chat_json_decoder
+            | Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock => true,
             _ => false,
         }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn monotonic_clock(self) -> bool {
+        matches!(self, Self::binary_monotonic_clock)
     }
 
     fn chat_event_array_field(self, record: &str, field: &str, field_type: &str) -> bool {
@@ -942,6 +968,9 @@ pub enum operation {
     /// Consume an integer and return its one-byte text, or empty text out of range.
     text_from_byte,
     nildata_request,
+    /// Read one signed millisecond value from the granted monotonic clock service.
+    #[cfg(not(target_os = "none"))]
+    monotonic_clock_read,
     /// Consume text and return the declared Result<i64,text> layout.
     convert_try_to_i64 {
         layout: u8,
@@ -2070,6 +2099,14 @@ impl<'a> validation_workspace<'a> {
                 "4",
                 "array<text>",
             ] if syntax.nildata_request() => operation::nildata_request,
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "std_time",
+                "monotonic_milliseconds",
+                "0",
+                "i64",
+            ] if syntax.monotonic_clock() => operation::monotonic_clock_read,
             [
                 "INTEROP_CALL",
                 "intrinsic",
@@ -2261,8 +2298,13 @@ impl<'a> validation_workspace<'a> {
             }
             _ => return Err(error::unsupported),
         };
-        if matches!(operation, operation::console { .. }) {
-            self.plan.authority |= authority::console_write;
+        match operation {
+            operation::console { .. } => self.plan.authority |= authority::console_write,
+            #[cfg(not(target_os = "none"))]
+            operation::monotonic_clock_read => {
+                self.plan.authority |= authority::monotonic_clock_read;
+            }
+            _ => {}
         }
         self.plan.instructions[pc] = instruction {
             operation,
@@ -2284,7 +2326,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_chat_event_arrays
                     | edition_syntax::binary_nildata_request
                     | edition_syntax::binary_chat_json_decoder
-                    | edition_syntax::binary_genuine_json_sse,
+                    | edition_syntax::binary_genuine_json_sse
+                    | edition_syntax::binary_monotonic_clock,
                     line,
                 ) => line,
             },
@@ -2748,6 +2791,8 @@ impl<'a> validation_workspace<'a> {
                 }
                 match self.plan.instructions[pc].operation {
                     operation::integer(_) => state.push(kind::integer)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::monotonic_clock_read => state.push(kind::integer)?,
                     operation::float(_) => state.push(kind::float)?,
                     operation::scalar_cast(conversion) => {
                         let source = state.pop()?;
@@ -3262,6 +3307,16 @@ fn admit_with<'a, 'w>(
     )
 }
 
+const fn allowed_authority(profile: u32) -> u64 {
+    match profile {
+        #[cfg(not(target_os = "none"))]
+        binary_v3::monotonic_clock::derivation_profile => {
+            authority::known | authority::monotonic_clock_read
+        }
+        _ => authority::known,
+    }
+}
+
 fn admit_with_limit<'a, 'w>(
     image: &'a [u8],
     ceiling: u64,
@@ -3271,7 +3326,8 @@ fn admit_with_limit<'a, 'w>(
     validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
 ) -> Result<admitted_program<'a, 'w>, error> {
     workspace.reset();
-    if ceiling & !authority::known != 0 {
+    let allowed = allowed_authority(profile);
+    if ceiling & !allowed != 0 {
         return Err(error::ceiling);
     }
     if image.len() < image_header_bytes + manifest_header_bytes
@@ -3326,7 +3382,7 @@ fn admit_with_limit<'a, 'w>(
         return Err(error::layout);
     }
     let required = get64(manifest, 16);
-    if required & !authority::known != 0 {
+    if required & !allowed != 0 {
         return Err(error::unsupported);
     }
     let intent =

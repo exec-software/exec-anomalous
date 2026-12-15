@@ -14,6 +14,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 monotonic clock (2026-12-14)
+
+Host profile 40 derives an explicit read grant for Antimatter's
+`std_time.monotonic_milliseconds` call. The host caller supplies the
+clock provider. Both host paths match the release SDK on the retained
+two-read fixture. The standalone retained settlement fixture handles
+completion, failure and a repeated settlement call with a counted close
+stand-in.
+[ADR 0157](../adr/0157-qualify-bounded-nil-monotonic-clock.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Monotonic%20Clock%20Log.md)
+
 ## Bounded v3 JSON-over-SSE execution (2026-12-14)
 
 Host profile 39 runs the retained Antimatter stream, SSE parser,

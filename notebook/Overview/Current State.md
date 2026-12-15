@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 40 qualifies Antimatter's exact monotonic-clock call
+with a derived service grant and an injected provider. The retained
+two-read fixture matches the release VM. A standalone fixture also runs
+retained `settle-turn` and `finish-sse` with a bounded exchange-close stand-in.
+[ADR 0157](../../docs/adr/0157-qualify-bounded-nil-monotonic-clock.md) ·
+[Qualification log](../Development/2026-12-14%20NIL%20Monotonic%20Clock%20Log.md)
+
 Host profile 39 qualifies the retained JSON-over-SSE pipeline
 from `accept-stream` through `decode-chat-packet` and `complete-turn`.
 The 130,279-byte completion edition runs through both host paths

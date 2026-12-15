@@ -6,9 +6,7 @@
 //! mandatory. This API neither accepts nor emits a production envelope.
 
 use super::binary_execution::{self, profile as binary_profile};
-use super::{
-    authority, error, parse_profile, program, sha256, validation_purpose, validation_workspace,
-};
+use super::{error, parse_profile, program, sha256, validation_purpose, validation_workspace};
 
 /// Evidence of bounded raw language validation for a host experiment.
 ///
@@ -553,6 +551,22 @@ pub fn validate_binary_v3_genuine_json_sse<'a, 'w>(
     )
 }
 
+/// Validate the v3 monotonic clock read under an explicit service ceiling.
+pub fn validate_binary_v3_monotonic_clock<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_binary(
+        edition,
+        ceiling,
+        scratch,
+        workspace,
+        binary_profile::v3_monotonic_clock,
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,
@@ -600,7 +614,7 @@ fn validate_with<'a, 'w>(
     validate: impl FnOnce(&mut validation_workspace<'a>, &'a [u8]) -> Result<(), error>,
 ) -> Result<checked_edition<'a, 'w>, error> {
     workspace.reset();
-    if ceiling & !authority::known != 0 {
+    if ceiling & !super::allowed_authority(profile) != 0 {
         return Err(error::ceiling);
     }
     validate(workspace, edition)?;

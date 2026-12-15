@@ -351,6 +351,17 @@ fn lower_annotations(
             }
             Ok(Some(compiler_wrapper::convert_try_to_i64))
         }
+        1 if profile.edition_syntax().monotonic_clock()
+            && name == "nil__std__datetime__monotonic_milliseconds" =>
+        {
+            if !parameters.is_empty()
+                || result != "i64"
+                || rows.string()? != "@interop(\"std_time\")"
+            {
+                return Err(error::unsupported);
+            }
+            Ok(Some(compiler_wrapper::monotonic_clock))
+        }
         1 if profile.integer_text_ops() => {
             let (target, width) = match name {
                 "nil__std__text___int_to_string" => ("_int_to_string", "i32"),
@@ -381,6 +392,7 @@ enum compiler_wrapper {
     text_from_byte,
     nildata_request,
     convert_try_to_i64,
+    monotonic_clock,
 }
 
 impl compiler_wrapper {
@@ -390,6 +402,7 @@ impl compiler_wrapper {
             Self::text_byte_at => 9,
             Self::nildata_request => 13,
             Self::convert_try_to_i64 => 4,
+            Self::monotonic_clock => 2,
         }
     }
 
@@ -462,6 +475,16 @@ impl compiler_wrapper {
                     (
                         "INTEROP_CALL",
                         &["intrinsic", "convert.try_to_i64", "1", i64_result_schema],
+                    ),
+                    ("RET", &[]),
+                ],
+            ),
+            Self::monotonic_clock => verify_wrapper(
+                rows,
+                &[
+                    (
+                        "INTEROP_CALL",
+                        &["std_time", "monotonic_milliseconds", "0", "i64"],
                     ),
                     ("RET", &[]),
                 ],
@@ -673,6 +696,13 @@ fn lower_interop_call(
         {
             text.put(format_args!(
                 "    INTEROP_CALL intrinsic convert.try_to_i64 1 {i64_result_schema}"
+            ))
+        }
+        ["std_time", "monotonic_milliseconds", "0", "i64"]
+            if profile.edition_syntax().monotonic_clock() =>
+        {
+            text.put(format_args!(
+                "    INTEROP_CALL std_time monotonic_milliseconds 0 i64"
             ))
         }
         _ => Err(error::unsupported),

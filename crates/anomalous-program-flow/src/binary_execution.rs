@@ -35,6 +35,7 @@ pub(super) enum profile {
     v3_nildata_request,
     v3_chat_json_decoder,
     v3_genuine_json_sse,
+    v3_monotonic_clock,
 }
 
 impl profile {
@@ -59,6 +60,7 @@ impl profile {
             Self::v3_nildata_request => 37,
             Self::v3_chat_json_decoder => 38,
             Self::v3_genuine_json_sse => 39,
+            Self::v3_monotonic_clock => 40,
         }
     }
 
@@ -82,7 +84,8 @@ impl profile {
             | Self::v3_chat_packet_results
             | Self::v3_nildata_request
             | Self::v3_chat_json_decoder
-            | Self::v3_genuine_json_sse => version::v3,
+            | Self::v3_genuine_json_sse
+            | Self::v3_monotonic_clock => version::v3,
         }
     }
 
@@ -106,6 +109,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -128,6 +132,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -149,6 +154,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -166,6 +172,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -181,6 +188,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -195,6 +203,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -208,6 +217,7 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
@@ -218,23 +228,30 @@ impl profile {
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
                 | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
     const fn nildata_request(self) -> bool {
         matches!(
             self,
-            Self::v3_nildata_request | Self::v3_chat_json_decoder | Self::v3_genuine_json_sse
+            Self::v3_nildata_request
+                | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
+                | Self::v3_monotonic_clock
         )
     }
 
     const fn chat_json_decoder(self) -> bool {
-        matches!(self, Self::v3_chat_json_decoder | Self::v3_genuine_json_sse)
+        matches!(
+            self,
+            Self::v3_chat_json_decoder | Self::v3_genuine_json_sse | Self::v3_monotonic_clock
+        )
     }
 
     const fn edition_bytes(self) -> usize {
         match self {
-            Self::v3_genuine_json_sse => genuine_sse_edition_bytes,
+            Self::v3_genuine_json_sse | Self::v3_monotonic_clock => genuine_sse_edition_bytes,
             _ => maximum_edition_bytes,
         }
     }
@@ -259,6 +276,7 @@ impl profile {
             Self::v3_nildata_request => edition_syntax::binary_nildata_request,
             Self::v3_chat_json_decoder => edition_syntax::binary_chat_json_decoder,
             Self::v3_genuine_json_sse => edition_syntax::binary_genuine_json_sse,
+            Self::v3_monotonic_clock => edition_syntax::binary_monotonic_clock,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }

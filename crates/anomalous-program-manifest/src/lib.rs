@@ -25,10 +25,12 @@ const image_magic: &[u8; 8] = b"ANPROG\r\n";
 const manifest_magic: &[u8; 8] = b"ANSMAN\r\n";
 const version: u16 = 1;
 
-/// Workload services understood by this derivation profile. These are distinct
-/// from the bootstrap grant used by a loader to obtain its edition bytes.
+/// Workload service identifiers, distinct from a loader's bootstrap grant.
 pub mod authority {
     pub const console_write: u64 = 1;
+    pub const monotonic_clock_read: u64 = 1 << 2;
+
+    /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;
 }
 
