@@ -266,9 +266,10 @@ impl<'a> array_arena<'a> {
         // Moving an extent charges every new cell. Keep the descriptor identity
         // and finish the capacity check before modifying either extent.
         if !at_tail {
-            let old = descriptor.start..old_end;
-            self.elements.copy_within(old.clone(), self.used);
-            self.elements[old].fill(value::integer(0));
+            let (committed, available) = self.elements.split_at_mut(self.used);
+            let old = &mut committed[descriptor.start..old_end];
+            available[..descriptor.length].copy_from_slice(old);
+            old.fill(value::integer(0));
             descriptor.start = self.used;
         }
         self.elements[end - 1] = item;

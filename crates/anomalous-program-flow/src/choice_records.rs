@@ -26,7 +26,7 @@ pub(super) const sse_feed_result_schema: &str =
     "nil::std::core::Result<array<nilweb::http::sse::sse_event>,text>";
 const sse_feed_result: choice<'static> = choice::result(sse_event_array, "text");
 pub(super) const nildata_value: &str = "nil::std::nildata::Value";
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
 pub(super) const value_option_schema: &str = "nil::std::core::Option<nil::std::nildata::Value>";
 pub(super) const value_option_signature: &str = "Option<nil::std::nildata::Value>";
 pub(super) const value_option_result_schema: &str =
@@ -90,7 +90,7 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
         }
         return Ok(Some(choice::option(payload)));
     }
-    if syntax.chat_json_decoder() {
+    if syntax.chat_json_decoder() || syntax.setup_response() {
         match name {
             value_option_result_schema => return Ok(Some(value_option_result)),
             bool_result_schema => return Ok(Some(bool_result)),
@@ -133,7 +133,10 @@ pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<cho
             _ => {}
         }
     }
-    if syntax.chat_json_decoder() {
+    if syntax.setup_response() && name.starts_with("nil::std::core::") {
+        return schema(name, syntax);
+    }
+    if syntax.chat_json_decoder() || syntax.setup_response() {
         match name {
             value_option_result_signature => return Ok(Some(value_option_result)),
             bool_result_signature => return Ok(Some(bool_result)),

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-53 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-54 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -98,6 +98,8 @@ enum validation_purpose {
 #[derive(Clone, Copy)]
 enum edition_syntax {
     text,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+    text_setup_response(setup_response::metadata),
     #[cfg(not(target_os = "none"))]
     binary,
     #[cfg(not(target_os = "none"))]
@@ -507,6 +509,22 @@ impl edition_syntax {
             | Self::binary_genuine_json_sse
             | Self::binary_monotonic_clock => true,
             _ => false,
+        }
+    }
+
+    const fn setup_response(self) -> bool {
+        match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+            Self::text_setup_response(_) => true,
+            _ => false,
+        }
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+    const fn setup_metadata(self) -> Option<setup_response::metadata> {
+        match self {
+            Self::text_setup_response(metadata) => Some(metadata),
+            _ => None,
         }
     }
 
@@ -1055,6 +1073,10 @@ pub mod disjoint_classes;
 /// Explicit profile-20 typed standard-library choices in records.
 pub mod choice_records;
 
+/// Explicit admission for the bounded setup response edition.
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+pub mod setup_response;
+
 /// Explicit profile-21 bounded binary NIL v5 admission.
 #[cfg(not(target_os = "none"))]
 pub mod binary_v5;
@@ -1237,7 +1259,9 @@ pub enum operation {
     /// Consume an integer Unicode scalar and return its UTF-8 bytes.
     #[cfg(not(target_os = "none"))]
     convert_i32_to_char,
-    nildata_request,
+    nildata_request {
+        boolean: bool,
+    },
     /// Read one signed millisecond value from the granted monotonic clock service.
     #[cfg(not(target_os = "none"))]
     monotonic_clock_read,
@@ -1967,6 +1991,24 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         let mut pending_time_wrapper: Option<parallel_time_flow::pending_wrapper<'a>> = None;
         for (line_number, raw) in lines {
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+            if let Some(metadata) = syntax.setup_metadata() {
+                let alias = metadata.skips_alias(line_number);
+                if alias || metadata.skips_annotation(line_number) {
+                    if !module
+                        || active.is_some()
+                        || active_record.is_some()
+                        || active_class.is_some()
+                        || active_enum.is_some()
+                        || pending_context.is_some()
+                        || declaration
+                        || (alias && (!enum_section || self.plan.function_count != 0))
+                    {
+                        return Err(error::syntax);
+                    }
+                    continue;
+                }
+            }
             #[cfg(not(target_os = "none"))]
             if (syntax.context_interop() && self.context_declarations.skip_line(line_number))
                 || (syntax.verifies_catalogue() && self.contracts_catalogue.skip_line(line_number))
@@ -2042,6 +2084,14 @@ impl<'a> validation_workspace<'a> {
                             (trim(name), Some(trim(payload)))
                         });
                     identifier(name)?;
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+                    let payload = if syntax.setup_response()
+                        && payload == Some(choice_records::value_option_schema)
+                    {
+                        Some(choice_records::value_option_signature)
+                    } else {
+                        payload
+                    };
                     let tag_base = if let Some(choice) = layout.choice {
                         if !choice.variants().contains(&(name, payload)) {
                             return Err(error::syntax);
@@ -2732,7 +2782,20 @@ impl<'a> validation_workspace<'a> {
                 "nildata.request",
                 "4",
                 "array<text>",
-            ] if syntax.nildata_request() => operation::nildata_request,
+            ] if syntax.nildata_request() => operation::nildata_request { boolean: false },
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "nildata.request",
+                "4",
+                "array<text>",
+            ] if syntax
+                .setup_metadata()
+                .is_some_and(|metadata| metadata.nildata_at(physical_line - 1)) =>
+            {
+                operation::nildata_request { boolean: true }
+            }
             #[cfg(not(target_os = "none"))]
             [
                 "INTEROP_CALL",
@@ -3067,6 +3130,13 @@ impl<'a> validation_workspace<'a> {
             ["CONSOLE_WRITE"] => operation::console { newline: false },
             ["CONSOLE_WRITELN"] => operation::console { newline: true },
             ["INTEROP_CALL", "intrinsic", "console.write", "1", "void"] => {
+                #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+                if syntax
+                    .setup_metadata()
+                    .is_some_and(|metadata| !metadata.console_at(physical_line - 1))
+                {
+                    return Err(error::unsupported);
+                }
                 operation::console { newline: false }
             }
             ["INTEROP_CALL", "intrinsic", "console.writeln", "1", "void"] => {
@@ -3094,6 +3164,8 @@ impl<'a> validation_workspace<'a> {
             operation,
             line: match (syntax, source_line) {
                 (edition_syntax::text, _) => physical_line,
+                #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+                (edition_syntax::text_setup_response(_), line) => line,
                 #[cfg(not(target_os = "none"))]
                 (
                     edition_syntax::binary
@@ -3193,6 +3265,13 @@ impl<'a> validation_workspace<'a> {
             && let Some(choice) = self.declared_choice(name, syntax)?
         {
             let layout = self.enum_reference(name, profile, syntax)?;
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+            let payload =
+                if syntax.setup_response() && payload == choice_records::value_option_schema {
+                    choice_records::value_option_signature
+                } else {
+                    payload
+                };
             let (variant, _) = choice
                 .variants()
                 .into_iter()
@@ -3515,7 +3594,10 @@ impl<'a> validation_workspace<'a> {
                         } else if syntax.byte_substring() && name == "String__substr" && count == 3
                         {
                             operation::text_substring
-                        } else if syntax.sse_batch_helpers() && name == "panic" && count == 1 {
+                        } else if (syntax.sse_batch_helpers() || syntax.setup_response())
+                            && name == "panic"
+                            && count == 1
+                        {
                             operation::program_panic
                         } else {
                             return Err(error::unsupported);
@@ -3706,9 +3788,9 @@ impl<'a> validation_workspace<'a> {
         }
         let stream_conditions = syntax.accept_stream_conditions();
         #[cfg(not(target_os = "none"))]
-        let text_inequality = stream_conditions || syntax.typed_faults();
+        let text_inequality = stream_conditions || syntax.typed_faults() || syntax.setup_response();
         #[cfg(target_os = "none")]
-        let text_inequality = stream_conditions;
+        let text_inequality = stream_conditions || syntax.setup_response();
         let mut transfers = 0;
         while self.queue_length != 0 {
             let block = self.queue[self.queue_head];
@@ -3923,7 +4005,7 @@ impl<'a> validation_workspace<'a> {
                         state.integer()?;
                         state.push(kind::text)?;
                     }
-                    operation::nildata_request => {
+                    operation::nildata_request { .. } => {
                         state.integer()?;
                         for _ in 0..3 {
                             if state.pop()? != kind::text {
@@ -4129,6 +4211,10 @@ impl<'a> validation_workspace<'a> {
                                     // Local identifiers already require a canonical
                                     // counter. This adjacent branch consumes the
                                     // value immediately and accepts both runtime kinds.
+                                    operation::branch { .. }
+                                        if syntax.setup_response()
+                                            && self.plan.functions[owner].local_names[index]
+                                                .starts_with("$ny.temp.logical_or.") => {}
                                     operation::branch { nonzero: false, .. }
                                         if stream_conditions
                                             && self.plan.functions[owner].local_names[index]
@@ -4945,7 +5031,8 @@ fn parse_function<'a>(
                 match character {
                     '<' if type_depth == 0
                         || syntax.sse_process_line()
-                        || syntax.bundled_stdlib_map() =>
+                        || syntax.bundled_stdlib_map()
+                        || syntax.setup_response() =>
                     {
                         type_depth += 1
                     }
@@ -5090,13 +5177,19 @@ fn choice_payload_kind(
         None => Ok(None),
         Some("i64") => Ok(Some(kind::integer)),
         Some("text") => Ok(Some(kind::text)),
-        Some("bool") if syntax.chat_json_decoder() || syntax.bundled_file_time() => {
+        Some("bool")
+            if syntax.chat_json_decoder()
+                || syntax.bundled_file_time()
+                || syntax.setup_response() =>
+        {
             Ok(Some(kind::boolean))
         }
         Some(choice_records::sse_option_signature) => {
             choice_option_kind(choice_records::sse_event, enumerations).map(Some)
         }
-        Some(choice_records::value_option_signature) if syntax.chat_json_decoder() => {
+        Some(choice_records::value_option_signature)
+            if syntax.chat_json_decoder() || syntax.setup_response() =>
+        {
             choice_option_kind(choice_records::nildata_value, enumerations).map(Some)
         }
         Some(choice_records::sse_event_array) if syntax.sse_feed() => {

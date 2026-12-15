@@ -13,7 +13,7 @@ const startup_length: u64 = 256;
 /// Independent five-page bound for the measured 18,874-byte loader.
 /// Existing native application and program limits remain separate.
 const code_page_bytes: usize = 20480;
-const stack_bytes: u64 = 32 * 1024;
+const default_stack_bytes: u64 = 32 * 1024;
 
 #[derive(Clone, Copy)]
 struct artifact_profile {
@@ -22,6 +22,8 @@ struct artifact_profile {
     symbol_prefix: &'static str,
     section: &'static str,
     code_limit: usize,
+    arena_bytes: u64,
+    stack_bytes: u64,
     vessel_feature: Option<&'static str>,
 }
 
@@ -31,6 +33,8 @@ const manifest_profile: artifact_profile = artifact_profile {
     symbol_prefix: "x86_64_native_manifest",
     section: ".rodata.native_manifest",
     code_limit: code_page_bytes,
+    arena_bytes: 128 * 1024,
+    stack_bytes: default_stack_bytes,
     vessel_feature: None,
 };
 
@@ -39,8 +43,21 @@ const execution_profile: artifact_profile = artifact_profile {
     tag: "native_execution_v1",
     symbol_prefix: "x86_64_native_execution",
     section: ".rodata.native_execution",
-    code_limit: native_application_artifact::native_execution_image_limit as usize,
+    code_limit: 8 * 4096,
+    arena_bytes: 128 * 1024,
+    stack_bytes: default_stack_bytes,
     vessel_feature: Some("native_execution"),
+};
+
+const setup_profile: artifact_profile = artifact_profile {
+    directory: "native-setup",
+    tag: "native_setup_v1",
+    symbol_prefix: "x86_64_native_setup",
+    section: ".rodata.native_setup",
+    code_limit: 36 * 4096,
+    arena_bytes: 320 * 4096,
+    stack_bytes: 256 * 4096,
+    vessel_feature: Some("native_setup"),
 };
 
 const startup_entry: [u8; 10] = [0xfc, 0x48, 0xc7, 0xc0, 0, 0, 0, 0, 0xcd, 0xf4];
@@ -201,6 +218,10 @@ pub(super) fn package_execution_image(root: &Path, build: &Path) -> Result<artif
     package_profile(root, build, execution_profile)
 }
 
+pub(super) fn package_setup_image(root: &Path, build: &Path) -> Result<artifact, String> {
+    package_profile(root, build, setup_profile)
+}
+
 fn package_profile(
     root: &Path,
     build: &Path,
@@ -219,7 +240,7 @@ fn package_profile(
         build_vessel(root, package, None, None)?;
     }
     let path = retain_vessel(root, &output, package, "client.elf")?;
-    let client = inspect_native_manifest_vessel(root, &path, profile.vessel_feature.is_some())?;
+    let client = inspect_native_manifest_vessel(root, &path, profile.code_limit as u64)?;
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
     let elf = parse_elf64(&bytes)?;
     let symbols = native_application_artifact::listing(root, &path)?;
@@ -277,15 +298,24 @@ fn package_profile(
     };
     inspect_wrapper(root, &artifact)?;
     let mut receipt = format!(
-        "profile={}\nentry=0x400000\nstartup=0x801000\nstartup_bytes=256\ncode_pages={}\ncode_limit_bytes={}\narena_bytes=131072\nstack_bytes={stack_bytes}\nrx_bytes={}\nrw_bytes={}\n",
+        "profile={}\nentry=0x400000\nstartup=0x801000\nstartup_bytes=256\ncode_pages={}\ncode_limit_bytes={}\narena_bytes={}\nstack_bytes={}\nrx_bytes={}\nrw_bytes={}\n",
         profile.tag,
         profile.code_limit / 4096,
         profile.code_limit,
+        profile.arena_bytes,
+        profile.stack_bytes,
         artifact.image.len(),
         client.headers[1].memory_size,
     );
     if profile.vessel_feature.is_some() {
-        append_stack_metadata(&elf, &bytes, text.address, text.size, &mut receipt)?;
+        append_stack_metadata(
+            &elf,
+            &bytes,
+            text.address,
+            text.size,
+            profile.stack_bytes,
+            &mut receipt,
+        )?;
     }
     for name in ["client.elf", "client_rx.bin", "manifest.o", "payload.o"] {
         let hash = run_output_checked(root, "sha256sum", [output.join(name).into_os_string()])?;
@@ -300,6 +330,7 @@ fn append_stack_metadata(
     file: &[u8],
     text_address: u64,
     text_size: u64,
+    stack_bytes: u64,
     receipt: &mut String,
 ) -> Result<(), String> {
     let mut sections = elf
@@ -327,7 +358,7 @@ fn append_stack_metadata(
         if !(text_address..text_end).contains(&address) || !frames.insert(address) {
             return Err("interpreter stack metadata has a duplicate or non-text address".into());
         }
-        let (frame, remaining) = stack_frame_size(rest)?;
+        let (frame, remaining) = stack_frame_size(rest, stack_bytes)?;
         largest = largest.max(frame);
         total = total
             .checked_add(frame + 8)
@@ -351,7 +382,7 @@ fn append_stack_metadata(
     Ok(())
 }
 
-fn stack_frame_size(bytes: &[u8]) -> Result<(u64, &[u8]), String> {
+fn stack_frame_size(bytes: &[u8], stack_bytes: u64) -> Result<(u64, &[u8]), String> {
     let mut value = 0u64;
     for (index, &byte) in bytes.iter().take(3).enumerate() {
         value |= u64::from(byte & 0x7f) << (index * 7);
@@ -447,7 +478,8 @@ fn inspect_wrapper_symbols(
         .filter_map(|line| line.split_whitespace().next())
     {
         if (name.starts_with("x86_64_native_manifest_")
-            || name.starts_with("x86_64_native_execution_"))
+            || name.starts_with("x86_64_native_execution_")
+            || name.starts_with("x86_64_native_setup_"))
             && !expected.iter().any(|entry| entry.0 == name)
         {
             return Err("program wrapper exports an undeclared alias".into());
@@ -520,6 +552,7 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
         "kernel.native_manifest_test",
         "x86_64_native_manifest",
         "x86_64_native_execution",
+        "x86_64_native_setup",
         "ANXRPT01",
         "anomalous_native_manifest_loader",
     ] {

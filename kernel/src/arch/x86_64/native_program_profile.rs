@@ -85,7 +85,10 @@ const proof_words: usize = 6;
 /// and it fails closed on any of them rather than reporting what it found.
 #[cfg(not(feature = "native_manifest_test"))]
 const expected_data_frames: usize = 26;
+#[cfg(not(feature = "native_setup_test"))]
 const expected_table_frames: usize = 9;
+#[cfg(feature = "native_setup_test")]
+const expected_table_frames: usize = 10;
 const expected_leases: usize = 6;
 const program_frames: usize = expected_data_frames + expected_table_frames;
 
@@ -146,8 +149,10 @@ const event_prefix: &str = "kernel.native_program_test";
     not(feature = "native_execution_test")
 ))]
 const event_prefix: &str = "kernel.native_manifest_test";
-#[cfg(feature = "native_execution_test")]
+#[cfg(all(feature = "native_execution_test", not(feature = "native_setup_test")))]
 const event_prefix: &str = "kernel.native_execution_test";
+#[cfg(feature = "native_setup_test")]
+const event_prefix: &str = "kernel.native_setup_test";
 
 static active: AtomicPtr<program> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
@@ -178,13 +183,23 @@ unsafe extern "C" {
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
-#[cfg(feature = "native_execution_test")]
+#[cfg(all(feature = "native_execution_test", not(feature = "native_setup_test")))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_execution_payload_start"]
     static x86_64_native_program_payload_start: u8;
     #[link_name = "x86_64_native_execution_payload_end"]
     static x86_64_native_program_payload_end: u8;
     #[link_name = "x86_64_native_execution_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+
+#[cfg(feature = "native_setup_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_setup_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_setup_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_setup_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
@@ -571,11 +586,15 @@ fn initialize(
                 fail("program_initial_storage");
             }
         }
-        let stack_bytes = if cfg!(feature = "native_manifest_test") {
-            32768
-        } else {
-            8192
-        };
+        #[cfg(feature = "native_execution_test")]
+        let stack_bytes = native_execution::stack_bytes;
+        #[cfg(all(
+            feature = "native_manifest_test",
+            not(feature = "native_execution_test")
+        ))]
+        let stack_bytes = 32_768;
+        #[cfg(not(feature = "native_manifest_test"))]
+        let stack_bytes = 8192;
         for offset in (0..stack_bytes).step_by(8) {
             if execution.read_stack(0, offset) != Some(0) {
                 fail("program_initial_stack");
@@ -1127,6 +1146,12 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                     serial
                         .write_str(text)
                         .unwrap_or_else(|_| fail("program_console_publish"));
+                    // The setup witness writes a bare response body. Frame it
+                    // before the next serial record without charging the guest.
+                    #[cfg(feature = "native_setup_test")]
+                    serial
+                        .write_str("\n")
+                        .unwrap_or_else(|_| fail("setup_console_frame"));
                 },
             );
             if result.status != program_status::ok {

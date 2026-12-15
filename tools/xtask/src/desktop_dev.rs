@@ -40,6 +40,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | "native_program_test"
                     | "native_manifest_test"
                     | native_execution_smoke::feature
+                    | native_setup_smoke::feature
                     | native_document_smoke::feature
                     | elf_document_smoke::feature
                     | native_relaunch_smoke::feature

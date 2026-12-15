@@ -54,6 +54,12 @@ pub(super) const manifest_loader_arena_bases: [u64; 2] = [0x804000, 0x828000];
 #[cfg(feature = "native_execution_test")]
 pub(super) const execution_code_pages: u64 = 8;
 
+// Each setup arena stays in its own leaf table, separate from private data.
+#[cfg(feature = "native_setup_test")]
+pub(super) const setup_arena_bases: [u64; 2] = [0xa04000, 0xc04000];
+#[cfg(feature = "native_setup_test")]
+pub(super) const setup_code_pages: u64 = 36;
+
 #[cfg(any(
     test,
     feature = "native_runtime_test",
@@ -120,6 +126,9 @@ pub(super) enum arena_profile {
     /// Separately measured interpreter geometry for an admitted native edition.
     #[cfg(feature = "native_execution_test")]
     execution,
+    /// Private Flow validation and execution workspaces for the setup fixture.
+    #[cfg(feature = "native_setup_test")]
+    setup,
 }
 
 #[cfg(any(
@@ -139,6 +148,8 @@ impl arena_profile {
             Self::manifest_loader => 5,
             #[cfg(feature = "native_execution_test")]
             Self::execution => execution_code_pages,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => setup_code_pages,
         }
     }
 
@@ -152,6 +163,8 @@ impl arena_profile {
             Self::manifest_loader => 32,
             #[cfg(feature = "native_execution_test")]
             Self::execution => 32,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => 320,
         }
     }
 
@@ -165,6 +178,8 @@ impl arena_profile {
             Self::manifest_loader => 8,
             #[cfg(feature = "native_execution_test")]
             Self::execution => 8,
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => 256,
         }
     }
 
@@ -189,6 +204,8 @@ impl arena_profile {
             Self::manifest_loader => manifest_loader_arena_bases.contains(&base),
             #[cfg(feature = "native_execution_test")]
             Self::execution => manifest_loader_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_test")]
+            Self::setup => setup_arena_bases.contains(&base),
         }
     }
 
@@ -279,12 +296,20 @@ pub(super) fn arena_mapping_plan(
     // literal, so a geometry change cannot quietly exceed a stale number. It
     // reproduces the native application's long-standing 20 exactly.
     let data_pages = code_pages + 2 + arena_pages + stack_pages;
+    #[cfg(feature = "native_setup_test")]
+    let table_frames = if profile == arena_profile::setup {
+        9
+    } else {
+        8
+    };
+    #[cfg(not(feature = "native_setup_test"))]
+    let table_frames = 8;
     mapping_plan::new(
         &requests,
         &reserved,
         mapping_budget {
             data_pages,
-            table_frames: 8,
+            table_frames,
         },
     )
     .map_err(|_| "owned_arena_plan")
@@ -530,6 +555,38 @@ mod tests {
         }
         assert_eq!(arena_profile::program.stack_pages(), 2);
         assert_eq!(arena_profile::native_application.stack_pages(), 2);
+    }
+
+    #[cfg(feature = "native_setup_test")]
+    #[test]
+    fn setup_uses_separate_guarded_geometry_at_each_retained_base() {
+        let stack = user_stack_top - 256 * page_size;
+        assert_eq!(setup_arena_bases, [0xa04000, 0xc04000]);
+        for base in [0xa04000, 0xc04000] {
+            let (regions, reservations) = geometry(base, arena_profile::setup);
+            assert_eq!(
+                regions,
+                vec![
+                    (0x400000, 36, false, true),
+                    (0x800000, 2, true, false),
+                    (base, 320, true, false),
+                    (stack, 256, true, false),
+                ]
+            );
+            assert_eq!(
+                reservations,
+                vec![
+                    (0, 512),
+                    (base - page_size, 1),
+                    (base + 320 * page_size, 1),
+                    (stack - page_size, 1),
+                    (user_stack_top, 1),
+                ]
+            );
+            assert_eq!(plan_of(base, arena_profile::setup).tables().len(), 9);
+            assert!(arena_mapping_plan(base, arena_profile::execution).is_err());
+        }
+        assert!(arena_mapping_plan(0x804000, arena_profile::setup).is_err());
     }
 
     #[test]

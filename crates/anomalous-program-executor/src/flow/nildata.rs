@@ -1,5 +1,5 @@
-//! Bounded host implementation of the JSON operations used by the NILData
-//! chat decoder. Scratch is run-local and replies occupy ordinary arenas.
+//! Bounded implementation of selected NILData JSON operations. Scratch is
+//! run-local and replies occupy ordinary execution arenas.
 
 use super::{
     array_arena, array_handle, error, kind, maximum_text_bytes, text_arena, text_span, value,
@@ -124,6 +124,7 @@ pub(super) struct arguments<'a> {
     pub(super) source: value<'a>,
     pub(super) argument: value<'a>,
     pub(super) index: i64,
+    pub(super) boolean: bool,
 }
 
 pub(super) struct workspace {
@@ -238,6 +239,10 @@ impl workspace {
         match operation.bytes(&self.input) {
             b"from_json" => Ok(reply::canonical(0)),
             b"kind" => Ok(reply::literal(root.kind.name())),
+            b"boolean" if arguments.boolean => {
+                require(root.kind == json_kind::boolean, "expected boolean")?;
+                Ok(reply::decoded(root.text))
+            }
             b"text" => {
                 require(root.kind == json_kind::text, "expected text")?;
                 require(
@@ -554,6 +559,7 @@ mod tests {
             source: value::text(r#"["abc"]"#),
             argument: value::text(""),
             index: 0,
+            boolean: false,
         };
 
         text.used = maximum_text_bytes - 2;
@@ -595,6 +601,7 @@ mod tests {
             source: value::computed_text(text_span::new(0, source_bytes)),
             argument: value::text(""),
             index: 0,
+            boolean: false,
         };
         let first = requests.request(request(), &mut text, &mut arrays).unwrap();
         for _ in 1..21 {
@@ -615,5 +622,46 @@ mod tests {
         assert!(requests.input.iter().all(|byte| *byte == 0));
         assert!(requests.nodes.iter().all(|node| node.child == none));
         requests.request(request(), &mut text, &mut arrays).unwrap();
+    }
+
+    #[test]
+    fn boolean_replies_require_the_setup_profile() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        let request = |source, boolean| arguments {
+            operation: value::text("boolean"),
+            source: value::text(source),
+            argument: value::text(""),
+            index: 0,
+            boolean,
+        };
+
+        assert!(matches!(
+            requests.request(request("true", false), &mut text, &mut arrays),
+            Err(error::nildata_operation)
+        ));
+        assert!(arrays.is_clear());
+        assert_eq!(text.used, 0);
+
+        for (source, expected) in [(" true ", b"true".as_slice()), ("false", b"false")] {
+            let reply = requests
+                .request(request(source, true), &mut text, &mut arrays)
+                .unwrap();
+            assert!(matches!(arrays.get(reply, 0), Ok(value::text(""))));
+            assert!(matches!(
+                arrays.get(reply, 1),
+                Ok(value::computed_text(span)) if text.bytes(span) == Ok(expected)
+            ));
+        }
+
+        let reply = requests
+            .request(request(r#"\"true\""#, true), &mut text, &mut arrays)
+            .unwrap();
+        assert!(matches!(
+            arrays.get(reply, 0),
+            Ok(value::computed_text(span)) if text.bytes(span) == Ok(&b"expected boolean"[..])
+        ));
+        assert!(matches!(arrays.get(reply, 1), Ok(value::text(""))));
     }
 }

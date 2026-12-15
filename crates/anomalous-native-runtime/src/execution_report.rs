@@ -1,10 +1,11 @@
-//! Canonical diagnostic from the native profile-1 execution vessel.
+//! Canonical diagnostics from the opt-in native execution vessels.
 //! A decoded report carries observations without granting authority.
 
 pub const report_bytes: usize = 128;
 pub const magic: &[u8; 8] = b"ANXRPT01";
 pub const version: u16 = 1;
 pub const output_budget: u64 = 256;
+pub const setup_fuel: u64 = 2048;
 
 pub mod offset {
     pub const version: usize = 8;
@@ -49,6 +50,21 @@ pub mod reason {
     pub const authority: u32 = 0x108;
     pub const invalid_state: u32 = 0x109;
     pub const invalid_limits: u32 = 0x10a;
+    pub const frame_limit: u32 = 0x10b;
+    pub const stack_limit: u32 = 0x10c;
+    pub const generated_fallthrough: u32 = 0x10d;
+    pub const text_limit: u32 = 0x10e;
+    pub const array_limit: u32 = 0x10f;
+    pub const array_bounds: u32 = 0x110;
+    pub const record_limit: u32 = 0x111;
+    pub const global_uninitialized: u32 = 0x112;
+    pub const enum_shape: u32 = 0x113;
+    pub const scalar_conversion: u32 = 0x114;
+    pub const record_uninitialized: u32 = 0x115;
+    pub const buffer_released: u32 = 0x116;
+    pub const program_panic: u32 = 0x117;
+    pub const nildata_limit: u32 = 0x118;
+    pub const nildata_operation: u32 = 0x119;
 
     pub(super) const fn execution(value: u32) -> Option<&'static str> {
         Some(match value {
@@ -66,8 +82,29 @@ pub mod reason {
         })
     }
 
+    pub(super) const fn setup_execution(value: u32) -> Option<&'static str> {
+        Some(match value {
+            frame_limit => "frame_limit",
+            stack_limit => "stack_limit",
+            generated_fallthrough => "generated_fallthrough",
+            text_limit => "text_limit",
+            array_limit => "array_limit",
+            array_bounds => "array_bounds",
+            record_limit => "record_limit",
+            global_uninitialized => "global_uninitialized",
+            enum_shape => "enum_shape",
+            scalar_conversion => "scalar_conversion",
+            record_uninitialized => "record_uninitialized",
+            buffer_released => "buffer_released",
+            program_panic => "program_panic",
+            nildata_limit => "nildata_limit",
+            nildata_operation => "nildata_operation",
+            _ => return execution(value),
+        })
+    }
+
     pub const fn as_str(value: u32) -> Option<&'static str> {
-        match execution(value) {
+        match setup_execution(value) {
             Some(name) => Some(name),
             None => crate::manifest_report::reason::as_str(value),
         }
@@ -84,6 +121,15 @@ pub struct report<'a> {
 
 impl<'a> report<'a> {
     pub fn decode(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, false)
+    }
+
+    /// Check a receipt from the separately selected typed setup vessel.
+    pub fn decode_setup(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, true)
+    }
+
+    fn decode_for(bytes: &'a [u8], setup: bool) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
             || u16::from_le_bytes(bytes[8..10].try_into().unwrap()) != version
@@ -93,8 +139,13 @@ impl<'a> report<'a> {
             return Err(report_error);
         }
         let value = Self { bytes };
+        let valid_fuel = if setup {
+            value.fuel() == setup_fuel
+        } else {
+            matches!(value.fuel(), 2 | 64)
+        };
         if value.ceiling() > 1
-            || !matches!(value.fuel(), 2 | 64)
+            || !valid_fuel
             || !(1..=66_208).contains(&value.image_length())
             || value.read_bytes() != value.image_length()
             || value.read_calls() != value.image_length().div_ceil(4096)
@@ -140,12 +191,19 @@ impl<'a> report<'a> {
                     {
                         return Err(report_error);
                     }
-                } else if reason::execution(value.reason()).is_none()
-                    || value.word64(offset::result) != 0
-                    || (value.reason() == reason::instruction_limit
-                        && (value.instructions() != value.fuel() || value.line() == 0))
-                {
-                    return Err(report_error);
+                } else {
+                    let execution = if setup {
+                        reason::setup_execution(value.reason())
+                    } else {
+                        reason::execution(value.reason())
+                    };
+                    if execution.is_none()
+                        || value.word64(offset::result) != 0
+                        || (value.reason() == reason::instruction_limit
+                            && (value.instructions() != value.fuel() || value.line() == 0))
+                    {
+                        return Err(report_error);
+                    }
                 }
             }
             _ => return Err(report_error),
@@ -261,5 +319,34 @@ mod tests {
         assert_eq!(report::decode(&bytes).unwrap().result(), None);
         put32(&mut bytes, offset::instructions, 1);
         assert!(report::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn setup_decoder_checks_the_distinct_fuel_and_typed_runtime_reasons() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::execution_refused),
+            (offset::reason, reason::nildata_limit),
+            (offset::image_length, 384),
+            (offset::edition_length, 224),
+            (offset::read_calls, 1),
+            (offset::read_bytes, 384),
+            (offset::fuel, setup_fuel as u32),
+            (offset::instructions, 28),
+            (offset::line, 19),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        assert_eq!(report::decode_setup(&bytes).unwrap().result(), None);
+        assert!(report::decode(&bytes).is_err());
+
+        put32(&mut bytes, offset::fuel, 64);
+        assert!(report::decode_setup(&bytes).is_err());
+        assert!(report::decode(&bytes).is_err());
+        put32(&mut bytes, offset::reason, reason::invalid_state);
+        assert!(report::decode(&bytes).is_ok());
     }
 }

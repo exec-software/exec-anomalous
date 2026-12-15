@@ -22,6 +22,14 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+The first native Antimatter Next response runs in the profile-54
+guest proof. The shared `setup:get` code under a scoped absent-state
+fixture matches all 113 Linux response bytes. Layout, typed failure
+and console grant checks pass. The next application step is to
+qualify the setup reader against the native state service.
+[ADR 0173](../../docs/adr/0173-qualify-the-first-native-antimatter-setup-response.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and
