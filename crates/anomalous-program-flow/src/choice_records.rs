@@ -97,6 +97,9 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
             _ => {}
         }
     }
+    if syntax.bundled_file_time() && name == bool_result_schema {
+        return Ok(Some(bool_result));
+    }
     if syntax.sse_process_line() && name == sse_result_schema {
         return Ok(Some(sse_result));
     }
@@ -122,6 +125,13 @@ pub(super) fn signature(name: &str, syntax: edition_syntax) -> Result<Option<cho
         )
     {
         return schema(name, syntax);
+    }
+    if syntax.bundled_file_time() {
+        match name {
+            bool_result_schema | i64_result_schema => return schema(name, syntax),
+            bool_result_signature => return Ok(Some(bool_result)),
+            _ => {}
+        }
     }
     if syntax.chat_json_decoder() {
         match name {

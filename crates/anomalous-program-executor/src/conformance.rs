@@ -92,3 +92,23 @@ pub fn execute_with_entropy<'a>(
         flow::services::entropy(sink, entropy),
     )
 }
+
+/// Execute a raw host witness with an explicit provider for one file leaf.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_file<'a>(
+    checked: &checked_edition<'a, '_>,
+    budget: flow::limits,
+    workspace: &mut flow::execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    scope: crate::file_scope<'_>,
+    file: &mut impl crate::file_provider,
+) -> execution {
+    flow::execute_checked(
+        checked.program(),
+        checked.identity(),
+        checked.granted_services(),
+        budget,
+        workspace,
+        flow::services::file(sink, scope, file),
+    )
+}

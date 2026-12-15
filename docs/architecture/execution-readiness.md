@@ -5,14 +5,28 @@
 [ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
 NIL application on the native ABI and preserves the current Linux ELF
 checkpoint. Native source delivery and semantic admission are qualified for
-bounded editions. The interpreter candidate is host-only pending the
-unchanged Matrix execution corpus.
+bounded editions. The interpreter candidate passes the unchanged
+Matrix execution corpus in the raw host lane. Native execution still
+requires a measured interpreter artifact, admitted-witness dispatch,
+task-bound effects and verified cleanup.
 
 The opt-in native vessel compiles Ny and Matrix together, receives session
 input through the native rite ABI, yields and dispatches through Matrix before
 publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
+
+## Bounded file time (2026-12-15)
+
+Host profile 53 runs unchanged `file-time.matrix` through the pinned
+SDK file wrappers. An injected provider accepts one caller-authorized
+filename and preserves exact write bytes and signed Unix-millisecond
+stamps. The complete raw Matrix execution corpus matches all 45
+invocations across 38 roots. All 45 unchanged editions require
+authored entry intent in packaged admission. A separate fixture with
+entry intent runs through both host lanes.
+[ADR 0171](../adr/0171-qualify-bounded-nil-file-time.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20File%20Time%20Log.md)
 
 ## Bounded entropy (2026-12-15)
 

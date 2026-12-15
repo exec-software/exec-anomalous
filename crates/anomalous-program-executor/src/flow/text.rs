@@ -56,17 +56,17 @@ impl text_arena {
             }
             (value::text(literal), value::computed_text(span))
             | (value::computed_text(span), value::text(literal)) => {
-                let mut bytes = self.bytes(span)?;
-                for ch in escaped_text::new(literal) {
-                    let mut encoded = [0; 4];
-                    let Some(rest) = bytes.strip_prefix(ch?.encode_utf8(&mut encoded).as_bytes())
-                    else {
-                        return Ok(false);
-                    };
-                    bytes = rest;
-                }
-                Ok(bytes.is_empty())
+                literal_matches_bytes(literal, self.bytes(span)?)
             }
+            _ => Err(error::invalid_state),
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn matches_bytes(&self, item: value<'_>, bytes: &[u8]) -> Result<bool, error> {
+        match item {
+            value::text(literal) => literal_matches_bytes(literal, bytes),
+            value::computed_text(span) => Ok(self.bytes(span)? == bytes),
             _ => Err(error::invalid_state),
         }
     }
@@ -313,6 +313,17 @@ impl text_arena {
         self.used = end;
         Ok(text_span { start, length })
     }
+}
+
+fn literal_matches_bytes(literal: &str, mut bytes: &[u8]) -> Result<bool, error> {
+    for ch in escaped_text::new(literal) {
+        let mut encoded = [0; 4];
+        let Some(rest) = bytes.strip_prefix(ch?.encode_utf8(&mut encoded).as_bytes()) else {
+            return Ok(false);
+        };
+        bytes = rest;
+    }
+    Ok(bytes.is_empty())
 }
 
 #[cfg(not(target_os = "none"))]

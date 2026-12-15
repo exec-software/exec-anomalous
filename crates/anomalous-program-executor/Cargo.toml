@@ -215,3 +215,7 @@ required-features = ["host_conformance"]
 anomalous-program-manifest = { workspace = true, features = ["execution_view"] }
 anomalous-native-runtime.workspace = true
 anomalous-program-flow.workspace = true
+
+[[example]]
+name = "program_bundled_file_time_conformance_probe"
+required-features = ["host_conformance"]
