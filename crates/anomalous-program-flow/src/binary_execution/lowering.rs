@@ -318,6 +318,17 @@ fn lower_annotations(
             text.put(format_args!("{annotation}\n"))?;
             Ok(None)
         }
+        1 if profile.parallel_time() => {
+            let wrapper = crate::parallel_time_flow::time_wrapper::for_name(name)
+                .ok_or(error::unsupported)?;
+            if !wrapper.signature(parameters, result) || rows.string()? != wrapper.annotation() {
+                return Err(error::unsupported);
+            }
+            // The common textual validator verifies the complete declaration
+            // and excludes it from the executable plan.
+            text.put(format_args!("{}\n", wrapper.annotation()))?;
+            Ok(None)
+        }
         1 if profile.text_byte_ops() && name == "nil__std__text__byte_at" => {
             if parameters != [("s", "text"), ("index", "i64")]
                 || result != "i64"
@@ -603,6 +614,23 @@ fn lower_instruction_operands(
         "INTEROP_CALL" if profile.integer_text_ops() => {
             lower_interop_call(rows, text, count, profile)?;
         }
+        "INTEROP_CALL" if profile.parallel_time() => {
+            if count != 4 {
+                return Err(error::unsupported);
+            }
+            let args = [
+                rows.string()?,
+                rows.string()?,
+                rows.string()?,
+                rows.string()?,
+            ];
+            let row = match args {
+                ["intrinsic", "time.now", "0", "i64"] => "intrinsic time.now 0 i64",
+                ["intrinsic", "time.sleep", "1", "void"] => "intrinsic time.sleep 1 void",
+                _ => return Err(error::unsupported),
+            };
+            text.put(format_args!("    INTEROP_CALL {row}"))?;
+        }
         "STRLEN" if profile.text_byte_ops() => {
             if count != 0 {
                 return Err(error::syntax);
@@ -645,8 +673,10 @@ fn lower_standard_instruction(
         {
             1
         }
-        "NEW_ARRAY_LITERAL" if profile.array_ops() => 2,
-        "LEN" | "GET_INDEX" if profile.array_ops() => 0,
+        "NEW_ARRAY_LITERAL" if profile.array_ops() || profile.parallel_time() => 2,
+        "LEN" | "GET_INDEX" if profile.array_ops() || profile.parallel_time() => 0,
+        "PARALLEL_MAP" if profile.parallel_time() => 3,
+        "TIME_NOW" | "TIME_SLEEP" if profile.parallel_time() => 0,
         "OWN_ENTER" | "OWN_LEAVE" | "PTR_ADD" | "READ_PTR" | "WRITE_PTR" | "GET_INDEX"
         | "SET_INDEX" | "FREE"
             if profile.owned_memory() =>
@@ -662,10 +692,14 @@ fn lower_standard_instruction(
         return Err(error::syntax);
     }
     text.put(format_args!("    {opcode}"))?;
-    for _ in 0..count {
+    for index in 0..count {
         let value = rows.string()?;
         if matches!((opcode, value), ("OWN_ALLOC", value) if value != "i64")
             || matches!((opcode, value), ("ALLOC", value) if value != "u8")
+            || (profile.parallel_time()
+                && opcode == "NEW_ARRAY_LITERAL"
+                && index == 1
+                && value != "i64")
         {
             return Err(error::unsupported);
         }

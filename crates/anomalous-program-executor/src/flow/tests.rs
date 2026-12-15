@@ -64,6 +64,7 @@ fn cleared(workspace: &execution_workspace<'_>) {
     #[cfg(not(target_os = "none"))]
     {
         assert!(workspace.pending_fault.is_none());
+        assert!(workspace.mapping.is_none());
         assert!(workspace.memory.is_clear());
     }
 }
@@ -207,10 +208,7 @@ fn clock_checks_authority_first_and_resets_ordering_on_workspace_reuse() {
             authority::console_write,
             limits::default(),
             &mut workspace,
-            services {
-                sink: &mut sink,
-                clock: Some(&mut denied),
-            },
+            services::clock(&mut sink, &mut denied),
         );
         assert_eq!(result.outcome, Err(error::authority));
         assert!(denied.requests.is_empty());
@@ -682,6 +680,257 @@ end function",
             );
             assert_eq!(result.outcome, expected);
             assert_eq!(result.statistics.instructions, instructions);
+            cleared(&workspace);
+        }
+        assert_eq!(sink.requests, 0);
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn scalar_map_stages_results_and_shares_frame_and_fuel_limits() {
+    use anomalous_program_flow::parallel_time;
+
+    on_stack(|| {
+        let edition = source(
+            "PUSH_CONST 11
+CALL println 1
+NEW_ARRAY_LITERAL 0 i64
+PARALLEL_MAP worker i64 i64
+LEN
+CALL println 1
+PUSH_CONST 6
+PUSH_CONST 3
+NEW_ARRAY_LITERAL 2 i64
+PARALLEL_MAP worker i64 i64
+STORE_LOCAL mapped
+LOAD_LOCAL mapped
+PUSH_CONST 0
+GET_INDEX
+CALL println 1
+LOAD_LOCAL mapped
+PUSH_CONST 1
+GET_INDEX
+CALL println 1
+PUSH_CONST 42
+RET",
+            "# declaration_line 2
+function worker(input: i64) -> i64:
+STORE_LOCAL input
+LOAD_LOCAL input
+CALL divide 1
+RET
+end function
+# declaration_line 3
+function divide(divisor: i64) -> i64:
+STORE_LOCAL divisor
+PUSH_CONST 12
+LOAD_LOCAL divisor
+DIV i64
+RET
+end function",
+        );
+        let mut image = vec![0; maximum_image_bytes];
+        let length = {
+            let mut scratch = vec![0; parallel_time::maximum_decoded_bytes];
+            let mut validation = Box::new(validation_workspace::new());
+            parallel_time::encode(
+                edition.as_bytes(),
+                &mut image,
+                &mut scratch,
+                &mut validation,
+            )
+            .unwrap()
+        };
+        let mut scratch = vec![0; parallel_time::maximum_decoded_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let admitted = parallel_time::admit(
+            &image[..length],
+            authority::console_write,
+            &mut scratch,
+            &mut validation,
+        )
+        .unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        for (budget, outcome, instructions, output) in [
+            (
+                limits {
+                    frames: 1,
+                    ..limits::default()
+                },
+                Err(error::frame_limit),
+                10,
+                b"11\n0\n".as_slice(),
+            ),
+            (
+                limits {
+                    frames: 2,
+                    ..limits::default()
+                },
+                Err(error::frame_limit),
+                13,
+                b"11\n0\n",
+            ),
+            (
+                limits {
+                    instructions: 19,
+                    ..limits::default()
+                },
+                Err(error::instruction_limit),
+                19,
+                b"11\n0\n",
+            ),
+            (limits::default(), Ok(42), 39, b"11\n0\n2\n4\n"),
+        ] {
+            let mut sink = recorder::default();
+            let result = execute(&admitted, budget, &mut workspace, &mut sink);
+            assert_eq!(result.outcome, outcome);
+            assert_eq!(result.statistics.instructions, instructions);
+            assert_eq!(sink.output, output);
+            cleared(&workspace);
+            assert!(workspace.arrays.is_clear());
+        }
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn time_provider_checks_separate_grants_and_restarts_cumulative_limits() {
+    use anomalous_program_flow::parallel_time;
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum event {
+        wall,
+        sleep(i64),
+    }
+
+    struct provider {
+        events: Vec<([u8; 32], usize, event)>,
+        refuse: Option<usize>,
+        second_wall: i64,
+    }
+
+    impl time_provider for provider {
+        fn read_wall_clock(&mut self, request: clock_request) -> Result<i64, service_error> {
+            self.events
+                .push((request.edition_identity(), request.sequence(), event::wall));
+            match request.sequence() {
+                sequence if Some(sequence) == self.refuse => Err(service_error::refused),
+                1 => Ok(i64::MAX),
+                _ => Ok(self.second_wall),
+            }
+        }
+
+        fn sleep(&mut self, request: sleep_request) -> Result<(), service_error> {
+            self.events.push((
+                request.edition_identity(),
+                request.sequence(),
+                event::sleep(request.milliseconds()),
+            ));
+            if Some(request.sequence()) == self.refuse {
+                return Err(service_error::refused);
+            }
+            Ok(())
+        }
+    }
+
+    on_stack(|| {
+        let edition = source(
+            "PUSH_CONST 0
+TIME_SLEEP
+PUSH_CONST -5
+TIME_SLEEP
+TIME_NOW
+POP
+PUSH_CONST 600
+TIME_SLEEP
+TIME_NOW
+STORE_LOCAL sample
+PUSH_CONST 400
+TIME_SLEEP
+LOAD_LOCAL sample
+TIME_SLEEP
+LOAD_LOCAL sample
+RET",
+            "",
+        );
+        let mut image = vec![0; maximum_image_bytes];
+        let length = {
+            let mut scratch = vec![0; parallel_time::maximum_decoded_bytes];
+            let mut validation = Box::new(validation_workspace::new());
+            parallel_time::encode(
+                edition.as_bytes(),
+                &mut image,
+                &mut scratch,
+                &mut validation,
+            )
+            .unwrap()
+        };
+        let mut scratch = vec![0; parallel_time::maximum_decoded_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let granted = authority::wall_clock_read | authority::sleep;
+        let admitted =
+            parallel_time::admit(&image[..length], granted, &mut scratch, &mut validation).unwrap();
+        let identity = admitted.identity();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+
+        let mut untouched = provider {
+            events: Vec::new(),
+            refuse: None,
+            second_wall: 0,
+        };
+        for (partial_grant, instructions) in
+            [(authority::wall_clock_read, 2), (authority::sleep, 5)]
+        {
+            let refused = execute_checked(
+                admitted.program(),
+                identity,
+                partial_grant,
+                limits::default(),
+                &mut workspace,
+                services::time(&mut sink, &mut untouched),
+            );
+            assert_eq!(refused.outcome, Err(error::authority));
+            assert_eq!(refused.statistics.instructions, instructions);
+            assert!(untouched.events.is_empty());
+            cleared(&workspace);
+        }
+
+        let absent = execute(&admitted, limits::default(), &mut workspace, &mut sink);
+        assert_eq!(absent.outcome, Err(error::service));
+        assert_eq!(absent.statistics.instructions, 5);
+        cleared(&workspace);
+
+        for (refuse, second_wall, outcome, attempts, instructions) in [
+            (Some(1), 0, Err(error::service), 1, 5),
+            (Some(2), 0, Err(error::service), 2, 8),
+            (Some(3), 0, Err(error::service), 3, 9),
+            (Some(4), 0, Err(error::service), 4, 12),
+            (None, 1, Err(error::sleep_limit), 4, 14),
+            (None, i64::MIN, Ok(i64::MIN), 4, 16),
+        ] {
+            let mut time = provider {
+                events: Vec::new(),
+                refuse,
+                second_wall,
+            };
+            let result = execute_with_time(
+                &admitted,
+                limits::default(),
+                &mut workspace,
+                &mut sink,
+                &mut time,
+            );
+            assert_eq!(result.outcome, outcome);
+            assert_eq!(result.statistics.instructions, instructions);
+            let expected = [
+                (identity, 1, event::wall),
+                (identity, 2, event::sleep(600)),
+                (identity, 3, event::wall),
+                (identity, 4, event::sleep(400)),
+            ];
+            assert_eq!(time.events, expected[..attempts]);
             cleared(&workspace);
         }
         assert_eq!(sink.requests, 0);

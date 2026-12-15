@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded maps and time services (2026-12-15)
+
+Host profile 43 runs the unchanged parallel-time editions with ordered
+integer maps, an injected epoch clock and bounded sleep. Raw conformance
+reaches 34 of 45 invocations across 27 of 38 roots. All 45 unchanged
+editions still refuse packaged admission.
+[ADR 0161](../adr/0161-qualify-bounded-nil-parallel-time.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Parallel%20Time%20Log.md)
+
 ## Bounded owned memory (2026-12-15)
 
 Host profile 42 runs the unchanged `memory.matrix` edition with scoped

@@ -100,6 +100,21 @@ impl<'a> array_arena<'a> {
         Ok(handle)
     }
 
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn stage_integer_map(
+        &mut self,
+        source: array_handle,
+    ) -> Result<(array_handle, i64), error> {
+        if source.storage != storage_kind::integer_array {
+            return Err(error::invalid_state);
+        }
+        let length = self.descriptor(source)?.length;
+        let start = self.used;
+        let result = self.reserve(length, storage_kind::integer_array)?;
+        self.elements[start..self.used].fill(value::integer(0));
+        Ok((result, length as i64))
+    }
+
     fn end_after(&self, charge: usize) -> Result<usize, error> {
         self.used
             .checked_add(charge)

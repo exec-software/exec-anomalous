@@ -19,6 +19,7 @@ pub(super) enum profile {
     v5,
     v5_typed_faults,
     v5_owned_memory,
+    v5_parallel_time,
     v3,
     v3_integer_text,
     v3_text_bytes,
@@ -46,6 +47,7 @@ impl profile {
             Self::v5 => 21,
             Self::v5_typed_faults => super::typed_faults::derivation_profile,
             Self::v5_owned_memory => super::owned_memory::derivation_profile,
+            Self::v5_parallel_time => super::parallel_time::derivation_profile,
             Self::v3 => 22,
             Self::v3_integer_text => 23,
             Self::v3_text_bytes => 24,
@@ -70,7 +72,9 @@ impl profile {
 
     const fn wire_version(self) -> version {
         match self {
-            Self::v5 | Self::v5_typed_faults | Self::v5_owned_memory => version::v5,
+            Self::v5 | Self::v5_typed_faults | Self::v5_owned_memory | Self::v5_parallel_time => {
+                version::v5
+            }
             Self::v3
             | Self::v3_integer_text
             | Self::v3_text_bytes
@@ -94,11 +98,15 @@ impl profile {
     }
 
     const fn owned_memory(self) -> bool {
-        matches!(self, Self::v5_owned_memory)
+        matches!(self, Self::v5_owned_memory | Self::v5_parallel_time)
     }
 
     const fn typed_faults(self) -> bool {
-        matches!(self, Self::v5_typed_faults | Self::v5_owned_memory)
+        self.owned_memory() || matches!(self, Self::v5_typed_faults)
+    }
+
+    const fn parallel_time(self) -> bool {
+        matches!(self, Self::v5_parallel_time)
     }
 
     const fn integer_text_ops(self) -> bool {
@@ -272,6 +280,7 @@ impl profile {
         match self {
             Self::v5_typed_faults => edition_syntax::binary_typed_faults,
             Self::v5_owned_memory => edition_syntax::binary_owned_memory,
+            Self::v5_parallel_time => edition_syntax::binary_parallel_time,
             Self::v3_text_bytes => edition_syntax::binary_text_bytes,
             Self::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
             Self::v3_text_array_append => edition_syntax::binary_text_array_append,

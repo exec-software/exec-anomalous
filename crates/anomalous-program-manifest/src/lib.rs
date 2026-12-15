@@ -29,6 +29,10 @@ const version: u16 = 1;
 pub mod authority {
     pub const console_write: u64 = 1;
     pub const monotonic_clock_read: u64 = 1 << 2;
+    #[cfg(not(target_os = "none"))]
+    pub const wall_clock_read: u64 = 1 << 3;
+    #[cfg(not(target_os = "none"))]
+    pub const sleep: u64 = 1 << 4;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;
