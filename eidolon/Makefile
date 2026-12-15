@@ -16,6 +16,9 @@ check: test check-ny
 	bash -n ../scripts/refresh-ny-runtime.sh
 
 test:
+	NY_COMPILER="$(NY_COMPILER)" NY_INTERPRETER="$(NY_INTERPRETER)" \
+	NY_ASSEMBLER="$(NY_ASSEMBLER)" NY_LINKER="$(NY_LINKER)" \
+	NY_STDLIB="$(NY_STDLIB)" \
 	PYTHONDONTWRITEBYTECODE=1 $(python) -m unittest discover -s tests -v
 
 test-reference:
