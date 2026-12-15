@@ -603,6 +603,29 @@ pub fn validate_owned_memory<'a, 'w>(
     )
 }
 
+/// Validate ordered integer maps and scoped time operations against a service ceiling.
+pub fn validate_parallel_time<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::parallel_time::derivation_profile,
+        |workspace, edition| {
+            crate::parallel_time::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

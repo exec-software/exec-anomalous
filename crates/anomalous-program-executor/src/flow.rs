@@ -6,7 +6,7 @@ use super::{
     publish_decoded_console, statistics,
 };
 #[cfg(not(target_os = "none"))]
-use super::{clock_request, monotonic_clock};
+use super::{clock_request, monotonic_clock, sleep_request, time_provider};
 use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
 #[cfg(not(target_os = "none"))]
 use anomalous_program_manifest::authority;
@@ -47,6 +47,9 @@ pub const maximum_memory_allocations: usize = 128;
 /// Shared cumulative logical cells for owned i64 and raw u8 buffers.
 #[cfg(not(target_os = "none"))]
 pub const maximum_memory_cells: usize = 1024;
+/// Cumulative positive delay an edition can request through its time provider.
+#[cfg(not(target_os = "none"))]
+pub const maximum_sleep_milliseconds: i64 = 1_000;
 
 /// A function-table identity and its validated canonical signature. Never an
 /// address or a name derived from text; values remain private to one run.
@@ -94,7 +97,9 @@ impl Default for limits {
 pub(crate) struct services<'a, S> {
     pub(crate) sink: &'a mut S,
     #[cfg(not(target_os = "none"))]
-    pub(crate) clock: Option<&'a mut dyn monotonic_clock>,
+    clock: Option<&'a mut dyn monotonic_clock>,
+    #[cfg(not(target_os = "none"))]
+    time: Option<&'a mut dyn time_provider>,
 }
 
 impl<'a, S> services<'a, S> {
@@ -103,8 +108,38 @@ impl<'a, S> services<'a, S> {
             sink,
             #[cfg(not(target_os = "none"))]
             clock: None,
+            #[cfg(not(target_os = "none"))]
+            time: None,
         }
     }
+
+    #[cfg(not(target_os = "none"))]
+    pub(crate) fn clock(sink: &'a mut S, clock: &'a mut impl monotonic_clock) -> Self {
+        Self {
+            clock: Some(clock),
+            ..Self::console(sink)
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(crate) fn time(sink: &'a mut S, time: &'a mut impl time_provider) -> Self {
+        Self {
+            time: Some(time),
+            ..Self::console(sink)
+        }
+    }
+}
+
+/// One hidden result allocation and continuation for an ordered scalar map.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy)]
+struct map_state {
+    source: array_handle,
+    result: array_handle,
+    index: i64,
+    length: i64,
+    worker: usize,
+    caller_frames: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +177,8 @@ pub struct execution_workspace<'a> {
     frame_count: usize,
     #[cfg(not(target_os = "none"))]
     pending_fault: Option<fault::payload>,
+    #[cfg(not(target_os = "none"))]
+    mapping: Option<map_state>,
     values: [value<'a>; maximum_values],
     depth: usize,
     pc: usize,
@@ -170,6 +207,8 @@ impl<'a> execution_workspace<'a> {
             frame_count: 0,
             #[cfg(not(target_os = "none"))]
             pending_fault: None,
+            #[cfg(not(target_os = "none"))]
+            mapping: None,
             values: [value::integer(0); maximum_values],
             depth: 0,
             pc: 0,
@@ -197,6 +236,7 @@ impl<'a> execution_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         {
             self.pending_fault = None;
+            self.mapping = None;
         }
         self.depth = 0;
         self.pc = 0;
@@ -377,6 +417,20 @@ impl<'a> execution_workspace<'a> {
     }
 
     #[cfg(not(target_os = "none"))]
+    fn dispatch_map_element(
+        &mut self,
+        program: &program<'a>,
+        map: map_state,
+        resume: usize,
+        budget: limits,
+    ) -> Result<(), error> {
+        self.push(self.arrays.get(map.source, map.index)?)?;
+        self.call(program, map.worker, resume, budget, None)?;
+        self.mapping = Some(map);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "none"))]
     fn propagate_fault(&mut self) -> Result<(), error> {
         let payload = self.pending_fault.ok_or(error::invalid_state)?;
         let Some((index, region)) = self.frames[..self.frame_count]
@@ -421,9 +475,13 @@ impl<'a> execution_workspace<'a> {
             sink,
             #[cfg(not(target_os = "none"))]
             mut clock,
+            #[cfg(not(target_os = "none"))]
+            mut time,
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
+        #[cfg(not(target_os = "none"))]
+        let (mut time_requests, mut slept_milliseconds) = (0, 0);
         loop {
             let current = self.current()?;
             let function = program
@@ -607,6 +665,46 @@ impl<'a> execution_workspace<'a> {
                     last_clock_sample = Some(sample);
                     self.push(value::integer(sample))?;
                 }
+                #[cfg(not(target_os = "none"))]
+                operation::wall_clock_read => {
+                    if granted & authority::wall_clock_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = time.as_deref_mut().ok_or(error::service)?;
+                    time_requests += 1;
+                    let sample = provider
+                        .read_wall_clock(clock_request {
+                            edition_identity: identity,
+                            sequence: time_requests,
+                        })
+                        .map_err(|_| error::service)?;
+                    self.push(value::integer(sample))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::sleep => {
+                    if granted & authority::sleep == 0 {
+                        return Err(error::authority);
+                    }
+                    let milliseconds = self.integer()?;
+                    if milliseconds > 0 {
+                        if milliseconds > maximum_sleep_milliseconds - slept_milliseconds {
+                            return Err(error::sleep_limit);
+                        }
+                        let provider = time.as_deref_mut().ok_or(error::service)?;
+                        time_requests += 1;
+                        provider
+                            .sleep(sleep_request {
+                                edition_identity: identity,
+                                sequence: time_requests,
+                                milliseconds,
+                            })
+                            .map_err(|_| error::service)?;
+                        slept_milliseconds += milliseconds;
+                    }
+                }
                 operation::record_new(layout) => {
                     if self.depth == maximum_values {
                         return Err(error::stack_limit);
@@ -659,6 +757,39 @@ impl<'a> execution_workspace<'a> {
                     self.values[start..self.depth].fill(value::integer(0));
                     self.depth = start;
                     self.push(value::array(handle))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::parallel_map(worker) => {
+                    if self.mapping.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    let callee = program
+                        .functions()
+                        .get(worker)
+                        .ok_or(error::invalid_state)?;
+                    if callee.parameter_kinds() != [kind::integer]
+                        || callee.return_kind != Some(kind::integer)
+                    {
+                        return Err(error::invalid_state);
+                    }
+                    let value::array(source) = self.pop()? else {
+                        return Err(error::invalid_state);
+                    };
+                    let (result, length) = self.arrays.stage_integer_map(source)?;
+                    if length == 0 {
+                        self.push(value::array(result))?;
+                    } else {
+                        let map = map_state {
+                            source,
+                            result,
+                            index: 0,
+                            length,
+                            worker,
+                            caller_frames: self.frame_count,
+                        };
+                        self.dispatch_map_element(program, map, next, budget)?;
+                        continue;
+                    }
                 }
                 operation::nildata_request => {
                     #[cfg(target_os = "none")]
@@ -1141,8 +1272,29 @@ impl<'a> execution_workspace<'a> {
                         };
                     }
                     let resume = frame.resume;
+                    #[cfg(not(target_os = "none"))]
+                    let mapped = if self
+                        .mapping
+                        .is_some_and(|map| self.frame_count == map.caller_frames + 1)
+                    {
+                        Some(self.integer()?)
+                    } else {
+                        None
+                    };
                     self.frame_count -= 1;
                     self.frames[self.frame_count] = frame::empty();
+                    #[cfg(not(target_os = "none"))]
+                    if let Some(number) = mapped {
+                        let mut map = self.mapping.take().ok_or(error::invalid_state)?;
+                        self.arrays.set(map.result, map.index, number)?;
+                        map.index += 1;
+                        if map.index == map.length {
+                            self.push(value::array(map.result))?;
+                        } else {
+                            self.dispatch_map_element(program, map, resume, budget)?;
+                            continue;
+                        }
+                    }
                     self.pc = resume;
                     continue;
                 }
@@ -1204,10 +1356,26 @@ pub fn execute_with_clock<'a>(
         admitted.granted_services(),
         budget,
         workspace,
-        services {
-            sink,
-            clock: Some(clock),
-        },
+        services::clock(sink, clock),
+    )
+}
+
+/// Execute an admitted host witness with supplied wall-clock and sleep effects.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_time<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    time: &mut impl time_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services::time(sink, time),
     )
 }
 

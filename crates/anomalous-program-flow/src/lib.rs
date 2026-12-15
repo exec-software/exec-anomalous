@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-42 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-43 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -34,6 +34,8 @@ pub const maximum_global_slots: usize = 128;
 pub const maximum_enum_layouts: usize = 64;
 pub const maximum_enum_variants: usize = 32;
 pub const maximum_declared_enum_variants: usize = 256;
+const signature_i64: u8 = 1;
+const signature_void: u8 = 5;
 
 #[cfg(not(target_os = "none"))]
 pub const maximum_fault_regions: usize = 8;
@@ -132,17 +134,24 @@ enum edition_syntax {
     binary_typed_faults,
     #[cfg(not(target_os = "none"))]
     binary_owned_memory,
+    #[cfg(not(target_os = "none"))]
+    binary_parallel_time,
 }
 
 impl edition_syntax {
     #[cfg(not(target_os = "none"))]
     const fn typed_faults(self) -> bool {
-        matches!(self, Self::binary_typed_faults | Self::binary_owned_memory)
+        self.owned_memory() || matches!(self, Self::binary_typed_faults)
     }
 
     #[cfg(not(target_os = "none"))]
     const fn owned_memory(self) -> bool {
-        matches!(self, Self::binary_owned_memory)
+        matches!(self, Self::binary_owned_memory | Self::binary_parallel_time)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn parallel_time(self) -> bool {
+        matches!(self, Self::binary_parallel_time)
     }
 
     const fn decoded_limit(self) -> usize {
@@ -938,6 +947,13 @@ mod typed_fault_flow;
 #[cfg(not(target_os = "none"))]
 mod owned_memory_flow;
 
+#[cfg(not(target_os = "none"))]
+mod parallel_time_flow;
+
+/// Explicit profile-43 admission for bounded scalar maps and time services.
+#[cfg(not(target_os = "none"))]
+pub mod parallel_time;
+
 /// Explicit profile-42 admission for bounded owned memory in textual or v5 NIL.
 #[cfg(not(target_os = "none"))]
 pub mod owned_memory;
@@ -1015,6 +1031,12 @@ pub enum operation {
     /// Read one signed millisecond value from the granted monotonic clock service.
     #[cfg(not(target_os = "none"))]
     monotonic_clock_read,
+    #[cfg(not(target_os = "none"))]
+    wall_clock_read,
+    #[cfg(not(target_os = "none"))]
+    sleep,
+    #[cfg(not(target_os = "none"))]
+    parallel_map(usize),
     /// Consume text and return the declared Result<i64,text> layout.
     convert_try_to_i64 {
         layout: u8,
@@ -1516,6 +1538,8 @@ pub struct validation_workspace<'a> {
     plan: program<'a>,
     #[cfg(not(target_os = "none"))]
     faults: typed_fault_flow::fault_validation<'a>,
+    #[cfg(not(target_os = "none"))]
+    time_wrappers: parallel_time_flow::time_wrappers<'a>,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
     labels: [label<'a>; maximum_basic_blocks],
@@ -1546,6 +1570,8 @@ impl<'a> validation_workspace<'a> {
             plan: program::new(),
             #[cfg(not(target_os = "none"))]
             faults: typed_fault_flow::fault_validation::new(),
+            #[cfg(not(target_os = "none"))]
+            time_wrappers: parallel_time_flow::time_wrappers::new(),
             references: [("", 0); maximum_instructions],
             record_field_types: [""; maximum_declared_record_fields],
             labels: [label {
@@ -1570,6 +1596,10 @@ impl<'a> validation_workspace<'a> {
     fn reset(&mut self) {
         #[cfg(not(target_os = "none"))]
         self.faults.reset();
+        #[cfg(not(target_os = "none"))]
+        {
+            self.time_wrappers = parallel_time_flow::time_wrappers::new();
+        }
         self.plan.function_count = 0;
         self.plan.instruction_count = 0;
         self.plan.source_debug_lines.fill(None);
@@ -1637,9 +1667,19 @@ impl<'a> validation_workspace<'a> {
         let mut enum_section = false;
         let mut active_enum: Option<usize> = None;
         let mut pending_debug: Option<&'a str> = None;
+        #[cfg(not(target_os = "none"))]
+        let mut pending_time_wrapper: Option<parallel_time_flow::pending_wrapper<'a>> = None;
         for (line_number, raw) in lines {
             let line = trim(raw);
             if line.is_empty() {
+                continue;
+            }
+            #[cfg(not(target_os = "none"))]
+            if let Some(wrapper) = &mut pending_time_wrapper {
+                if wrapper.consume(line)? {
+                    self.time_wrappers.register(wrapper)?;
+                    pending_time_wrapper = None;
+                }
                 continue;
             }
             if let Some(owner) = active_class {
@@ -1991,6 +2031,13 @@ impl<'a> validation_workspace<'a> {
                 {
                     return Err(error::intent);
                 }
+                #[cfg(not(target_os = "none"))]
+                if syntax.parallel_time()
+                    && let Some(wrapper) = parallel_time_flow::time_wrapper::from_annotation(line)
+                {
+                    pending_time_wrapper = Some(parallel_time_flow::pending_wrapper::new(wrapper));
+                    continue;
+                }
                 let intent = line
                     .strip_prefix("@ai_context(\"")
                     .and_then(|s| s.strip_suffix("\")"))
@@ -2056,6 +2103,10 @@ impl<'a> validation_workspace<'a> {
                 self.plan.constant_count += 1;
                 continue;
             }
+            return Err(error::unsupported);
+        }
+        #[cfg(not(target_os = "none"))]
+        if pending_time_wrapper.is_some() {
             return Err(error::unsupported);
         }
         if !module
@@ -2256,6 +2307,22 @@ impl<'a> validation_workspace<'a> {
                 operation::array_literal { count, element }
             }
             ["LEN"] if profile.array_forms() => operation::array_len,
+            #[cfg(not(target_os = "none"))]
+            ["PARALLEL_MAP", worker, "i64", "i64"] if syntax.parallel_time() => {
+                identifier(worker)?;
+                self.references[pc] = (worker, 0);
+                operation::parallel_map(0)
+            }
+            #[cfg(not(target_os = "none"))]
+            ["PARALLEL_MAP", _, _, _] if syntax.parallel_time() => return Err(error::unsupported),
+            #[cfg(not(target_os = "none"))]
+            ["TIME_NOW"] if syntax.parallel_time() => operation::wall_clock_read,
+            #[cfg(not(target_os = "none"))]
+            ["TIME_SLEEP"] if syntax.parallel_time() => operation::sleep,
+            #[cfg(not(target_os = "none"))]
+            ["PARALLEL_MAP" | "TIME_NOW" | "TIME_SLEEP", ..] if syntax.parallel_time() => {
+                return Err(error::syntax);
+            }
             ["GET_INDEX"] if profile.array_forms() => operation::array_get,
             ["SET_INDEX"] if profile.indexed_storage_forms() => operation::array_set,
             ["ALLOC", "i64"] if profile.indexed_storage_forms() => operation::buffer_alloc,
@@ -2519,6 +2586,10 @@ impl<'a> validation_workspace<'a> {
             operation::monotonic_clock_read => {
                 self.plan.authority |= authority::monotonic_clock_read;
             }
+            #[cfg(not(target_os = "none"))]
+            operation::wall_clock_read => self.plan.authority |= authority::wall_clock_read,
+            #[cfg(not(target_os = "none"))]
+            operation::sleep => self.plan.authority |= authority::sleep,
             _ => {}
         }
         self.plan.instructions[pc] = instruction {
@@ -2544,7 +2615,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_genuine_json_sse
                     | edition_syntax::binary_monotonic_clock
                     | edition_syntax::binary_typed_faults
-                    | edition_syntax::binary_owned_memory,
+                    | edition_syntax::binary_owned_memory
+                    | edition_syntax::binary_parallel_time,
                     line,
                 ) => line,
             },
@@ -2769,6 +2841,10 @@ impl<'a> validation_workspace<'a> {
                 u8::try_from(canonical).map_err(|_| error::limit)?;
         }
         for function in self.plan.functions() {
+            #[cfg(not(target_os = "none"))]
+            if syntax.parallel_time() && self.time_wrappers.contains(function.name) {
+                return Err(error::unsupported);
+            }
             for name in function.local_names[..function.local_count]
                 .iter()
                 .filter(|_| !profile.callable_forms())
@@ -2806,6 +2882,16 @@ impl<'a> validation_workspace<'a> {
             for pc in start..end {
                 let (name, count) = self.references[pc];
                 let old = self.plan.instructions[pc].operation;
+                #[cfg(not(target_os = "none"))]
+                if syntax.parallel_time()
+                    && matches!(
+                        old,
+                        operation::call(_) | operation::function(_) | operation::parallel_map(_)
+                    )
+                    && self.time_wrappers.contains(name)
+                {
+                    return Err(error::unsupported);
+                }
                 let resolved = match old {
                     operation::call(_) => {
                         let local = if profile.callable_forms() {
@@ -2859,6 +2945,14 @@ impl<'a> validation_workspace<'a> {
                         }
                     }
                     operation::function(_) => operation::function(
+                        self.plan
+                            .functions()
+                            .iter()
+                            .position(|function| function.name == name)
+                            .ok_or(error::unsupported)?,
+                    ),
+                    #[cfg(not(target_os = "none"))]
+                    operation::parallel_map(_) => operation::parallel_map(
                         self.plan
                             .functions()
                             .iter()
@@ -2933,6 +3027,10 @@ impl<'a> validation_workspace<'a> {
                     self.block_start[pc + 1] = true;
                 }
             }
+        }
+        #[cfg(not(target_os = "none"))]
+        if syntax.parallel_time() {
+            self.validate_parallel_workers()?;
         }
         for pc in 0..self.plan.instruction_count {
             if self.block_start[pc] {
@@ -3065,6 +3163,17 @@ impl<'a> validation_workspace<'a> {
                     operation::fault_bool_argument(_) => state.push(kind::boolean)?,
                     #[cfg(not(target_os = "none"))]
                     operation::monotonic_clock_read => state.push(kind::integer)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::wall_clock_read => state.push(kind::integer)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::sleep => state.integer()?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::parallel_map(_) => {
+                        if state.pop()? != kind::array_integer {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::array_integer)?;
+                    }
                     operation::float(_) => state.push(kind::float)?,
                     operation::scalar_cast(conversion) => {
                         let source = state.pop()?;
@@ -3708,6 +3817,10 @@ const fn allowed_authority(profile: u32) -> u64 {
         binary_v3::monotonic_clock::derivation_profile => {
             authority::known | authority::monotonic_clock_read
         }
+        #[cfg(not(target_os = "none"))]
+        parallel_time::derivation_profile => {
+            authority::known | authority::wall_clock_read | authority::sleep
+        }
         _ => authority::known,
     }
 }
@@ -4127,11 +4240,11 @@ fn signature_type_code(
 ) -> Result<u8, error> {
     match value {
         "i32" => Ok(0),
-        "i64" => Ok(1),
+        "i64" => Ok(signature_i64),
         "text" => Ok(2),
         "array<i64>" => Ok(3),
         "array<text>" => Ok(4),
-        "void" => Ok(5),
+        "void" => Ok(signature_void),
         // Keep all prior primitive, record and enum identities unchanged.
         "bool" => Ok(134),
         "u8" => Ok(135),

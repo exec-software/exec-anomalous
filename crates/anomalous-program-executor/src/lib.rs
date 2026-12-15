@@ -55,6 +55,8 @@ pub enum error {
     /// A typed NIL fault propagated past the outermost frame.
     #[cfg(not(target_os = "none"))]
     unhandled_fault,
+    #[cfg(not(target_os = "none"))]
+    sleep_limit,
 }
 
 impl error {
@@ -87,6 +89,8 @@ impl error {
             Self::nildata_operation => "nildata_operation",
             #[cfg(not(target_os = "none"))]
             Self::unhandled_fault => "unhandled_fault",
+            #[cfg(not(target_os = "none"))]
+            Self::sleep_limit => "sleep_limit",
         }
     }
 }
@@ -172,7 +176,7 @@ impl clock_request {
         self.edition_identity
     }
 
-    /// One-based count of clock requests attempted in this execution.
+    /// One-based count of requests attempted in the provider's execution.
     pub const fn sequence(&self) -> usize {
         self.sequence
     }
@@ -184,6 +188,40 @@ pub trait monotonic_clock {
     /// Return a signed millisecond sample or refuse. Samples must be
     /// nondecreasing within the execution. A failed read is never retried.
     fn read(&mut self, request: clock_request) -> Result<i64, service_error>;
+}
+
+/// A positive, budgeted sleep request scoped to one immutable edition.
+#[cfg(not(target_os = "none"))]
+pub struct sleep_request {
+    edition_identity: [u8; 32],
+    sequence: usize,
+    milliseconds: i64,
+}
+
+#[cfg(not(target_os = "none"))]
+impl sleep_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    /// One-based attempt count shared with reads from the same provider.
+    pub const fn sequence(&self) -> usize {
+        self.sequence
+    }
+
+    pub const fn milliseconds(&self) -> i64 {
+        self.milliseconds
+    }
+}
+
+/// Explicit host provider for signed wall-clock milliseconds and bounded sleep.
+#[cfg(not(target_os = "none"))]
+pub trait time_provider {
+    /// Return milliseconds since the Unix epoch. Consecutive reads may go backward.
+    fn read_wall_clock(&mut self, request: clock_request) -> Result<i64, service_error>;
+
+    /// Acknowledge a requested delay or refuse it. The executor never retries.
+    fn sleep(&mut self, request: sleep_request) -> Result<(), service_error>;
 }
 
 #[derive(Clone, Copy)]
