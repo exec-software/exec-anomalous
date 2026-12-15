@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-52 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-53 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -154,6 +154,8 @@ enum edition_syntax {
     text_telemetry_relay,
     #[cfg(not(target_os = "none"))]
     text_bundled_entropy,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_file_time,
 }
 
 impl edition_syntax {
@@ -197,9 +199,17 @@ impl edition_syntax {
         matches!(self, Self::text_bundled_entropy)
     }
 
+    const fn bundled_file_time(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_file_time => true,
+            _ => false,
+        }
+    }
+
     #[cfg(not(target_os = "none"))]
     const fn verifies_catalogue(self) -> bool {
-        self.bundled_contracts() || self.bundled_entropy()
+        self.bundled_contracts() || self.bundled_entropy() || self.bundled_file_time()
     }
 
     #[cfg(not(target_os = "none"))]
@@ -250,6 +260,8 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_file_time => bundled_file_time::file_time_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_entropy => bundled_entropy::entropy_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -1096,6 +1108,10 @@ pub mod telemetry_relay;
 #[cfg(not(target_os = "none"))]
 pub mod bundled_entropy;
 
+/// Explicit profile-53 host admission for the bounded bundled file-time edition.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_file_time;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1179,6 +1195,16 @@ pub enum entropy_form {
     below,
 }
 
+/// Exact operations exposed by the verified file-time wrappers.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum file_time_form {
+    modified_at,
+    size,
+    write_text,
+    delete,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum operation {
     integer(i64),
@@ -1200,6 +1226,12 @@ pub enum operation {
     #[cfg(not(target_os = "none"))]
     entropy {
         form: entropy_form,
+        layout: u8,
+    },
+    /// Consume a path and optional write contents, returning the wrapper's Result.
+    #[cfg(not(target_os = "none"))]
+    file_time {
+        form: file_time_form,
         layout: u8,
     },
     /// Consume an integer Unicode scalar and return its UTF-8 bytes.
@@ -1886,6 +1918,9 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         if syntax.verifies_catalogue() {
             self.contracts_catalogue = match syntax {
+                edition_syntax::text_bundled_file_time => {
+                    contracts_catalogue::catalogue::scan_file_time(text)
+                }
                 edition_syntax::text_bundled_entropy => {
                     contracts_catalogue::catalogue::scan_entropy(text)
                 }
@@ -2514,6 +2549,11 @@ impl<'a> validation_workspace<'a> {
             #[cfg(target_os = "none")]
             false
         };
+        #[cfg(not(target_os = "none"))]
+        let file_time_operation = syntax.bundled_file_time()
+            && self
+                .contracts_catalogue
+                .file_time_operation_line(physical_line - 1);
         let operation = match fields {
             ["PUSH_CONST", value] if profile.typed_scalar_forms() => typed_scalars::literal(value)?,
             ["PUSH_CONST", value] => operation::integer(integer_literal(value, profile)?),
@@ -2648,6 +2688,40 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::unsupported);
                 }
                 operation::entropy {
+                    form,
+                    layout: self.enum_reference(result, profile, syntax)?,
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                name @ ("file.modified_at" | "file.size" | "file.write_text" | "file.delete"),
+                arity,
+                result,
+            ] if file_time_operation => {
+                let (form, expected_arity, expected_result) = match *name {
+                    "file.modified_at" => (
+                        file_time_form::modified_at,
+                        "1",
+                        choice_records::i64_result_schema,
+                    ),
+                    "file.size" => (file_time_form::size, "1", choice_records::i64_result_schema),
+                    "file.write_text" => (
+                        file_time_form::write_text,
+                        "2",
+                        choice_records::bool_result_schema,
+                    ),
+                    _ => (
+                        file_time_form::delete,
+                        "1",
+                        choice_records::bool_result_schema,
+                    ),
+                };
+                if (*arity, *result) != (expected_arity, expected_result) {
+                    return Err(error::unsupported);
+                }
+                operation::file_time {
                     form,
                     layout: self.enum_reference(result, profile, syntax)?,
                 }
@@ -3012,6 +3086,8 @@ impl<'a> validation_workspace<'a> {
             operation::sleep => self.plan.authority |= authority::sleep,
             #[cfg(not(target_os = "none"))]
             operation::entropy { .. } => self.plan.authority |= authority::entropy_read,
+            #[cfg(not(target_os = "none"))]
+            operation::file_time { .. } => self.plan.authority |= authority::file_time,
             _ => {}
         }
         self.plan.instructions[pc] = instruction {
@@ -3047,7 +3123,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::text_bundled_extensions
                     | edition_syntax::text_bundled_guide_constructs
                     | edition_syntax::text_telemetry_relay
-                    | edition_syntax::text_bundled_entropy,
+                    | edition_syntax::text_bundled_entropy
+                    | edition_syntax::text_bundled_file_time,
                     line,
                 ) => line,
             },
@@ -3708,7 +3785,9 @@ impl<'a> validation_workspace<'a> {
                         state.integer()?;
                     }
                     #[cfg(not(target_os = "none"))]
-                    operation::integer_text if syntax.bundled_entropy() => {
+                    operation::integer_text
+                        if syntax.bundled_entropy() || syntax.bundled_file_time() =>
+                    {
                         match state.pop()? {
                             kind::integer => {}
                             kind::boolean => {
@@ -3827,6 +3906,16 @@ impl<'a> validation_workspace<'a> {
                     #[cfg(not(target_os = "none"))]
                     operation::entropy { layout, .. } => {
                         state.integer()?;
+                        state.push(kind::enumeration(layout))?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::file_time { form, layout } => {
+                        if form == file_time_form::write_text && state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
                         state.push(kind::enumeration(layout))?;
                     }
                     #[cfg(not(target_os = "none"))]
@@ -4405,6 +4494,14 @@ fn admit_with<'a, 'w>(
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
         #[cfg(not(target_os = "none"))]
+        bundled_file_time::derivation_profile => {
+            authority::known
+                | authority::wall_clock_read
+                | authority::sleep
+                | authority::entropy_read
+                | authority::file_time
+        }
+        #[cfg(not(target_os = "none"))]
         bundled_entropy::derivation_profile => {
             authority::known
                 | authority::wall_clock_read
@@ -4772,6 +4869,14 @@ fn instruction_fields(
                 "1",
                 bundled_entropy::text_result | choice_records::i64_result_schema,
             ] if syntax.bundled_entropy() => Some(4),
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "file.modified_at" | "file.size" | "file.write_text" | "file.delete",
+                "1" | "2",
+                choice_records::i64_result_schema | choice_records::bool_result_schema,
+            ] if syntax.bundled_file_time() => Some(4),
             _ => None,
         };
         if !profile.choice_record_forms()
@@ -4985,7 +5090,9 @@ fn choice_payload_kind(
         None => Ok(None),
         Some("i64") => Ok(Some(kind::integer)),
         Some("text") => Ok(Some(kind::text)),
-        Some("bool") if syntax.chat_json_decoder() => Ok(Some(kind::boolean)),
+        Some("bool") if syntax.chat_json_decoder() || syntax.bundled_file_time() => {
+            Ok(Some(kind::boolean))
+        }
         Some(choice_records::sse_option_signature) => {
             choice_option_kind(choice_records::sse_event, enumerations).map(Some)
         }

@@ -59,6 +59,8 @@ pub enum error {
     sleep_limit,
     #[cfg(not(target_os = "none"))]
     entropy_limit,
+    #[cfg(not(target_os = "none"))]
+    file_limit,
 }
 
 impl error {
@@ -95,6 +97,8 @@ impl error {
             Self::sleep_limit => "sleep_limit",
             #[cfg(not(target_os = "none"))]
             Self::entropy_limit => "entropy_limit",
+            #[cfg(not(target_os = "none"))]
+            Self::file_limit => "file_limit",
         }
     }
 }
@@ -259,6 +263,80 @@ pub trait entropy_provider {
     /// A refused or short fill produces a NIL Result error without retry.
     fn fill(&mut self, request: entropy_request, output: &mut [u8])
     -> Result<usize, service_error>;
+}
+
+/// One caller-authorized relative leaf name for the scoped host file service.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct file_scope<'a> {
+    leaf: &'a str,
+}
+
+#[cfg(not(target_os = "none"))]
+impl<'a> file_scope<'a> {
+    pub fn new(leaf: &'a str) -> Option<Self> {
+        if leaf.is_empty()
+            || leaf.len() > 255
+            || matches!(leaf, "." | "..")
+            || leaf.contains(['/', '\\', ':', '\0'])
+        {
+            return None;
+        }
+        Some(Self { leaf })
+    }
+
+    pub const fn leaf(&self) -> &'a str {
+        self.leaf
+    }
+}
+
+/// A request for one authorized file in the immutable edition being executed.
+#[cfg(not(target_os = "none"))]
+pub struct file_request<'a> {
+    edition_identity: [u8; 32],
+    sequence: usize,
+    leaf: &'a str,
+}
+
+#[cfg(not(target_os = "none"))]
+impl<'a> file_request<'a> {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    /// One-based attempt count shared by the four file operations.
+    pub const fn sequence(&self) -> usize {
+        self.sequence
+    }
+
+    pub const fn leaf(&self) -> &'a str {
+        self.leaf
+    }
+}
+
+/// Bounded file provider failures mapped to an operation's NIL Result error.
+#[cfg(not(target_os = "none"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum file_error {
+    not_found,
+    refused,
+    write_failed,
+}
+
+/// Explicit host provider for the file selected by the caller.
+#[cfg(not(target_os = "none"))]
+pub trait file_provider {
+    /// Return the file's signed Unix modification time in milliseconds.
+    fn modified_at(&mut self, request: file_request<'_>) -> Result<i64, file_error>;
+
+    /// Return the file's size in bytes.
+    fn size(&mut self, request: file_request<'_>) -> Result<u64, file_error>;
+
+    /// Replace the file with exactly these bytes on success, including empty input.
+    fn write_text(&mut self, request: file_request<'_>, contents: &[u8]) -> Result<(), file_error>;
+
+    /// Delete the file and report whether it existed.
+    fn delete(&mut self, request: file_request<'_>) -> Result<bool, file_error>;
 }
 
 #[derive(Clone, Copy)]
