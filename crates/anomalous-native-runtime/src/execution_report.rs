@@ -1,0 +1,265 @@
+//! Canonical diagnostic from the native profile-1 execution vessel.
+//! A decoded report carries observations without granting authority.
+
+pub const report_bytes: usize = 128;
+pub const magic: &[u8; 8] = b"ANXRPT01";
+pub const version: u16 = 1;
+pub const output_budget: u64 = 256;
+
+pub mod offset {
+    pub const version: usize = 8;
+    pub const length: usize = 10;
+    pub const status: usize = 12;
+    pub const reason: usize = 16;
+    pub const instructions: usize = 20;
+    pub const ceiling: usize = 24;
+    pub const required_services: usize = 32;
+    pub const granted_services: usize = 40;
+    pub const image_length: usize = 48;
+    pub const edition_length: usize = 52;
+    pub const read_calls: usize = 56;
+    pub const read_bytes: usize = 60;
+    pub const result: usize = 64;
+    pub const console_calls: usize = 72;
+    pub const console_bytes: usize = 76;
+    pub const line: usize = 80;
+    pub const fuel: usize = 84;
+    pub const identity: usize = 96;
+}
+
+pub mod status {
+    pub const returned: u32 = 1;
+    pub const execution_refused: u32 = 2;
+    pub const admission_refused: u32 = 3;
+}
+
+pub mod reason {
+    pub use crate::manifest_report::reason::{
+        ceiling, edition, encoding, identity, image, intent, layout, limit, mismatch, none, output,
+        profile, syntax, unsupported, version,
+    };
+
+    pub const instruction_limit: u32 = 0x101;
+    pub const output_limit: u32 = 0x102;
+    pub const output_policy: u32 = 0x103;
+    pub const division_by_zero: u32 = 0x104;
+    pub const division_overflow: u32 = 0x105;
+    pub const shift_count: u32 = 0x106;
+    pub const service: u32 = 0x107;
+    pub const authority: u32 = 0x108;
+    pub const invalid_state: u32 = 0x109;
+    pub const invalid_limits: u32 = 0x10a;
+
+    pub(super) const fn execution(value: u32) -> Option<&'static str> {
+        Some(match value {
+            instruction_limit => "instruction_limit",
+            output_limit => "output_limit",
+            output_policy => "output_policy",
+            division_by_zero => "division_by_zero",
+            division_overflow => "division_overflow",
+            shift_count => "shift_count",
+            service => "service",
+            authority => "authority",
+            invalid_state => "invalid_state",
+            invalid_limits => "invalid_limits",
+            _ => return None,
+        })
+    }
+
+    pub const fn as_str(value: u32) -> Option<&'static str> {
+        match execution(value) {
+            Some(name) => Some(name),
+            None => crate::manifest_report::reason::as_str(value),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct report_error;
+
+#[derive(Debug)]
+pub struct report<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> report<'a> {
+    pub fn decode(bytes: &'a [u8]) -> Result<Self, report_error> {
+        if bytes.len() != report_bytes
+            || &bytes[..8] != magic
+            || u16::from_le_bytes(bytes[8..10].try_into().unwrap()) != version
+            || u16::from_le_bytes(bytes[10..12].try_into().unwrap()) != report_bytes as u16
+            || bytes[88..96].iter().any(|byte| *byte != 0)
+        {
+            return Err(report_error);
+        }
+        let value = Self { bytes };
+        if value.ceiling() > 1
+            || !matches!(value.fuel(), 2 | 64)
+            || !(1..=66_208).contains(&value.image_length())
+            || value.read_bytes() != value.image_length()
+            || value.read_calls() != value.image_length().div_ceil(4096)
+        {
+            return Err(report_error);
+        }
+        match value.status() {
+            status::admission_refused => {
+                if value.reason() == reason::none
+                    || crate::manifest_report::reason::as_str(value.reason()).is_none()
+                    || value.edition_length() != 0
+                    || value.required_services() != 0
+                    || value.granted_services() != 0
+                    || value.instructions() != 0
+                    || value.console_calls() != 0
+                    || value.console_bytes() != 0
+                    || value.line() != 0
+                    || value.word64(offset::result) != 0
+                    || value.identity().iter().any(|byte| *byte != 0)
+                {
+                    return Err(report_error);
+                }
+            }
+            status::returned | status::execution_refused => {
+                if !(1..=65_536).contains(&value.edition_length())
+                    || value.edition_length() >= value.image_length()
+                    || value.required_services() & !value.ceiling() != 0
+                    || value.required_services() != value.granted_services()
+                    || value.instructions() > value.fuel()
+                    || value.line() > value.edition_length()
+                    || value.console_calls() > value.instructions()
+                    || value.console_bytes() > output_budget
+                    || value.console_calls() > value.console_bytes()
+                    || (value.console_calls() == 0 && value.console_bytes() != 0)
+                    || (value.console_calls() != 0 && value.granted_services() == 0)
+                {
+                    return Err(report_error);
+                }
+                if value.status() == status::returned {
+                    if value.reason() != reason::none
+                        || value.line() == 0
+                        || value.instructions() == 0
+                    {
+                        return Err(report_error);
+                    }
+                } else if reason::execution(value.reason()).is_none()
+                    || value.word64(offset::result) != 0
+                    || (value.reason() == reason::instruction_limit
+                        && (value.instructions() != value.fuel() || value.line() == 0))
+                {
+                    return Err(report_error);
+                }
+            }
+            _ => return Err(report_error),
+        }
+        Ok(value)
+    }
+
+    fn word32(&self, at: usize) -> u32 {
+        u32::from_le_bytes(self.bytes[at..at + 4].try_into().unwrap())
+    }
+
+    fn word64(&self, at: usize) -> u64 {
+        u64::from_le_bytes(self.bytes[at..at + 8].try_into().unwrap())
+    }
+
+    pub fn status(&self) -> u32 {
+        self.word32(offset::status)
+    }
+
+    pub fn reason(&self) -> u32 {
+        self.word32(offset::reason)
+    }
+
+    pub fn ceiling(&self) -> u64 {
+        self.word64(offset::ceiling)
+    }
+
+    pub fn required_services(&self) -> u64 {
+        self.word64(offset::required_services)
+    }
+
+    pub fn granted_services(&self) -> u64 {
+        self.word64(offset::granted_services)
+    }
+
+    pub fn image_length(&self) -> u64 {
+        u64::from(self.word32(offset::image_length))
+    }
+
+    pub fn edition_length(&self) -> u64 {
+        u64::from(self.word32(offset::edition_length))
+    }
+
+    pub fn read_calls(&self) -> u64 {
+        u64::from(self.word32(offset::read_calls))
+    }
+
+    pub fn read_bytes(&self) -> u64 {
+        u64::from(self.word32(offset::read_bytes))
+    }
+
+    pub fn instructions(&self) -> u64 {
+        u64::from(self.word32(offset::instructions))
+    }
+
+    pub fn console_calls(&self) -> u64 {
+        u64::from(self.word32(offset::console_calls))
+    }
+
+    pub fn console_bytes(&self) -> u64 {
+        u64::from(self.word32(offset::console_bytes))
+    }
+
+    pub fn line(&self) -> u64 {
+        u64::from(self.word32(offset::line))
+    }
+
+    pub fn fuel(&self) -> u64 {
+        u64::from(self.word32(offset::fuel))
+    }
+
+    pub fn result(&self) -> Option<i64> {
+        (self.status() == status::returned).then(|| self.word64(offset::result) as i64)
+    }
+
+    pub fn identity(&self) -> &[u8; 32] {
+        self.bytes[offset::identity..].try_into().unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put32(bytes: &mut [u8], at: usize, value: u32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    #[test]
+    fn signed_results_and_fuel_refusals_have_distinct_canonical_words() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::returned),
+            (offset::image_length, 384),
+            (offset::edition_length, 224),
+            (offset::read_calls, 1),
+            (offset::read_bytes, 384),
+            (offset::fuel, 2),
+            (offset::instructions, 2),
+            (offset::line, 14),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        bytes[offset::result..offset::result + 8].copy_from_slice(&(-42i64).to_le_bytes());
+        assert_eq!(report::decode(&bytes).unwrap().result(), Some(-42));
+        put32(&mut bytes, offset::status, status::execution_refused);
+        put32(&mut bytes, offset::reason, reason::instruction_limit);
+        assert!(report::decode(&bytes).is_err());
+        bytes[offset::result..offset::result + 8].fill(0);
+        assert_eq!(report::decode(&bytes).unwrap().result(), None);
+        put32(&mut bytes, offset::instructions, 1);
+        assert!(report::decode(&bytes).is_err());
+    }
+}

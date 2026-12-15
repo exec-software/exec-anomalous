@@ -579,6 +579,13 @@ impl prepared_launch {
             && !mixed_workspace;
         #[cfg(not(any(test, feature = "native_manifest_test")))]
         let manifest_loader = false;
+        #[cfg(feature = "native_execution_test")]
+        let execution = self.arena_base.is_some()
+            && self.arena_kind == Some(super::arena_profile::arena_profile::execution)
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(feature = "native_execution_test"))]
+        let execution = false;
         if !(matches!(self.expected_code_pages, 1 | 8)
             || (program && self.expected_code_pages == 2)
             || (manifest_loader && self.expected_code_pages == 5)
@@ -588,7 +595,7 @@ impl prepared_launch {
         {
             return Err(launch_error::invalid_profile);
         }
-        if manifest_loader
+        if (manifest_loader || execution)
             && self.admission.bounds().initial_stack_pointer()
                 != super::mapping_plan::user_address_limit - 2 * page_size
         {

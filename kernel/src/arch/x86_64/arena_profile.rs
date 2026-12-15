@@ -51,6 +51,9 @@ pub(super) const program_arena_bases: [u64; 2] = [0x804000, 0x818000];
 #[cfg(any(test, feature = "native_manifest_test"))]
 pub(super) const manifest_loader_arena_bases: [u64; 2] = [0x804000, 0x828000];
 
+#[cfg(feature = "native_execution_test")]
+pub(super) const execution_code_pages: u64 = 8;
+
 #[cfg(any(
     test,
     feature = "native_runtime_test",
@@ -114,6 +117,9 @@ pub(super) enum arena_profile {
     /// explicitly bounded independently of that executable extent.
     #[cfg(any(test, feature = "native_manifest_test"))]
     manifest_loader,
+    /// Separately measured interpreter geometry for an admitted native edition.
+    #[cfg(feature = "native_execution_test")]
+    execution,
 }
 
 #[cfg(any(
@@ -131,6 +137,8 @@ impl arena_profile {
             Self::program => 2,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 5,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => execution_code_pages,
         }
     }
 
@@ -142,6 +150,8 @@ impl arena_profile {
             Self::program => 16,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 32,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => 32,
         }
     }
 
@@ -153,6 +163,8 @@ impl arena_profile {
             Self::program => 2,
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => 8,
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => 8,
         }
     }
 
@@ -175,6 +187,8 @@ impl arena_profile {
             Self::program => program_arena_bases.contains(&base),
             #[cfg(any(test, feature = "native_manifest_test"))]
             Self::manifest_loader => manifest_loader_arena_bases.contains(&base),
+            #[cfg(feature = "native_execution_test")]
+            Self::execution => manifest_loader_arena_bases.contains(&base),
         }
     }
 

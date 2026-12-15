@@ -45,6 +45,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
             matches!(
                 *value,
                 "native_manifest_test"
+                    | native_execution_smoke::feature
                     | "fault_test"
                     | "circle_test"
                     | "control_test"

@@ -404,7 +404,10 @@ impl<const task_count: usize> owned_execution_group<task_count> {
     /// Same exclusive bootstrap, immutable payload and retained-owner contract
     /// as `prepare_program_arena`. The controller selects this named geometry;
     /// no package, descriptor or caller-selected size can widen another profile.
-    #[cfg(feature = "native_manifest_test")]
+    #[cfg(all(
+        feature = "native_manifest_test",
+        not(feature = "native_execution_test")
+    ))]
     pub(super) unsafe fn prepare_manifest_arena(
         &mut self,
         allocator: &mut frame_allocator<'_>,
@@ -428,6 +431,35 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                     [user_stack_top; task_count],
                 ),
                 Some(([arena_base; task_count], arena_profile::manifest_loader)),
+            )
+        }
+    }
+
+    /// Prepare the separate profile for userspace execution of an admitted edition.
+    ///
+    /// # Safety
+    /// Same immutable payload and exclusive bootstrap contract as `prepare_program_arena`.
+    #[cfg(feature = "native_execution_test")]
+    pub(super) unsafe fn prepare_execution_arena(
+        &mut self,
+        allocator: &mut frame_allocator<'_>,
+        circles: &mut circle_table,
+        payload: (u64, u64),
+        arena_base: u64,
+    ) -> Result<(), &'static str> {
+        let profile = arena_profile::execution;
+        if task_count != 1 || !profile.admits_base(arena_base) {
+            return Err("owned_execution_profile");
+        }
+        // SAFETY: The controller chose the exact named single-task geometry.
+        unsafe {
+            self.prepare_profile(
+                allocator,
+                circles,
+                [payload; task_count],
+                [(0, 0); task_count],
+                (profile.code_pages(), [user_stack_top; task_count]),
+                Some(([arena_base; task_count], profile)),
             )
         }
     }
@@ -461,18 +493,27 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         let manifest_profile = matches!(arena, Some((_, arena_profile::manifest_loader)));
         #[cfg(not(feature = "native_manifest_test"))]
         let manifest_profile = false;
+        #[cfg(feature = "native_execution_test")]
+        let (execution_profile, execution_code_pages) = (
+            matches!(arena, Some((_, arena_profile::execution))),
+            arena_profile::execution.code_pages(),
+        );
+        #[cfg(not(feature = "native_execution_test"))]
+        let (execution_profile, execution_code_pages) = (false, 0);
         // Exceptional widths and the single-task shape belong to retained
         // named profiles, never to the generic page-count API or feature alone.
         let code_profile = if program_profile {
             task_count == 1 && code_pages == 2
         } else if manifest_profile {
             task_count == 1 && code_pages == 5
+        } else if execution_profile {
+            task_count == 1 && code_pages == execution_code_pages
         } else {
             matches!(code_pages, 1 | 8)
         };
         if !(matches!(task_count, 2 | 3)
             || (cfg!(feature = "shared_veil_test") && task_count == 5)
-            || (task_count == 1 && (program_profile || manifest_profile)))
+            || (task_count == 1 && (program_profile || manifest_profile || execution_profile)))
             || !code_profile
         {
             return Err("owned_code_profile");

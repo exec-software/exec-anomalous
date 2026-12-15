@@ -12,4 +12,9 @@ fn main() {
     println!("cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=--build-id=none");
     println!("cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=-z");
     println!("cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=max-page-size=0x1000");
+    if env::var_os("CARGO_FEATURE_NATIVE_EXECUTION").is_some() {
+        println!(
+            "cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=--defsym=anomalous_native_manifest_loader_execution=1"
+        );
+    }
 }

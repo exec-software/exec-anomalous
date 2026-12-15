@@ -209,7 +209,7 @@ fn fnv64(bytes: &[u8]) -> u64 {
     })
 }
 
-fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
+pub(super) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > maximum as u64 {
@@ -264,7 +264,7 @@ fn envelope(edition: &[u8], spec: &edition_spec) -> Vec<u8> {
     image
 }
 
-fn fixture_images(root: &Path) -> Result<Vec<Vec<u8>>, String> {
+pub(super) fn fixture_images(root: &Path) -> Result<Vec<Vec<u8>>, String> {
     let directory = root.join("crates/anomalous-program-manifest/fixtures");
     let mut sources = Vec::new();
     for spec in &editions {
@@ -374,7 +374,7 @@ pub(super) fn prepare_fixtures(root: &Path, build: &Path) -> Result<Vec<PathBuf>
 }
 
 pub(super) fn selected(features: &[&str]) -> bool {
-    features.contains(&feature)
+    (features.contains(&feature) || features.contains(&native_execution_smoke::feature))
         && !features.iter().any(|value| {
             matches!(
                 *value,
@@ -632,7 +632,7 @@ pub(super) fn verify_transcript(transcript: &str) -> Result<(), String> {
     verify_records(transcript).map(|_| ())
 }
 
-fn verify_boot(records: &[structured_record]) -> Result<(), String> {
+pub(super) fn verify_boot(records: &[structured_record]) -> Result<(), String> {
     if records.len() != boot_events.len() {
         return Err("native manifest boot prerequisite count changed".into());
     }

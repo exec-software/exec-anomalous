@@ -8,6 +8,7 @@ const image_limit: u64 = 8 * 4096;
 // Independent five-page bound for the measured native manifest loader.
 // Legacy application/runtime entry points retain their eight-page allowance.
 const manifest_image_limit: u64 = 5 * 4096;
+pub(super) const native_execution_image_limit: u64 = 8 * 4096;
 const data_limit: u64 = 2 * 4096;
 const fault_alias: &str = "x86_64_native_application_user_fault_instruction";
 
@@ -202,6 +203,20 @@ pub(super) fn inspect_native_manifest_image(
         None,
         rodata_metadata::merge_strings,
         manifest_image_limit,
+    )
+}
+
+/// Independent image bound for the optional native interpreter proof.
+pub(super) fn inspect_native_execution_image(
+    bytes: &[u8],
+    elf: &parsed_elf64,
+) -> Result<Vec<u8>, String> {
+    inspect_image_profile(
+        bytes,
+        elf,
+        None,
+        rodata_metadata::merge_strings,
+        native_execution_image_limit,
     )
 }
 
@@ -404,6 +419,23 @@ pub(super) fn inspect_native_manifest_instructions(
         None,
         None,
         manifest_image_limit,
+    )
+}
+
+pub(super) fn inspect_native_execution_instructions(
+    disassembly: &str,
+    image: &[u8],
+    text_size: u64,
+    fault: u64,
+) -> Result<(), String> {
+    inspect_instruction_profile(
+        disassembly,
+        image,
+        text_size,
+        fault,
+        None,
+        None,
+        native_execution_image_limit,
     )
 }
 

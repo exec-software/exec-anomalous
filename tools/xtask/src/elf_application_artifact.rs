@@ -186,6 +186,24 @@ pub(super) fn build_vessel(
     feature: Option<&str>,
     deployment: Option<&Path>,
 ) -> Result<(), String> {
+    build_vessel_profile(root, package, feature, deployment, false)
+}
+
+pub(super) fn build_vessel_with_stack_metadata(
+    root: &Path,
+    package: &str,
+    feature: &str,
+) -> Result<(), String> {
+    build_vessel_profile(root, package, Some(feature), None, true)
+}
+
+fn build_vessel_profile(
+    root: &Path,
+    package: &str,
+    feature: Option<&str>,
+    deployment: Option<&Path>,
+    stack_metadata: bool,
+) -> Result<(), String> {
     let mut args = vec![
         "build".into(),
         "-Zbuild-std=core,compiler_builtins".into(),
@@ -203,12 +221,13 @@ pub(super) fn build_vessel(
     if let Some(feature) = feature {
         args.extend(["--features".into(), feature.into()]);
     }
-    let mut environment = vec![(
-        "CARGO_ENCODED_RUSTFLAGS",
-        OsString::from(
-            "-C\u{1f}code-model=small\u{1f}-C\u{1f}relocation-model=static\u{1f}-C\u{1f}force-frame-pointers=yes\u{1f}-Z\u{1f}plt=yes",
-        ),
-    )];
+    let mut rustflags = OsString::from(
+        "-C\u{1f}code-model=small\u{1f}-C\u{1f}relocation-model=static\u{1f}-C\u{1f}force-frame-pointers=yes\u{1f}-Z\u{1f}plt=yes",
+    );
+    if stack_metadata {
+        rustflags.push("\u{1f}-Z\u{1f}emit-stack-sizes");
+    }
+    let mut environment = vec![("CARGO_ENCODED_RUSTFLAGS", rustflags)];
     if let Some(path) = deployment {
         if !path.is_absolute() {
             return Err("ELF deployment path must be absolute".into());
@@ -362,10 +381,11 @@ pub(super) fn inspect_native_durable_vessel(
     )
 }
 
-/// The separate manifest loader alone selects its measured five-page code bound.
+/// The sealed package vessel selects its own measured code profile.
 pub(super) fn inspect_native_manifest_vessel(
     root: &Path,
     path: &Path,
+    execution: bool,
 ) -> Result<inspected_image, String> {
     inspect_vessel_profile(
         root,
@@ -373,7 +393,11 @@ pub(super) fn inspect_native_manifest_vessel(
         "anomalous_native_manifest_loader",
         false,
         false,
-        readonly_profile::manifest_loader,
+        if execution {
+            readonly_profile::manifest_execution
+        } else {
+            readonly_profile::manifest_loader
+        },
         false,
     )
 }
@@ -383,6 +407,7 @@ enum readonly_profile {
     ordinary,
     runtime,
     manifest_loader,
+    manifest_execution,
 }
 
 fn inspect_vessel_profile(
@@ -396,7 +421,9 @@ fn inspect_vessel_profile(
 ) -> Result<inspected_image, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let parsed = parse_elf64(&bytes)?;
-    let rx = if readonly == readonly_profile::manifest_loader {
+    let rx = if readonly == readonly_profile::manifest_execution {
+        native_application_artifact::inspect_native_execution_image(&bytes, &parsed)?
+    } else if readonly == readonly_profile::manifest_loader {
         native_application_artifact::inspect_native_manifest_image(&bytes, &parsed)?
     } else if readonly == readonly_profile::runtime {
         native_application_artifact::inspect_native_runtime_image(&bytes, &parsed)?
@@ -506,6 +533,13 @@ fn inspect_vessel_profile(
                 &syscalls,
             )?;
         }
+    } else if readonly == readonly_profile::manifest_execution {
+        native_application_artifact::inspect_native_execution_instructions(
+            &disassembly,
+            &rx,
+            text.size,
+            fault,
+        )?;
     } else if readonly == readonly_profile::manifest_loader {
         native_application_artifact::inspect_native_manifest_instructions(
             &disassembly,

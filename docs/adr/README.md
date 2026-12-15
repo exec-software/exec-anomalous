@@ -175,3 +175,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0169: Qualify bounded NIL telemetry relay](0169-qualify-bounded-nil-telemetry-relay.md) — Accepted experimental host profile 51 for exact telemetry metadata, typed layouts and composed dispatch.
 - [0170: Qualify bounded NIL entropy](0170-qualify-bounded-nil-entropy.md) — Accepted experimental host profile 52 for verified random wrappers and bounded injected entropy.
 - [0171: Qualify bounded NIL file time](0171-qualify-bounded-nil-file-time.md) — Accepted experimental host profile 53 for scoped file providers and full raw Matrix execution coverage.
+- [0172: Run an admitted NIL edition in a native task](0172-run-an-admitted-nil-edition-in-a-native-task.md) — Accepted default-off guest proof for profile-1 interpretation, task-bound output and retirement.

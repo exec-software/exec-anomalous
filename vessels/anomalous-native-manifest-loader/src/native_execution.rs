@@ -1,0 +1,202 @@
+//! Profile-1 execution for the separate opt-in native vessel.
+
+use super::{native_console, put_u32, put_u64};
+use anomalous_native_runtime::{
+    console_writer, execution_report as wire, program_descriptor, service,
+};
+use anomalous_program_executor::{
+    console_request, console_sink, error, execute, limits, service_error,
+};
+use anomalous_program_manifest::{admit, admitted_edition, authority, error as manifest_error};
+
+pub(super) use wire::report_bytes;
+
+pub(super) struct policy {
+    ceiling: u64,
+    fuel: usize,
+}
+
+impl policy {
+    pub(super) fn from_startup(startup: &program_descriptor) -> Self {
+        let grants = startup.granted_services();
+        assert_eq!(
+            grants,
+            service::file_read | (grants & service::console_write)
+        );
+        let ceiling = if grants & service::console_write != 0 {
+            authority::console_write
+        } else {
+            0
+        };
+        let fuel = match startup.arguments() {
+            b"fuel=64" => 64,
+            b"fuel=2" => 2,
+            _ => panic!("native execution fuel argument"),
+        };
+        Self { ceiling, fuel }
+    }
+}
+
+struct scoped_console<'a> {
+    identity: [u8; 32],
+    writer: Option<console_writer<native_console<'a>>>,
+    bytes: usize,
+}
+
+impl console_sink for scoped_console<'_> {
+    fn write(&mut self, request: console_request<'_>) -> Result<(), service_error> {
+        let writer = self.writer.as_mut().ok_or(service_error::refused)?;
+        if request.edition_identity() != self.identity
+            || request.sequence() as u64 != writer.written() + 1
+        {
+            return Err(service_error::refused);
+        }
+        writer
+            .write(request.bytes())
+            .map_err(|_| service_error::refused)?;
+        self.bytes += request.bytes().len();
+        Ok(())
+    }
+}
+
+pub(super) fn run(
+    image: &[u8],
+    startup: &program_descriptor,
+    policy: policy,
+    report: &mut [u8],
+    scratch: &mut [u8],
+    (read_calls, read_bytes): (u64, u64),
+) {
+    assert_eq!(report.len(), wire::report_bytes);
+    assert!(scratch.len() >= wire::output_budget as usize);
+    report.fill(0);
+    report[..8].copy_from_slice(wire::magic);
+    report[wire::offset::version..wire::offset::version + 2]
+        .copy_from_slice(&wire::version.to_le_bytes());
+    report[wire::offset::length..wire::offset::length + 2]
+        .copy_from_slice(&(wire::report_bytes as u16).to_le_bytes());
+    put_u64(report, wire::offset::ceiling, policy.ceiling);
+    // Validated package and fuel bounds keep every narrow telemetry word in range.
+    put_u32(report, wire::offset::image_length, image.len() as u32);
+    put_u32(report, wire::offset::read_calls, read_calls as u32);
+    put_u32(report, wire::offset::read_bytes, read_bytes as u32);
+    put_u32(report, wire::offset::fuel, policy.fuel as u32);
+
+    let witness = match admit(image, policy.ceiling) {
+        Ok(witness) => witness,
+        Err(failure) => {
+            put_u32(
+                report,
+                wire::offset::status,
+                wire::status::admission_refused,
+            );
+            put_u32(report, wire::offset::reason, admission_reason(failure));
+            return;
+        }
+    };
+    execute_admitted(&witness, startup, policy.fuel, report, scratch);
+}
+
+// Keep the machine's storage below a distinct call boundary. Manifest
+// derivation may use its own large stack frame before a witness is available.
+#[inline(never)]
+fn execute_admitted(
+    witness: &admitted_edition<'_>,
+    startup: &program_descriptor,
+    fuel: usize,
+    report: &mut [u8],
+    scratch: &mut [u8],
+) {
+    let mut sink = scoped_console {
+        identity: witness.identity(),
+        writer: if witness.granted_services() & authority::console_write != 0 {
+            Some(
+                console_writer::new(startup.console().unwrap(), native_console { scratch })
+                    .unwrap(),
+            )
+        } else {
+            None
+        },
+        bytes: 0,
+    };
+    let execution = execute(
+        witness,
+        limits {
+            instructions: fuel,
+            output_bytes: wire::output_budget as usize,
+        },
+        &mut sink,
+    );
+    assert_eq!(execution.edition_identity, witness.identity());
+    assert_eq!(execution.statistics.output_bytes, sink.bytes);
+    let calls = sink.writer.as_ref().map_or(0, console_writer::written);
+    assert!(calls <= execution.statistics.console_calls as u64);
+    let (status, reason) = match execution.outcome {
+        Ok(result) => {
+            put_u64(report, wire::offset::result, result as u64);
+            (wire::status::returned, wire::reason::none)
+        }
+        Err(failure) => (wire::status::execution_refused, execution_reason(failure)),
+    };
+    put_u32(report, wire::offset::status, status);
+    put_u32(report, wire::offset::reason, reason);
+    put_u32(
+        report,
+        wire::offset::instructions,
+        execution.statistics.instructions as u32,
+    );
+    put_u64(
+        report,
+        wire::offset::required_services,
+        witness.required_services(),
+    );
+    put_u64(
+        report,
+        wire::offset::granted_services,
+        witness.granted_services(),
+    );
+    put_u32(
+        report,
+        wire::offset::edition_length,
+        witness.edition().len() as u32,
+    );
+    put_u32(report, wire::offset::console_calls, calls as u32);
+    put_u32(report, wire::offset::console_bytes, sink.bytes as u32);
+    put_u32(report, wire::offset::line, execution.line as u32);
+    report[wire::offset::identity..].copy_from_slice(&execution.edition_identity);
+}
+
+fn admission_reason(failure: manifest_error) -> u32 {
+    match failure {
+        manifest_error::edition => wire::reason::edition,
+        manifest_error::syntax => wire::reason::syntax,
+        manifest_error::unsupported => wire::reason::unsupported,
+        manifest_error::intent => wire::reason::intent,
+        manifest_error::limit => wire::reason::limit,
+        manifest_error::image => wire::reason::image,
+        manifest_error::encoding => wire::reason::encoding,
+        manifest_error::version => wire::reason::version,
+        manifest_error::profile => wire::reason::profile,
+        manifest_error::layout => wire::reason::layout,
+        manifest_error::identity => wire::reason::identity,
+        manifest_error::mismatch => wire::reason::mismatch,
+        manifest_error::ceiling => wire::reason::ceiling,
+        manifest_error::output => wire::reason::output,
+    }
+}
+
+fn execution_reason(failure: error) -> u32 {
+    match failure {
+        error::instruction_limit => wire::reason::instruction_limit,
+        error::output_limit => wire::reason::output_limit,
+        error::output_policy => wire::reason::output_policy,
+        error::division_by_zero => wire::reason::division_by_zero,
+        error::division_overflow => wire::reason::division_overflow,
+        error::shift_count => wire::reason::shift_count,
+        error::service => wire::reason::service,
+        error::authority => wire::reason::authority,
+        error::invalid_state => wire::reason::invalid_state,
+        error::invalid_limits => wire::reason::invalid_limits,
+        _ => panic!("unavailable profile-1 execution outcome"),
+    }
+}
