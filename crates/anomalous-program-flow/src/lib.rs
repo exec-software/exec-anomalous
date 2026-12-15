@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-50 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-51 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -150,6 +150,8 @@ enum edition_syntax {
     text_bundled_extensions,
     #[cfg(not(target_os = "none"))]
     text_bundled_guide_constructs,
+    #[cfg(not(target_os = "none"))]
+    text_telemetry_relay,
 }
 
 impl edition_syntax {
@@ -175,7 +177,17 @@ impl edition_syntax {
 
     #[cfg(not(target_os = "none"))]
     const fn context_interop(self) -> bool {
-        matches!(self, Self::binary_context_interop) || self.bundled_contracts()
+        matches!(self, Self::binary_context_interop)
+            || self.telemetry_relay()
+            || self.bundled_contracts()
+    }
+
+    const fn telemetry_relay(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_telemetry_relay => true,
+            _ => false,
+        }
     }
 
     #[cfg(not(target_os = "none"))]
@@ -226,6 +238,8 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_telemetry_relay => telemetry_relay::telemetry_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_guide_constructs => bundled_guide_constructs::guide_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -309,6 +323,10 @@ impl edition_syntax {
 
     fn typed_record_field(self, field: &str) -> Option<kind> {
         match (self, field) {
+            #[cfg(not(target_os = "none"))]
+            (Self::text_telemetry_relay, "i32") => Some(kind::integer),
+            #[cfg(not(target_os = "none"))]
+            (Self::text_telemetry_relay, "array<i64>") => Some(kind::array_integer),
             #[cfg(not(target_os = "none"))]
             (
                 Self::binary_typed_record_fields
@@ -1056,6 +1074,10 @@ pub mod bundled_extensions;
 #[cfg(not(target_os = "none"))]
 pub mod bundled_guide_constructs;
 
+/// Explicit profile-51 host admission for the bounded unbundled telemetry relay.
+#[cfg(not(target_os = "none"))]
+pub mod telemetry_relay;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1240,6 +1262,12 @@ pub enum operation {
         layout: u8,
         payload: Option<kind>,
     },
+    /// Unwrap an ordinary integer payload with its exact declared wire width.
+    #[cfg(not(target_os = "none"))]
+    enum_unwrap_integer_payload {
+        layout: u8,
+        narrow: bool,
+    },
     load(usize),
     store(usize),
     global_load(usize),
@@ -1384,6 +1412,18 @@ pub struct enum_variant<'a> {
     pub name: &'a str,
     pub has_payload: bool,
     pub payload_kind: Option<kind>,
+    #[cfg(not(target_os = "none"))]
+    pub integer32_payload: bool,
+}
+
+impl enum_variant<'_> {
+    fn matches_payload(&self, payload: Option<kind>, narrow: bool) -> bool {
+        #[cfg(not(target_os = "none"))]
+        let width_matches = self.integer32_payload == narrow;
+        #[cfg(target_os = "none")]
+        let width_matches = !narrow;
+        self.payload_kind == payload && width_matches
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1405,6 +1445,8 @@ impl<'a> enum_layout<'a> {
                 name: "",
                 has_payload: false,
                 payload_kind: None,
+                #[cfg(not(target_os = "none"))]
+                integer32_payload: false,
             }; maximum_enum_variants],
             variant_count: 0,
         }
@@ -1458,6 +1500,8 @@ pub struct program<'a> {
     field_name_count: usize,
     declared_field_count: usize,
     global_names: [&'a str; maximum_global_slots],
+    #[cfg(not(target_os = "none"))]
+    global_integer32: [bool; maximum_global_slots],
     global_count: usize,
     enumerations: [enum_layout<'a>; maximum_enum_layouts],
     enumeration_count: usize,
@@ -1491,6 +1535,8 @@ impl<'a> program<'a> {
             field_name_count: 0,
             declared_field_count: 0,
             global_names: [""; maximum_global_slots],
+            #[cfg(not(target_os = "none"))]
+            global_integer32: [false; maximum_global_slots],
             global_count: 0,
             enumerations: [enum_layout::empty(); maximum_enum_layouts],
             enumeration_count: 0,
@@ -1533,6 +1579,11 @@ impl<'a> program<'a> {
     /// a corresponding store; runtime checks their per-execution initialization.
     pub fn global_names(&self) -> &[&'a str] {
         &self.global_names[..self.global_count]
+    }
+    /// Whether the slot requires a signed 32-bit value.
+    #[cfg(not(target_os = "none"))]
+    pub fn global_is_i32(&self, index: usize) -> bool {
+        index < self.global_count && self.global_integer32[index]
     }
     pub fn enum_layouts(&self) -> &[enum_layout<'a>] {
         &self.enumerations[..self.enumeration_count]
@@ -1817,10 +1868,16 @@ impl<'a> validation_workspace<'a> {
         }
         #[cfg(not(target_os = "none"))]
         if syntax.context_interop() {
-            self.context_declarations =
+            self.context_declarations = if syntax.telemetry_relay() {
+                context_interop_flow::context_declarations::scan_telemetry(
+                    text,
+                    telemetry_relay::book(text).ok_or(error::edition)?,
+                )?
+            } else {
                 context_interop_flow::context_declarations::scan_with(text, |line| {
                     syntax.bundled_contracts() && self.contracts_catalogue.skip_line(line)
-                })?;
+                })?
+            };
         }
         let (mut module, mut constants, mut declaration, mut records) =
             (false, false, false, false);
@@ -1917,7 +1974,9 @@ impl<'a> validation_workspace<'a> {
                         }
                         choice.tag()
                     } else {
-                        if payload.is_some_and(|value| value != "i64") {
+                        if payload.is_some_and(|value| {
+                            value != "i64" && !(value == "i32" && syntax.telemetry_relay())
+                        }) {
                             return Err(error::unsupported);
                         }
                         nominal_identifier(layout.name, profile)?
@@ -1936,7 +1995,10 @@ impl<'a> validation_workspace<'a> {
                     layout.variants[layout.variant_count] = enum_variant {
                         name,
                         has_payload: payload.is_some(),
-                        payload_kind: (payload == Some("i64")).then_some(kind::integer),
+                        payload_kind: matches!(payload, Some("i32" | "i64"))
+                            .then_some(kind::integer),
+                        #[cfg(not(target_os = "none"))]
+                        integer32_payload: payload == Some("i32"),
                     };
                     layout.variant_count += 1;
                     self.plan.declared_variant_count += 1;
@@ -2323,9 +2385,16 @@ impl<'a> validation_workspace<'a> {
             {
                 return Err(error::unsupported);
             }
+            let records = &self.plan.records[..self.plan.record_count];
+            self.plan.classes.validate_inheritance(
+                profile,
+                syntax,
+                records,
+                &self.record_field_types,
+            )?;
             self.plan.classes.bind(
                 profile,
-                &self.plan.records[..self.plan.record_count],
+                records,
                 &self.plan.enumerations[..self.plan.enumeration_count],
                 &self.plan.functions[..self.plan.function_count],
                 &methods,
@@ -2410,7 +2479,19 @@ impl<'a> validation_workspace<'a> {
             }
             ["LOAD_LOCAL", name] => operation::load(self.local(owner, name, false, profile)?),
             ["STORE_LOCAL", name] => operation::store(self.local(owner, name, true, profile)?),
-            [opcode @ ("LOAD_GLOBAL" | "STORE_GLOBAL"), name, "i64"] if profile.global_forms() => {
+            [
+                opcode @ ("LOAD_GLOBAL" | "STORE_GLOBAL"),
+                name,
+                declared_width,
+            ] if profile.global_forms() => {
+                let narrow = match *declared_width {
+                    "i64" => false,
+                    #[cfg(not(target_os = "none"))]
+                    "i32" if syntax.telemetry_relay() => true,
+                    _ => return Err(error::unsupported),
+                };
+                #[cfg(target_os = "none")]
+                let _ = narrow;
                 // Explicit module slots never share lookup rules with locals,
                 // functions, record types, constants or console builtin names.
                 record_identifier(name)?;
@@ -2420,13 +2501,23 @@ impl<'a> validation_workspace<'a> {
                     .iter()
                     .position(|global| *global == *name)
                 {
-                    Some(index) => index,
+                    Some(index) => {
+                        #[cfg(not(target_os = "none"))]
+                        if self.plan.global_integer32[index] != narrow {
+                            return Err(error::syntax);
+                        }
+                        index
+                    }
                     None => {
                         let index = self.plan.global_count;
                         if index == maximum_global_slots {
                             return Err(error::limit);
                         }
                         self.plan.global_names[index] = name;
+                        #[cfg(not(target_os = "none"))]
+                        {
+                            self.plan.global_integer32[index] = narrow;
+                        }
                         self.plan.global_count += 1;
                         index
                     }
@@ -2623,19 +2714,24 @@ impl<'a> validation_workspace<'a> {
                 operation::function(0)
             }
             ["NEW_VARIANT", tag, count, name, payload] if profile.enum_forms() => {
+                let narrow = *payload == "i32";
                 let (layout, payload) =
                     self.enum_operation_layout(name, payload, profile, syntax)?;
                 enum_arity(count, payload.is_some())?;
-                let variant = self.enum_variant_reference(tag, layout, payload, profile, syntax)?;
+                let variant =
+                    self.enum_variant_reference(tag, layout, (payload, narrow), profile, syntax)?;
                 operation::enum_new { layout, variant }
             }
             ["IS_VARIANT", tag, name, payload] if profile.enum_forms() => {
+                let narrow = *payload == "i32";
                 let (layout, payload) =
                     self.enum_operation_layout(name, payload, profile, syntax)?;
-                let variant = self.enum_variant_reference(tag, layout, payload, profile, syntax)?;
+                let variant =
+                    self.enum_variant_reference(tag, layout, (payload, narrow), profile, syntax)?;
                 operation::enum_is { layout, variant }
             }
             ["UNWRAP_VARIANT", count, name, payload] if profile.enum_forms() => {
+                let narrow = *payload == "i32";
                 let (layout, payload) =
                     self.enum_operation_layout(name, payload, profile, syntax)?;
                 enum_arity(count, payload.is_some())?;
@@ -2643,17 +2739,20 @@ impl<'a> validation_workspace<'a> {
                 if !declared
                     .variants()
                     .iter()
-                    .any(|variant| variant.payload_kind == payload)
+                    .any(|variant| variant.matches_payload(payload, narrow))
                 {
                     return Err(error::unsupported);
                 }
-                if declared.choice.is_some() {
-                    operation::enum_unwrap_typed { layout, payload }
-                } else {
-                    operation::enum_unwrap {
+                match (declared.choice.is_some(), payload) {
+                    (true, _) => operation::enum_unwrap_typed { layout, payload },
+                    #[cfg(not(target_os = "none"))]
+                    (false, Some(_)) if syntax.telemetry_relay() => {
+                        operation::enum_unwrap_integer_payload { layout, narrow }
+                    }
+                    (false, _) => operation::enum_unwrap {
                         layout,
                         payload: payload.is_some(),
-                    }
+                    },
                 }
             }
             ["NEW_STRUCT", name] if profile.record_forms() => {
@@ -2758,7 +2857,7 @@ impl<'a> validation_workspace<'a> {
                 return Err(error::syntax);
             }
             ["LABEL", name] => {
-                identifier(name)?;
+                label_identifier(name, self.plan.functions[owner].name, syntax)?;
                 if self.labels[..self.label_count]
                     .iter()
                     .any(|item| item.name == *name)
@@ -2777,7 +2876,7 @@ impl<'a> validation_workspace<'a> {
                 operation::label
             }
             ["JMP", name] | ["JMP_IF", name] | ["JMP_IF_NOT", name] => {
-                identifier(name)?;
+                label_identifier(name, self.plan.functions[owner].name, syntax)?;
                 self.references[pc] = (name, 0);
                 if fields[0] == "JMP" {
                     operation::jump(0)
@@ -2867,7 +2966,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::text_bundled_stdlib_map
                     | edition_syntax::text_bundled_byte_access
                     | edition_syntax::text_bundled_extensions
-                    | edition_syntax::text_bundled_guide_constructs,
+                    | edition_syntax::text_bundled_guide_constructs
+                    | edition_syntax::text_telemetry_relay,
                     line,
                 ) => line,
             },
@@ -2949,7 +3049,7 @@ impl<'a> validation_workspace<'a> {
                 .payload_kind;
             return Ok((layout, kind));
         }
-        let payload = enum_payload(payload)?;
+        let payload = payload == "i32" && syntax.telemetry_relay() || enum_payload(payload)?;
         Ok((
             self.enum_reference(name, profile, syntax)?,
             payload.then_some(kind::integer),
@@ -2960,7 +3060,7 @@ impl<'a> validation_workspace<'a> {
         &self,
         tag: &str,
         layout: u8,
-        payload: Option<kind>,
+        (payload, narrow): (Option<kind>, bool),
         profile: parse_profile,
         syntax: edition_syntax,
     ) -> Result<u8, error> {
@@ -2986,7 +3086,7 @@ impl<'a> validation_workspace<'a> {
                 .iter()
                 .position(|item| item.name == variant)
                 .ok_or(error::unsupported)?;
-            if expected.variants[index].payload_kind != payload {
+            if !expected.variants[index].matches_payload(payload, narrow) {
                 return Err(error::syntax);
             }
             return Ok(index as u8);
@@ -3002,7 +3102,7 @@ impl<'a> validation_workspace<'a> {
                 .iter()
                 .position(|item| item.name == variant)
                 .ok_or(error::unsupported)?;
-            if expected.variants[index].payload_kind != payload {
+            if !expected.variants[index].matches_payload(payload, narrow) {
                 return Err(error::syntax);
             }
             return Ok(index as u8);
@@ -3014,7 +3114,7 @@ impl<'a> validation_workspace<'a> {
             .iter()
             .position(|item| item.name == variant)
             .ok_or(error::unsupported)?;
-        if declared != layout || declaration.variants[index].payload_kind != payload {
+        if declared != layout || !declaration.variants[index].matches_payload(payload, narrow) {
             return Err(error::syntax);
         }
         Ok(index as u8)
@@ -3108,11 +3208,30 @@ impl<'a> validation_workspace<'a> {
             self.validate_map_records()?;
         }
         #[cfg(not(target_os = "none"))]
-        if syntax.owned_memory() {
-            self.validate_owned_memory(syntax.fault_ownership())?;
+        if syntax.telemetry_relay() {
+            for layout in self.plan.record_layouts() {
+                let Some((_, item)) = nested_records::telemetry_envelope(layout.name)? else {
+                    continue;
+                };
+                let expected = kind::record(self.record_index(item)?);
+                let [item_field, recorded_field] = layout.field_ids() else {
+                    return Err(error::unsupported);
+                };
+                if self.plan.field_names[usize::from(*item_field)] != "item"
+                    || layout.field_kind(*item_field) != Some(expected)
+                    || self.plan.field_names[usize::from(*recorded_field)] != "recorded"
+                    || layout.field_kind(*recorded_field) != Some(kind::integer)
+                {
+                    return Err(error::unsupported);
+                }
+            }
         }
         #[cfg(not(target_os = "none"))]
-        if syntax.typed_faults() {
+        if syntax.owned_memory() {
+            self.validate_owned_memory(syntax.fault_ownership(), syntax.telemetry_relay())?;
+        }
+        #[cfg(not(target_os = "none"))]
+        if syntax.typed_faults() && !syntax.telemetry_relay() {
             self.validate_fault_buffer_separation()?;
         }
         for index in 0..self.plan.function_count {
@@ -3333,6 +3452,10 @@ impl<'a> validation_workspace<'a> {
         if syntax.parallel_time() {
             self.validate_parallel_workers()?;
         }
+        #[cfg(not(target_os = "none"))]
+        if syntax.telemetry_relay() {
+            self.validate_isolated_raw_buffers()?;
+        }
         for pc in 0..self.plan.instruction_count {
             if self.block_start[pc] {
                 if self.block_count == syntax.block_limit() {
@@ -3546,6 +3669,13 @@ impl<'a> validation_workspace<'a> {
                         if let Some(payload) = payload {
                             state.push(payload)?;
                         }
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::enum_unwrap_integer_payload { layout, .. } => {
+                        if state.pop()? != kind::enumeration(layout) {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::integer)?;
                     }
                     operation::record_get(field) | operation::record_set(field) => {
                         let write = matches!(
@@ -4178,7 +4308,8 @@ const fn allowed_authority(profile: u32) -> u64 {
         | bundled_stdlib_map::derivation_profile
         | bundled_byte_access::derivation_profile
         | bundled_extensions::derivation_profile
-        | bundled_guide_constructs::derivation_profile => {
+        | bundled_guide_constructs::derivation_profile
+        | telemetry_relay::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,
@@ -4292,6 +4423,20 @@ fn identifier(value: &str) -> Result<(), error> {
         return Err(error::syntax);
     }
     Ok(())
+}
+
+fn label_identifier(name: &str, owner: &str, syntax: edition_syntax) -> Result<(), error> {
+    if syntax.telemetry_relay() && name.contains("::") {
+        // The SDK preserves the enclosing class method's qualified spelling.
+        record_identifier(name)?;
+        let local = name
+            .strip_prefix(owner)
+            .and_then(|suffix| suffix.strip_prefix("__L_"))
+            .ok_or(error::syntax)?;
+        identifier(local)
+    } else {
+        identifier(name)
+    }
 }
 
 fn local_identifier(value: &str, profile: parse_profile) -> Result<(), error> {
@@ -4554,6 +4699,17 @@ fn parse_function<'a>(
     } else {
         None
     };
+    #[cfg(not(target_os = "none"))]
+    let telemetry_receiver = if syntax.telemetry_relay() {
+        name.strip_prefix("envelope__caption__")
+            .map(|item| (item, "text"))
+            .or_else(|| {
+                name.strip_prefix("envelope__weighted_score__")
+                    .map(|item| (item, "i64"))
+            })
+    } else {
+        None
+    };
     if let Some(arguments) = arguments.filter(|s| !s.is_empty()) {
         let mut type_depth = 0usize;
         for argument in arguments.split(|character| {
@@ -4600,6 +4756,18 @@ fn parse_function<'a>(
                 continue;
             }
             #[cfg(not(target_os = "none"))]
+            if let Some((item, expected_result)) = telemetry_receiver {
+                if result != expected_result || name != "self" || function.parameter_count != 0 {
+                    return Err(error::unsupported);
+                }
+                let layout =
+                    nested_records::bind_telemetry_receiver(item, parameter_type, records)?;
+                function.parameters[0] = kind::record(layout);
+                function.signature_types[0] = 6 + layout;
+                function.parameter_count = 1;
+                continue;
+            }
+            #[cfg(not(target_os = "none"))]
             if syntax.owned_memory()
                 && let Some(nominal) = owned_memory_flow::reference_nominal(parameter_type)
             {
@@ -4622,7 +4790,9 @@ fn parse_function<'a>(
         }
     }
     #[cfg(not(target_os = "none"))]
-    if specialized_meter.is_some() && function.parameter_count != 1 {
+    if (specialized_meter.is_some() || telemetry_receiver.is_some())
+        && function.parameter_count != 1
+    {
         return Err(error::unsupported);
     }
     Ok(function)
@@ -4774,6 +4944,12 @@ fn record_nominal_identifier(
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_contracts()
         && let Some(base) = bundled_contracts::concrete_envelope(value)?
+    {
+        return Ok(base);
+    }
+    #[cfg(not(target_os = "none"))]
+    if syntax.telemetry_relay()
+        && let Some((base, _)) = nested_records::telemetry_envelope(value)?
     {
         return Ok(base);
     }

@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 51 runs unchanged `telemetry-relay.matrix` with typed
+globals, nominal layouts, a three-edge class branch and existing
+console and time services. Raw Matrix conformance reaches 43 of 45
+invocations across 36 of 38 roots.
+[ADR 0169](../../docs/adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Telemetry%20Relay%20Log.md)
+
 Host profile 50 runs unchanged `guide-constructs.matrix` with composed
 class, fault, ownership, parallel and time behavior. Raw Matrix
 conformance reaches 42 of 45 invocations across 35 of 38 roots.

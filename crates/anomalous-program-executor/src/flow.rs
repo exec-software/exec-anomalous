@@ -378,20 +378,24 @@ impl<'a> execution_workspace<'a> {
         Ok(())
     }
 
-    fn unwrap_enum(
-        &mut self,
-        program: &program<'a>,
-        layout: u8,
-        payload: Option<kind>,
-    ) -> Result<(), error> {
+    fn enum_operand(&self) -> Result<enum_value<'a>, error> {
         if self.depth <= self.operand_floor()? {
             return Err(error::invalid_state);
         }
         let value::enumeration(item) = self.values[self.depth - 1] else {
             return Err(error::invalid_state);
         };
+        Ok(item)
+    }
+
+    fn unwrap_enum(
+        &mut self,
+        program: &program<'a>,
+        layout: u8,
+        payload: Option<kind>,
+    ) -> Result<(), error> {
         // Check the exact extraction shape before consuming an operand.
-        let payload = item.unwrap(program, layout, payload)?;
+        let payload = self.enum_operand()?.unwrap(program, layout, payload)?;
         self.pop()?;
         if let Some(item) = payload {
             self.push(item)?;
@@ -643,6 +647,10 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::global_store(index) => {
                     let number = self.integer()?;
+                    #[cfg(not(target_os = "none"))]
+                    if program.global_is_i32(index) && i32::try_from(number).is_err() {
+                        return Err(error::scalar_conversion);
+                    }
                     *self
                         .globals
                         .get_mut(..program.global_names().len())
@@ -665,13 +673,7 @@ impl<'a> execution_workspace<'a> {
                     )?))?;
                 }
                 operation::enum_is { layout, variant } => {
-                    if self.depth <= self.operand_floor()? {
-                        return Err(error::invalid_state);
-                    }
-                    let value::enumeration(item) = self.values[self.depth - 1] else {
-                        return Err(error::invalid_state);
-                    };
-                    let matches = item.matches(program, layout, variant)?;
+                    let matches = self.enum_operand()?.matches(program, layout, variant)?;
                     self.pop()?;
                     self.push(value::integer(i64::from(matches)))?;
                 }
@@ -680,6 +682,14 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::enum_unwrap_typed { layout, payload } => {
                     self.unwrap_enum(program, layout, payload)?
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::enum_unwrap_integer_payload { layout, narrow } => {
+                    let payload = self
+                        .enum_operand()?
+                        .unwrap_integer(program, layout, narrow)?;
+                    self.pop()?;
+                    self.push(payload)?;
                 }
                 operation::convert_try_to_i64 { layout } => {
                     #[cfg(target_os = "none")]
