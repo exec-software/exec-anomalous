@@ -23,9 +23,10 @@ test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Anti
 records the measured artifact and Linux application reference.
 
 Host profile 39 qualifies the retained JSON-over-SSE pipeline
-from `accept-stream` through `decode-chat-packet`. The 128,441-byte
-edition runs through both host paths with zero grants. The harness
-supplies alternate decoder, completion and settlement stubs.
+from `accept-stream` through `decode-chat-packet` and `complete-turn`.
+The 130,279-byte completion edition runs through both host paths
+with zero grants and verifies the no-answer outcome. The harness
+supplies alternate decoder and settlement stubs.
 [ADR 0156](../../docs/adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
 [Qualification log](../Development/2026-12-14%20NIL%20Genuine%20JSON%20SSE%20Log.md)
 

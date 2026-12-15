@@ -17,9 +17,10 @@ records the separate Linux application reference and guest proof.
 ## Bounded v3 JSON-over-SSE execution (2026-12-14)
 
 Host profile 39 runs the retained Antimatter stream, SSE parser,
-packet callback and chat JSON decoder together. Both host paths
-match the pinned VM with zero service grants. The fixture uses
-alternate decoder, completion and settlement stubs.
+packet callback, chat JSON decoder and completion callback together.
+Both host paths match the pinned VM with zero service grants, including
+the no-answer outcome when a fresh turn receives only `[DONE]`.
+The fixture uses alternate decoder and settlement stubs.
 [ADR 0156](../adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
 [Qualification log](../../notebook/Development/2026-12-14%20NIL%20Genuine%20JSON%20SSE%20Log.md)
 

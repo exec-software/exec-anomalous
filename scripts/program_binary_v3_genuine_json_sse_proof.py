@@ -21,6 +21,11 @@ fixtures = {
     "compact-control-v3.nil": "b5db16410fde74cf5015550cccf9a4cf6a8c78c089f4177ff4a64eedcc772a86",
     "compact-control-text.nil": "39c9a075d9152fe54ea0c5f42268a3f785d5e6fc9b3a72c44dd9ecdba8d36b58",
 }
+completion_fixtures = {
+    "genuine-json-sse-completion-v3.nil": "ea8ba173330a9471970863067d46ff53f27e3fe03fffb65faa4affcd0950e628",
+    "genuine-json-sse-completion-text.nil": "1a0503a7bef22bb65b7436eebbc8d452c3a56476e84215197f35607ee1e9797e",
+    "local-chat.matrix": "4190e09f85a33baa72573ba294a220da36622af315b8c1e56f5eb8a88d55ddd9",
+}
 wire_limit = 128 * 1024
 decoded_limit = 160 * 1024
 function_limit = 80
@@ -57,6 +62,9 @@ def qualification(args):
         args.previous_production_candidate, Path(__file__).resolve(),
     ))
     inputs.extend(pinned(args.fixtures / name, digest) for name, digest in fixtures.items())
+    if args.completion_fixtures is not None:
+        inputs.extend(pinned(args.completion_fixtures / name, digest)
+                      for name, digest in completion_fixtures.items())
     applications = {}
     for name, (_, _, digest, _) in edition_pins.items():
         path = args.bundle / f"{name}.nil"
@@ -90,6 +98,11 @@ def qualification(args):
         "functions_above_previous": pure_result(args, functions_above_previous, "functions-above-previous", 106),
         "blocks_above_previous": pure_result(args, blocks_above_previous, "blocks-above-previous", 106),
     }
+    if args.completion_fixtures is not None:
+        completion = args.completion_fixtures / "genuine-json-sse-completion-v3.nil"
+        completion_text = args.completion_fixtures / "genuine-json-sse-completion-text.nil"
+        results["completion_v3"] = pure_result(args, completion, "completion", 105)
+        results["completion_text_sdk"] = sdk_result(args, completion_text, "completion-text-sdk", 105)
     for tool, production in ((args.previous_candidate, False), (args.previous_production_candidate, True)):
         name = "compact-profile-38-production" if production else "compact-profile-38-raw"
         receipt = invoke(tool, compact, args.output, name, production=production, ceiling=0)
@@ -121,6 +134,10 @@ def qualification(args):
                    "functions": function_limit, "basic_blocks": block_limit},
         "pre_execution_boundary_refusals": len(negatives), "native_execution": False,
     }
+    if "completion_v3" in results:
+        receipt = results["completion_v3"]["raw"]
+        summary["completion"] = {"wire_bytes": completion.stat().st_size, "return": receipt["result"],
+                                 "instructions": receipt["instructions"]}
     base.write_json(args.output / "summary.json", summary)
     print(json.dumps(summary, sort_keys=True))
 
@@ -138,6 +155,8 @@ class proof_tests(unittest.TestCase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--completion-fixtures", type=lambda path: Path(path).resolve(),
+                        help="also qualify the retained completion and no-answer branches")
     paths = ("candidate", "production-candidate", "previous-candidate", "previous-production-candidate",
              "fixtures", "sdk", "bundle", "output")
     for name in paths:
