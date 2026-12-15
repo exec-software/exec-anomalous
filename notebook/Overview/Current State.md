@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 46 runs unchanged `contracts.matrix` with its complete
+pinned core catalogue and concrete contract receiver. Raw Matrix
+conformance reaches 38 of 45 invocations across 31 of 38 roots.
+[ADR 0164](../../docs/adr/0164-qualify-bounded-nil-bundled-contracts.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Contracts%20Log.md)
+
 Host profile 45 runs unchanged `context-and-interop.matrix` and
 `context-interop.matrix` through the existing console grant. Raw
 Matrix conformance reaches 37 of 45 invocations across 30 of 38 roots.

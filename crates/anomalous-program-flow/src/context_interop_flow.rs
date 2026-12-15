@@ -65,13 +65,16 @@ impl<'a> context_declarations<'a> {
         self.skip(start, end)
     }
 
-    pub(super) fn scan(text: &'a str) -> Result<Self, error> {
+    pub(super) fn scan_with(
+        text: &'a str,
+        skip_line: impl Fn(usize) -> bool + Clone,
+    ) -> Result<Self, error> {
         let mut checked = Self::new();
         let mut lines = text
             .split('\n')
             .enumerate()
             .map(|(index, line)| (index, trim(line)))
-            .filter(|(_, line)| !line.is_empty());
+            .filter(|(index, line)| !line.is_empty() && !skip_line(*index));
         lines.next(); // The shared parser checks the edition header.
         let canonical_root = lines.next().is_some_and(|(_, line)| line == "module root");
         let mut constants = [("", ""); maximum_constants];

@@ -672,6 +672,29 @@ pub fn validate_context_interop<'a, 'w>(
     )
 }
 
+/// Validate the bounded SDK core catalogue and active contract edition.
+pub fn validate_bundled_contracts<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::bundled_contracts::derivation_profile,
+        |workspace, edition| {
+            crate::bundled_contracts::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

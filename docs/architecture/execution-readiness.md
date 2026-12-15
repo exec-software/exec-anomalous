@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded bundled contracts (2026-12-15)
+
+Host profile 46 runs unchanged `contracts.matrix` as a complete
+222,875-byte edition. It verifies the pinned compiler core catalogue
+and binds the specialized receiver to its concrete record layout.
+Raw conformance reaches 38 of 45 invocations across 31 of 38 roots.
+All 45 unchanged editions still refuse packaged admission.
+[ADR 0164](../adr/0164-qualify-bounded-nil-bundled-contracts.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Contracts%20Log.md)
+
 ## Bounded context and console interop (2026-12-15)
 
 Host profile 45 runs both unchanged context-and-interop editions with
