@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded owned memory (2026-12-15)
+
+Host profile 42 runs the unchanged `memory.matrix` edition with scoped
+ownership, checked element offsets, explicit byte storage and nominal
+record aliases. Raw conformance reaches 32 of 45 invocations across 25 of
+38 roots. All 45 unchanged editions still refuse packaged admission.
+[ADR 0160](../adr/0160-qualify-bounded-nil-owned-memory.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Owned%20Memory%20Log.md)
+
 ## Bounded typed faults (2026-12-14)
 
 Host profile 41 qualifies nominal fault payloads, guarded handlers

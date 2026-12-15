@@ -203,7 +203,16 @@ fn lower_functions(
             let (left, right) = rows.string()?.split_once(':').ok_or(error::syntax)?;
             let left = trim(left);
             identifier(left)?;
-            (*name, *kind) = (left, signature_kind(trim(right), profile)?);
+            let right = trim(right);
+            let kind_name = if profile.owned_memory()
+                && let Some(nominal) = crate::owned_memory_flow::reference_nominal(right)
+            {
+                record_identifier(nominal)?;
+                right
+            } else {
+                signature_kind(right, profile)?
+            };
+            (*name, *kind) = (left, kind_name);
         }
         empty_table(&mut rows)?; // Only closed serialized functions can execute.
         let result = signature_kind(rows.string()?, profile)?;
@@ -603,10 +612,7 @@ fn lower_instruction_operands(
         "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
             event_option::lower_instruction(rows, text, opcode, count, profile)?;
         }
-        "RET"
-            if count == 1
-                && (profile.sse_batch_helpers() || profile == profile::v5_typed_faults) =>
-        {
+        "RET" if count == 1 && (profile.sse_batch_helpers() || profile.typed_faults()) => {
             if rows.string()? != generated_fallthrough_marker {
                 return Err(error::syntax);
             }
@@ -632,15 +638,24 @@ fn lower_standard_instruction(
         | "SUB" | "MUL" | "DIV" | "MOD" | "BIT_AND" | "BIT_OR" | "BIT_XOR" | "SHL" | "SHR"
         | "NEW_STRUCT" | "GET_FIELD" | "SET_FIELD" | "LABEL" | "JMP" | "JMP_IF" | "JMP_IF_NOT" => 1,
         "CALL" => 2,
-        "FAULT_ENTER" | "FAULT_MATCH" | "FAULT_BIND" if profile == profile::v5_typed_faults => 2,
+        "FAULT_ENTER" | "FAULT_MATCH" | "FAULT_BIND" if profile.typed_faults() => 2,
         "FAULT_LEAVE" | "FAULT_RAISE" | "FAULT_SAVE" | "FAULT_DROP" | "FAULT_RESUME"
         | "FAULT_RETHROW"
-            if profile == profile::v5_typed_faults =>
+            if profile.typed_faults() =>
         {
             1
         }
         "NEW_ARRAY_LITERAL" if profile.array_ops() => 2,
         "LEN" | "GET_INDEX" if profile.array_ops() => 0,
+        "OWN_ENTER" | "OWN_LEAVE" | "PTR_ADD" | "READ_PTR" | "WRITE_PTR" | "GET_INDEX"
+        | "SET_INDEX" | "FREE"
+            if profile.owned_memory() =>
+        {
+            0
+        }
+        "OWN_ALLOC" | "ALLOC" | "OWN_BIND" | "OWN_MOVE" | "REF_LOCAL" if profile.owned_memory() => {
+            1
+        }
         _ => return Err(error::unsupported),
     };
     if count != exact_count {
@@ -649,6 +664,11 @@ fn lower_standard_instruction(
     text.put(format_args!("    {opcode}"))?;
     for _ in 0..count {
         let value = rows.string()?;
+        if matches!((opcode, value), ("OWN_ALLOC", value) if value != "i64")
+            || matches!((opcode, value), ("ALLOC", value) if value != "u8")
+        {
+            return Err(error::unsupported);
+        }
         // Binary arguments are already delimited. Never let one argument
         // produce two words, syntax punctuation or a generated line suffix.
         if value.is_empty()

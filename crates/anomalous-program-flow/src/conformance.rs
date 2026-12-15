@@ -585,6 +585,24 @@ pub fn validate_typed_faults<'a, 'w>(
     )
 }
 
+/// Validate bounded program-owned memory under an explicit service ceiling.
+pub fn validate_owned_memory<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::owned_memory::derivation_profile,
+        |workspace, edition| {
+            crate::owned_memory::parse(edition, scratch, workspace, validation_purpose::conformance)
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

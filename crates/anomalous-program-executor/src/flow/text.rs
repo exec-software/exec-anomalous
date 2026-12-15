@@ -116,14 +116,6 @@ impl text_arena {
 
     pub(super) fn length(&self, item: value<'_>) -> Result<usize, error> {
         match item {
-            value::integer(_)
-            | value::boolean(_)
-            | value::byte(_)
-            | value::float(_)
-            | value::array(_)
-            | value::function(_)
-            | value::record(_)
-            | value::enumeration(_) => Err(error::invalid_state),
             value::computed_text(span) => Ok(self.bytes(span)?.len()),
             value::text(escaped) => {
                 let mut length = 0usize;
@@ -133,6 +125,7 @@ impl text_arena {
                 })?;
                 Ok(length)
             }
+            _ => Err(error::invalid_state),
         }
     }
 
@@ -238,6 +231,8 @@ impl text_arena {
             | value::function(_)
             | value::record(_)
             | value::enumeration(_) => Err(error::invalid_state),
+            #[cfg(not(target_os = "none"))]
+            value::memory(_) => Err(error::invalid_state),
             value::computed_text(span) => {
                 let length = self.bytes(span)?.len();
                 let end = cursor.checked_add(length).ok_or(error::invalid_state)?;
