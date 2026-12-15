@@ -22,6 +22,12 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 44 runs unchanged `faults-and-ownership.matrix` with owned
+byte pointers and fault-aware release. The raw Matrix corpus matches
+35 of 45 invocations across 28 of 38 roots.
+[ADR 0162](../../docs/adr/0162-qualify-bounded-nil-fault-ownership.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Fault%20Ownership%20Log.md)
+
 Host profile 43 runs `parallel-and-time.matrix` and `parallel-time.matrix`
 with ordered integer maps and explicit wall-clock and sleep grants.
 The raw Matrix corpus now matches 34 of 45 invocations across 27 of 38

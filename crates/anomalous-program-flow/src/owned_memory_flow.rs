@@ -37,6 +37,10 @@ impl memory_state {
         self.scope.is_none() && !self.raw
     }
 
+    pub(super) const fn scope(&self) -> Option<u16> {
+        self.scope
+    }
+
     pub(super) fn enter(&mut self, scope: u16) -> Result<(), error> {
         if self.scope.is_some() {
             return Err(error::syntax);
@@ -63,38 +67,66 @@ impl memory_state {
     }
 }
 
+const fn is_owned_pointer(pointer: kind) -> bool {
+    matches!(pointer, kind::pointer_integer | kind::pointer_byte)
+}
+
 impl flow_state {
-    fn retire_handle(&mut self, handle: kind) -> Result<(), error> {
-        if self.stack[..self.depth].contains(&handle) {
+    fn retire_handles(&mut self, matches: impl Fn(kind) -> bool) -> Result<(), error> {
+        if self.stack[..self.depth].iter().copied().any(&matches) {
             return Err(error::syntax);
         }
         for local in &mut self.locals {
-            if *local == Some(local_type::exact(handle)) {
+            if let Some(local_type::exact(value)) = *local
+                && matches(value)
+            {
                 *local = None;
             }
         }
         Ok(())
     }
 
-    pub(super) fn leave_owned_scope(&mut self) -> Result<(), error> {
-        if self.memory.scope.is_none() {
-            return Err(error::syntax);
-        }
-        self.retire_handle(kind::pointer_integer)?;
+    fn discard_owned_scope(&mut self) -> Result<(), error> {
+        self.retire_handles(is_owned_pointer)?;
         self.memory.scope = None;
         self.memory.owner = None;
         Ok(())
     }
 
-    pub(super) fn move_owned_local(&mut self, index: usize) -> Result<(), error> {
-        if !self.memory.owns(index)
-            || self.locals[index] != Some(local_type::exact(kind::pointer_integer))
-        {
+    pub(super) fn leave_owned_scope(&mut self) -> Result<(), error> {
+        let scope = self.memory.scope.ok_or(error::syntax)?;
+        if self.faults.retains_scope(scope) {
             return Err(error::syntax);
         }
+        self.discard_owned_scope()
+    }
+
+    pub(super) fn unwind_owned_scope(&mut self, retained: Option<u16>) -> Result<(), error> {
+        if retained == self.memory.scope {
+            // Entry identifies the scope. Its current owner and aliases stay live.
+            return Ok(());
+        }
+        if retained.is_some() {
+            return Err(error::syntax);
+        }
+        self.discard_owned_scope()
+    }
+
+    pub(super) fn owned_local_kind(&self, index: usize) -> Result<kind, error> {
+        match self.locals[index] {
+            Some(local_type::exact(pointer)) if is_owned_pointer(pointer) => Ok(pointer),
+            _ => Err(error::syntax),
+        }
+    }
+
+    pub(super) fn move_owned_local(&mut self, index: usize) -> Result<(), error> {
+        if !self.memory.owns(index) {
+            return Err(error::syntax);
+        }
+        let pointer = self.owned_local_kind(index)?;
         self.memory.owner = None;
         self.locals[index] = None;
-        self.push(kind::pointer_integer)
+        self.push(pointer)
     }
 
     pub(super) fn allocate_byte_buffer(&mut self) -> Result<(), error> {
@@ -110,23 +142,29 @@ impl flow_state {
         if !self.memory.raw {
             return Err(error::syntax);
         }
-        self.retire_handle(kind::buffer_byte)?;
+        self.retire_handles(|value| value == kind::buffer_byte)?;
         self.memory.raw = false;
         Ok(())
     }
 
-    pub(super) fn pop_owned_pointer(&mut self) -> Result<(), error> {
-        if self.memory.owner.is_none() || self.pop()? != kind::pointer_integer {
+    pub(super) fn pop_owned_pointer(&mut self) -> Result<kind, error> {
+        if self.memory.owner.is_none() {
             return Err(error::syntax);
         }
-        Ok(())
+        let pointer = self.pop()?;
+        if !is_owned_pointer(pointer) {
+            return Err(error::syntax);
+        }
+        Ok(pointer)
     }
 }
 
 impl validation_workspace<'_> {
-    pub(super) fn validate_owned_memory(&self) -> Result<(), error> {
+    pub(super) fn validate_owned_memory(&self, fault_ownership: bool) -> Result<(), error> {
         let mut memory = false;
-        let mut conflicts = false;
+        let mut raw_buffer = false;
+        let mut legacy_buffer = false;
+        let mut faults = false;
         for function in self.plan.functions() {
             for &signature in &function.signature_types[..function.parameter_count] {
                 if let Some(layout) = signature.checked_sub(reference_signature_base) {
@@ -140,7 +178,7 @@ impl validation_workspace<'_> {
             for (pc, instruction) in body.iter().enumerate() {
                 let op = instruction.operation;
                 match op {
-                    operation::own_alloc | operation::own_move(_) => {
+                    operation::own_alloc | operation::own_alloc_byte | operation::own_move(_) => {
                         memory = true;
                         // Only a label can be a jump destination, so neither
                         // intermediate instruction can receive another edge.
@@ -158,7 +196,9 @@ impl validation_workspace<'_> {
                         if pc < 2
                             || !matches!(
                                 body[pc - 2].operation,
-                                operation::own_alloc | operation::own_move(_)
+                                operation::own_alloc
+                                    | operation::own_alloc_byte
+                                    | operation::own_move(_)
                             )
                         {
                             return Err(error::syntax);
@@ -169,15 +209,18 @@ impl validation_workspace<'_> {
                     | operation::pointer_add
                     | operation::pointer_read
                     | operation::pointer_write
-                    | operation::byte_buffer_alloc
                     | operation::reference_local(_) => memory = true,
-                    operation::buffer_alloc => conflicts = true,
-                    op if op.is_typed_fault() => conflicts = true,
+                    operation::byte_buffer_alloc => {
+                        memory = true;
+                        raw_buffer = true;
+                    }
+                    operation::buffer_alloc => legacy_buffer = true,
+                    op if op.is_typed_fault() => faults = true,
                     _ => {}
                 }
             }
         }
-        if memory && conflicts {
+        if (memory && legacy_buffer) || (faults && (raw_buffer || (memory && !fault_ownership))) {
             return Err(error::unsupported);
         }
         Ok(())

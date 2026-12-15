@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-43 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-44 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -136,6 +136,8 @@ enum edition_syntax {
     binary_owned_memory,
     #[cfg(not(target_os = "none"))]
     binary_parallel_time,
+    #[cfg(not(target_os = "none"))]
+    binary_fault_ownership,
 }
 
 impl edition_syntax {
@@ -146,12 +148,20 @@ impl edition_syntax {
 
     #[cfg(not(target_os = "none"))]
     const fn owned_memory(self) -> bool {
-        matches!(self, Self::binary_owned_memory | Self::binary_parallel_time)
+        matches!(self, Self::binary_owned_memory) || self.parallel_time()
     }
 
     #[cfg(not(target_os = "none"))]
     const fn parallel_time(self) -> bool {
-        matches!(self, Self::binary_parallel_time)
+        matches!(
+            self,
+            Self::binary_parallel_time | Self::binary_fault_ownership
+        )
+    }
+
+    #[cfg(not(target_os = "none"))]
+    const fn fault_ownership(self) -> bool {
+        matches!(self, Self::binary_fault_ownership)
     }
 
     const fn decoded_limit(self) -> usize {
@@ -950,6 +960,10 @@ mod owned_memory_flow;
 #[cfg(not(target_os = "none"))]
 mod parallel_time_flow;
 
+/// Explicit profile-44 admission for typed faults across bounded owned scopes.
+#[cfg(not(target_os = "none"))]
+pub mod fault_ownership;
+
 /// Explicit profile-43 admission for bounded scalar maps and time services.
 #[cfg(not(target_os = "none"))]
 pub mod parallel_time;
@@ -994,6 +1008,9 @@ pub enum kind {
     /// A frame-local bounded handle to program-owned i64 storage.
     #[cfg(not(target_os = "none"))]
     pointer_integer,
+    /// A frame-local bounded handle to scoped program-owned u8 storage.
+    #[cfg(not(target_os = "none"))]
+    pointer_byte,
     /// A frame-local handle to explicitly released program-owned byte storage.
     #[cfg(not(target_os = "none"))]
     buffer_byte,
@@ -1068,6 +1085,8 @@ pub enum operation {
     own_leave,
     #[cfg(not(target_os = "none"))]
     own_alloc,
+    #[cfg(not(target_os = "none"))]
+    own_alloc_byte,
     #[cfg(not(target_os = "none"))]
     own_bind(usize),
     #[cfg(not(target_os = "none"))]
@@ -2336,6 +2355,8 @@ impl<'a> validation_workspace<'a> {
             #[cfg(not(target_os = "none"))]
             ["OWN_ALLOC", "i64"] if syntax.owned_memory() => operation::own_alloc,
             #[cfg(not(target_os = "none"))]
+            ["OWN_ALLOC", "u8"] if syntax.fault_ownership() => operation::own_alloc_byte,
+            #[cfg(not(target_os = "none"))]
             ["OWN_ALLOC", _] if syntax.owned_memory() => return Err(error::unsupported),
             #[cfg(not(target_os = "none"))]
             ["OWN_BIND", name] if syntax.owned_memory() => {
@@ -2616,7 +2637,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_monotonic_clock
                     | edition_syntax::binary_typed_faults
                     | edition_syntax::binary_owned_memory
-                    | edition_syntax::binary_parallel_time,
+                    | edition_syntax::binary_parallel_time
+                    | edition_syntax::binary_fault_ownership,
                     line,
                 ) => line,
             },
@@ -2822,7 +2844,7 @@ impl<'a> validation_workspace<'a> {
     fn resolve(&mut self, profile: parse_profile, syntax: edition_syntax) -> Result<(), error> {
         #[cfg(not(target_os = "none"))]
         if syntax.owned_memory() {
-            self.validate_owned_memory()?;
+            self.validate_owned_memory(syntax.fault_ownership())?;
         }
         #[cfg(not(target_os = "none"))]
         if syntax.typed_faults() {
@@ -3396,16 +3418,18 @@ impl<'a> validation_workspace<'a> {
                     #[cfg(not(target_os = "none"))]
                     operation::own_leave => state.leave_owned_scope()?,
                     #[cfg(not(target_os = "none"))]
-                    operation::own_alloc => {
+                    op @ (operation::own_alloc | operation::own_alloc_byte) => {
                         state.memory.require_available_owner()?;
                         state.integer()?;
-                        state.push(kind::pointer_integer)?;
+                        state.push(if op == operation::own_alloc {
+                            kind::pointer_integer
+                        } else {
+                            kind::pointer_byte
+                        })?;
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::own_bind(index) => {
-                        if state.locals[index] != Some(local_type::exact(kind::pointer_integer)) {
-                            return Err(error::syntax);
-                        }
+                        state.owned_local_kind(index)?;
                         state.memory.bind(index)?;
                     }
                     #[cfg(not(target_os = "none"))]
@@ -3413,8 +3437,8 @@ impl<'a> validation_workspace<'a> {
                     #[cfg(not(target_os = "none"))]
                     operation::pointer_add => {
                         state.integer()?;
-                        state.pop_owned_pointer()?;
-                        state.push(kind::pointer_integer)?;
+                        let pointer = state.pop_owned_pointer()?;
+                        state.push(pointer)?;
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::pointer_read => {
@@ -3423,8 +3447,15 @@ impl<'a> validation_workspace<'a> {
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::pointer_write => {
-                        state.integer()?;
-                        state.pop_owned_pointer()?;
+                        let item = state.pop()?;
+                        let pointer = state.pop_owned_pointer()?;
+                        if !matches!(
+                            (pointer, item),
+                            (kind::pointer_integer, kind::integer)
+                                | (kind::pointer_byte, kind::byte)
+                        ) {
+                            return Err(error::syntax);
+                        }
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::byte_buffer_alloc => state.allocate_byte_buffer()?,
@@ -3620,7 +3651,9 @@ impl<'a> validation_workspace<'a> {
                     }
                     #[cfg(not(target_os = "none"))]
                     operation::fault_enter { region, .. } => {
-                        state.faults.enter(region, state.depth)?;
+                        state
+                            .faults
+                            .enter(region, state.depth, state.memory.scope())?;
                         // Check the dispatcher from the declared entry even
                         // when the protected body cannot actually raise.
                         self.fault_edge(state, profile)?;
@@ -3818,7 +3851,7 @@ const fn allowed_authority(profile: u32) -> u64 {
             authority::known | authority::monotonic_clock_read
         }
         #[cfg(not(target_os = "none"))]
-        parallel_time::derivation_profile => {
+        parallel_time::derivation_profile | fault_ownership::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,

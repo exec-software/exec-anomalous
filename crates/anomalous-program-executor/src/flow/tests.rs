@@ -606,6 +606,104 @@ end function
 
 #[cfg(not(target_os = "none"))]
 #[test]
+fn fault_unwind_revokes_the_callee_and_only_later_target_scopes() {
+    use anomalous_program_flow::nested_records;
+
+    on_stack(|| {
+        let edition = b"# NIL Textual Module
+module root
+# Struct definitions
+struct Failure
+    code: i64
+end struct
+@ai_context(\"Check owned-buffer fault cleanup\")
+# declaration_line 1
+function main -> i64:
+    PUSH_CONST 0
+    RET
+end function
+";
+        let mut validation = Box::new(validation_workspace::new());
+        let mut image = vec![0; maximum_image_bytes];
+        let length = nested_records::encode(edition, &mut image, &mut validation).unwrap();
+        let admitted = nested_records::admit(&image[..length], 0, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+
+        for keep_outer in [false, true] {
+            let record = workspace.records.allocate(admitted.program(), 0).unwrap();
+            workspace.pending_fault = Some(fault::payload { record, line: 31 });
+            workspace.frame_count = 2;
+            workspace.frames[0]
+                .faults
+                .enter(10, 20, 1, keep_outer.then_some(6))
+                .unwrap();
+            assert_eq!(workspace.frames[0].faults.retains_scope(6), keep_outer);
+
+            let [outer, child] = [(0, 129), (1, 251)].map(|(index, sample)| {
+                let base = workspace
+                    .memory
+                    .allocate(2, memory::storage_kind::owned_byte)
+                    .unwrap();
+                let interior = workspace.memory.pointer_add(base, 1).unwrap();
+                workspace
+                    .memory
+                    .write_pointer(interior, value::byte(sample))
+                    .unwrap();
+                let frame = &mut workspace.frames[index];
+                frame.memory.scope = Some(6 + index as u16);
+                frame.memory.owned = Some(base);
+                frame.memory.owner_local = Some(2);
+                frame.locals[2] = Some(value::memory(base));
+                frame.locals[5] = Some(value::memory(interior));
+                interior
+            });
+            workspace.frames[1].floor = 2;
+            workspace.values[0] = if keep_outer {
+                value::memory(outer)
+            } else {
+                value::integer(17)
+            };
+            workspace.values[1] = value::memory(outer);
+            workspace.values[2] = value::memory(child);
+            workspace.depth = 3;
+            workspace.propagate_fault().unwrap();
+
+            assert_eq!(
+                (workspace.frame_count, workspace.depth, workspace.pc),
+                (1, 1, 20)
+            );
+            assert_eq!(workspace.pending_fault.unwrap().line, 31);
+            assert!(workspace.frames[0].faults.idle());
+            assert!(workspace.frames[1].memory.idle());
+            assert!(workspace.frames[1].locals.iter().all(Option::is_none));
+            assert!(matches!(workspace.values[2], value::integer(0)));
+            assert_eq!(
+                workspace.memory.read_pointer(child),
+                Err(error::buffer_released)
+            );
+            let target = &workspace.frames[0];
+            if keep_outer {
+                assert_eq!(target.memory.owner_local, Some(2));
+                assert!(matches!(target.locals[5], Some(value::memory(handle)) if handle == outer));
+                assert!(matches!(workspace.values[0], value::memory(handle) if handle == outer));
+                assert_eq!(workspace.memory.read_pointer(outer), Ok(129));
+            } else {
+                assert!(target.memory.idle());
+                assert!(target.locals.iter().all(Option::is_none));
+                assert!(matches!(workspace.values[0], value::integer(17)));
+                assert_eq!(
+                    workspace.memory.read_pointer(outer),
+                    Err(error::buffer_released)
+                );
+            }
+            workspace.clear();
+            cleared(&workspace);
+        }
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
 fn owned_buffers_are_cleared_at_each_interrupted_lifecycle_stage() {
     use anomalous_program_flow::owned_memory;
 
