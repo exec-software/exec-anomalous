@@ -2,8 +2,9 @@
 
 use super::binary_framing::version;
 use super::{
-    admit_with, admitted_program, edition_syntax, encode_plan, error, maximum_edition_bytes,
-    parse_profile, validation_purpose, validation_workspace,
+    admit_with_limit, admitted_program, edition_syntax, encode_plan, error,
+    genuine_sse_edition_bytes, maximum_edition_bytes, parse_profile, validation_purpose,
+    validation_workspace,
 };
 
 mod lowering;
@@ -33,6 +34,7 @@ pub(super) enum profile {
     v3_chat_packet_results,
     v3_nildata_request,
     v3_chat_json_decoder,
+    v3_genuine_json_sse,
 }
 
 impl profile {
@@ -56,6 +58,7 @@ impl profile {
             Self::v3_chat_packet_results => 36,
             Self::v3_nildata_request => 37,
             Self::v3_chat_json_decoder => 38,
+            Self::v3_genuine_json_sse => 39,
         }
     }
 
@@ -78,7 +81,8 @@ impl profile {
             | Self::v3_chat_event_arrays
             | Self::v3_chat_packet_results
             | Self::v3_nildata_request
-            | Self::v3_chat_json_decoder => version::v3,
+            | Self::v3_chat_json_decoder
+            | Self::v3_genuine_json_sse => version::v3,
         }
     }
 
@@ -101,6 +105,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -122,6 +127,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -142,6 +148,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -158,6 +165,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -172,6 +180,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -185,6 +194,7 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
@@ -197,22 +207,36 @@ impl profile {
                 | Self::v3_chat_packet_results
                 | Self::v3_nildata_request
                 | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
     const fn chat_packet_results(self) -> bool {
         matches!(
             self,
-            Self::v3_chat_packet_results | Self::v3_nildata_request | Self::v3_chat_json_decoder
+            Self::v3_chat_packet_results
+                | Self::v3_nildata_request
+                | Self::v3_chat_json_decoder
+                | Self::v3_genuine_json_sse
         )
     }
 
     const fn nildata_request(self) -> bool {
-        matches!(self, Self::v3_nildata_request | Self::v3_chat_json_decoder)
+        matches!(
+            self,
+            Self::v3_nildata_request | Self::v3_chat_json_decoder | Self::v3_genuine_json_sse
+        )
     }
 
     const fn chat_json_decoder(self) -> bool {
-        matches!(self, Self::v3_chat_json_decoder)
+        matches!(self, Self::v3_chat_json_decoder | Self::v3_genuine_json_sse)
+    }
+
+    const fn edition_bytes(self) -> usize {
+        match self {
+            Self::v3_genuine_json_sse => genuine_sse_edition_bytes,
+            _ => maximum_edition_bytes,
+        }
     }
 
     const fn edition_syntax(self) -> edition_syntax {
@@ -234,6 +258,7 @@ impl profile {
             }
             Self::v3_nildata_request => edition_syntax::binary_nildata_request,
             Self::v3_chat_json_decoder => edition_syntax::binary_chat_json_decoder,
+            Self::v3_genuine_json_sse => edition_syntax::binary_genuine_json_sse,
             Self::v5 | Self::v3 | Self::v3_integer_text => edition_syntax::binary,
         }
     }
@@ -269,11 +294,12 @@ pub(super) fn admit<'a, 'w>(
     workspace: &'w mut validation_workspace<'a>,
     profile: profile,
 ) -> Result<admitted_program<'a, 'w>, error> {
-    admit_with(
+    admit_with_limit(
         image,
         ceiling,
         workspace,
         profile.derivation_profile(),
+        profile.edition_bytes(),
         |workspace, edition| {
             parse(
                 edition,
@@ -293,8 +319,7 @@ pub(super) fn parse<'a>(
     profile: profile,
     purpose: validation_purpose,
 ) -> Result<(), error> {
-    let capacity = scratch.len().min(maximum_decoded_bytes);
-    let decoded = lowering::lower(edition, &mut scratch[..capacity], profile)?;
+    let decoded = lowering::lower(edition, scratch, profile)?;
     workspace.parse_with_syntax(
         decoded,
         parse_profile::choice_records,

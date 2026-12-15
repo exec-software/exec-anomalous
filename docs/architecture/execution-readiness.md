@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded v3 JSON-over-SSE execution (2026-12-14)
+
+Host profile 39 runs the retained Antimatter stream, SSE parser,
+packet callback and chat JSON decoder together. Both host paths
+match the pinned VM with zero service grants. The fixture uses
+alternate decoder, completion and settlement stubs.
+[ADR 0156](../adr/0156-qualify-bounded-v3-genuine-json-sse.md) ·
+[Qualification log](../../notebook/Development/2026-12-14%20NIL%20Genuine%20JSON%20SSE%20Log.md)
+
 ## Bounded v3 chat JSON decoding (2026-12-14)
 
 Host profile 38 runs Antimatter's retained `decode-chat-packet`
