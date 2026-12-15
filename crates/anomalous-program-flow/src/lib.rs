@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-46 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-47 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -142,6 +142,8 @@ enum edition_syntax {
     binary_context_interop,
     #[cfg(not(target_os = "none"))]
     text_bundled_contracts,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_stdlib_map,
 }
 
 impl edition_syntax {
@@ -167,19 +169,55 @@ impl edition_syntax {
 
     #[cfg(not(target_os = "none"))]
     const fn context_interop(self) -> bool {
-        matches!(
-            self,
-            Self::binary_context_interop | Self::text_bundled_contracts
-        )
+        matches!(self, Self::binary_context_interop) || self.bundled_contracts()
     }
 
     #[cfg(not(target_os = "none"))]
     const fn bundled_contracts(self) -> bool {
-        matches!(self, Self::text_bundled_contracts)
+        matches!(
+            self,
+            Self::text_bundled_contracts | Self::text_bundled_stdlib_map
+        )
+    }
+
+    const fn bundled_stdlib_map(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_stdlib_map => true,
+            _ => false,
+        }
+    }
+
+    fn map_builtin(self, name: &str, arguments: usize) -> Option<operation> {
+        #[cfg(not(target_os = "none"))]
+        if self.bundled_stdlib_map() {
+            return match (name, arguments) {
+                ("array__set", 3) => Some(operation::array_set_record),
+                ("array__push", 2) => Some(operation::array_push_text_or_record),
+                ("panic", 1) => Some(operation::program_panic),
+                _ => None,
+            };
+        }
+        let _ = (self, name, arguments);
+        None
+    }
+
+    fn map_field(self, record: &str, field: &str, field_type: &str) -> bool {
+        #[cfg(not(target_os = "none"))]
+        {
+            self.bundled_stdlib_map() && bundled_stdlib_map::map_field(record, field, field_type)
+        }
+        #[cfg(target_os = "none")]
+        {
+            let _ = (self, record, field, field_type);
+            false
+        }
     }
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_stdlib_map => bundled_stdlib_map::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_contracts => bundled_contracts::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -986,6 +1024,10 @@ mod contracts_catalogue;
 #[cfg(not(target_os = "none"))]
 pub mod bundled_contracts;
 
+/// Explicit profile-47 host admission for the bounded bundled stdlib map slice.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_stdlib_map;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1025,6 +1067,9 @@ pub enum kind {
     float,
     text,
     array_integer,
+    /// Bounded signed-i32 storage used for the bundled vector length cell.
+    #[cfg(not(target_os = "none"))]
+    array_integer32,
     array_text,
     /// Array of handles with one exact nominal record layout.
     array_record(u8),
@@ -1095,10 +1140,15 @@ pub enum operation {
         count: usize,
         element: kind,
     },
+    #[cfg(not(target_os = "none"))]
+    array_new_i32(usize),
     array_len,
     array_get,
     /// Consume an integer array or buffer, integer index and integer value.
     array_set,
+    /// Replace an element of a nominal map-entry array using its exact layout.
+    #[cfg(not(target_os = "none"))]
+    array_set_record,
     /// Consume an integer array and integer value; mutate the shared array.
     array_push,
     /// Consume a text array and text value; append to the shared array.
@@ -1592,7 +1642,7 @@ pub struct validation_workspace<'a> {
     #[cfg(not(target_os = "none"))]
     context_declarations: context_interop_flow::context_declarations<'a>,
     #[cfg(not(target_os = "none"))]
-    contracts_catalogue: contracts_catalogue::catalogue,
+    contracts_catalogue: contracts_catalogue::catalogue<'a>,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
     labels: [label<'a>; maximum_basic_blocks],
@@ -1717,8 +1767,12 @@ impl<'a> validation_workspace<'a> {
         }
         #[cfg(not(target_os = "none"))]
         if syntax.bundled_contracts() {
-            self.contracts_catalogue =
-                contracts_catalogue::catalogue::scan(text).map_err(|_| error::edition)?;
+            self.contracts_catalogue = if syntax.bundled_stdlib_map() {
+                contracts_catalogue::catalogue::scan_map(text)
+            } else {
+                contracts_catalogue::catalogue::scan(text)
+            }
+            .map_err(|_| error::edition)?;
         }
         #[cfg(not(target_os = "none"))]
         if syntax.context_interop() {
@@ -1866,12 +1920,13 @@ impl<'a> validation_workspace<'a> {
                             name,
                             field_type,
                         )
+                        && !syntax.map_field(self.plan.records[owner].name, name, field_type)
                         && !(profile.choice_record_forms()
                             && choice_records::field(field_type)?.is_some())
                     {
                         // Resolve the exact target after all declarations have
                         // been read; this permits forward and cyclic references.
-                        nominal_identifier(field_type, profile)?;
+                        record_nominal_identifier(field_type, profile, syntax)?;
                     }
                     let layout = &self.plan.records[owner];
                     if layout
@@ -2014,7 +2069,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::syntax);
                 }
                 let choice = if profile.choice_record_forms() {
-                    choice_records::schema(name, syntax)?
+                    self.declared_choice(name, syntax)?
                 } else {
                     None
                 };
@@ -2389,6 +2444,20 @@ impl<'a> validation_workspace<'a> {
             ] if syntax.chat_json_decoder() => operation::convert_try_to_i64 {
                 layout: self.enum_reference(choice_records::i64_result_schema, profile, syntax)?,
             },
+            #[cfg(not(target_os = "none"))]
+            ["NEW_ARRAY_LITERAL", count, "i32"] if syntax.bundled_stdlib_map() => {
+                let count = unsigned(count)?;
+                if count > maximum_array_literal_values {
+                    return Err(error::limit);
+                }
+                if count != 1
+                    || pc == self.plan.functions[owner].start
+                    || self.plan.instructions[pc - 1].operation != operation::integer(0)
+                {
+                    return Err(error::unsupported);
+                }
+                operation::array_new_i32(count)
+            }
             ["NEW_ARRAY_LITERAL", count, element] if profile.array_forms() => {
                 let count = unsigned(count)?;
                 if count > maximum_array_literal_values {
@@ -2402,6 +2471,14 @@ impl<'a> validation_workspace<'a> {
                     }
                     chat_event if syntax.chat_event_arrays() => {
                         kind::record(self.record_index(chat_event)?)
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    name if syntax.bundled_stdlib_map() => {
+                        let layout = self.record_index(name)?;
+                        if !self.map_entry_layout(layout) {
+                            return Err(error::unsupported);
+                        }
+                        kind::record(layout)
                     }
                     _ => return Err(error::unsupported),
                 };
@@ -2722,7 +2799,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_parallel_time
                     | edition_syntax::binary_fault_ownership
                     | edition_syntax::binary_context_interop
-                    | edition_syntax::text_bundled_contracts,
+                    | edition_syntax::text_bundled_contracts
+                    | edition_syntax::text_bundled_stdlib_map,
                     line,
                 ) => line,
             },
@@ -2749,6 +2827,20 @@ impl<'a> validation_workspace<'a> {
         Ok(index)
     }
 
+    fn declared_choice(
+        &self,
+        name: &'a str,
+        syntax: edition_syntax,
+    ) -> Result<Option<choice_records::choice<'a>>, error> {
+        #[cfg(not(target_os = "none"))]
+        if syntax.bundled_stdlib_map()
+            && let Some(choice) = bundled_stdlib_map::alias_choice(name, self.plan.record_layouts())
+        {
+            return Ok(Some(choice));
+        }
+        choice_records::schema(name, syntax)
+    }
+
     fn enum_reference(
         &self,
         name: &str,
@@ -2768,13 +2860,13 @@ impl<'a> validation_workspace<'a> {
 
     fn enum_operation_layout(
         &self,
-        name: &str,
+        name: &'a str,
         payload: &str,
         profile: parse_profile,
         syntax: edition_syntax,
     ) -> Result<(u8, Option<kind>), error> {
         if profile.choice_record_forms()
-            && let Some(choice) = choice_records::schema(name, syntax)?
+            && let Some(choice) = self.declared_choice(name, syntax)?
         {
             let layout = self.enum_reference(name, profile, syntax)?;
             let (variant, _) = choice
@@ -2815,7 +2907,11 @@ impl<'a> validation_workspace<'a> {
         let (name, variant) = tag.rsplit_once("::").ok_or(error::syntax)?;
         let expected = &self.plan.enumerations[usize::from(layout)];
         if let Some(choice) = expected.choice {
-            if name != choice.tag() {
+            let name_matches = name == choice.tag();
+            #[cfg(not(target_os = "none"))]
+            let name_matches = name_matches
+                || (syntax.bundled_stdlib_map() && bundled_stdlib_map::allows_tag(expected, name));
+            if !name_matches {
                 return Err(error::syntax);
             }
             let index = expected
@@ -2891,7 +2987,17 @@ impl<'a> validation_workspace<'a> {
                 let record = &self.plan.records[owner];
                 let field_name = self.plan.field_names[usize::from(record.fields[field])];
                 let name = self.record_field_types[declaration];
-                let value = if name == "i64" {
+                #[cfg(not(target_os = "none"))]
+                let map_kind = if syntax.bundled_stdlib_map() {
+                    self.map_field_kind(record.name, field_name, name)?
+                } else {
+                    None
+                };
+                #[cfg(target_os = "none")]
+                let map_kind: Option<kind> = None;
+                let value = if let Some(map_kind) = map_kind {
+                    map_kind
+                } else if name == "i64" {
                     kind::integer
                 } else if let Some(value) = syntax.typed_record_field(name) {
                     value
@@ -2929,6 +3035,10 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         if syntax.bundled_contracts() {
             self.validate_contract_records()?;
+        }
+        #[cfg(not(target_os = "none"))]
+        if syntax.bundled_stdlib_map() {
+            self.validate_map_records()?;
         }
         #[cfg(not(target_os = "none"))]
         if syntax.owned_memory() {
@@ -3052,6 +3162,8 @@ impl<'a> validation_workspace<'a> {
                             } else {
                                 operation::console { newline }
                             }
+                        } else if let Some(map_operation) = syntax.map_builtin(name, count) {
+                            map_operation
                         } else if profile.indexed_storage_forms()
                             && name == "array__push"
                             && count == 2
@@ -3456,11 +3568,22 @@ impl<'a> validation_workspace<'a> {
                             _ => return Err(error::syntax),
                         })?;
                     }
+                    #[cfg(not(target_os = "none"))]
+                    operation::array_new_i32(count) => {
+                        for _ in 0..count {
+                            state.integer()?;
+                        }
+                        state.push(kind::array_integer32)?;
+                    }
                     operation::array_len => {
-                        if !matches!(
-                            state.pop()?,
+                        let value = state.pop()?;
+                        let array = matches!(
+                            value,
                             kind::array_integer | kind::array_text | kind::array_record(_)
-                        ) {
+                        );
+                        #[cfg(not(target_os = "none"))]
+                        let array = array || value == kind::array_integer32;
+                        if !array {
                             return Err(error::syntax);
                         }
                         state.push(kind::integer)?;
@@ -3470,7 +3593,7 @@ impl<'a> validation_workspace<'a> {
                         let element = match state.pop()? {
                             kind::array_integer | kind::buffer_integer => kind::integer,
                             #[cfg(not(target_os = "none"))]
-                            kind::buffer_byte => kind::integer,
+                            kind::buffer_byte | kind::array_integer32 => kind::integer,
                             kind::array_text => kind::text,
                             kind::array_record(layout) => kind::record(layout),
                             _ => return Err(error::syntax),
@@ -3483,8 +3606,21 @@ impl<'a> validation_workspace<'a> {
                         match (state.pop()?, item) {
                             (kind::array_integer | kind::buffer_integer, kind::integer) => {}
                             #[cfg(not(target_os = "none"))]
+                            (kind::array_integer32, kind::integer) => {}
+                            #[cfg(not(target_os = "none"))]
                             (kind::buffer_byte, kind::byte) => {}
                             _ => return Err(error::syntax),
+                        }
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::array_set_record => {
+                        let item = state.pop()?;
+                        state.integer()?;
+                        let kind::array_record(layout) = state.pop()? else {
+                            return Err(error::syntax);
+                        };
+                        if !self.map_entry_layout(layout) || item != kind::record(layout) {
+                            return Err(error::syntax);
                         }
                     }
                     operation::array_push => {
@@ -3501,8 +3637,14 @@ impl<'a> validation_workspace<'a> {
                     operation::array_push_text_or_record => {
                         let received = state.pop()?;
                         let expected = match state.pop()? {
-                            kind::array_text => kind::text,
-                            kind::array_record(layout) => kind::record(layout),
+                            kind::array_text if !syntax.bundled_stdlib_map() => kind::text,
+                            kind::array_record(layout) => {
+                                #[cfg(not(target_os = "none"))]
+                                if syntax.bundled_stdlib_map() && !self.map_entry_layout(layout) {
+                                    return Err(error::syntax);
+                                }
+                                kind::record(layout)
+                            }
                             _ => return Err(error::syntax),
                         };
                         if received != expected {
@@ -3960,7 +4102,8 @@ const fn allowed_authority(profile: u32) -> u64 {
         parallel_time::derivation_profile
         | fault_ownership::derivation_profile
         | context_interop::derivation_profile
-        | bundled_contracts::derivation_profile => {
+        | bundled_contracts::derivation_profile
+        | bundled_stdlib_map::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,
@@ -4270,6 +4413,12 @@ fn instruction_fields(
         if !field.contains(',') {
             continue;
         }
+        #[cfg(not(target_os = "none"))]
+        if syntax.bundled_stdlib_map()
+            && bundled_stdlib_map::composite_operand(&fields[..count], index)
+        {
+            continue;
+        }
         let choice_operand = match &fields[..count] {
             ["NEW_VARIANT", ..] => Some(3),
             ["IS_VARIANT" | "UNWRAP_VARIANT", ..] => Some(2),
@@ -4335,7 +4484,12 @@ fn parse_function<'a>(
         for argument in arguments.split(|character| {
             if profile.choice_record_forms() {
                 match character {
-                    '<' if type_depth == 0 || syntax.sse_process_line() => type_depth += 1,
+                    '<' if type_depth == 0
+                        || syntax.sse_process_line()
+                        || syntax.bundled_stdlib_map() =>
+                    {
+                        type_depth += 1
+                    }
                     '>' => type_depth = type_depth.saturating_sub(1),
                     _ => {}
                 }
@@ -4435,6 +4589,14 @@ fn enum_signature_index(
     syntax: edition_syntax,
     enumerations: &[enum_layout<'_>],
 ) -> Result<Option<usize>, error> {
+    #[cfg(not(target_os = "none"))]
+    if syntax.bundled_stdlib_map()
+        && let Some(index) = enumerations.iter().position(|layout| {
+            layout.name == name && bundled_stdlib_map::map_choice(layout).is_some()
+        })
+    {
+        return Ok(Some(index));
+    }
     let choice = if profile.choice_record_forms() {
         choice_records::signature(name, syntax)?
     } else {
@@ -4528,6 +4690,12 @@ fn record_nominal_identifier(
 ) -> Result<&str, error> {
     #[cfg(target_os = "none")]
     let _ = syntax;
+    #[cfg(not(target_os = "none"))]
+    if syntax.bundled_stdlib_map()
+        && let Some(base) = bundled_stdlib_map::nominal_base(value)?
+    {
+        return Ok(base);
+    }
     #[cfg(not(target_os = "none"))]
     if syntax.bundled_contracts()
         && let Some(base) = bundled_contracts::concrete_envelope(value)?

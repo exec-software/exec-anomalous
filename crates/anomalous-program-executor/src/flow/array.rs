@@ -1,6 +1,8 @@
 //! Typed arrays and indexed buffers in a fixed arena. A handle names a
 //! descriptor rather than an offset, so aliases survive array growth.
 
+#[cfg(not(target_os = "none"))]
+use super::record_handle;
 use super::{error, kind, maximum_array_elements, maximum_arrays, value, value_kind};
 
 #[derive(Clone, Copy)]
@@ -13,6 +15,8 @@ impl array_handle {
     pub(super) fn kind(self) -> kind {
         match self.storage {
             storage_kind::integer_array => kind::array_integer,
+            #[cfg(not(target_os = "none"))]
+            storage_kind::integer32_array => kind::array_integer32,
             storage_kind::text_array => kind::array_text,
             storage_kind::record_array(layout) => kind::array_record(layout),
             storage_kind::integer_buffer => kind::buffer_integer,
@@ -23,6 +27,8 @@ impl array_handle {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum storage_kind {
     integer_array,
+    #[cfg(not(target_os = "none"))]
+    integer32_array,
     text_array,
     record_array(u8),
     integer_buffer,
@@ -82,13 +88,35 @@ impl<'a> array_arena<'a> {
         items: &[value<'a>],
         element: kind,
     ) -> Result<array_handle, error> {
-        let storage = storage_kind::for_array(element)?;
+        self.allocate_storage(items, element, storage_kind::for_array(element)?)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn allocate_i32(&mut self, items: &[value<'a>]) -> Result<array_handle, error> {
+        self.allocate_storage(items, kind::integer, storage_kind::integer32_array)
+    }
+
+    fn allocate_storage(
+        &mut self,
+        items: &[value<'a>],
+        element: kind,
+        storage: storage_kind,
+    ) -> Result<array_handle, error> {
         if items.iter().any(|item| value_kind(*item) != element) {
             return Err(error::invalid_state);
         }
         let start = self.used;
         let handle = self.reserve(items.len(), storage)?;
-        self.elements[start..self.used].copy_from_slice(items);
+        let cells = &mut self.elements[start..self.used];
+        cells.copy_from_slice(items);
+        #[cfg(not(target_os = "none"))]
+        if storage == storage_kind::integer32_array {
+            for cell in cells {
+                if let value::integer(number) = cell {
+                    *number = i64::from(*number as i32);
+                }
+            }
+        }
         Ok(handle)
     }
 
@@ -178,6 +206,8 @@ impl<'a> array_arena<'a> {
         // A nominal read needs a live record handle.
         match descriptor.storage {
             storage_kind::integer_array | storage_kind::integer_buffer => Ok(value::integer(0)),
+            #[cfg(not(target_os = "none"))]
+            storage_kind::integer32_array => Ok(value::integer(0)),
             storage_kind::text_array => Ok(value::text("")),
             storage_kind::record_array(_) => Err(error::array_bounds),
         }
@@ -189,14 +219,32 @@ impl<'a> array_arena<'a> {
         index: i64,
         number: i64,
     ) -> Result<(), error> {
-        if !matches!(
-            handle.storage,
-            storage_kind::integer_array | storage_kind::integer_buffer
-        ) {
-            return Err(error::invalid_state);
-        }
+        let number = match handle.storage {
+            storage_kind::integer_array | storage_kind::integer_buffer => number,
+            #[cfg(not(target_os = "none"))]
+            storage_kind::integer32_array => i64::from(number as i32),
+            _ => return Err(error::invalid_state),
+        };
         if let Some(address) = self.descriptor(handle)?.address(index) {
             self.elements[address] = value::integer(number);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn set_record(
+        &mut self,
+        handle: array_handle,
+        index: i64,
+        item: record_handle,
+    ) -> Result<(), error> {
+        if handle.storage != storage_kind::record_array(item.view()) {
+            return Err(error::invalid_state);
+        }
+        // The SDK array__set builtin ignores out-of-range writes. The vector
+        // helpers impose their own logical bounds before issuing the call.
+        if let Some(address) = self.descriptor(handle)?.address(index) {
+            self.elements[address] = value::record(item);
         }
         Ok(())
     }
@@ -264,6 +312,56 @@ mod tests {
     use anomalous_program_flow::{nested_records, validation_workspace};
     use anomalous_program_manifest::maximum_image_bytes;
     use std::{boxed::Box, vec};
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn i32_array_aliases_read_signed_low_words_without_widening_the_handle() {
+        let mut arena = array_arena::new();
+        let wide = arena
+            .allocate(&[value::integer(i64::MAX)], kind::integer)
+            .unwrap();
+        assert!(matches!(
+            arena.allocate_i32(&[value::integer(7), value::boolean(true)]),
+            Err(error::invalid_state)
+        ));
+        assert_eq!((arena.used, arena.count), (1, 1));
+        let narrow = arena
+            .allocate_i32(&[
+                value::integer(i64::MAX),
+                value::integer(1i64 << 31),
+                value::integer((1i64 << 32) + 9),
+            ])
+            .unwrap();
+        let alias = narrow;
+        assert_eq!(wide.kind(), kind::array_integer);
+        assert_eq!(narrow.kind(), kind::array_integer32);
+        assert_eq!(arena.length(alias), Ok(3));
+        assert_eq!(number(&arena, alias, 0), -1);
+        assert_eq!(number(&arena, alias, 1), i64::from(i32::MIN));
+        assert_eq!(number(&arena, alias, 2), 9);
+
+        let wrong_storage = array_handle {
+            storage: storage_kind::integer_array,
+            ..narrow
+        };
+        assert_eq!(arena.set(wrong_storage, 0, 21), Err(error::invalid_state));
+        assert_eq!(number(&arena, alias, 0), -1);
+        arena.set(narrow, 0, (1i64 << 32) + 11).unwrap();
+        arena.set(alias, 1, i64::MIN).unwrap();
+        arena.set(alias, 2, -(1i64 << 32) - 4).unwrap();
+        arena.set(alias, -1, 67).unwrap();
+        arena.set(alias, 3, 67).unwrap();
+        assert_eq!(number(&arena, alias, 0), 11);
+        assert_eq!(number(&arena, narrow, 1), 0);
+        assert_eq!(number(&arena, narrow, 2), -4);
+        assert_eq!(number(&arena, narrow, 3), 0);
+        assert_eq!(number(&arena, wide, 0), i64::MAX);
+        assert_eq!(
+            arena.append(narrow, value::integer(4), kind::integer),
+            Err(error::invalid_state)
+        );
+        assert_eq!((arena.used, arena.count), (4, 2));
+    }
 
     fn number(arena: &array_arena<'_>, handle: array_handle, index: i64) -> i64 {
         let value::integer(number) = arena.get(handle, index).unwrap() else {
@@ -485,6 +583,45 @@ end function
                     Ok(value::integer(42))
                 ));
                 assert_eq!(arrays.set(batch, 0, 9), Err(error::invalid_state));
+                #[cfg(not(target_os = "none"))]
+                {
+                    records
+                        .set(program, second, number_field, value::integer(91))
+                        .unwrap();
+                    assert_eq!(
+                        arrays.set_record(batch, 0, wrong_layout),
+                        Err(error::invalid_state)
+                    );
+                    let value::record(unchanged) = arrays.get(alias, 0).unwrap() else {
+                        panic!("expected the original record");
+                    };
+                    assert!(matches!(
+                        records.get(program, unchanged, number_field),
+                        Ok(value::integer(42))
+                    ));
+                    arrays.set_record(batch, 0, second).unwrap();
+                    for index in [-1, 2, i64::MAX] {
+                        arrays.set_record(batch, index, first).unwrap();
+                    }
+                    let value::record(updated) = arrays.get(alias, 0).unwrap() else {
+                        panic!("expected a replacement record");
+                    };
+                    assert!(matches!(
+                        records.get(program, updated, number_field),
+                        Ok(value::integer(91))
+                    ));
+                    records
+                        .set(program, updated, number_field, value::integer(114))
+                        .unwrap();
+                    assert!(matches!(
+                        records.get(program, second, number_field),
+                        Ok(value::integer(114))
+                    ));
+                    assert!(matches!(
+                        records.get(program, first, number_field),
+                        Ok(value::integer(42))
+                    ));
+                }
                 for index in [-1, 2, i64::MAX] {
                     assert!(matches!(arrays.get(alias, index), Err(error::array_bounds)));
                 }
