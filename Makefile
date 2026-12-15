@@ -412,6 +412,10 @@ check:
 	python3 scripts/program_context_interop_proof.py --self-test
 	python3 scripts/program_bundled_contracts_proof.py --self-test
 	python3 scripts/program_bundled_stdlib_map_proof.py --self-test
+	python3 scripts/program_bundled_byte_access_proof.py --self-test
+	python3 scripts/program_bundled_extensions_proof.py --self-test
+	python3 scripts/program_bundled_guide_constructs_proof.py --self-test
+	python3 scripts/program_telemetry_relay_proof.py --self-test
 	cargo test --package anomalous-document-protocol
 	cargo test --package anomalous-document-protocol --features remote_workspace
 	cargo test --package anomalous-elf-adapter

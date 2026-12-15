@@ -5,10 +5,16 @@ use super::{
     string_constant, trim,
 };
 
+mod telemetry;
+
 const registration_prefix: &str = "__nilaix_register_ai_context_";
 const console_annotation: &str = "@intrinsic(\"console.writeln\")";
 const assembly_text: &str = "movq $1, $0; bswapq $0";
 const registration_fields: [&str; 4] = ["S_MOD_", "S_FUNC_", "S_JSON_", "S_FILE_"];
+const legacy_inert_limit: usize = 3;
+const legacy_skip_limit: usize = 6;
+const telemetry_inert_limit: usize = 18;
+const telemetry_skip_limit: usize = 36;
 
 type indexed_line<'a> = (usize, &'a str);
 
@@ -21,16 +27,22 @@ struct registration<'a> {
 }
 
 pub(super) struct context_declarations<'a> {
-    inert: [Option<&'a str>; 3],
-    skipped: [Option<(usize, usize)>; 6],
+    inert: [Option<&'a str>; telemetry_inert_limit],
+    skipped: [Option<(usize, usize)>; telemetry_skip_limit],
+    telemetry: bool,
 }
 
 impl<'a> context_declarations<'a> {
     pub(super) const fn new() -> Self {
         Self {
-            inert: [None; 3],
-            skipped: [None; 6],
+            inert: [None; telemetry_inert_limit],
+            skipped: [None; telemetry_skip_limit],
+            telemetry: false,
         }
+    }
+
+    pub(super) fn scan_telemetry(text: &'a str, book: &'a str) -> Result<Self, error> {
+        telemetry::scan(text, book)
     }
 
     pub(super) fn contains(&self, name: &str) -> bool {
@@ -45,8 +57,12 @@ impl<'a> context_declarations<'a> {
     }
 
     fn skip(&mut self, start: usize, end: usize) -> Result<(), error> {
-        *self
-            .skipped
+        let limit = if self.telemetry {
+            telemetry_skip_limit
+        } else {
+            legacy_skip_limit
+        };
+        *self.skipped[..limit]
             .iter_mut()
             .find(|slot| slot.is_none())
             .ok_or(error::unsupported)? = Some((start, end));
@@ -57,8 +73,12 @@ impl<'a> context_declarations<'a> {
         if self.contains(name) {
             return Err(error::unsupported);
         }
-        *self
-            .inert
+        let limit = if self.telemetry {
+            telemetry_inert_limit
+        } else {
+            legacy_inert_limit
+        };
+        *self.inert[..limit]
             .iter_mut()
             .find(|slot| slot.is_none())
             .ok_or(error::unsupported)? = Some(name);

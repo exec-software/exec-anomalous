@@ -14,6 +14,46 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded telemetry relay (2026-12-15)
+
+Host profile 51 runs unchanged `telemetry-relay.matrix` using the
+existing console and time grants. Qualification matches the stable
+SDK output and checks the clock-derived score against the injected
+clock. Raw conformance reaches 43 of 45 invocations across 36 of 38
+roots. All 45 unchanged editions refuse packaged admission.
+[ADR 0169](../adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Telemetry%20Relay%20Log.md)
+
+## Bounded guide constructs (2026-12-15)
+
+Host profile 50 runs unchanged `guide-constructs.matrix` with checked
+class dispatch, typed faults, owned bytes and ordered parallel results.
+It uses the existing edition-bound console, clock and sleep grants.
+Raw conformance reaches 42 of 45 invocations across 35 of 38 roots.
+All 45 unchanged editions refuse packaged admission.
+[ADR 0168](../adr/0168-qualify-bounded-nil-guide-constructs.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Guide%20Constructs%20Log.md)
+
+## Bounded extensions (2026-12-15)
+
+Host profile 49 runs unchanged `extensions.matrix` with the complete
+compiler catalogue. Extensions use ordinary checked calls, including a
+receiver with a concrete generic record type. Raw conformance reaches
+41 of 45 invocations across 34 of 38 roots. All 45 unchanged editions
+refuse packaged admission.
+[ADR 0167](../adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Extensions%20Log.md)
+
+## Bounded byte and character access (2026-12-15)
+
+Host profile 48 runs unchanged `byte-access.matrix` through the pinned
+core, collection and text catalogue. It admits five exact SDK wrappers
+for byte indexing, byte construction, byte length and UTF-8 scalar
+conversion. Raw conformance reaches 40 of 45 invocations across 33 of
+38 roots. All 45 unchanged editions refuse packaged admission.
+[ADR 0166](../adr/0166-qualify-bounded-nil-bundled-byte-access.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Byte%20Access%20Log.md)
+
 ## Bounded standard-library maps (2026-12-15)
 
 Host profile 47 runs unchanged `stdlib-map-construction.matrix` with

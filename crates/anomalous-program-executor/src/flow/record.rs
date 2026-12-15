@@ -10,7 +10,7 @@ fn array_field_kind(field: kind) -> bool {
     match field {
         kind::array_text | kind::array_record(_) => true,
         #[cfg(not(target_os = "none"))]
-        kind::array_integer32 => true,
+        kind::array_integer | kind::array_integer32 => true,
         _ => false,
     }
 }
