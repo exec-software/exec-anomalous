@@ -199,7 +199,7 @@ impl interrupt_clock {
 }
 
 pub(crate) const boot_timebase_generation: u32 = 1;
-const boot_timebase: timebase_id = timebase_id::new(0, boot_timebase_generation);
+pub(crate) const boot_timebase: timebase_id = timebase_id::new(0, boot_timebase_generation);
 static coarse_time: interrupt_clock = interrupt_clock::new(boot_timebase);
 
 /// Advance the BSP's coarse monotonic timebase by one timer interrupt.

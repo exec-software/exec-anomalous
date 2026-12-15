@@ -3,14 +3,12 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Native program console transport over the existing ANPG launch contract.
-//! The client checks real replies and adversarial raw requests. Edition handles
-//! are readable only through a task-bound service; no edition executes.
+//! Check task-bound console, edition, and clock replies through the ANPG gate.
 
 use anomalous_native_runtime::{
     arena, console_error, console_transport, console_writer, edition_error, edition_reader,
     edition_receipt, edition_transport, granted_handle, maximum_write_bytes, program_descriptor,
-    program_startup_size, program_status, service,
+    program_monotonic_clock_operation, program_startup_size, program_status, service,
 };
 use core::{
     arch::{asm, global_asm},
@@ -28,6 +26,7 @@ pub const proof_words: usize = 6;
 
 // Deliberately unaligned and crossing a page boundary for actual user-copy.
 const console_buffer_offset: usize = 4095;
+const descriptor_service_offset: usize = 48;
 
 #[repr(C)]
 struct call_record {
@@ -78,6 +77,55 @@ fn call_at(
 fn exit() -> ! {
     call(5, 0, 0, 0, 0);
     panic!("terminal exit returned");
+}
+
+fn read_clock(sequence: u64) -> i64 {
+    let reply = call(program_monotonic_clock_operation, 0, 0, 0, sequence);
+    let sample = reply.returned_length as i64;
+    assert!(
+        reply.status == program_status::ok && reply.returned_sequence == sequence && sample >= 0
+    );
+    sample
+}
+
+fn clock_refused(reply: call_record, status: u64) {
+    assert!(reply.status == status && reply.returned_sequence == 0 && reply.returned_length == 0);
+}
+
+fn exercise_clock(descriptor: *const u8, first: Option<i64>) {
+    let operation = program_monotonic_clock_operation;
+    if let Some(first) = first {
+        // All shape rejections use the expected sequence. The following
+        // successful read proves that none of the seven rejections advanced it.
+        for (channel, pointer, length, offset) in
+            [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)]
+        {
+            clock_refused(
+                call_at(operation, channel, pointer, length, 2, offset),
+                program_status::invalid,
+            );
+        }
+        for invalid in [0, 4, 1] {
+            clock_refused(call(operation, 0, 0, 0, invalid), program_status::invalid);
+        }
+        assert!(read_clock(2) >= first);
+        return;
+    }
+
+    clock_refused(call(operation, 0, 0, 0, 1), program_status::denied);
+    // SAFETY: Startup checked the complete, private writable descriptor span.
+    // The service mask begins at ANPG v1 byte 48. Edit its low byte in place
+    // for exactly one call and restore it before validating the reply.
+    let forged = unsafe {
+        let grant = descriptor.cast_mut().add(descriptor_service_offset);
+        let original = ptr::read_volatile(grant);
+        ptr::write_volatile(grant, original | service::clock_read as u8);
+        let reply = call(operation, 0, 0, 0, 1);
+        ptr::write_volatile(grant, original);
+        reply
+    };
+    clock_refused(forged, program_status::denied);
+    clock_refused(call(operation, 0, 0, 0, 2), program_status::denied);
 }
 
 struct native_console<'a> {
@@ -317,8 +365,8 @@ fn record_grant(startup: &program_descriptor, console: Option<granted_handle>, i
 extern "C" fn anomalous_native_program_client_run(pointer: *const u8, length: usize) -> ! {
     // Startup admission checked these exact registers. Validate the shape
     // before reading, and keep a local copy independent of the writable
-    // descriptor bytes: a descriptor is launch data, never a capability, and
-    // nothing may re-read it after the decisions below are made.
+    // descriptor bytes. The clock proof edits the original launch bytes after
+    // copying them to challenge the kernel's retained authority check.
     assert_eq!(pointer as u64, 0x801000);
     assert_eq!(length, program_startup_size);
     let mut bytes = [0; program_startup_size];
@@ -370,6 +418,7 @@ extern "C" fn anomalous_native_program_client_run(pointer: *const u8, length: us
         startup.arena_base() + proof_offset as u64
     );
     record_grant(&startup, console, record);
+    let first_clock = startup.grants(service::clock_read).then(|| read_clock(1));
 
     exercise_console(
         &startup,
@@ -380,6 +429,7 @@ extern "C" fn anomalous_native_program_client_run(pointer: *const u8, length: us
         &startup,
         &mut storage[console_buffer_offset..console_buffer_offset + maximum_write_bytes],
     );
+    exercise_clock(pointer, first_clock);
     exit();
 }
 

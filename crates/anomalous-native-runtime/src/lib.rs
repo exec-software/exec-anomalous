@@ -28,6 +28,9 @@ pub use program_startup::{
 };
 pub use startup::{arena_byte_count, startup_descriptor, startup_error, startup_size};
 
+/// Read monotonic milliseconds through the opt-in ANPG program gate.
+pub const program_monotonic_clock_operation: u64 = 3;
+
 /// Experimental ANPG register-gate results. These preserve the native packet
 /// gate's numeric conventions; they are not the separate `rite_status` wire
 /// vocabulary and do not stabilize a general application ABI.
