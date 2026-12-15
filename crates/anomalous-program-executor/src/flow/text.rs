@@ -166,6 +166,28 @@ impl text_arena {
         Ok(text_span { start, length: 1 })
     }
 
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn scalar(&mut self, number: i64) -> Result<text_span, error> {
+        // The authenticated caller already performs the SDK's signed i32 cast.
+        let scalar = u32::try_from(number)
+            .ok()
+            .and_then(char::from_u32)
+            .ok_or(error::scalar_conversion)?;
+        let mut encoded = [0; 4];
+        let bytes = scalar.encode_utf8(&mut encoded).as_bytes();
+        let start = self.used;
+        let end = start.checked_add(bytes.len()).ok_or(error::text_limit)?;
+        self.storage
+            .get_mut(start..end)
+            .ok_or(error::text_limit)?
+            .copy_from_slice(bytes);
+        self.used = end;
+        Ok(text_span {
+            start,
+            length: bytes.len(),
+        })
+    }
+
     pub(super) fn substring(
         &mut self,
         item: value<'_>,
@@ -351,6 +373,43 @@ fn equal_decoded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn character_conversion_writes_complete_utf8_and_preserves_arena_on_refusal() {
+        let mut arena = text_arena::new();
+        for (number, expected) in [
+            (0, b"\0".as_slice()),
+            (0x7f, b"\x7f"),
+            (0x80, b"\xc2\x80"),
+            (0x7ff, b"\xdf\xbf"),
+            (0x800, b"\xe0\xa0\x80"),
+            (0xd7ff, b"\xed\x9f\xbf"),
+            (0xe000, b"\xee\x80\x80"),
+            (0x10000, b"\xf0\x90\x80\x80"),
+            (0x10ffff, b"\xf4\x8f\xbf\xbf"),
+        ] {
+            let span = arena.scalar(number).unwrap();
+            assert_eq!(arena.bytes(span), Ok(expected));
+        }
+        let used = arena.used;
+        for invalid in [-1, 0xd800, 0xdfff, 0x110000, 0x1_0000_0041, i64::MAX] {
+            assert!(matches!(
+                arena.scalar(invalid),
+                Err(error::scalar_conversion)
+            ));
+        }
+        assert_eq!(arena.used, used);
+
+        arena.used = maximum_text_bytes - 3;
+        let octet = arena.byte(0xff).unwrap();
+        assert!(matches!(arena.scalar(0x10ffff), Err(error::text_limit)));
+        assert_eq!(arena.used, maximum_text_bytes - 2);
+        assert_eq!(arena.bytes(octet), Ok(b"\xff".as_slice()));
+        let letter = arena.scalar(0xe9).unwrap();
+        assert_eq!(arena.bytes(letter), Ok(b"\xc3\xa9".as_slice()));
+        assert_eq!(arena.used, maximum_text_bytes);
+    }
 
     #[test]
     fn byte_preserves_every_octet_and_charges_only_valid_bytes() {
