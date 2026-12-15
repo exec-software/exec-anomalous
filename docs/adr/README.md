@@ -162,3 +162,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0156: Qualify bounded v3 JSON-over-SSE execution](0156-qualify-bounded-v3-genuine-json-sse.md) — Accepted experimental host profile 39 for the retained Antimatter stream and JSON decoder.
 - [0157: Qualify a bounded NIL monotonic clock read](0157-qualify-bounded-nil-monotonic-clock.md) — Accepted experimental host profile 40 for one explicitly granted monotonic service.
 - [0158: Qualify a task-bound native monotonic clock read](0158-qualify-task-bound-native-monotonic-clock.md) — Adds the supervised clock read to the bounded native program delivery profile.
+- [0159: Qualify bounded NIL typed faults](0159-qualify-bounded-nil-typed-faults.md) — Accepted experimental host profile 41 for nominal payloads, handlers and bounded unwind.

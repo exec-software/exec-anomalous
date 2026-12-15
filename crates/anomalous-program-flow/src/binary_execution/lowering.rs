@@ -603,7 +603,10 @@ fn lower_instruction_operands(
         "NEW_VARIANT" | "IS_VARIANT" | "UNWRAP_VARIANT" if profile.event_option() => {
             event_option::lower_instruction(rows, text, opcode, count, profile)?;
         }
-        "RET" if count == 1 && profile.sse_batch_helpers() => {
+        "RET"
+            if count == 1
+                && (profile.sse_batch_helpers() || profile == profile::v5_typed_faults) =>
+        {
             if rows.string()? != generated_fallthrough_marker {
                 return Err(error::syntax);
             }
@@ -629,6 +632,13 @@ fn lower_standard_instruction(
         | "SUB" | "MUL" | "DIV" | "MOD" | "BIT_AND" | "BIT_OR" | "BIT_XOR" | "SHL" | "SHR"
         | "NEW_STRUCT" | "GET_FIELD" | "SET_FIELD" | "LABEL" | "JMP" | "JMP_IF" | "JMP_IF_NOT" => 1,
         "CALL" => 2,
+        "FAULT_ENTER" | "FAULT_MATCH" | "FAULT_BIND" if profile == profile::v5_typed_faults => 2,
+        "FAULT_LEAVE" | "FAULT_RAISE" | "FAULT_SAVE" | "FAULT_DROP" | "FAULT_RESUME"
+        | "FAULT_RETHROW"
+            if profile == profile::v5_typed_faults =>
+        {
+            1
+        }
         "NEW_ARRAY_LITERAL" if profile.array_ops() => 2,
         "LEN" | "GET_INDEX" if profile.array_ops() => 0,
         _ => return Err(error::unsupported),
@@ -1200,6 +1210,53 @@ mod tests {
                 Err(error)
             );
         }
+    }
+
+    #[test]
+    fn typed_fault_rows_require_the_selected_profile_and_exact_operands() {
+        let mut scratch = [0; 256];
+        let mut text = writer {
+            scratch: &mut scratch,
+            length: 0,
+        };
+        let enter = instruction("FAULT_ENTER", &["record_attempt", "record_handler"], 19);
+        assert_eq!(
+            lower_instruction(&mut cursor::new(&enter), &mut text, profile::v5),
+            Err(error::unsupported)
+        );
+        assert_eq!(text.length, 0);
+        lower_instruction(
+            &mut cursor::new(&enter),
+            &mut text,
+            profile::v5_typed_faults,
+        )
+        .unwrap();
+        assert_eq!(
+            &text.scratch[..text.length],
+            b"    FAULT_ENTER record_attempt record_handler ; line 19\n"
+        );
+        let extra = instruction(
+            "FAULT_ENTER",
+            &["record_attempt", "record_handler", "extra"],
+            19,
+        );
+        assert_eq!(
+            lower_instruction(
+                &mut cursor::new(&extra),
+                &mut text,
+                profile::v5_typed_faults
+            ),
+            Err(error::syntax)
+        );
+        let injection = instruction("FAULT_RAISE", &["Failure ; line 5"], 19);
+        assert_eq!(
+            lower_instruction(
+                &mut cursor::new(&injection),
+                &mut text,
+                profile::v5_typed_faults
+            ),
+            Err(error::syntax)
+        );
     }
 
     #[test]

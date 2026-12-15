@@ -567,6 +567,24 @@ pub fn validate_binary_v3_monotonic_clock<'a, 'w>(
     )
 }
 
+/// Validate a textual NIL or binary v5 edition with bounded typed faults.
+pub fn validate_typed_faults<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::typed_faults::derivation_profile,
+        |workspace, edition| {
+            crate::typed_faults::parse(edition, scratch, workspace, validation_purpose::conformance)
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

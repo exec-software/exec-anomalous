@@ -150,6 +150,20 @@ impl<'a> record_arena<'a> {
         Ok(descriptor)
     }
 
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn validate_fault_payload(
+        &self,
+        program: &program<'_>,
+        handle: record_handle,
+        layout: u8,
+    ) -> Result<(), error> {
+        if handle.view != layout || handle.layout != layout {
+            return Err(error::invalid_state);
+        }
+        self.validate_handle(program, handle)?;
+        Ok(())
+    }
+
     pub(super) fn upcast(
         &self,
         program: &program<'_>,

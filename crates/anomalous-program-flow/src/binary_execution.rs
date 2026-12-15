@@ -17,6 +17,7 @@ pub const maximum_decoded_bytes: usize = maximum_edition_bytes;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum profile {
     v5,
+    v5_typed_faults,
     v3,
     v3_integer_text,
     v3_text_bytes,
@@ -42,6 +43,7 @@ impl profile {
     pub(super) const fn derivation_profile(self) -> u32 {
         match self {
             Self::v5 => 21,
+            Self::v5_typed_faults => super::typed_faults::derivation_profile,
             Self::v3 => 22,
             Self::v3_integer_text => 23,
             Self::v3_text_bytes => 24,
@@ -66,7 +68,7 @@ impl profile {
 
     const fn wire_version(self) -> version {
         match self {
-            Self::v5 => version::v5,
+            Self::v5 | Self::v5_typed_faults => version::v5,
             Self::v3
             | Self::v3_integer_text
             | Self::v3_text_bytes
@@ -258,6 +260,7 @@ impl profile {
 
     const fn edition_syntax(self) -> edition_syntax {
         match self {
+            Self::v5_typed_faults => edition_syntax::binary_typed_faults,
             Self::v3_text_bytes => edition_syntax::binary_text_bytes,
             Self::v3_immutable_arrays => edition_syntax::binary_immutable_arrays,
             Self::v3_text_array_append => edition_syntax::binary_text_array_append,

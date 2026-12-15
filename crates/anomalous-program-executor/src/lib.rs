@@ -52,6 +52,9 @@ pub enum error {
     program_panic,
     nildata_limit,
     nildata_operation,
+    /// A typed NIL fault propagated past the outermost frame.
+    #[cfg(not(target_os = "none"))]
+    unhandled_fault,
 }
 
 impl error {
@@ -82,6 +85,8 @@ impl error {
             Self::program_panic => "program_panic",
             Self::nildata_limit => "nildata_limit",
             Self::nildata_operation => "nildata_operation",
+            #[cfg(not(target_os = "none"))]
+            Self::unhandled_fault => "unhandled_fault",
         }
     }
 }

@@ -22,6 +22,13 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 41 runs the unchanged `fault-handling.matrix`,
+`faults-twin.ny` and `faults.matrix` editions through typed handlers and
+cleanup. The raw Matrix corpus now matches 31 of 45 invocations
+across 24 of 38 roots.
+[ADR 0159](../../docs/adr/0159-qualify-bounded-nil-typed-faults.md) ·
+[Qualification log](../Development/2026-12-14%20NIL%20Typed%20Faults%20Log.md)
+
 The native program delivery vessel can now read the kernel's
 monotonic clock through a task-bound grant. The guest checks reply
 sequences and denial after forging the writable launch descriptor.

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-40 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-41 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -34,6 +34,11 @@ pub const maximum_global_slots: usize = 128;
 pub const maximum_enum_layouts: usize = 64;
 pub const maximum_enum_variants: usize = 32;
 pub const maximum_declared_enum_variants: usize = 256;
+
+#[cfg(not(target_os = "none"))]
+pub const maximum_fault_regions: usize = 8;
+#[cfg(not(target_os = "none"))]
+pub const maximum_fault_slots: usize = 16;
 
 #[cfg(not(target_os = "none"))]
 const genuine_sse_edition_bytes: usize = 128 * 1024;
@@ -121,9 +126,16 @@ enum edition_syntax {
     binary_genuine_json_sse,
     #[cfg(not(target_os = "none"))]
     binary_monotonic_clock,
+    #[cfg(not(target_os = "none"))]
+    binary_typed_faults,
 }
 
 impl edition_syntax {
+    #[cfg(not(target_os = "none"))]
+    const fn typed_faults(self) -> bool {
+        matches!(self, Self::binary_typed_faults)
+    }
+
     const fn decoded_limit(self) -> usize {
         match self {
             #[cfg(not(target_os = "none"))]
@@ -911,6 +923,13 @@ mod binary_framing;
 #[cfg(not(target_os = "none"))]
 mod binary_execution;
 
+#[cfg(not(target_os = "none"))]
+mod typed_fault_flow;
+
+/// Explicit profile-41 admission for bounded typed faults in textual or v5 NIL.
+#[cfg(not(target_os = "none"))]
+pub mod typed_faults;
+
 /// Bounded host inspection and explicit binary NIL v3 admission.
 #[cfg(not(target_os = "none"))]
 pub mod binary_v3;
@@ -956,6 +975,9 @@ pub enum scalar_cast {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum operation {
     integer(i64),
+    /// A canonical zero/one argument to a checked boolean-normalizing callee.
+    #[cfg(not(target_os = "none"))]
+    fault_bool_argument(bool),
     /// Exact finite IEEE-754 binary64 bits, including the sign of zero.
     float(u64),
     scalar_cast(scalar_cast),
@@ -1058,6 +1080,33 @@ pub enum operation {
     generated_fallthrough,
     /// Terminate execution using a single text argument and no service authority.
     program_panic,
+    #[cfg(not(target_os = "none"))]
+    fault_enter {
+        region: u16,
+        landing: usize,
+    },
+    #[cfg(not(target_os = "none"))]
+    fault_leave(u16),
+    #[cfg(not(target_os = "none"))]
+    fault_raise(u8),
+    #[cfg(not(target_os = "none"))]
+    fault_save(u8),
+    #[cfg(not(target_os = "none"))]
+    fault_match {
+        slot: u8,
+        layout: u8,
+    },
+    #[cfg(not(target_os = "none"))]
+    fault_bind {
+        slot: u8,
+        layout: u8,
+    },
+    #[cfg(not(target_os = "none"))]
+    fault_drop(u8),
+    #[cfg(not(target_os = "none"))]
+    fault_resume(u8),
+    #[cfg(not(target_os = "none"))]
+    fault_rethrow(u8),
     console {
         newline: bool,
     },
@@ -1352,6 +1401,8 @@ struct flow_state {
     stack: [kind; maximum_stack_values],
     depth: usize,
     locals: [Option<local_type>; maximum_locals],
+    #[cfg(not(target_os = "none"))]
+    faults: typed_fault_flow::fault_state,
 }
 
 impl flow_state {
@@ -1360,6 +1411,8 @@ impl flow_state {
             stack: [kind::integer; maximum_stack_values],
             depth: 0,
             locals: [None; maximum_locals],
+            #[cfg(not(target_os = "none"))]
+            faults: typed_fault_flow::fault_state::empty(),
         }
     }
     fn push(&mut self, value: kind) -> Result<(), error> {
@@ -1371,8 +1424,16 @@ impl flow_state {
         Ok(())
     }
     fn pop(&mut self) -> Result<kind, error> {
-        self.depth = self.depth.checked_sub(1).ok_or(error::syntax)?;
+        self.truncate(self.depth.checked_sub(1).ok_or(error::syntax)?)?;
         Ok(self.stack[self.depth])
+    }
+    fn truncate(&mut self, depth: usize) -> Result<(), error> {
+        #[cfg(not(target_os = "none"))]
+        if depth < self.faults.floor() {
+            return Err(error::syntax);
+        }
+        self.depth = depth;
+        Ok(())
     }
     fn integer(&mut self) -> Result<(), error> {
         if self.pop()? != kind::integer {
@@ -1388,7 +1449,7 @@ impl flow_state {
         if self.stack[base..self.depth] != *function.parameter_kinds() {
             return Err(error::syntax);
         }
-        self.depth = base;
+        self.truncate(base)?;
         if let Some(kind) = function.return_kind {
             self.push(kind)?;
         }
@@ -1407,6 +1468,8 @@ impl flow_state {
 /// validation witness immutably borrows the workspace and prevents its reuse.
 pub struct validation_workspace<'a> {
     plan: program<'a>,
+    #[cfg(not(target_os = "none"))]
+    faults: typed_fault_flow::fault_validation<'a>,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
     labels: [label<'a>; maximum_basic_blocks],
@@ -1435,6 +1498,8 @@ impl<'a> validation_workspace<'a> {
     pub const fn new() -> Self {
         Self {
             plan: program::new(),
+            #[cfg(not(target_os = "none"))]
+            faults: typed_fault_flow::fault_validation::new(),
             references: [("", 0); maximum_instructions],
             record_field_types: [""; maximum_declared_record_fields],
             labels: [label {
@@ -1457,6 +1522,8 @@ impl<'a> validation_workspace<'a> {
     }
 
     fn reset(&mut self) {
+        #[cfg(not(target_os = "none"))]
+        self.faults.reset();
         self.plan.function_count = 0;
         self.plan.instruction_count = 0;
         self.plan.source_debug_lines.fill(None);
@@ -1679,6 +1746,10 @@ impl<'a> validation_workspace<'a> {
                     if function.local_stored[..function.local_count].contains(&false) {
                         return Err(error::syntax);
                     }
+                    #[cfg(not(target_os = "none"))]
+                    if syntax.typed_faults() {
+                        self.faults.require_declared_slots()?;
+                    }
                     active = None;
                 } else {
                     let pc = self.plan.instruction_count;
@@ -1851,6 +1922,10 @@ impl<'a> validation_workspace<'a> {
                 function.start = self.plan.instruction_count;
                 self.plan.functions[index] = function;
                 self.plan.function_count += 1;
+                #[cfg(not(target_os = "none"))]
+                if syntax.typed_faults() {
+                    self.faults.reset_slots();
+                }
                 active = Some(index);
                 declaration = false;
                 pending_context = None;
@@ -2231,6 +2306,54 @@ impl<'a> validation_workspace<'a> {
                 }
                 operation::generated_fallthrough
             }
+            #[cfg(not(target_os = "none"))]
+            ["FAULT_ENTER", region, landing] if syntax.typed_faults() => {
+                identifier(region)?;
+                identifier(landing)?;
+                self.faults.region(pc, region);
+                self.references[pc] = (landing, 0);
+                operation::fault_enter {
+                    region: pc as u16,
+                    landing: 0,
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            ["FAULT_LEAVE", region] if syntax.typed_faults() => {
+                identifier(region)?;
+                self.faults.region(pc, region);
+                operation::fault_leave(0)
+            }
+            #[cfg(not(target_os = "none"))]
+            ["FAULT_RAISE", payload] if syntax.typed_faults() => {
+                operation::fault_raise(self.fault_layout(payload)?)
+            }
+            #[cfg(not(target_os = "none"))]
+            [
+                opcode @ ("FAULT_SAVE" | "FAULT_DROP" | "FAULT_RESUME" | "FAULT_RETHROW"),
+                slot,
+            ] if syntax.typed_faults() => {
+                let slot = self.faults.slot(slot, profile, *opcode == "FAULT_SAVE")?;
+                match *opcode {
+                    "FAULT_SAVE" => operation::fault_save(slot),
+                    "FAULT_DROP" => operation::fault_drop(slot),
+                    "FAULT_RESUME" => operation::fault_resume(slot),
+                    _ => operation::fault_rethrow(slot),
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            [opcode @ ("FAULT_MATCH" | "FAULT_BIND"), slot, payload] if syntax.typed_faults() => {
+                let slot = self.faults.slot(slot, profile, false)?;
+                let layout = self.fault_layout(payload)?;
+                if *opcode == "FAULT_MATCH" {
+                    operation::fault_match { slot, layout }
+                } else {
+                    operation::fault_bind { slot, layout }
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            [opcode, ..] if syntax.typed_faults() && opcode.starts_with("FAULT_") => {
+                return Err(error::syntax);
+            }
             ["LABEL", name] => {
                 identifier(name)?;
                 if self.labels[..self.label_count]
@@ -2327,7 +2450,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_nildata_request
                     | edition_syntax::binary_chat_json_decoder
                     | edition_syntax::binary_genuine_json_sse
-                    | edition_syntax::binary_monotonic_clock,
+                    | edition_syntax::binary_monotonic_clock
+                    | edition_syntax::binary_typed_faults,
                     line,
                 ) => line,
             },
@@ -2531,6 +2655,10 @@ impl<'a> validation_workspace<'a> {
     }
 
     fn resolve(&mut self, profile: parse_profile, syntax: edition_syntax) -> Result<(), error> {
+        #[cfg(not(target_os = "none"))]
+        if syntax.typed_faults() {
+            self.validate_fault_buffer_separation()?;
+        }
         for index in 0..self.plan.function_count {
             let key = self.plan.functions[index].signature_types;
             let arity = self.plan.functions[index].parameter_count;
@@ -2573,6 +2701,10 @@ impl<'a> validation_workspace<'a> {
         for owner in 0..self.plan.function_count {
             let start = self.plan.functions[owner].start;
             let end = self.plan.functions[owner].end;
+            #[cfg(not(target_os = "none"))]
+            if syntax.typed_faults() {
+                self.resolve_fault_regions(owner)?;
+            }
             self.block_start[start] = true;
             for pc in start..end {
                 let (name, count) = self.references[pc];
@@ -2600,6 +2732,10 @@ impl<'a> validation_workspace<'a> {
                         } else if let Some(target) = target {
                             if self.plan.functions[target].parameter_count != count {
                                 return Err(error::syntax);
+                            }
+                            #[cfg(not(target_os = "none"))]
+                            if syntax.typed_faults() && count == 1 {
+                                self.normalize_fault_bool_argument(start, pc, target);
                             }
                             operation::call(target)
                         } else if let Some(newline) = builtin(name) {
@@ -2655,6 +2791,10 @@ impl<'a> validation_workspace<'a> {
                         if label.owner != owner {
                             return Err(error::syntax);
                         }
+                        #[cfg(not(target_os = "none"))]
+                        if self.faults.is_landing(label.target) {
+                            return Err(error::syntax);
+                        }
                         if let operation::branch { nonzero, .. } = old {
                             operation::branch {
                                 target: label.target,
@@ -2676,15 +2816,23 @@ impl<'a> validation_workspace<'a> {
                 if matches!(resolved, operation::label) {
                     self.block_start[pc] = true;
                 }
-                if matches!(
+                let ends_block = matches!(
                     resolved,
                     operation::jump(_)
                         | operation::branch { .. }
                         | operation::ret
                         | operation::generated_fallthrough
                         | operation::program_panic
-                ) && pc + 1 < end
-                {
+                );
+                #[cfg(not(target_os = "none"))]
+                let ends_block = ends_block
+                    || matches!(
+                        resolved,
+                        operation::fault_raise(_)
+                            | operation::fault_resume(_)
+                            | operation::fault_rethrow(_)
+                    );
+                if ends_block && pc + 1 < end {
                     self.block_start[pc + 1] = true;
                 }
             }
@@ -2707,6 +2855,10 @@ impl<'a> validation_workspace<'a> {
         state: &flow_state,
         profile: parse_profile,
     ) -> Result<(), error> {
+        #[cfg(not(target_os = "none"))]
+        if self.faults.is_landing(destination) != state.faults.pending() {
+            return Err(error::syntax);
+        }
         let index = self.blocks[..self.block_count]
             .binary_search(&destination)
             .map_err(|_| error::syntax)?;
@@ -2716,6 +2868,10 @@ impl<'a> validation_workspace<'a> {
             self.seen[index] = true;
         } else {
             let old = &mut self.states[index];
+            #[cfg(not(target_os = "none"))]
+            if old.faults != state.faults {
+                return Err(error::syntax);
+            }
             if old.depth != state.depth || old.stack[..old.depth] != state.stack[..state.depth] {
                 return Err(error::syntax);
             }
@@ -2763,6 +2919,10 @@ impl<'a> validation_workspace<'a> {
             self.enqueue(start, &state, profile)?;
         }
         let stream_conditions = syntax.accept_stream_conditions();
+        #[cfg(not(target_os = "none"))]
+        let text_inequality = stream_conditions || syntax.typed_faults();
+        #[cfg(target_os = "none")]
+        let text_inequality = stream_conditions;
         let mut transfers = 0;
         while self.queue_length != 0 {
             let block = self.queue[self.queue_head];
@@ -2789,8 +2949,19 @@ impl<'a> validation_workspace<'a> {
                 if transfers > maximum_validation_transfers {
                     return Err(error::limit);
                 }
+                #[cfg(not(target_os = "none"))]
+                if state.faults.pending()
+                    && !matches!(
+                        self.plan.instructions[pc].operation,
+                        operation::label | operation::fault_save(_)
+                    )
+                {
+                    return Err(error::syntax);
+                }
                 match self.plan.instructions[pc].operation {
                     operation::integer(_) => state.push(kind::integer)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_bool_argument(_) => state.push(kind::boolean)?,
                     #[cfg(not(target_os = "none"))]
                     operation::monotonic_clock_read => state.push(kind::integer)?,
                     operation::float(_) => state.push(kind::float)?,
@@ -2939,7 +3110,7 @@ impl<'a> validation_workspace<'a> {
                         {
                             return Err(error::syntax);
                         }
-                        state.depth = base;
+                        state.truncate(base)?;
                         state.push(match element {
                             kind::integer => kind::array_integer,
                             kind::text => kind::array_text,
@@ -3050,7 +3221,7 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::compare(opcode @ ("CMP_EQ" | "CMP_NE"))
                         if profile.choice_record_forms()
-                            && (opcode == "CMP_EQ" || stream_conditions) =>
+                            && (opcode == "CMP_EQ" || text_inequality) =>
                     {
                         let right = state.pop()?;
                         match (state.pop()?, right) {
@@ -3097,6 +3268,10 @@ impl<'a> validation_workspace<'a> {
                     }
                     operation::nop | operation::label => {}
                     operation::call(target) => {
+                        #[cfg(not(target_os = "none"))]
+                        if state.faults.has_region() {
+                            self.fault_edge(state, profile)?;
+                        }
                         let function = &self.plan.functions[target];
                         state.call(function, function.parameter_count)?;
                     }
@@ -3105,6 +3280,10 @@ impl<'a> validation_workspace<'a> {
                         slot,
                         arguments,
                     } => {
+                        #[cfg(not(target_os = "none"))]
+                        if state.faults.has_region() {
+                            return Err(error::unsupported);
+                        }
                         let signature = self
                             .plan
                             .classes
@@ -3116,12 +3295,16 @@ impl<'a> validation_workspace<'a> {
                         {
                             return Err(error::syntax);
                         }
-                        state.depth = receiver;
+                        state.truncate(receiver)?;
                         if let Some(kind) = signature.return_kind {
                             state.push(kind)?;
                         }
                     }
                     operation::call_local { local, arguments } => {
+                        #[cfg(not(target_os = "none"))]
+                        if state.faults.has_region() {
+                            return Err(error::unsupported);
+                        }
                         let Some(local_type::exact(kind::function(signature))) =
                             state.locals[local]
                         else {
@@ -3143,6 +3326,10 @@ impl<'a> validation_workspace<'a> {
                         self.enqueue(target, &state, profile)?;
                     }
                     operation::ret => {
+                        #[cfg(not(target_os = "none"))]
+                        if !state.faults.clean() {
+                            return Err(error::syntax);
+                        }
                         match self.plan.functions[owner].return_kind {
                             None if state.depth == 0 => {}
                             Some(kind) if state.depth == 1 && state.stack[0] == kind => {}
@@ -3150,11 +3337,60 @@ impl<'a> validation_workspace<'a> {
                         }
                         terminal = true;
                     }
-                    operation::generated_fallthrough => terminal = true,
+                    operation::generated_fallthrough => {
+                        #[cfg(not(target_os = "none"))]
+                        if !state.faults.clean() {
+                            return Err(error::syntax);
+                        }
+                        terminal = true;
+                    }
                     operation::program_panic => {
                         if state.pop()? != kind::text {
                             return Err(error::syntax);
                         }
+                        terminal = true;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_enter { region, .. } => {
+                        state.faults.enter(region, state.depth)?;
+                        // Check the dispatcher from the declared entry even
+                        // when the protected body cannot actually raise.
+                        self.fault_edge(state, profile)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_leave(region) => state.faults.leave(region)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_raise(layout) => {
+                        if state.pop()? != kind::record(layout) {
+                            return Err(error::syntax);
+                        }
+                        self.fault_edge(state, profile)?;
+                        terminal = true;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_save(slot) => state.faults.save(slot)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_match { slot, .. } => {
+                        state.faults.require_saved(slot)?;
+                        state.push(kind::integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_bind { slot, layout } => {
+                        state.faults.require_saved(slot)?;
+                        state.push(kind::record(layout))?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_drop(slot) => state.faults.drop(slot)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_resume(slot) => {
+                        state.faults.drop(slot)?;
+                        self.fault_edge(state, profile)?;
+                        terminal = true;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::fault_rethrow(slot) => {
+                        state.faults.require_saved(slot)?;
+                        self.fault_edge(state, profile)?;
                         terminal = true;
                     }
                 }

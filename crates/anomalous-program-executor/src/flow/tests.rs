@@ -55,7 +55,11 @@ fn cleared(workspace: &execution_workspace<'_>) {
     for frame in &workspace.frames {
         assert_eq!((frame.function, frame.floor, frame.resume), (0, 0, 0));
         assert!(frame.locals.iter().all(Option::is_none));
+        #[cfg(not(target_os = "none"))]
+        assert!(frame.faults.idle());
     }
+    #[cfg(not(target_os = "none"))]
+    assert!(workspace.pending_fault.is_none());
 }
 
 fn on_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
@@ -504,5 +508,94 @@ fn execution_workspace_is_reusable_after_a_terminal_error() {
         assert_eq!(returned.outcome, Ok(42));
         assert_eq!(returned.statistics.instructions, 2);
         cleared(&workspace);
+    });
+}
+
+#[cfg(not(target_os = "none"))]
+#[test]
+fn fault_unwind_preserves_the_stack_prefix_and_resets_after_limits() {
+    use anomalous_program_flow::typed_faults;
+
+    on_stack(|| {
+        let edition = b"# NIL Textual Module
+module root
+# Struct definitions
+struct proof::ReadFault
+    code: i64
+end struct
+# declaration_line 10
+function proof__read -> void:
+    NEW_STRUCT proof::ReadFault ; line 11
+    PUSH_CONST 42 ; line 11
+    SET_FIELD code ; line 11
+    FAULT_RAISE proof::ReadFault ; line 11
+    RET ; line 10
+end function
+@ai_context(\"Check the fault operand prefix and workspace reset\")
+# declaration_line 20
+function main -> i64:
+    PUSH_CONST 7 ; line 21
+    FAULT_ENTER outer landing ; line 22
+    PUSH_CONST 99 ; line 23
+    CALL proof__read 0 ; line 24
+    POP ; line 25
+    FAULT_LEAVE outer ; line 26
+    RET ; line 27
+    LABEL landing ; line 28
+    FAULT_SAVE original ; line 28
+    FAULT_ENTER inner rethrown ; line 29
+    FAULT_RETHROW original ; line 30
+    LABEL rethrown ; line 31
+    FAULT_SAVE replacement ; line 31
+    FAULT_DROP replacement ; line 32
+    FAULT_DROP original ; line 32
+    RET ; line 33
+end function
+";
+        let mut image = vec![0; maximum_image_bytes];
+        let length = {
+            let mut scratch = vec![0; typed_faults::maximum_decoded_bytes];
+            let mut validation = Box::new(validation_workspace::new());
+            typed_faults::encode(edition, &mut image, &mut scratch, &mut validation).unwrap()
+        };
+        let mut scratch = vec![0; typed_faults::maximum_decoded_bytes];
+        let mut validation = Box::new(validation_workspace::new());
+        let checked =
+            typed_faults::admit(&image[..length], 0, &mut scratch, &mut validation).unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        for (budget, expected, instructions) in [
+            (
+                limits {
+                    frames: 1,
+                    ..limits::default()
+                },
+                Err(error::frame_limit),
+                4,
+            ),
+            (
+                limits {
+                    instructions: 8,
+                    ..limits::default()
+                },
+                Err(error::instruction_limit),
+                8,
+            ),
+            (
+                limits {
+                    instructions: 10,
+                    ..limits::default()
+                },
+                Err(error::instruction_limit),
+                10,
+            ),
+            (limits::default(), Ok(7), 17),
+        ] {
+            let result = execute(&checked, budget, &mut workspace, &mut sink);
+            assert_eq!(result.outcome, expected);
+            assert_eq!(result.statistics.instructions, instructions);
+            cleared(&workspace);
+        }
+        assert_eq!(sink.requests, 0);
     });
 }
