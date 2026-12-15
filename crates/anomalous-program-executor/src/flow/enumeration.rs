@@ -4,6 +4,7 @@
 //! slot for its terminal record handle.
 
 use super::{array_handle, error, kind, program, record_handle, text_span, value, value_kind};
+use anomalous_program_flow::enum_variant;
 
 #[derive(Clone, Copy)]
 enum enum_payload<'a> {
@@ -22,13 +23,16 @@ struct enum_tag {
 }
 
 impl enum_tag {
-    fn payload_kind(self, program: &program<'_>) -> Result<Option<kind>, error> {
+    fn declaration<'p, 'a>(self, program: &'p program<'a>) -> Result<&'p enum_variant<'a>, error> {
         program
             .enum_layouts()
             .get(usize::from(self.layout))
             .and_then(|layout| layout.variants().get(usize::from(self.variant)))
-            .map(|variant| variant.payload_kind)
             .ok_or(error::invalid_state)
+    }
+
+    fn payload_kind(self, program: &program<'_>) -> Result<Option<kind>, error> {
+        Ok(self.declaration(program)?.payload_kind)
     }
 }
 
@@ -139,6 +143,20 @@ impl<'a> enum_value<'a> {
             return Err(error::enum_shape);
         }
         Ok(payload)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn unwrap_integer(
+        self,
+        program: &program<'_>,
+        layout: u8,
+        narrow: bool,
+    ) -> Result<value<'a>, error> {
+        let payload = self.unwrap(program, layout, Some(kind::integer))?;
+        if self.tag.declaration(program)?.integer32_payload != narrow {
+            return Err(error::enum_shape);
+        }
+        payload.ok_or(error::enum_shape)
     }
 }
 

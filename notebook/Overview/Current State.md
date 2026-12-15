@@ -22,6 +22,32 @@ rite. The Linux bundle passed its relocated browser and workspace recovery
 test. The [Native Antimatter Next Log](../Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the measured artifact and Linux application reference.
 
+Host profile 51 runs unchanged `telemetry-relay.matrix` with typed
+globals, nominal layouts, a three-edge class branch and existing
+console and time services. Raw Matrix conformance reaches 43 of 45
+invocations across 36 of 38 roots.
+[ADR 0169](../../docs/adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Telemetry%20Relay%20Log.md)
+
+Host profile 50 runs unchanged `guide-constructs.matrix` with composed
+class, fault, ownership, parallel and time behavior. Raw Matrix
+conformance reaches 42 of 45 invocations across 35 of 38 roots.
+[ADR 0168](../../docs/adr/0168-qualify-bounded-nil-guide-constructs.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Guide%20Constructs%20Log.md)
+
+Host profile 49 runs unchanged `extensions.matrix` through statically
+resolved calls with checked receivers for scalar and concrete generic
+record types. Raw Matrix conformance reaches 41 of 45 invocations across
+34 of 38 roots.
+[ADR 0167](../../docs/adr/0167-qualify-bounded-nil-bundled-extensions.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Extensions%20Log.md)
+
+Host profile 48 runs unchanged `byte-access.matrix` with verified
+SDK wrappers for byte and character operations. Raw Matrix conformance
+reaches 40 of 45 invocations across 33 of 38 roots.
+[ADR 0166](../../docs/adr/0166-qualify-bounded-nil-bundled-byte-access.md) ·
+[Qualification log](../Development/2026-12-15%20NIL%20Bundled%20Byte%20Access%20Log.md)
+
 Host profile 47 runs unchanged `stdlib-map-construction.matrix` with
 live Option layouts and checked replacement of nominal map entries.
 Raw Matrix conformance reaches 39 of 45 invocations across 32 of 38 roots.
