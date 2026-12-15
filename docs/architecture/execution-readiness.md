@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded telemetry relay (2026-12-15)
+
+Host profile 51 runs unchanged `telemetry-relay.matrix` using the
+existing console and time grants. Qualification matches the stable
+SDK output and checks the clock-derived score against the injected
+clock. Raw conformance reaches 43 of 45 invocations across 36 of 38
+roots. All 45 unchanged editions refuse packaged admission.
+[ADR 0169](../adr/0169-qualify-bounded-nil-telemetry-relay.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Telemetry%20Relay%20Log.md)
+
 ## Bounded guide constructs (2026-12-15)
 
 Host profile 50 runs unchanged `guide-constructs.matrix` with checked

@@ -1,7 +1,7 @@
 //! Bounded frame-local ownership and reference checks for profile 42.
 
 use super::{
-    error, flow_state, kind, local_type, maximum_locals, maximum_owned_scopes,
+    error, flow_state, kind, local_type, maximum_functions, maximum_locals, maximum_owned_scopes,
     maximum_record_layouts, operation, validation_workspace,
 };
 
@@ -160,7 +160,11 @@ impl flow_state {
 }
 
 impl validation_workspace<'_> {
-    pub(super) fn validate_owned_memory(&self, fault_ownership: bool) -> Result<(), error> {
+    pub(super) fn validate_owned_memory(
+        &self,
+        fault_ownership: bool,
+        isolated_raw_buffers: bool,
+    ) -> Result<(), error> {
         let mut memory = false;
         let mut raw_buffer = false;
         let mut legacy_buffer = false;
@@ -220,7 +224,63 @@ impl validation_workspace<'_> {
                 }
             }
         }
-        if (memory && legacy_buffer) || (faults && (raw_buffer || (memory && !fault_ownership))) {
+        if ((memory || faults) && legacy_buffer)
+            || (faults && ((raw_buffer && !isolated_raw_buffers) || (memory && !fault_ownership)))
+        {
+            return Err(error::unsupported);
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_isolated_raw_buffers(&self) -> Result<(), error> {
+        let functions = self.plan.functions();
+        let instructions = self.plan.instructions();
+        let mut raw_owners = [false; maximum_functions];
+        let mut may_unwind = [false; maximum_functions];
+        for (index, function) in functions.iter().enumerate() {
+            for instruction in &instructions[function.start..function.end] {
+                let op = instruction.operation;
+                raw_owners[index] |= op == operation::byte_buffer_alloc;
+                may_unwind[index] |= op.is_typed_fault()
+                    || matches!(
+                        op,
+                        operation::call_local { .. } | operation::method_call { .. }
+                    );
+            }
+        }
+        if !raw_owners.contains(&true) {
+            return Ok(());
+        }
+
+        // No raw owner may execute a typed fault or call into an unproved
+        // dispatch path. Propagate the refusal through all checked direct
+        // edges, including those in loops, recursion, and dead rows.
+        loop {
+            let mut changed = false;
+            for (index, function) in functions.iter().enumerate() {
+                if !may_unwind[index]
+                    && instructions[function.start..function.end]
+                        .iter()
+                        .any(|instruction| match instruction.operation {
+                            operation::call(target) | operation::parallel_map(target) => {
+                                may_unwind[target]
+                            }
+                            _ => false,
+                        })
+                {
+                    may_unwind[index] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        if raw_owners
+            .iter()
+            .zip(may_unwind)
+            .any(|(raw, unwind)| *raw && unwind)
+        {
             return Err(error::unsupported);
         }
         Ok(())

@@ -787,6 +787,29 @@ pub fn validate_bundled_guide_constructs<'a, 'w>(
     )
 }
 
+/// Validate the bounded telemetry-relay edition against an explicit service ceiling.
+pub fn validate_telemetry_relay<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::telemetry_relay::derivation_profile,
+        |workspace, edition| {
+            crate::telemetry_relay::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

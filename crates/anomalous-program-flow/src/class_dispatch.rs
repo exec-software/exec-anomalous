@@ -6,6 +6,7 @@ use super::{
 
 pub(super) const maximum_methods: usize = maximum_functions;
 const maximum_direct_bases: usize = 2;
+const maximum_inheritance_edges: usize = if cfg!(target_os = "none") { 2 } else { 3 };
 
 /// A validated method body and its required receiver view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -261,31 +262,68 @@ impl<'a> class_plan<'a> {
         Ok(())
     }
 
-    fn validate_inheritance(
+    pub(super) fn validate_inheritance(
         &self,
         profile: parse_profile,
+        syntax: edition_syntax,
         records: &[record_layout<'a>],
+        declared_types: &[&str],
     ) -> Result<(), error> {
+        let edge_limit = if profile.abstract_class_forms() { 2 } else { 1 };
+        #[cfg(not(target_os = "none"))]
+        let edge_limit = if syntax.telemetry_relay() {
+            maximum_inheritance_edges
+        } else {
+            edge_limit
+        };
+        #[cfg(target_os = "none")]
+        let _ = (syntax, declared_types);
+
+        #[cfg(not(target_os = "none"))]
+        let declaration_starts = {
+            let mut starts = [0; maximum_record_layouts];
+            let mut next = 0;
+            for (start, record) in starts.iter_mut().zip(records) {
+                *start = next;
+                next += record.field_ids().len();
+            }
+            starts
+        };
         for (layout, class) in self.layouts.iter().enumerate() {
             let Some(class) = class else {
                 continue;
             };
             for base in class.bases.into_iter().flatten() {
-                let parent = self.layout(base).ok_or(error::unsupported)?;
-                if parent.bases[1].is_some() {
-                    return Err(error::unsupported);
-                }
-                if let Some(root) = parent.bases[0] {
-                    let root = self.layout(root).ok_or(error::unsupported)?;
-                    // Each branch must end at a root within two edges. Any
-                    // cycle has an outgoing edge at that depth.
-                    if !profile.abstract_class_forms() || root.bases[0].is_some() {
+                let mut next = Some(base);
+                for _ in 0..edge_limit {
+                    let Some(ancestor) = next else { break };
+                    let parent = self.layout(ancestor).ok_or(error::unsupported)?;
+                    if parent.bases[1].is_some() {
                         return Err(error::unsupported);
                     }
+                    next = parent.bases[0];
                 }
-                let base = &records[usize::from(base)];
-                for (&field, &kind) in base.field_ids().iter().zip(base.field_kinds()) {
-                    if records[layout].field_kind(field) != Some(kind) {
+                // Every branch must reach a single-parent root in bounds.
+                // A cycle also leaves an outgoing edge after the final step.
+                if next.is_some() {
+                    return Err(error::unsupported);
+                }
+                let base = usize::from(base);
+                let derived = &records[layout];
+                for (index, field) in records[base].field_ids().iter().enumerate() {
+                    let inherited = derived
+                        .field_ids()
+                        .iter()
+                        .position(|candidate| candidate == field)
+                        .ok_or(error::syntax)?;
+                    if derived.field_kinds()[inherited] != records[base].field_kinds()[index] {
+                        return Err(error::syntax);
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    if syntax.telemetry_relay()
+                        && declared_types[declaration_starts[layout] + inherited]
+                            != declared_types[declaration_starts[base] + index]
+                    {
                         return Err(error::syntax);
                     }
                 }
@@ -328,7 +366,6 @@ impl<'a> class_plan<'a> {
         functions: &[function<'a>],
         declarations: &[method_declaration<'a>; maximum_methods],
     ) -> Result<(), error> {
-        self.validate_inheritance(profile, records)?;
         let mut bound_functions = [false; maximum_functions];
         for (slot, declaration) in self.methods[..self.method_count]
             .iter_mut()
@@ -400,9 +437,18 @@ impl<'a> class_plan<'a> {
             .map(|index| index as u8)
     }
 
-    fn branch(&self, parent: u8) -> [Option<u8>; 2] {
-        self.layout(parent)
-            .map_or([None, None], |class| [Some(parent), class.bases[0]])
+    fn branch(&self, parent: u8) -> [Option<u8>; maximum_inheritance_edges] {
+        let mut branch = [None; maximum_inheritance_edges];
+        let mut next = Some(parent);
+        for entry in &mut branch {
+            let Some(ancestor) = next else { break };
+            let Some(class) = self.layout(ancestor) else {
+                break;
+            };
+            *entry = next;
+            next = class.bases[0];
+        }
+        branch
     }
 
     fn ancestry(&self, layout: u8) -> impl Iterator<Item = u8> + '_ {
