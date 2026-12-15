@@ -48,15 +48,45 @@ transcript match the prior checkpoint byte for byte. The generated
 Cargo dependency cache was temporarily moved to RAM for disk headroom
 and restored after the checks.
 
-## Next integration
-
-Use the retained `complete-turn` body with its existing settlement
-stand-in. The success case already sets `has_answer` while delivering
-`café`. Add a fresh turn that receives only `[DONE]` to check the
-exact no-answer diagnostic. The retained settlement body calls the
-monotonic clock and closes the network exchange. Qualify those service
-boundaries before integrating settlement.
-
 The compiler references, proof receipts and regression results are
 indexed in `work/program-v3-genuine-json-sse-2026-12-14`.
 [ADR 0156](../../docs/adr/0156-qualify-bounded-v3-genuine-json-sse.md)
+
+## Retained completion
+
+The second fixture replaces the completion stub with the exact
+16-instruction `complete-turn` body. It keeps the successful
+`r` and `café` delivery and the malformed JSON check. A fresh turn
+receives only `[DONE]` and must settle as failed with
+“The model returned no answer text.” and zero chat events.
+The settlement stub records the phase and diagnostic in the turn.
+
+Both pinned SDK formats and both profile 39 host paths return 105.
+The binary edition is 130,279 bytes, with 793 bytes of wire headroom.
+Both host paths execute 24,490 instructions with zero service grants.
+The compiler verifier matches 58 retained functions and reproduces
+both compiled editions byte for byte.
+
+Supply `--completion-fixtures` to the profile 39 proof to run these
+assertions alongside the original fixture and limit cases.
+The compilation evidence and receipts are indexed in
+`work/program-v3-genuine-json-sse-completion-2026-12-14`.
+
+All 18 repository checks passed again. The native manifest and
+mixed Ny/Matrix vessel images and the vessel transcript matched
+the prior checkpoint byte for byte.
+
+## Next integration
+
+The retained settlement body reads the monotonic clock and closes
+the network exchange. A standalone witness reads the exact clock
+intrinsic twice and checks that the second reading is at least the first.
+The Antimatter release SDK returns 106 in both formats. Both profile 39
+host paths refuse that intrinsic before execution. The older SDK used
+for the stream fixture predates the clock implementation.
+
+Qualify the monotonic read as an explicit service before integrating
+settlement with real `finish-sse`. A small settlement fixture can
+exercise both the first transition and the repeat call with a close
+stand-in. The complete stream edition has 793 bytes of wire headroom
+before the added settlement fields and dependencies.
