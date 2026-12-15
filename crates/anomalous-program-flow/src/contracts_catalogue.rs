@@ -28,6 +28,18 @@ const constants_unit: unit = unit {
     ],
 };
 
+// Guide constructs shares S1 with the application. The remaining core
+// constants have the same checked bytes as the corresponding contracts rows.
+const nonempty_core_constants_unit: unit = unit {
+    bytes: 1_188,
+    lines: 32,
+    digest: [
+        0x8d, 0x6a, 0xb2, 0x94, 0xfc, 0x96, 0x1f, 0x58, 0x41, 0x88, 0xd1, 0x47, 0x09, 0x75, 0x16,
+        0x66, 0x82, 0x2d, 0x3d, 0xe8, 0x35, 0xaa, 0xc7, 0xe4, 0x61, 0xa8, 0x48, 0xc9, 0xe3, 0x8f,
+        0x5c, 0xa1,
+    ],
+};
+
 // Six nominal core structures. The surrounding section headers stay visible
 // to the ordinary parser, which validates any application structures.
 const records_unit: unit = unit {
@@ -331,6 +343,7 @@ pub(super) struct catalogue<'a> {
     live_options: [Option<&'a str>; 2],
     byte: Option<byte_wrappers>,
     extensions_alias: Option<&'a str>,
+    shared_empty_constant: bool,
 }
 
 impl<'a> catalogue<'a> {
@@ -340,6 +353,7 @@ impl<'a> catalogue<'a> {
             live_options: [None; 2],
             byte: None,
             extensions_alias: None,
+            shared_empty_constant: false,
         }
     }
 
@@ -388,9 +402,8 @@ impl<'a> catalogue<'a> {
         let mut result = Self::new();
         let mut rows = input::new(text)?;
         // The app's repetition helper shares the stock empty string.
-        if rows.next_line()? != "const S1 = \"\"" {
-            return Err(error::unsupported);
-        }
+        rows.live_empty_constant()?;
+        result.shared_empty_constant = true;
         result.spans[0] = rows.verify(&extension_constants_unit)?;
         rows.find_unit("const S62 = ")?;
         result.spans[1] = rows.verify(&extension_tail_constants_unit)?;
@@ -406,6 +419,37 @@ impl<'a> catalogue<'a> {
         result.spans[5] = rows.verify(&extension_functions_unit)?;
         rows.find_after_function(sort_header)?;
         result.spans[6] = rows.verify(&extension_tail_functions_unit)?;
+        Ok(result)
+    }
+
+    pub(super) fn scan_guide_constructs(text: &'a str) -> Result<Self, error> {
+        let mut result = Self::new();
+        let mut rows = input::new(text)?;
+        // The application fault handler compares its reason to the stock empty
+        // string. Other app constants stay in the ordinary constant table.
+        rows.live_empty_constant()?;
+        result.shared_empty_constant = true;
+        result.spans[0] = rows.verify(&nonempty_core_constants_unit)?;
+        rows.find_marker("# Struct definitions")?;
+        result.spans[1] = rows.verify(&records_unit)?;
+        rows.find_marker("# Enum definitions")?;
+        result.spans[2] = rows.verify(&first_enums_unit)?;
+        // Only the guide's ordinary job-state declaration occupies this gap.
+        // Keep its entire declaration visible to the ordinary enum parser.
+        let book = rows
+            .next_line()?
+            .strip_prefix("enum ")
+            .and_then(|name| name.strip_suffix("::job_state"))
+            .ok_or(error::unsupported)?;
+        record_identifier(book)?;
+        rows.find_marker("end enum")?;
+        if !rows.next_line()?.is_empty() {
+            return Err(error::unsupported);
+        }
+        result.spans[3] = rows.verify(&last_enums_unit)?;
+        result.spans[4] = rows.verify(&functions_unit)?;
+        rows.find_after_function(sort_header)?;
+        result.spans[6] = rows.verify(&sort_helpers_unit)?;
         Ok(result)
     }
 
@@ -452,6 +496,7 @@ impl<'a> catalogue<'a> {
         let byte_catalogue = self.byte.is_some();
         let extensions = self.extensions_alias.is_some();
         let text_catalogue = byte_catalogue || extensions;
+        let core_constants_start = if self.shared_empty_constant { 2 } else { 1 };
         loop {
             text = text.trim_start_matches(separator);
             if text.is_empty() {
@@ -497,12 +542,10 @@ impl<'a> catalogue<'a> {
                     !number.starts_with('0')
                         && number.bytes().all(|byte| byte.is_ascii_digit())
                         && number.parse::<u8>().is_ok_and(|number| {
-                            if extensions {
-                                (2..=56).contains(&number) || (62..=64).contains(&number)
-                            } else {
-                                (1..=33).contains(&number)
-                                    || (byte_catalogue && (35..=49).contains(&number))
-                            }
+                            (core_constants_start..=33).contains(&number)
+                                || (extensions
+                                    && ((34..=56).contains(&number) || (62..=64).contains(&number)))
+                                || (byte_catalogue && (35..=49).contains(&number))
                         })
                 })
             {
@@ -531,6 +574,13 @@ impl<'a> input<'a> {
         self.remaining = remaining;
         self.line += 1;
         Ok(line)
+    }
+
+    fn live_empty_constant(&mut self) -> Result<(), error> {
+        if self.next_line()? != "const S1 = \"\"" {
+            return Err(error::unsupported);
+        }
+        Ok(())
     }
 
     fn verify(&mut self, unit: &unit) -> Result<(usize, usize), error> {

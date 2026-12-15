@@ -171,3 +171,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0165: Qualify bounded NIL standard-library maps](0165-qualify-bounded-nil-bundled-stdlib-map.md) — Accepted experimental host profile 47 for bundled map records, live Options and nominal indexed replacement.
 - [0166: Qualify bounded NIL byte and character access](0166-qualify-bounded-nil-bundled-byte-access.md) — Accepted experimental host profile 48 for verified byte access and Unicode conversion.
 - [0167: Qualify bounded NIL extensions](0167-qualify-bounded-nil-bundled-extensions.md) — Accepted experimental host profile 49 for statically resolved extensions and nominal receivers.
+- [0168: Qualify bounded NIL guide constructs](0168-qualify-bounded-nil-guide-constructs.md) — Accepted experimental host profile 50 for combined guide behavior and bounded time requests.

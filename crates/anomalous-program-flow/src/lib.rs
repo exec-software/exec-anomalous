@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-49 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-50 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -148,6 +148,8 @@ enum edition_syntax {
     text_bundled_byte_access,
     #[cfg(not(target_os = "none"))]
     text_bundled_extensions,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_guide_constructs,
 }
 
 impl edition_syntax {
@@ -184,6 +186,7 @@ impl edition_syntax {
                 | Self::text_bundled_stdlib_map
                 | Self::text_bundled_byte_access
                 | Self::text_bundled_extensions
+                | Self::text_bundled_guide_constructs
         )
     }
 
@@ -223,6 +226,8 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_guide_constructs => bundled_guide_constructs::guide_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_extensions => bundled_extensions::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -1047,6 +1052,10 @@ pub mod bundled_byte_access;
 #[cfg(not(target_os = "none"))]
 pub mod bundled_extensions;
 
+/// Explicit profile-50 host admission for the bounded bundled guide constructs.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_guide_constructs;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1790,6 +1799,9 @@ impl<'a> validation_workspace<'a> {
         #[cfg(not(target_os = "none"))]
         if syntax.bundled_contracts() {
             self.contracts_catalogue = match syntax {
+                edition_syntax::text_bundled_guide_constructs => {
+                    contracts_catalogue::catalogue::scan_guide_constructs(text)
+                }
                 edition_syntax::text_bundled_extensions => {
                     contracts_catalogue::catalogue::scan_extensions(text)
                 }
@@ -2854,7 +2866,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::text_bundled_contracts
                     | edition_syntax::text_bundled_stdlib_map
                     | edition_syntax::text_bundled_byte_access
-                    | edition_syntax::text_bundled_extensions,
+                    | edition_syntax::text_bundled_extensions
+                    | edition_syntax::text_bundled_guide_constructs,
                     line,
                 ) => line,
             },
@@ -4164,7 +4177,8 @@ const fn allowed_authority(profile: u32) -> u64 {
         | bundled_contracts::derivation_profile
         | bundled_stdlib_map::derivation_profile
         | bundled_byte_access::derivation_profile
-        | bundled_extensions::derivation_profile => {
+        | bundled_extensions::derivation_profile
+        | bundled_guide_constructs::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,
