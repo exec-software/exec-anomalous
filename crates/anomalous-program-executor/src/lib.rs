@@ -57,6 +57,8 @@ pub enum error {
     unhandled_fault,
     #[cfg(not(target_os = "none"))]
     sleep_limit,
+    #[cfg(not(target_os = "none"))]
+    entropy_limit,
 }
 
 impl error {
@@ -91,6 +93,8 @@ impl error {
             Self::unhandled_fault => "unhandled_fault",
             #[cfg(not(target_os = "none"))]
             Self::sleep_limit => "sleep_limit",
+            #[cfg(not(target_os = "none"))]
+            Self::entropy_limit => "entropy_limit",
         }
     }
 }
@@ -222,6 +226,39 @@ pub trait time_provider {
 
     /// Acknowledge a requested delay or refuse it. The executor never retries.
     fn sleep(&mut self, request: sleep_request) -> Result<(), service_error>;
+}
+
+/// An authorized entropy fill for the immutable edition being executed.
+#[cfg(not(target_os = "none"))]
+pub struct entropy_request {
+    edition_identity: [u8; 32],
+    sequence: usize,
+    byte_count: usize,
+}
+
+#[cfg(not(target_os = "none"))]
+impl entropy_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    /// One-based attempt count, including fills for rejected samples.
+    pub const fn sequence(&self) -> usize {
+        self.sequence
+    }
+
+    pub const fn byte_count(&self) -> usize {
+        self.byte_count
+    }
+}
+
+/// Explicit host source for the admitted entropy service.
+#[cfg(not(target_os = "none"))]
+pub trait entropy_provider {
+    /// Fill the supplied buffer and return the number of bytes written.
+    /// A refused or short fill produces a NIL Result error without retry.
+    fn fill(&mut self, request: entropy_request, output: &mut [u8])
+    -> Result<usize, service_error>;
 }
 
 #[derive(Clone, Copy)]

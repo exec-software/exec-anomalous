@@ -6,6 +6,8 @@
 use super::{error, record_identifier, trim};
 use anomalous_program_manifest::sha256;
 
+mod entropy;
+
 const preamble: &str = "# NIL Textual Module\nmodule root\n\n# String constants\n";
 const sort_header: &str =
     "# declaration_line 24\nfunction nil__std__core__merge_sort_indices__i32(";
@@ -344,6 +346,7 @@ pub(super) struct catalogue<'a> {
     byte: Option<byte_wrappers>,
     extensions_alias: Option<&'a str>,
     shared_empty_constant: bool,
+    entropy: Option<entropy::layout>,
 }
 
 impl<'a> catalogue<'a> {
@@ -354,6 +357,7 @@ impl<'a> catalogue<'a> {
             byte: None,
             extensions_alias: None,
             shared_empty_constant: false,
+            entropy: None,
         }
     }
 
@@ -363,6 +367,16 @@ impl<'a> catalogue<'a> {
 
     pub(super) fn scan_map(text: &'a str) -> Result<Self, error> {
         Self::scan_edition(text, true)
+    }
+
+    pub(super) fn scan_entropy(text: &'a str) -> Result<Self, error> {
+        entropy::scan(text)
+    }
+
+    pub(super) fn entropy_operation_line(&self, index: usize) -> bool {
+        self.entropy
+            .as_ref()
+            .is_some_and(|entropy| entropy.operation_line(index))
     }
 
     pub(super) fn scan_byte_access(text: &'a str) -> Result<Self, error> {
@@ -485,6 +499,10 @@ impl<'a> catalogue<'a> {
                     .iter()
                     .any(|&(start, end)| (start..end).contains(&line))
             })
+            && !self
+                .entropy
+                .as_ref()
+                .is_some_and(|entropy| entropy.keep_line(line))
     }
 
     pub(super) fn denies_symbol(&self, mut text: &str) -> bool {
@@ -495,15 +513,31 @@ impl<'a> catalogue<'a> {
             |ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | ':' | '.' | '$');
         let byte_catalogue = self.byte.is_some();
         let extensions = self.extensions_alias.is_some();
-        let text_catalogue = byte_catalogue || extensions;
-        let core_constants_start = if self.shared_empty_constant { 2 } else { 1 };
+        let entropy_catalogue = self.entropy.is_some();
+        let text_catalogue = byte_catalogue || extensions || entropy_catalogue;
+        let entropy_results = if entropy_catalogue {
+            entropy::result_names
+        } else {
+            &[]
+        };
+        let core_constants_start = if self.shared_empty_constant || entropy_catalogue {
+            2
+        } else {
+            1
+        };
         loop {
             text = text.trim_start_matches(separator);
             if text.is_empty() {
                 return false;
             }
-            if let Some(rest) = self.live_options.iter().flatten().find_map(|option| {
-                text.strip_prefix(*option).filter(|rest| {
+            let mut live_choices = self
+                .live_options
+                .iter()
+                .flatten()
+                .copied()
+                .chain(entropy_results.iter().copied());
+            if let Some(rest) = live_choices.find_map(|choice| {
+                text.strip_prefix(choice).filter(|rest| {
                     rest.as_bytes()
                         .first()
                         .is_none_or(|byte| matches!(*byte, b' ' | b'\t' | b')' | b',' | b'>'))
@@ -515,7 +549,9 @@ impl<'a> catalogue<'a> {
             }
             let end = text.find(separator).unwrap_or(text.len());
             let (part, rest) = text.split_at(end);
-            if byte_catalogue && byte_wrapper_symbols.contains(&part) {
+            if (byte_catalogue && byte_wrapper_symbols.contains(&part))
+                || (entropy_catalogue && entropy::wrapper_symbols.contains(&part))
+            {
                 text = rest;
                 continue;
             }
@@ -528,6 +564,9 @@ impl<'a> catalogue<'a> {
                     && (part.starts_with("nil__std__text__")
                         || part.starts_with("nil::std::text::")
                         || byte_vector_symbols.contains(&part)))
+                || (entropy_catalogue
+                    && (part.starts_with("nil__std__security__")
+                        || part.starts_with("nil::std::security::")))
                 || (extensions
                     && (self.extensions_alias.is_some_and(|alias| {
                         part.strip_prefix(alias)
@@ -546,6 +585,7 @@ impl<'a> catalogue<'a> {
                                 || (extensions
                                     && ((34..=56).contains(&number) || (62..=64).contains(&number)))
                                 || (byte_catalogue && (35..=49).contains(&number))
+                                || (entropy_catalogue && (35..=50).contains(&number))
                         })
                 })
             {
