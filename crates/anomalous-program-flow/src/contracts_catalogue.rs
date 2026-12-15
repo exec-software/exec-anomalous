@@ -9,6 +9,7 @@ use anomalous_program_manifest::sha256;
 const preamble: &str = "# NIL Textual Module\nmodule root\n\n# String constants\n";
 const sort_header: &str =
     "# declaration_line 24\nfunction nil__std__core__merge_sort_indices__i32(";
+const range_header: &str = "# declaration_line 11\nfunction nil__std__collections__range(";
 
 struct unit {
     bytes: usize,
@@ -118,9 +119,129 @@ const sort_helpers_unit: unit = unit {
     ],
 };
 
+// The byte-access edition adds the stock text catalogue and its dormant
+// string-vector specializations. Its collections declarations straddle main.
+const byte_constants_unit: unit = unit {
+    bytes: 276,
+    lines: 15,
+    digest: [
+        0xf2, 0x37, 0x03, 0x03, 0xa8, 0xef, 0xaf, 0x96, 0x96, 0x7d, 0xae, 0x93, 0x8d, 0x85, 0x5d,
+        0xa9, 0xbe, 0x69, 0xa7, 0x5d, 0xd6, 0xdd, 0xea, 0xa3, 0x2b, 0x89, 0xb4, 0x9a, 0x34, 0x2b,
+        0x6e, 0x0c,
+    ],
+};
+
+const byte_records_unit: unit = unit {
+    bytes: 880,
+    lines: 46,
+    digest: [
+        0xd0, 0x64, 0x97, 0xc7, 0xc4, 0x14, 0x87, 0x15, 0x57, 0xd7, 0xf2, 0x3c, 0x0b, 0xa7, 0x9d,
+        0x1b, 0x2a, 0x03, 0xa3, 0xc0, 0xcd, 0x75, 0x0e, 0xfd, 0xe0, 0x33, 0x28, 0x70, 0xa1, 0xfb,
+        0xa1, 0x64,
+    ],
+};
+
+const byte_enums_unit: unit = unit {
+    bytes: 842,
+    lines: 57,
+    digest: [
+        0xd4, 0xf0, 0x99, 0xc3, 0x97, 0x44, 0x97, 0x13, 0xd1, 0x28, 0x2d, 0x9c, 0xa1, 0x1a, 0xb6,
+        0x6e, 0x0b, 0x21, 0x9a, 0x56, 0xa0, 0x5d, 0x01, 0xcd, 0x71, 0x28, 0x47, 0x0a, 0x4b, 0x3c,
+        0x13, 0x1b,
+    ],
+};
+
+const first_byte_collections_unit: unit = unit {
+    bytes: 3063,
+    lines: 94,
+    digest: [
+        0xb9, 0x87, 0x94, 0x4c, 0xd3, 0x5b, 0x1a, 0xb4, 0xee, 0xf7, 0xc9, 0xbd, 0x5b, 0x19, 0x2e,
+        0x53, 0x28, 0xa0, 0x7a, 0xcc, 0xa8, 0x11, 0x93, 0x5d, 0x68, 0xc7, 0x13, 0xc9, 0xef, 0xab,
+        0x72, 0xf7,
+    ],
+};
+
+const last_byte_collections_unit: unit = unit {
+    bytes: 2070,
+    lines: 56,
+    digest: [
+        0xa1, 0x59, 0x8f, 0x58, 0xd6, 0xe2, 0x1b, 0x3c, 0xa9, 0xaf, 0x1d, 0x6d, 0xca, 0x6a, 0x6b,
+        0x3e, 0x36, 0x93, 0xde, 0x01, 0x76, 0xb4, 0xb5, 0x90, 0xca, 0x10, 0x19, 0xfe, 0x62, 0xd8,
+        0xc0, 0xcb,
+    ],
+};
+
+const byte_text_functions_unit: unit = unit {
+    bytes: 123895,
+    lines: 3078,
+    digest: [
+        0x84, 0xf1, 0x50, 0x9f, 0xd4, 0xe8, 0xe4, 0x4a, 0x00, 0x15, 0x0f, 0x96, 0x54, 0x1e, 0x3f,
+        0x50, 0x8c, 0xcb, 0xb4, 0x04, 0xc4, 0xb4, 0x92, 0xd1, 0x3d, 0xd1, 0x07, 0xf6, 0x28, 0xab,
+        0x92, 0xe7,
+    ],
+};
+
+const byte_vec_functions_unit: unit = unit {
+    bytes: 4895,
+    lines: 121,
+    digest: [
+        0x43, 0x04, 0xe8, 0xcd, 0x30, 0x74, 0x6a, 0xfc, 0xae, 0x13, 0x44, 0x1b, 0x5f, 0x13, 0x28,
+        0x94, 0xd5, 0x92, 0xbc, 0x91, 0x26, 0x16, 0xc4, 0x64, 0x99, 0xcd, 0x39, 0xfa, 0x13, 0x87,
+        0x40, 0x02,
+    ],
+};
+
+const byte_wrapper_symbols: &[&str] = &[
+    "nil__std__core___convert_i32_to_char",
+    "nil__std__core__Convert__i32_to_char",
+    "nil__std__text__length",
+    "nil__std__text__byte_at",
+    "nil__std__text__from_byte",
+];
+
+const byte_vector_symbols: &[&str] = &[
+    "nil::std::collections::vec",
+    "vec__new__text",
+    "vec__push__String",
+    "vec__length__String",
+    "Option__unwrap__String",
+    "vec__get__String",
+    "vec__push__String__L_if_else_1",
+    "vec__push__String__L_if_end_0",
+    "Option__unwrap__String__L_match_case_1",
+    "Option__unwrap__String__L_match_end_0",
+    "vec__get__String__L_or_true_2",
+    "vec__get__String__L_or_end_3",
+    "vec__get__String__L_if_end_0",
+];
+
+struct byte_wrappers {
+    lines: [(usize, usize); 5],
+    operations: [usize; 4],
+}
+
+impl byte_wrappers {
+    fn new(core: usize, text: usize) -> Self {
+        // These offsets are relative to SHA-verified function groups. Keep
+        // complete declarations, while the three inert annotation rows remain
+        // outside the live ranges.
+        Self {
+            lines: [
+                (core + 1_244, core + 1_254), // Internal scalar converter.
+                (core + 1_574, core + 1_585), // Public Convert shim.
+                (text + 2_802, text + 2_811), // length
+                (text + 3_053, text + 3_065), // byte_at
+                (text + 3_067, text + 3_077), // from_byte
+            ],
+            operations: [core + 1_251, text + 2_806, text + 3_062, text + 3_074],
+        }
+    }
+}
+
 pub(super) struct catalogue<'a> {
     spans: [(usize, usize); 7],
     live_options: [Option<&'a str>; 2],
+    byte: Option<byte_wrappers>,
 }
 
 impl<'a> catalogue<'a> {
@@ -128,6 +249,7 @@ impl<'a> catalogue<'a> {
         Self {
             spans: [(0, 0); 7],
             live_options: [None; 2],
+            byte: None,
         }
     }
 
@@ -139,12 +261,42 @@ impl<'a> catalogue<'a> {
         Self::scan_edition(text, true)
     }
 
+    pub(super) fn scan_byte_access(text: &'a str) -> Result<Self, error> {
+        let mut result = Self::new();
+        let mut rows = input::new(text)?;
+        result.spans[0] = rows.verify(&constants_unit)?;
+        // S34 is shared by the verified text catalogue and main. Keep the
+        // exact row accessible to the normal constant table.
+        if rows.next_line()? != "const S34 = \"A\"" {
+            return Err(error::unsupported);
+        }
+        result.spans[1] = rows.verify(&byte_constants_unit)?;
+        rows.find_marker("# Struct definitions")?;
+        result.spans[2] = rows.verify(&byte_records_unit)?;
+        rows.find_marker("# Enum definitions")?;
+        result.spans[3] = rows.verify(&byte_enums_unit)?;
+        let (core, _) = rows.verify(&functions_unit)?;
+        let (_, first_collections_end) = rows.verify(&first_byte_collections_unit)?;
+        result.spans[4] = (core, first_collections_end);
+        rows.find_after_function(range_header)?;
+        let (ranges, _) = rows.verify(&last_byte_collections_unit)?;
+        let (text, _) = rows.verify(&byte_text_functions_unit)?;
+        rows.verify(&sort_helpers_unit)?;
+        let (_, vectors_end) = rows.verify(&byte_vec_functions_unit)?;
+        result.spans[5] = (ranges, vectors_end);
+        result.byte = Some(byte_wrappers::new(core, text));
+        Ok(result)
+    }
+
+    pub(super) fn byte_operation_line(&self, index: usize) -> bool {
+        self.byte
+            .as_ref()
+            .is_some_and(|byte| byte.operations.contains(&index))
+    }
+
     fn scan_edition(text: &'a str, with_map: bool) -> Result<Self, error> {
         let mut result = Self::new();
-        let mut rows = input {
-            remaining: text.strip_prefix(preamble).ok_or(error::unsupported)?,
-            line: 4,
-        };
+        let mut rows = input::new(text)?;
         result.spans[0] = rows.verify(&constants_unit)?;
         rows.find_marker("# Struct definitions")?;
         result.spans[1] = rows.verify(&records_unit)?;
@@ -160,7 +312,7 @@ impl<'a> catalogue<'a> {
         if with_map {
             result.spans[5] = rows.verify(&collections_unit)?;
         }
-        rows.find_sorts()?;
+        rows.find_after_function(sort_header)?;
         result.spans[6] = rows.verify(&sort_helpers_unit)?;
         Ok(result)
     }
@@ -169,6 +321,11 @@ impl<'a> catalogue<'a> {
         self.spans
             .iter()
             .any(|&(start, end)| (start..end).contains(&line))
+            && !self.byte.as_ref().is_some_and(|byte| {
+                byte.lines
+                    .iter()
+                    .any(|&(start, end)| (start..end).contains(&line))
+            })
     }
 
     pub(super) fn denies_symbol(&self, mut text: &str) -> bool {
@@ -195,16 +352,27 @@ impl<'a> catalogue<'a> {
             }
             let end = text.find(separator).unwrap_or(text.len());
             let (part, rest) = text.split_at(end);
+            let byte_catalogue = self.byte.is_some();
+            if byte_catalogue && byte_wrapper_symbols.contains(&part) {
+                text = rest;
+                continue;
+            }
             if part.starts_with("nil__std__core__")
                 || part.starts_with("nil::std::core::")
                 || part == "i32__to_text"
-                || (self.live_options[0].is_some() && collections_symbols.contains(&part))
+                || ((self.live_options[0].is_some() || byte_catalogue)
+                    && collections_symbols.contains(&part))
+                || (byte_catalogue
+                    && (part.starts_with("nil__std__text__")
+                        || part.starts_with("nil::std::text::")
+                        || byte_vector_symbols.contains(&part)))
                 || part.strip_prefix('S').is_some_and(|number| {
                     !number.starts_with('0')
                         && number.bytes().all(|byte| byte.is_ascii_digit())
-                        && number
-                            .parse::<u8>()
-                            .is_ok_and(|number| (1..=33).contains(&number))
+                        && number.parse::<u8>().is_ok_and(|number| {
+                            (1..=33).contains(&number)
+                                || (byte_catalogue && (35..=49).contains(&number))
+                        })
                 })
             {
                 return true;
@@ -220,6 +388,13 @@ struct input<'a> {
 }
 
 impl<'a> input<'a> {
+    fn new(text: &'a str) -> Result<Self, error> {
+        Ok(Self {
+            remaining: text.strip_prefix(preamble).ok_or(error::unsupported)?,
+            line: 4,
+        })
+    }
+
     fn next_line(&mut self) -> Result<&'a str, error> {
         let (line, remaining) = self.remaining.split_once('\n').ok_or(error::unsupported)?;
         self.remaining = remaining;
@@ -289,11 +464,11 @@ impl<'a> input<'a> {
         Ok([item_option, entry_option])
     }
 
-    fn find_sorts(&mut self) -> Result<(), error> {
+    fn find_after_function(&mut self, header: &str) -> Result<(), error> {
         let mut in_function = false;
         let mut after_function = false;
         loop {
-            if after_function && self.remaining.starts_with(sort_header) {
+            if after_function && self.remaining.starts_with(header) {
                 return Ok(());
             }
             let line = trim(self.next_line()?);

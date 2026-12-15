@@ -613,6 +613,12 @@ impl<'a> execution_workspace<'a> {
                     let span = self.text.byte(number)?;
                     self.push(value::computed_text(span))?;
                 }
+                #[cfg(not(target_os = "none"))]
+                operation::convert_i32_to_char => {
+                    let number = self.integer()?;
+                    let span = self.text.scalar(number)?;
+                    self.push(value::computed_text(span))?;
+                }
                 operation::text_byte_length => {
                     let item = self.pop()?;
                     let length =

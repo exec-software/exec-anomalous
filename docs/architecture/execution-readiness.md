@@ -14,6 +14,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded byte and character access (2026-12-15)
+
+Host profile 48 runs unchanged `byte-access.matrix` through the pinned
+core, collection and text catalogue. It admits five exact SDK wrappers
+for byte indexing, byte construction, byte length and UTF-8 scalar
+conversion. Raw conformance reaches 40 of 45 invocations across 33 of
+38 roots. All 45 unchanged editions refuse packaged admission.
+[ADR 0166](../adr/0166-qualify-bounded-nil-bundled-byte-access.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Bundled%20Byte%20Access%20Log.md)
+
 ## Bounded standard-library maps (2026-12-15)
 
 Host profile 47 runs unchanged `stdlib-map-construction.matrix` with

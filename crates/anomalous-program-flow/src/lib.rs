@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Host-only profile-2 and explicitly selected profile-3 through profile-47 admission.
+//! Host-only profile-2 and explicitly selected profile-3 through profile-48 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -144,6 +144,8 @@ enum edition_syntax {
     text_bundled_contracts,
     #[cfg(not(target_os = "none"))]
     text_bundled_stdlib_map,
+    #[cfg(not(target_os = "none"))]
+    text_bundled_byte_access,
 }
 
 impl edition_syntax {
@@ -176,7 +178,9 @@ impl edition_syntax {
     const fn bundled_contracts(self) -> bool {
         matches!(
             self,
-            Self::text_bundled_contracts | Self::text_bundled_stdlib_map
+            Self::text_bundled_contracts
+                | Self::text_bundled_stdlib_map
+                | Self::text_bundled_byte_access
         )
     }
 
@@ -216,6 +220,8 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_bundled_byte_access => bundled_byte_access::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_stdlib_map => bundled_stdlib_map::maximum_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -1028,6 +1034,10 @@ pub mod bundled_contracts;
 #[cfg(not(target_os = "none"))]
 pub mod bundled_stdlib_map;
 
+/// Explicit profile-48 host admission for the bounded bundled byte-access slice.
+#[cfg(not(target_os = "none"))]
+pub mod bundled_byte_access;
+
 /// Explicit profile-45 admission for bounded context metadata and console interop.
 #[cfg(not(target_os = "none"))]
 pub mod context_interop;
@@ -1119,6 +1129,9 @@ pub enum operation {
     text_byte_length,
     /// Consume an integer and return its one-byte text, or empty text out of range.
     text_from_byte,
+    /// Consume an integer Unicode scalar and return its UTF-8 bytes.
+    #[cfg(not(target_os = "none"))]
+    convert_i32_to_char,
     nildata_request,
     /// Read one signed millisecond value from the granted monotonic clock service.
     #[cfg(not(target_os = "none"))]
@@ -1767,10 +1780,14 @@ impl<'a> validation_workspace<'a> {
         }
         #[cfg(not(target_os = "none"))]
         if syntax.bundled_contracts() {
-            self.contracts_catalogue = if syntax.bundled_stdlib_map() {
-                contracts_catalogue::catalogue::scan_map(text)
-            } else {
-                contracts_catalogue::catalogue::scan(text)
+            self.contracts_catalogue = match syntax {
+                edition_syntax::text_bundled_byte_access => {
+                    contracts_catalogue::catalogue::scan_byte_access(text)
+                }
+                edition_syntax::text_bundled_stdlib_map => {
+                    contracts_catalogue::catalogue::scan_map(text)
+                }
+                _ => contracts_catalogue::catalogue::scan(text),
             }
             .map_err(|_| error::edition)?;
         }
@@ -2343,6 +2360,17 @@ impl<'a> validation_workspace<'a> {
         let (fields, count, source_line) = instruction_fields(line, profile, syntax)?;
         let fields = &fields[..count];
         self.references[pc] = ("", 0);
+        let bundled_byte_operation = {
+            #[cfg(not(target_os = "none"))]
+            {
+                matches!(syntax, edition_syntax::text_bundled_byte_access)
+                    && self
+                        .contracts_catalogue
+                        .byte_operation_line(physical_line - 1)
+            }
+            #[cfg(target_os = "none")]
+            false
+        };
         let operation = match fields {
             ["PUSH_CONST", value] if profile.typed_scalar_forms() => typed_scalars::literal(value)?,
             ["PUSH_CONST", value] => operation::integer(integer_literal(value, profile)?),
@@ -2411,15 +2439,27 @@ impl<'a> validation_workspace<'a> {
                 width: "i64",
             },
             ["STR_CONCAT"] if profile.text_forms() => operation::concat,
-            ["STRLEN"] if syntax.text_byte_ops() => operation::text_byte_length,
-            ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"] if syntax.text_byte_ops() => {
+            ["STRLEN"] if syntax.text_byte_ops() || bundled_byte_operation => {
+                operation::text_byte_length
+            }
+            ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"]
+                if syntax.text_byte_ops() || bundled_byte_operation =>
+            {
                 operation::text_byte_at
             }
             ["INTEROP_CALL", "intrinsic", "text.from_byte", "1", "i64"]
-                if syntax.text_from_byte() =>
+                if syntax.text_from_byte() || bundled_byte_operation =>
             {
                 operation::text_from_byte
             }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "convert.i32_to_char",
+                "1",
+                "i64",
+            ] if bundled_byte_operation => operation::convert_i32_to_char,
             [
                 "INTEROP_CALL",
                 "intrinsic",
@@ -2800,7 +2840,8 @@ impl<'a> validation_workspace<'a> {
                     | edition_syntax::binary_fault_ownership
                     | edition_syntax::binary_context_interop
                     | edition_syntax::text_bundled_contracts
-                    | edition_syntax::text_bundled_stdlib_map,
+                    | edition_syntax::text_bundled_stdlib_map
+                    | edition_syntax::text_bundled_byte_access,
                     line,
                 ) => line,
             },
@@ -3529,6 +3570,11 @@ impl<'a> validation_workspace<'a> {
                         state.integer()?;
                         state.push(kind::text)?;
                     }
+                    #[cfg(not(target_os = "none"))]
+                    operation::convert_i32_to_char => {
+                        state.integer()?;
+                        state.push(kind::text)?;
+                    }
                     operation::nildata_request => {
                         state.integer()?;
                         for _ in 0..3 {
@@ -4103,7 +4149,8 @@ const fn allowed_authority(profile: u32) -> u64 {
         | fault_ownership::derivation_profile
         | context_interop::derivation_profile
         | bundled_contracts::derivation_profile
-        | bundled_stdlib_map::derivation_profile => {
+        | bundled_stdlib_map::derivation_profile
+        | bundled_byte_access::derivation_profile => {
             authority::known | authority::wall_clock_read | authority::sleep
         }
         _ => authority::known,
