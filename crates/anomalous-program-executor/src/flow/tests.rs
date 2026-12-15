@@ -88,6 +88,165 @@ fn run_inner(edition: &[u8], budget: limits, sink: &mut recorder) -> execution {
     result
 }
 
+#[cfg(not(target_os = "none"))]
+#[test]
+fn clock_checks_authority_first_and_resets_ordering_on_workspace_reuse() {
+    use anomalous_program_flow::binary_v3::monotonic_clock as clock_profile;
+    use anomalous_program_manifest::error as admission_error;
+
+    #[derive(Default)]
+    struct clock<'a> {
+        samples: &'a [Result<i64, service_error>],
+        requests: Vec<([u8; 32], usize)>,
+    }
+
+    impl monotonic_clock for clock<'_> {
+        fn read(&mut self, request: clock_request) -> Result<i64, service_error> {
+            let sample = self.samples[self.requests.len()];
+            self.requests
+                .push((request.edition_identity(), request.sequence()));
+            sample
+        }
+    }
+
+    fn string(output: &mut Vec<u8>, value: &str) {
+        output.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        output.extend_from_slice(value.as_bytes());
+    }
+
+    fn edition() -> Vec<u8> {
+        let mut functions = 1u32.to_le_bytes().to_vec();
+        string(&mut functions, "main");
+        functions.extend_from_slice(&[0; 8]);
+        string(&mut functions, "i64");
+        for number in [0u32, 1, 1] {
+            functions.extend_from_slice(&number.to_le_bytes());
+        }
+        string(
+            &mut functions,
+            "@ai_context(\"Check scoped clock dispatch\")",
+        );
+        let read = &["std_time", "monotonic_milliseconds", "0", "i64"][..];
+        functions.extend_from_slice(&4u32.to_le_bytes());
+        for (opcode, operands) in [
+            ("INTEROP_CALL", read),
+            ("POP", &[]),
+            ("INTEROP_CALL", read),
+            ("RET", &[]),
+        ] {
+            string(&mut functions, opcode);
+            functions.extend_from_slice(&(operands.len() as u32).to_le_bytes());
+            for operand in operands {
+                string(&mut functions, operand);
+            }
+            functions.extend_from_slice(&1u32.to_le_bytes());
+        }
+        let mut module = Vec::new();
+        string(&mut module, "root");
+        module.extend_from_slice(&[0; 4]);
+        let sections = [&[0; 8][..], &functions, &[0; 4], &[0; 4], &module];
+        let mut image = b"NIL\0\x03\0\0\0\0\0\0\0\x05\0\0\0".to_vec();
+        let mut offset = (image.len() + 20 * sections.len()) as u64;
+        for (index, section) in sections.iter().enumerate() {
+            image.extend_from_slice(&(index as u32 + 1).to_le_bytes());
+            image.extend_from_slice(&offset.to_le_bytes());
+            image.extend_from_slice(&(section.len() as u64).to_le_bytes());
+            offset += section.len() as u64;
+        }
+        for section in sections {
+            image.extend_from_slice(section);
+        }
+        image
+    }
+
+    on_stack(|| {
+        let edition = edition();
+        let mut image = vec![0; clock_profile::maximum_image_bytes];
+        let mut scratch = vec![0; clock_profile::maximum_decoded_bytes];
+        let size = {
+            let mut validation = Box::new(validation_workspace::new());
+            clock_profile::encode(&edition, &mut image, &mut scratch, &mut validation).unwrap()
+        };
+        let image = &image[..size];
+        {
+            let mut validation = Box::new(validation_workspace::new());
+            assert!(matches!(
+                clock_profile::admit(
+                    image,
+                    authority::console_write,
+                    &mut scratch,
+                    &mut validation
+                ),
+                Err(admission_error::ceiling)
+            ));
+        }
+        let mut validation = Box::new(validation_workspace::new());
+        let admitted = clock_profile::admit(
+            image,
+            authority::monotonic_clock_read,
+            &mut scratch,
+            &mut validation,
+        )
+        .unwrap();
+        let mut workspace = Box::new(execution_workspace::new());
+        let mut sink = recorder::default();
+        let mut denied = clock::default();
+        let result = execute_checked(
+            admitted.program(),
+            admitted.identity(),
+            authority::console_write,
+            limits::default(),
+            &mut workspace,
+            services {
+                sink: &mut sink,
+                clock: Some(&mut denied),
+            },
+        );
+        assert_eq!(result.outcome, Err(error::authority));
+        assert!(denied.requests.is_empty());
+        cleared(&workspace);
+
+        assert_eq!(
+            execute(&admitted, limits::default(), &mut workspace, &mut sink).outcome,
+            Err(error::service)
+        );
+        cleared(&workspace);
+
+        for (samples, expected, instructions) in [
+            ([Ok(i64::MAX), Ok(i64::MAX)], Ok(i64::MAX), 4),
+            ([Ok(0), Ok(-1)], Err(error::service), 3),
+            ([Ok(5), Err(service_error::refused)], Err(error::service), 3),
+            ([Ok(i64::MIN), Ok(i64::MIN)], Ok(i64::MIN), 4),
+        ] {
+            let mut clock = clock {
+                samples: &samples,
+                ..clock::default()
+            };
+            let result = execute_with_clock(
+                &admitted,
+                limits::default(),
+                &mut workspace,
+                &mut sink,
+                &mut clock,
+            );
+            assert_eq!(result.outcome, expected);
+            assert_eq!(
+                result.statistics,
+                statistics {
+                    instructions,
+                    ..statistics::default()
+                }
+            );
+            assert_eq!(
+                clock.requests,
+                [(admitted.identity(), 1), (admitted.identity(), 2)]
+            );
+            cleared(&workspace);
+        }
+        assert_eq!(sink.requests, 0);
+    });
+}
+
 #[test]
 fn complete_compiler_functions_branches_loops_and_recursion_match_results() {
     let cases: &[(&[u8], i64, &[u8])] = &[

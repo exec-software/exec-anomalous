@@ -150,7 +150,7 @@ fn missing_nested_field_faults_without_exposing_an_older_integer_operand() {
             admitted.identity(),
             1,
             limits::default(),
-            &mut sink,
+            services::console(&mut sink),
         );
         assert_eq!(result, Err(error::record_uninitialized));
         assert_eq!(workspace.depth, 2);

@@ -1622,6 +1622,50 @@ fn chat_event_array_field_resolves_the_forward_nominal_layout() {
     });
 }
 
+#[test]
+fn package_clock_authority_is_scoped_to_the_selected_profile_and_derived_from_code() {
+    use binary_v3::{genuine_json_sse, monotonic_clock};
+
+    checked(|| {
+        let edition = annotated_v3_edition(
+            &[("PUSH_CONST", &["0"]), ("RET", &[])],
+            "@ai_context(\"Check clock authority\")",
+            None,
+        );
+        let clock = authority::monotonic_clock_read;
+        let mut workspace = validation_workspace::new();
+        let mut image = vec![0; genuine_json_sse::maximum_image_bytes];
+        let mut build_scratch = vec![0; genuine_json_sse::maximum_decoded_bytes];
+        let length =
+            genuine_json_sse::encode(&edition, &mut image, &mut build_scratch, &mut workspace)
+                .unwrap();
+        let mut legacy_ceiling = vec![0; genuine_json_sse::maximum_decoded_bytes];
+        assert_eq!(
+            genuine_json_sse::admit(&image[..length], clock, &mut legacy_ceiling, &mut workspace)
+                .err(),
+            Some(error::ceiling)
+        );
+        let mut forged = image[..length].to_vec();
+        forged[image_header_bytes + 16..image_header_bytes + 24]
+            .copy_from_slice(&clock.to_le_bytes());
+        let mut legacy_manifest = vec![0; genuine_json_sse::maximum_decoded_bytes];
+        assert_eq!(
+            genuine_json_sse::admit(&forged, 0, &mut legacy_manifest, &mut workspace).err(),
+            Some(error::unsupported)
+        );
+
+        let tag = monotonic_clock::derivation_profile.to_le_bytes();
+        let mut retagged = forged.clone();
+        retagged[12..16].copy_from_slice(&tag);
+        retagged[image_header_bytes + 12..image_header_bytes + 16].copy_from_slice(&tag);
+        let mut new_manifest = vec![0; monotonic_clock::maximum_decoded_bytes];
+        assert_eq!(
+            monotonic_clock::admit(&retagged, clock, &mut new_manifest, &mut workspace).err(),
+            Some(error::mismatch)
+        );
+    });
+}
+
 const sse_event: &str = "nilweb::http::sse::sse_event";
 const sse_event_option: &str = "nil::std::core::Option<nilweb::http::sse::sse_event>";
 const sse_event_option_alias: &str = "nilweb::http::sse::Option_nilweb__http__sse__sse_event_";

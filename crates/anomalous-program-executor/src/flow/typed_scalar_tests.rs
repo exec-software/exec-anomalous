@@ -218,7 +218,7 @@ fn finite_float_bits_survive_locals_direct_indirect_calls_and_identity_casts() {
                     instructions: 20,
                     ..limits::default()
                 },
-                &mut recorder::default(),
+                services::console(&mut recorder::default()),
             );
             assert_eq!(stopped, Err(error::instruction_limit));
             assert_eq!(workspace.depth, 1);

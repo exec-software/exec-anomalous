@@ -1,7 +1,7 @@
 extern crate std;
 
 use super::*;
-use crate::{maximum_edition_bytes, maximum_image_bytes, maximum_intent_bytes, scalar};
+use crate::{authority, maximum_edition_bytes, maximum_image_bytes, maximum_intent_bytes, scalar};
 use std::{format, string::String, vec, vec::Vec};
 
 fn checked(test: impl FnOnce() + Send + 'static) {

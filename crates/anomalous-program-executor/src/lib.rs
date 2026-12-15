@@ -6,8 +6,8 @@
 //! This is not a native-integrated or full-corpus-qualified NIL interpreter.
 //! Production entries require whole-edition admission. The opt-in host conformance
 //! entry accepts a distinct raw validation witness, never a production package.
-//! Storage, dispatch and output are bounded; the only effect is an explicit,
-//! witness-bound console sink.
+//! Storage, dispatch and output are bounded. Effects use a witness-bound
+//! console sink or an explicitly supplied host monotonic clock provider.
 
 use anomalous_native_runtime::{maximum_write_bytes, validate_console_text};
 use anomalous_program_manifest::{
@@ -152,6 +152,33 @@ pub trait console_sink {
     /// Acknowledge the complete request or return refusal. The executor never
     /// retries. Refusal does not promise rollback of effects inside the sink.
     fn write(&mut self, request: console_request<'_>) -> Result<(), service_error>;
+}
+
+/// A clock read authorized for this immutable edition in a single execution.
+#[cfg(not(target_os = "none"))]
+pub struct clock_request {
+    edition_identity: [u8; 32],
+    sequence: usize,
+}
+
+#[cfg(not(target_os = "none"))]
+impl clock_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    /// One-based count of clock requests attempted in this execution.
+    pub const fn sequence(&self) -> usize {
+        self.sequence
+    }
+}
+
+/// Explicit host provider for the admitted monotonic clock service.
+#[cfg(not(target_os = "none"))]
+pub trait monotonic_clock {
+    /// Return a signed millisecond sample or refuse. Samples must be
+    /// nondecreasing within the execution. A failed read is never retried.
+    fn read(&mut self, request: clock_request) -> Result<i64, service_error>;
 }
 
 #[derive(Clone, Copy)]

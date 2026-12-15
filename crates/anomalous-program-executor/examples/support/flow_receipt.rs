@@ -1,7 +1,10 @@
 use anomalous_program_executor::{console_request, console_sink, execution, flow, service_error};
 use anomalous_program_flow::program;
 use anomalous_program_manifest::{error, maximum_edition_bytes};
-use std::{fmt::Write, io::Read};
+use std::{
+    fmt::{self, Write},
+    io::Read,
+};
 
 #[path = "source_debug.rs"]
 mod source_debug;
@@ -45,13 +48,26 @@ pub(super) fn input_with_limit(
 }
 
 pub(super) fn refused(status: &str, error: error) {
+    refused_with_fields(status, error, format_args!(""));
+}
+
+pub(super) fn refused_with_fields(status: &str, error: error, fields: fmt::Arguments<'_>) {
     println!(
-        "{{\"status\":\"{status}\",\"result\":null,\"error\":\"{}\",\"output_hex\":\"\",\"instructions\":0,\"console_calls\":0,\"output_bytes\":0,\"source_debug\":[],\"f64_literals\":[]}}",
+        "{{\"status\":\"{status}\",\"result\":null,\"error\":\"{}\",\"output_hex\":\"\",\"instructions\":0,\"console_calls\":0,\"output_bytes\":0,\"source_debug\":[],\"f64_literals\":[]{fields}}}",
         error.as_str()
     );
 }
 
 pub(super) fn report(program: &program<'_>, result: execution, output: &recorder) {
+    report_with_fields(program, result, output, format_args!(""));
+}
+
+pub(super) fn report_with_fields(
+    program: &program<'_>,
+    result: execution,
+    output: &recorder,
+    fields: fmt::Arguments<'_>,
+) {
     let metadata = source_debug::snapshot(program);
     let f64_literals = typed_scalars::snapshot(program);
     let (status, returned, error) = match result.outcome {
@@ -67,7 +83,7 @@ pub(super) fn report(program: &program<'_>, result: execution, output: &recorder
         write!(output_hex, "{byte:02x}").expect("write to String");
     }
     println!(
-        "{{\"status\":\"{status}\",\"result\":{returned},\"error\":{error},\"output_hex\":\"{output_hex}\",\"instructions\":{},\"console_calls\":{},\"output_bytes\":{},\"source_debug\":{metadata},\"f64_literals\":{f64_literals}}}",
+        "{{\"status\":\"{status}\",\"result\":{returned},\"error\":{error},\"output_hex\":\"{output_hex}\",\"instructions\":{},\"console_calls\":{},\"output_bytes\":{},\"source_debug\":{metadata},\"f64_literals\":{f64_literals}{fields}}}",
         result.statistics.instructions,
         result.statistics.console_calls,
         result.statistics.output_bytes

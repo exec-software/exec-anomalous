@@ -5,7 +5,11 @@ use super::{
     binary, console_sink, error, execution, maximum_output_bytes, narrow, publish_console,
     publish_decoded_console, statistics,
 };
+#[cfg(not(target_os = "none"))]
+use super::{clock_request, monotonic_clock};
 use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
+#[cfg(not(target_os = "none"))]
+use anomalous_program_manifest::authority;
 
 mod array;
 use array::{array_arena, array_handle};
@@ -71,6 +75,22 @@ impl Default for limits {
             instructions: maximum_steps,
             frames: maximum_frames,
             output_bytes: maximum_output_bytes,
+        }
+    }
+}
+
+pub(crate) struct services<'a, S> {
+    pub(crate) sink: &'a mut S,
+    #[cfg(not(target_os = "none"))]
+    pub(crate) clock: Option<&'a mut dyn monotonic_clock>,
+}
+
+impl<'a, S> services<'a, S> {
+    pub(crate) fn console(sink: &'a mut S) -> Self {
+        Self {
+            sink,
+            #[cfg(not(target_os = "none"))]
+            clock: None,
         }
     }
 }
@@ -299,7 +319,7 @@ impl<'a> execution_workspace<'a> {
         identity: [u8; 32],
         granted: u64,
         budget: limits,
-        sink: &mut impl console_sink,
+        services: services<'_, impl console_sink>,
     ) -> Result<i64, error> {
         if budget.instructions > maximum_steps
             || budget.frames > maximum_frames
@@ -308,6 +328,13 @@ impl<'a> execution_workspace<'a> {
             return Err(error::invalid_limits);
         }
         self.call(program, program.main(), 0, budget, None)?;
+        let services {
+            sink,
+            #[cfg(not(target_os = "none"))]
+            mut clock,
+        } = services;
+        #[cfg(not(target_os = "none"))]
+        let (mut clock_reads, mut last_clock_sample) = (0, None);
         loop {
             let current = self.current()?;
             let function = program
@@ -456,6 +483,29 @@ impl<'a> execution_workspace<'a> {
                             Some(payload),
                         )?))?;
                     }
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::monotonic_clock_read => {
+                    if granted & authority::monotonic_clock_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = clock.as_deref_mut().ok_or(error::service)?;
+                    // At most one read is attempted per dispatched instruction.
+                    clock_reads += 1;
+                    let sample = provider
+                        .read(clock_request {
+                            edition_identity: identity,
+                            sequence: clock_reads,
+                        })
+                        .map_err(|_| error::service)?;
+                    if last_clock_sample.is_some_and(|last| sample < last) {
+                        return Err(error::service);
+                    }
+                    last_clock_sample = Some(sample);
+                    self.push(value::integer(sample))?;
                 }
                 operation::record_new(layout) => {
                     if self.depth == maximum_values {
@@ -823,9 +873,9 @@ fn value_kind(value: value<'_>) -> kind {
 }
 
 /// Execute only a validated control-flow witness.
-/// Every return, arithmetic error, policy
-/// refusal or service refusal clears the internal frame/value storage. Earlier
-/// acknowledged sink effects remain committed; there is no automatic retry.
+/// A reached clock read returns a service refusal through this entry.
+/// Every outcome clears the internal frame/value storage. Earlier acknowledged
+/// sink effects remain committed, and failed requests stop dispatch.
 pub fn execute<'a>(
     admitted: &admitted_program<'a, '_>,
     budget: limits,
@@ -838,7 +888,30 @@ pub fn execute<'a>(
         admitted.granted_services(),
         budget,
         workspace,
-        sink,
+        services::console(sink),
+    )
+}
+
+/// Execute an admitted host witness with a supplied monotonic clock. The
+/// provider is consulted only on a reached, authorized clock instruction.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_clock<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    clock: &mut impl monotonic_clock,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            sink,
+            clock: Some(clock),
+        },
     )
 }
 
@@ -850,10 +923,10 @@ pub(crate) fn execute_checked<'a>(
     granted: u64,
     budget: limits,
     workspace: &mut execution_workspace<'a>,
-    sink: &mut impl console_sink,
+    services: services<'_, impl console_sink>,
 ) -> execution {
     workspace.clear();
-    let outcome = workspace.run(program, identity, granted, budget, sink);
+    let outcome = workspace.run(program, identity, granted, budget, services);
     let result = execution {
         outcome,
         statistics: workspace.stats,
