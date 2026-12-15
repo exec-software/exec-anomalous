@@ -37,6 +37,8 @@ pub mod authority {
     pub const entropy_read: u64 = 1 << 5;
     #[cfg(not(target_os = "none"))]
     pub const file_time: u64 = 1 << 6;
+    /// Read the single setup snapshot attached to a profile-55 launch.
+    pub const setup_state_read: u64 = 1 << 7;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;

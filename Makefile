@@ -1,4 +1,5 @@
 .PHONY: native-setup-inspect native-setup-image native-setup-smoke
+.PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
@@ -167,6 +168,15 @@ native-setup-image:
 
 native-setup-smoke:
 	cargo xtask smoke-native-setup
+
+native-setup-state-inspect:
+	cargo xtask native-setup-state-inspect
+
+native-setup-state-image:
+	cargo xtask build-native-setup-state
+
+native-setup-state-smoke:
+	cargo xtask smoke-native-setup-state
 
 native-execution-inspect:
 	cargo xtask native-execution-inspect
@@ -597,6 +607,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_execution_test -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_state -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_state_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

@@ -13,7 +13,7 @@ use super::{
 #[cfg(not(target_os = "none"))]
 use anomalous_program_flow::file_time_form;
 use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 use anomalous_program_manifest::authority;
 
 mod array;
@@ -54,6 +54,38 @@ pub const maximum_array_elements: usize = 1024;
 /// Mutable records retain descriptors and typed fields for one run.
 pub const maximum_records: usize = 128;
 pub const maximum_record_fields: usize = 1024;
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub const maximum_setup_state_bytes: usize = 4096;
+
+/// A single authorized snapshot read for this running edition.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub struct setup_state_request {
+    edition_identity: [u8; 32],
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+impl setup_state_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    pub const fn sequence(&self) -> usize {
+        1
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub trait setup_state_provider {
+    /// Return the full snapshot, including a zero-length snapshot, or None
+    /// when the launch's state is absent.
+    fn read(
+        &mut self,
+        request: setup_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, super::service_error>;
+}
+
 /// Program-owned scalar allocation descriptors are charged for a full run.
 #[cfg(not(target_os = "none"))]
 pub const maximum_memory_allocations: usize = 128;
@@ -117,6 +149,8 @@ pub(crate) struct services<'a, S> {
     entropy: Option<&'a mut dyn entropy_provider>,
     #[cfg(not(target_os = "none"))]
     file: Option<file::scoped_provider<'a>>,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+    setup_state: Option<&'a mut dyn setup_state_provider>,
 }
 
 impl<'a, S> services<'a, S> {
@@ -131,6 +165,8 @@ impl<'a, S> services<'a, S> {
             entropy: None,
             #[cfg(not(target_os = "none"))]
             file: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            setup_state: None,
         }
     }
 
@@ -581,6 +617,8 @@ impl<'a> execution_workspace<'a> {
             entropy,
             #[cfg(not(target_os = "none"))]
             file,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            mut setup_state,
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
@@ -974,6 +1012,29 @@ impl<'a> execution_workspace<'a> {
                                 .request(arguments, &mut self.text, &mut self.arrays)?;
                         self.push(value::array(handle))?;
                     }
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+                operation::setup_state_read { layout } => {
+                    if granted & authority::setup_state_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    // Consume the configured provider before dispatch so a
+                    // second call cannot produce another effect in this task.
+                    let provider = setup_state.take().ok_or(error::service)?;
+                    let payload = read_setup_state(provider, identity, &mut self.text)?
+                        .map(value::computed_text);
+                    let name = if payload.is_some() { "Some" } else { "None" };
+                    let variant = program
+                        .enum_layouts()
+                        .get(usize::from(layout))
+                        .and_then(|item| item.variants().iter().position(|item| item.name == name))
+                        .ok_or(error::invalid_state)? as u8;
+                    self.push(value::enumeration(enum_value::new(
+                        program, layout, variant, payload,
+                    )?))?;
                 }
                 operation::array_len => {
                     let value::array(handle) = self.pop()? else {
@@ -1596,7 +1657,49 @@ pub fn execute_with_file<'a>(
     )
 }
 
-// Both public entry points require their own unforgeable witness. Keep this
+/// Execute a validated witness with an explicit setup snapshot provider.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+pub fn execute_with_setup_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl setup_state_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            setup_state: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+fn read_setup_state(
+    provider: &mut dyn setup_state_provider,
+    edition_identity: [u8; 32],
+    text: &mut text_arena,
+) -> Result<Option<text_span>, error> {
+    let mut bytes = [0; maximum_setup_state_bytes];
+    let length = provider
+        .read(setup_state_request { edition_identity }, &mut bytes)
+        .map_err(|_| error::service)?;
+    length
+        .map(|length| {
+            let raw = bytes.get(..length).ok_or(error::service)?;
+            // NIL's file adapter preserves bytes. The consuming JSON parser
+            // owns encoding validation and its typed malformed-state result.
+            text.copy_bytes(raw)
+        })
+        .transpose()
+}
+
+// Public entry points require their own unforgeable witness. Keep this
 // plan-taking implementation private to the crate: a plan is not admission.
 pub(crate) fn execute_checked<'a>(
     program: &program<'a>,

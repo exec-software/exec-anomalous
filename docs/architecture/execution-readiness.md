@@ -16,14 +16,27 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter setup state (2026-12-15)
+
+The default-off profile-55 guest gives the shared Matrix `setup:get` code
+one read from its task-bound `setup.json` snapshot. One sealed edition
+matches the exact 113-byte Linux first-run response and the exact 171-byte
+saved-state response. Malformed and empty snapshots return the application's
+error without output. Withholding either the snapshot grant or the console
+grant stops admission before dispatch. Task retirement releases both
+retained sources. Persistent application storage and renderer hosting
+remain native integration work.
+[ADR 0174](../adr/0174-qualify-scoped-native-antimatter-setup-state.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Setup%20State%20Log.md)
+
 ## Native Antimatter first-run setup response (2026-12-15)
 
 The default-off profile-54 guest runs the shared Matrix setup
 paragraphs with a scoped absent-state fixture and matches the exact
 113-byte Linux response. It verifies typed JSON Boolean handling,
 invalid-state results, console ceiling denial and task retirement.
-The complete Antimatter service and renderer still require their
-native state and platform bindings.
+The profile-55 proof carries the same setup path onto the native snapshot
+service.
 [ADR 0173](../adr/0173-qualify-the-first-native-antimatter-setup-response.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Setup%20Log.md)
 

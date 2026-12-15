@@ -6,6 +6,7 @@ pub const magic: &[u8; 8] = b"ANXRPT01";
 pub const version: u16 = 1;
 pub const output_budget: u64 = 256;
 pub const setup_fuel: u64 = 2048;
+const setup_state_authority: u64 = 1 << 7;
 
 pub mod offset {
     pub const version: usize = 8;
@@ -119,17 +120,29 @@ pub struct report<'a> {
     bytes: &'a [u8],
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum profile {
+    scalar,
+    setup,
+    setup_state,
+}
+
 impl<'a> report<'a> {
     pub fn decode(bytes: &'a [u8]) -> Result<Self, report_error> {
-        Self::decode_for(bytes, false)
+        Self::decode_for(bytes, profile::scalar)
     }
 
     /// Check a receipt from the separately selected typed setup vessel.
     pub fn decode_setup(bytes: &'a [u8]) -> Result<Self, report_error> {
-        Self::decode_for(bytes, true)
+        Self::decode_for(bytes, profile::setup)
     }
 
-    fn decode_for(bytes: &'a [u8], setup: bool) -> Result<Self, report_error> {
+    /// Check a typed setup receipt under the explicit state-read ceiling.
+    pub fn decode_setup_state(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, profile::setup_state)
+    }
+
+    fn decode_for(bytes: &'a [u8], selected: profile) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
             || u16::from_le_bytes(bytes[8..10].try_into().unwrap()) != version
@@ -139,12 +152,12 @@ impl<'a> report<'a> {
             return Err(report_error);
         }
         let value = Self { bytes };
-        let valid_fuel = if setup {
-            value.fuel() == setup_fuel
-        } else {
-            matches!(value.fuel(), 2 | 64)
+        let (valid_fuel, allowed_ceiling) = match selected {
+            profile::scalar => (matches!(value.fuel(), 2 | 64), 1),
+            profile::setup => (value.fuel() == setup_fuel, 1),
+            profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
         };
-        if value.ceiling() > 1
+        if value.ceiling() & !allowed_ceiling != 0
             || !valid_fuel
             || !(1..=66_208).contains(&value.image_length())
             || value.read_bytes() != value.image_length()
@@ -174,13 +187,15 @@ impl<'a> report<'a> {
                     || value.edition_length() >= value.image_length()
                     || value.required_services() & !value.ceiling() != 0
                     || value.required_services() != value.granted_services()
+                    || (selected == profile::setup_state
+                        && value.required_services() & setup_state_authority == 0)
                     || value.instructions() > value.fuel()
                     || value.line() > value.edition_length()
                     || value.console_calls() > value.instructions()
                     || value.console_bytes() > output_budget
                     || value.console_calls() > value.console_bytes()
                     || (value.console_calls() == 0 && value.console_bytes() != 0)
-                    || (value.console_calls() != 0 && value.granted_services() == 0)
+                    || (value.console_calls() != 0 && value.granted_services() & 1 == 0)
                 {
                     return Err(report_error);
                 }
@@ -192,10 +207,11 @@ impl<'a> report<'a> {
                         return Err(report_error);
                     }
                 } else {
-                    let execution = if setup {
-                        reason::setup_execution(value.reason())
-                    } else {
-                        reason::execution(value.reason())
+                    let execution = match selected {
+                        profile::scalar => reason::execution(value.reason()),
+                        profile::setup | profile::setup_state => {
+                            reason::setup_execution(value.reason())
+                        }
                     };
                     if execution.is_none()
                         || value.word64(offset::result) != 0
@@ -348,5 +364,29 @@ mod tests {
         assert!(report::decode(&bytes).is_err());
         put32(&mut bytes, offset::reason, reason::invalid_state);
         assert!(report::decode(&bytes).is_ok());
+
+        put32(&mut bytes, offset::fuel, setup_fuel as u32);
+        let state_mask = setup_state_authority as u32;
+        for offset in [
+            offset::ceiling,
+            offset::required_services,
+            offset::granted_services,
+        ] {
+            put32(&mut bytes, offset, state_mask);
+        }
+        assert!(report::decode_setup_state(&bytes).is_ok());
+        assert!(report::decode_setup(&bytes).is_err());
+        for offset in [offset::console_calls, offset::console_bytes] {
+            put32(&mut bytes, offset, 1);
+        }
+        assert!(report::decode_setup_state(&bytes).is_err());
+        for offset in [
+            offset::ceiling,
+            offset::required_services,
+            offset::granted_services,
+        ] {
+            put32(&mut bytes, offset, state_mask | 1);
+        }
+        assert!(report::decode_setup_state(&bytes).is_ok());
     }
 }

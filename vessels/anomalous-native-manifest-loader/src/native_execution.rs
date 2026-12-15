@@ -4,13 +4,21 @@ use super::{native_console, put_u32, put_u64};
 use anomalous_native_runtime::{
     console_writer, execution_report as wire, program_descriptor, service,
 };
+#[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
+use anomalous_program_executor::flow::execute;
+#[cfg(feature = "native_setup_state")]
+use anomalous_program_executor::flow::execute_with_setup_state as execute;
 #[cfg(feature = "native_setup")]
-use anomalous_program_executor::flow::{execute, execution_workspace, limits};
+use anomalous_program_executor::flow::{execution_workspace, limits};
 use anomalous_program_executor::{console_request, console_sink, error, service_error};
 #[cfg(not(feature = "native_setup"))]
 use anomalous_program_executor::{execute, limits};
 #[cfg(feature = "native_setup")]
-use anomalous_program_flow::{admitted_program, setup_response};
+use anomalous_program_flow::admitted_program;
+#[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
+use anomalous_program_flow::setup_response;
+#[cfg(feature = "native_setup_state")]
+use anomalous_program_flow::setup_response::state as setup_response;
 #[cfg(not(feature = "native_setup"))]
 use anomalous_program_manifest::{admit, admitted_edition};
 use anomalous_program_manifest::{authority, error as manifest_error};
@@ -23,7 +31,10 @@ pub(super) struct policy {
 }
 
 impl policy {
-    pub(super) fn from_startup(startup: &program_descriptor) -> Self {
+    pub(super) fn from_startup(
+        startup: &program_descriptor,
+        #[cfg(feature = "native_setup_state")] state_granted: bool,
+    ) -> Self {
         let grants = startup.granted_services();
         assert_eq!(
             grants,
@@ -34,6 +45,13 @@ impl policy {
         } else {
             0
         };
+        #[cfg(feature = "native_setup_state")]
+        let ceiling = ceiling
+            | if state_granted {
+                authority::setup_state_read
+            } else {
+                0
+            };
         let fuel = match startup.arguments() {
             #[cfg(not(feature = "native_setup"))]
             b"fuel=64" => 64,
@@ -76,7 +94,7 @@ pub(super) fn run(
     report: &mut [u8],
     scratch: &mut [u8],
     (read_calls, read_bytes): (u64, u64),
-    #[cfg(feature = "native_setup")] workspace_storage: &mut [u8],
+    #[cfg(feature = "native_setup")] arenas: super::setup_storage::arenas<'_>,
 ) {
     assert_eq!(report.len(), wire::report_bytes);
     assert!(scratch.len() >= wire::output_budget as usize);
@@ -94,7 +112,7 @@ pub(super) fn run(
     put_u32(report, wire::offset::fuel, policy.fuel as u32);
 
     #[cfg(feature = "native_setup")]
-    let (validation_storage, execution_storage) = super::setup_storage::split(workspace_storage);
+    let (validation_storage, execution_storage) = super::setup_storage::split(arenas.workspaces);
     #[cfg(feature = "native_setup")]
     let admission = setup_response::admit(
         image,
@@ -123,6 +141,8 @@ pub(super) fn run(
         scratch,
         #[cfg(feature = "native_setup")]
         super::setup_storage::execution(execution_storage),
+        #[cfg(feature = "native_setup_state")]
+        arenas.state,
     );
 }
 
@@ -137,6 +157,7 @@ fn execute_admitted<'a>(
     report: &mut [u8],
     scratch: &mut [u8],
     #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
+    #[cfg(feature = "native_setup_state")] state: super::native_setup_state::transport<'_>,
 ) {
     let mut sink = scoped_console {
         identity: witness.identity(),
@@ -161,6 +182,8 @@ fn execute_admitted<'a>(
         #[cfg(feature = "native_setup")]
         workspace,
         &mut sink,
+        #[cfg(feature = "native_setup_state")]
+        &mut state.bind(witness.identity()),
     );
     assert_eq!(execution.edition_identity, witness.identity());
     assert_eq!(execution.statistics.output_bytes, sink.bytes);

@@ -25,12 +25,17 @@ pub use edition::{
 };
 pub use program_startup::{
     granted_handle, maximum_arena_bytes, maximum_edition_bytes, minimum_arena_bytes,
-    program_descriptor, program_startup_error, program_startup_size, service,
+    program_descriptor, program_startup_error, program_startup_size, service, setup_state_grant,
+    setup_state_launch, setup_state_startup_size,
 };
 pub use startup::{arena_byte_count, startup_descriptor, startup_error, startup_size};
 
 /// Read monotonic milliseconds through the opt-in ANPG program gate.
 pub const program_monotonic_clock_operation: u64 = 3;
+/// Read the one setup-state snapshot through the opt-in ANPG v2 program gate.
+pub const program_setup_state_read_operation: u64 = 6;
+/// A single state transfer fits the existing all-or-nothing user-copy limit.
+pub const setup_state_read_bytes: usize = 4096;
 
 /// Experimental ANPG register-gate results. These preserve the native packet
 /// gate's numeric conventions; they are not the separate `rite_status` wire
@@ -42,4 +47,6 @@ pub mod program_status {
     pub const invalid: u64 = 4;
     pub const closed: u64 = 5;
     pub const unavailable: u64 = 6;
+    /// A valid setup-state read found no retained entry and committed no bytes.
+    pub const absent: u64 = 7;
 }

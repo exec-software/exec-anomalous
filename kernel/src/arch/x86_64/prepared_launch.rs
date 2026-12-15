@@ -588,8 +588,9 @@ impl prepared_launch {
         let execution = false;
         #[cfg(feature = "native_setup_test")]
         let setup = self.arena_base.is_some()
-            && self.arena_kind == Some(super::arena_profile::arena_profile::setup)
-            && self.expected_code_pages == super::arena_profile::setup_code_pages
+            && self.arena_kind.is_some_and(|profile| {
+                profile.is_setup() && self.expected_code_pages == profile.code_pages()
+            })
             && !workspace
             && !mixed_workspace;
         #[cfg(not(feature = "native_setup_test"))]

@@ -43,6 +43,8 @@ native_manifest_test = ["native_runtime_test"]
 native_execution_test = ["native_manifest_test"]
 # Execute the bounded compiler-produced Antimatter setup witness.
 native_setup_test = ["native_execution_test"]
+# Bind the admitted setup program to one retained, read-only snapshot.
+native_setup_state_test = ["native_setup_test"]
 native_durable_test = ["native_document_test"]
 native_repeated_editor_test = ["native_durable_test"]
 native_durable_failure_test = ["native_durable_test"]
