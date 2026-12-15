@@ -325,18 +325,39 @@ impl<'a> execution_workspace<'a> {
     }
 
     #[cfg(not(target_os = "none"))]
-    fn release_memory(&mut self, base: memory::handle) -> Result<(), error> {
-        let floor = self.current()?.floor;
+    fn release_memory(&mut self, index: usize, base: memory::handle) -> Result<(), error> {
+        let frame = self.frames[..self.frame_count]
+            .get_mut(index)
+            .ok_or(error::invalid_state)?;
         let aliases = |item: value<'a>| matches!(item, value::memory(other) if other.aliases(base));
-        if self.values[floor..self.depth].iter().copied().any(aliases) {
+        if self.values[..self.depth].iter().copied().any(aliases) {
             return Err(error::invalid_state);
         }
         self.memory.release(base)?;
-        for local in &mut self.current_mut()?.locals {
+        for local in &mut frame.locals {
             if local.is_some_and(aliases) {
                 *local = None;
             }
         }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn retire_owned_scope(&mut self, index: usize) -> Result<(), error> {
+        let state = self.frames[..self.frame_count]
+            .get(index)
+            .ok_or(error::invalid_state)?
+            .memory;
+        if state.scope.is_none() || state.owned.is_some() != state.owner_local.is_some() {
+            return Err(error::invalid_state);
+        }
+        if let Some(base) = state.owned {
+            self.release_memory(index, base)?;
+        }
+        let state = &mut self.frames[index].memory;
+        state.scope = None;
+        state.owned = None;
+        state.owner_local = None;
         Ok(())
     }
 
@@ -443,15 +464,32 @@ impl<'a> execution_workspace<'a> {
             self.line = payload.line;
             return Err(error::unhandled_fault);
         };
-        let target = &mut self.frames[index];
-        if !(target.floor..=self.depth).contains(&region.height) {
+        let target = &self.frames[index];
+        if !(target.floor..=self.depth).contains(&region.height)
+            || region
+                .owned_scope
+                .is_some_and(|scope| target.memory.scope != Some(scope))
+            || self.frames[..self.frame_count]
+                .iter()
+                .any(|frame| frame.memory.raw.is_some())
+        {
             return Err(error::invalid_state);
         }
-        target.faults.unwind(region)?;
-        self.frames[index + 1..self.frame_count].fill(frame::empty());
-        self.frame_count = index + 1;
+        // Drop the transient operand suffix before revoking its allocations.
+        // Release still checks every operand in the retained prefix.
         self.values[region.height..self.depth].fill(value::integer(0));
         self.depth = region.height;
+        for retired in (index + 1..self.frame_count).rev() {
+            if self.frames[retired].memory.scope.is_some() {
+                self.retire_owned_scope(retired)?;
+            }
+        }
+        if region.owned_scope.is_none() && self.frames[index].memory.scope.is_some() {
+            self.retire_owned_scope(index)?;
+        }
+        self.frames[index].faults.unwind(region)?;
+        self.frames[index + 1..self.frame_count].fill(frame::empty());
+        self.frame_count = index + 1;
         self.pc = region.landing;
         Ok(())
     }
@@ -875,7 +913,7 @@ impl<'a> execution_workspace<'a> {
                     value::array(handle) => self.arrays.release(handle)?,
                     #[cfg(not(target_os = "none"))]
                     value::memory(handle) if self.current()?.memory.raw == Some(handle) => {
-                        self.release_memory(handle)?;
+                        self.release_memory(self.frame_count - 1, handle)?;
                         self.current_mut()?.memory.raw = None;
                     }
                     _ => return Err(error::invalid_state),
@@ -901,29 +939,26 @@ impl<'a> execution_workspace<'a> {
                 }
                 #[cfg(not(target_os = "none"))]
                 operation::own_leave => {
-                    let state = self.current()?.memory;
-                    if state.scope.is_none() || state.owned.is_some() != state.owner_local.is_some()
-                    {
+                    let frame = self.current()?;
+                    let scope = frame.memory.scope.ok_or(error::invalid_state)?;
+                    if frame.faults.retains_scope(scope) {
                         return Err(error::invalid_state);
                     }
-                    if let Some(base) = state.owned {
-                        self.release_memory(base)?;
-                    }
-                    let state = &mut self.current_mut()?.memory;
-                    state.scope = None;
-                    state.owned = None;
-                    state.owner_local = None;
+                    self.retire_owned_scope(self.frame_count - 1)?;
                 }
                 #[cfg(not(target_os = "none"))]
-                operation::own_alloc => {
+                operation::own_alloc | operation::own_alloc_byte => {
                     let state = self.current()?.memory;
                     if state.scope.is_none() || state.owned.is_some() {
                         return Err(error::invalid_state);
                     }
                     let count = self.integer()?;
-                    let handle = self
-                        .memory
-                        .allocate(count, memory::storage_kind::owned_integer)?;
+                    let storage = if matches!(instruction.operation, operation::own_alloc_byte) {
+                        memory::storage_kind::owned_byte
+                    } else {
+                        memory::storage_kind::owned_integer
+                    };
+                    let handle = self.memory.allocate(count, storage)?;
                     self.current_mut()?.memory.owned = Some(handle);
                     self.push(value::memory(handle))?;
                 }
@@ -969,9 +1004,9 @@ impl<'a> execution_workspace<'a> {
                 }
                 #[cfg(not(target_os = "none"))]
                 operation::pointer_write => {
-                    let number = self.integer()?;
+                    let item = self.pop()?;
                     let pointer = self.owned_pointer()?;
-                    self.memory.write_pointer(pointer, number)?;
+                    self.memory.write_pointer(pointer, item)?;
                 }
                 operation::load(index) => {
                     let item = self
@@ -1053,7 +1088,13 @@ impl<'a> execution_workspace<'a> {
                         return Err(error::invalid_state);
                     }
                     let height = self.depth;
-                    self.current_mut()?.faults.enter(region, landing, height)?;
+                    let frame = self.current_mut()?;
+                    if frame.memory.raw.is_some() {
+                        return Err(error::invalid_state);
+                    }
+                    frame
+                        .faults
+                        .enter(region, landing, height, frame.memory.scope)?;
                 }
                 #[cfg(not(target_os = "none"))]
                 operation::fault_leave(region) => self.current_mut()?.faults.leave(region)?,

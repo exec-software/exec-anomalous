@@ -14,6 +14,15 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Bounded ownership during faults (2026-12-15)
+
+Host profile 44 runs unchanged `faults-and-ownership.matrix` with owned
+byte pointers, typed fault unwind, ordered maps and scoped time
+services. Raw conformance reaches 35 of 45 invocations across 28 of 38
+roots. All 45 unchanged editions still refuse packaged admission.
+[ADR 0162](../adr/0162-qualify-bounded-nil-fault-ownership.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20NIL%20Fault%20Ownership%20Log.md)
+
 ## Bounded maps and time services (2026-12-15)
 
 Host profile 43 runs the unchanged parallel-time editions with ordered

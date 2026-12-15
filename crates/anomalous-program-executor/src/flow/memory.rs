@@ -1,13 +1,14 @@
 //! Host program-owned scalar storage. Handles name a live descriptor and
 //! element offset. The arena never exposes an address or reuses a slot.
 
-use super::{error, kind, maximum_memory_allocations, maximum_memory_cells};
+use super::{error, kind, maximum_memory_allocations, maximum_memory_cells, value};
 
 const _: () = assert!(anomalous_program_flow::maximum_owned_scopes == 1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum storage_kind {
     owned_integer,
+    owned_byte,
     byte_buffer,
 }
 
@@ -22,6 +23,7 @@ impl handle {
     pub(super) const fn kind(self) -> kind {
         match self.storage {
             storage_kind::owned_integer => kind::pointer_integer,
+            storage_kind::owned_byte => kind::pointer_byte,
             storage_kind::byte_buffer => kind::buffer_byte,
         }
     }
@@ -130,7 +132,7 @@ impl arena {
     }
 
     pub(super) fn pointer_add(&self, pointer: handle, delta: i64) -> Result<handle, error> {
-        let descriptor = self.get(pointer, storage_kind::owned_integer)?;
+        let descriptor = self.pointer_descriptor(pointer)?;
         let offset = (pointer.offset as i64)
             .checked_add(delta)
             .and_then(|offset| usize::try_from(offset).ok())
@@ -139,8 +141,17 @@ impl arena {
         Ok(handle { offset, ..pointer })
     }
 
+    fn pointer_descriptor(&self, pointer: handle) -> Result<descriptor, error> {
+        match pointer.storage {
+            storage_kind::owned_integer | storage_kind::owned_byte => {
+                self.get(pointer, pointer.storage)
+            }
+            storage_kind::byte_buffer => Err(error::invalid_state),
+        }
+    }
+
     fn pointer_address(&self, pointer: handle) -> Result<usize, error> {
-        let descriptor = self.get(pointer, storage_kind::owned_integer)?;
+        let descriptor = self.pointer_descriptor(pointer)?;
         if pointer.offset == descriptor.length {
             return Err(error::array_bounds);
         }
@@ -151,7 +162,12 @@ impl arena {
         Ok(self.cells[self.pointer_address(pointer)?])
     }
 
-    pub(super) fn write_pointer(&mut self, pointer: handle, number: i64) -> Result<(), error> {
+    pub(super) fn write_pointer(&mut self, pointer: handle, item: value<'_>) -> Result<(), error> {
+        let number = match (pointer.storage, item) {
+            (storage_kind::owned_integer, value::integer(number)) => number,
+            (storage_kind::owned_byte, value::byte(byte)) => i64::from(byte),
+            _ => return Err(error::invalid_state),
+        };
         let address = self.pointer_address(pointer)?;
         self.cells[address] = number;
         Ok(())
@@ -202,6 +218,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn owned_bytes_use_typed_writes_and_scrub_every_released_cell() {
+        let mut arena = arena::new();
+        let base = arena.allocate(2, storage_kind::owned_byte).unwrap();
+        let last = arena.pointer_add(base, 1).unwrap();
+        let one_past = arena.pointer_add(last, 1).unwrap();
+        assert_eq!(last.kind(), kind::pointer_byte);
+        assert_eq!(arena.pointer_add(one_past, -1), Ok(last));
+        assert_eq!(arena.read_pointer(one_past), Err(error::array_bounds));
+        assert_eq!(arena.read_byte(last, 0), Err(error::invalid_state));
+        arena.write_pointer(base, value::byte(128)).unwrap();
+        arena.write_pointer(last, value::byte(255)).unwrap();
+        assert_eq!(
+            arena.write_pointer(last, value::integer(2)),
+            Err(error::invalid_state)
+        );
+        assert_eq!(arena.read_pointer(base), Ok(128));
+        assert_eq!(arena.read_pointer(last), Ok(255));
+        arena.release(base).unwrap();
+        assert_eq!(arena.read_pointer(last), Err(error::buffer_released));
+        assert_eq!(&arena.cells[..2], &[0, 0]);
+    }
+
+    #[test]
     fn offset_handles_keep_identity_and_never_revive_after_release() {
         let mut arena = arena::new();
         let base = arena.allocate(2, storage_kind::owned_integer).unwrap();
@@ -213,8 +252,13 @@ mod tests {
         assert_eq!(arena.pointer_add(base, -1), Err(error::array_bounds));
         assert_eq!(arena.read_pointer(end), Err(error::array_bounds));
 
-        arena.write_pointer(interior, i64::MIN).unwrap();
-        assert_eq!(arena.write_pointer(end, 7), Err(error::array_bounds));
+        arena
+            .write_pointer(interior, value::integer(i64::MIN))
+            .unwrap();
+        assert_eq!(
+            arena.write_pointer(end, value::integer(7)),
+            Err(error::array_bounds)
+        );
         assert_eq!(arena.read_pointer(interior), Ok(i64::MIN));
         assert_eq!(arena.release(interior), Err(error::invalid_state));
         arena.release(base).unwrap();
@@ -241,7 +285,7 @@ mod tests {
         let full = arena
             .allocate(maximum_memory_cells as i64, storage_kind::owned_integer)
             .unwrap();
-        arena.write_pointer(full, 42).unwrap();
+        arena.write_pointer(full, value::integer(42)).unwrap();
         assert_eq!(
             arena.allocate(1, storage_kind::byte_buffer),
             Err(error::array_limit)

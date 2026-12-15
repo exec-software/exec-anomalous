@@ -27,6 +27,7 @@ struct region {
     id: u16,
     floor: u16,
     saved: u16,
+    owned_scope: Option<u16>,
 }
 
 impl region {
@@ -34,6 +35,7 @@ impl region {
         id: 0,
         floor: 0,
         saved: 0,
+        owned_scope: None,
     };
 }
 
@@ -75,7 +77,18 @@ impl fault_state {
         self.depth == 0 && self.saved == 0 && !self.pending
     }
 
-    pub(super) fn enter(&mut self, id: u16, floor: usize) -> Result<(), error> {
+    pub(super) fn retains_scope(&self, scope: u16) -> bool {
+        self.regions[..self.depth]
+            .iter()
+            .any(|region| region.owned_scope == Some(scope))
+    }
+
+    pub(super) fn enter(
+        &mut self,
+        id: u16,
+        floor: usize,
+        owned_scope: Option<u16>,
+    ) -> Result<(), error> {
         let floor = u16::try_from(floor).map_err(|_| error::limit)?;
         if self.regions[..self.depth]
             .iter()
@@ -88,6 +101,7 @@ impl fault_state {
             id,
             floor,
             saved: self.saved,
+            owned_scope,
         };
         self.depth += 1;
         Ok(())
@@ -330,6 +344,7 @@ impl validation_workspace<'_> {
         };
         state.faults.leave(region.id)?;
         state.depth = floor;
+        state.unwind_owned_scope(region.owned_scope)?;
         state.faults.saved = region.saved;
         state.faults.pending = true;
         self.enqueue(landing, &state, profile)

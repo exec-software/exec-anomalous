@@ -694,7 +694,9 @@ fn lower_standard_instruction(
     text.put(format_args!("    {opcode}"))?;
     for index in 0..count {
         let value = rows.string()?;
-        if matches!((opcode, value), ("OWN_ALLOC", value) if value != "i64")
+        if (opcode == "OWN_ALLOC"
+            && value != "i64"
+            && !(profile.fault_ownership() && value == "u8"))
             || matches!((opcode, value), ("ALLOC", value) if value != "u8")
             || (profile.parallel_time()
                 && opcode == "NEW_ARRAY_LITERAL"

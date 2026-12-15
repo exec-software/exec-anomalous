@@ -626,6 +626,29 @@ pub fn validate_parallel_time<'a, 'w>(
     )
 }
 
+/// Validate typed faults and scoped owned storage against a service ceiling.
+pub fn validate_fault_ownership<'a, 'w>(
+    edition: &'a [u8],
+    ceiling: u64,
+    scratch: &'a mut [u8],
+    workspace: &'w mut validation_workspace<'a>,
+) -> Result<checked_edition<'a, 'w>, error> {
+    validate_with(
+        edition,
+        ceiling,
+        workspace,
+        crate::fault_ownership::derivation_profile,
+        |workspace, edition| {
+            crate::fault_ownership::parse(
+                edition,
+                scratch,
+                workspace,
+                validation_purpose::conformance,
+            )
+        },
+    )
+}
+
 fn validate_binary<'a, 'w>(
     edition: &'a [u8],
     ceiling: u64,

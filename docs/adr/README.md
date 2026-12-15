@@ -165,3 +165,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0159: Qualify bounded NIL typed faults](0159-qualify-bounded-nil-typed-faults.md) — Accepted experimental host profile 41 for nominal payloads, handlers and bounded unwind.
 - [0160: Qualify bounded NIL owned memory](0160-qualify-bounded-nil-owned-memory.md) — Accepted experimental host profile 42 for scoped storage, checked offsets and nominal record aliases.
 - [0161: Qualify bounded NIL maps and time services](0161-qualify-bounded-nil-parallel-time.md) — Accepted experimental host profile 43 for ordered integer maps and scoped wall-clock and sleep requests.
+- [0162: Qualify bounded NIL ownership during typed faults](0162-qualify-bounded-nil-fault-ownership.md) — Accepted experimental host profile 44 for owned byte pointers and scope retirement during fault unwind.

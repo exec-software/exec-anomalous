@@ -16,6 +16,7 @@ pub(super) struct region {
     id: u16,
     pub(super) landing: usize,
     pub(super) height: usize,
+    pub(super) owned_scope: Option<u16>,
     saved_slots: u32,
 }
 
@@ -55,7 +56,13 @@ impl frame_state {
         slots
     }
 
-    pub(super) fn enter(&mut self, id: u16, landing: usize, height: usize) -> Result<(), error> {
+    pub(super) fn enter(
+        &mut self,
+        id: u16,
+        landing: usize,
+        height: usize,
+        owned_scope: Option<u16>,
+    ) -> Result<(), error> {
         if self.region_count == maximum_fault_regions
             || self.regions[..self.region_count]
                 .iter()
@@ -68,10 +75,18 @@ impl frame_state {
             id,
             landing,
             height,
+            owned_scope,
             saved_slots: self.saved_slots(),
         });
         self.region_count += 1;
         Ok(())
+    }
+
+    pub(super) fn retains_scope(&self, scope: u16) -> bool {
+        self.regions[..self.region_count]
+            .iter()
+            .flatten()
+            .any(|region| region.owned_scope == Some(scope))
     }
 
     pub(super) fn leave(&mut self, id: u16) -> Result<(), error> {
