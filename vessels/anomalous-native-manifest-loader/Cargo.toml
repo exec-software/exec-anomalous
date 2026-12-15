@@ -16,6 +16,8 @@ bench = false
 anomalous-native-runtime.workspace = true
 anomalous-program-manifest.workspace = true
 anomalous-program-executor = { path = "../../crates/anomalous-program-executor", optional = true }
+anomalous-program-flow = { workspace = true, optional = true }
 
 [features]
 native_execution = ["dep:anomalous-program-executor"]
+native_setup = ["native_execution", "anomalous-program-executor/native_setup", "anomalous-program-flow/native_setup"]

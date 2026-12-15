@@ -1,13 +1,19 @@
-//! Profile-1 execution for the separate opt-in native vessel.
+//! Admitted execution for the separate opt-in native vessel.
 
 use super::{native_console, put_u32, put_u64};
 use anomalous_native_runtime::{
     console_writer, execution_report as wire, program_descriptor, service,
 };
-use anomalous_program_executor::{
-    console_request, console_sink, error, execute, limits, service_error,
-};
-use anomalous_program_manifest::{admit, admitted_edition, authority, error as manifest_error};
+#[cfg(feature = "native_setup")]
+use anomalous_program_executor::flow::{execute, execution_workspace, limits};
+use anomalous_program_executor::{console_request, console_sink, error, service_error};
+#[cfg(not(feature = "native_setup"))]
+use anomalous_program_executor::{execute, limits};
+#[cfg(feature = "native_setup")]
+use anomalous_program_flow::{admitted_program, setup_response};
+#[cfg(not(feature = "native_setup"))]
+use anomalous_program_manifest::{admit, admitted_edition};
+use anomalous_program_manifest::{authority, error as manifest_error};
 
 pub(super) use wire::report_bytes;
 
@@ -29,8 +35,12 @@ impl policy {
             0
         };
         let fuel = match startup.arguments() {
+            #[cfg(not(feature = "native_setup"))]
             b"fuel=64" => 64,
+            #[cfg(not(feature = "native_setup"))]
             b"fuel=2" => 2,
+            #[cfg(feature = "native_setup")]
+            b"fuel=2048" => wire::setup_fuel as usize,
             _ => panic!("native execution fuel argument"),
         };
         Self { ceiling, fuel }
@@ -66,6 +76,7 @@ pub(super) fn run(
     report: &mut [u8],
     scratch: &mut [u8],
     (read_calls, read_bytes): (u64, u64),
+    #[cfg(feature = "native_setup")] workspace_storage: &mut [u8],
 ) {
     assert_eq!(report.len(), wire::report_bytes);
     assert!(scratch.len() >= wire::output_budget as usize);
@@ -82,7 +93,17 @@ pub(super) fn run(
     put_u32(report, wire::offset::read_bytes, read_bytes as u32);
     put_u32(report, wire::offset::fuel, policy.fuel as u32);
 
-    let witness = match admit(image, policy.ceiling) {
+    #[cfg(feature = "native_setup")]
+    let (validation_storage, execution_storage) = super::setup_storage::split(workspace_storage);
+    #[cfg(feature = "native_setup")]
+    let admission = setup_response::admit(
+        image,
+        policy.ceiling,
+        super::setup_storage::validation(validation_storage),
+    );
+    #[cfg(not(feature = "native_setup"))]
+    let admission = admit(image, policy.ceiling);
+    let witness = match admission {
         Ok(witness) => witness,
         Err(failure) => {
             put_u32(
@@ -94,18 +115,28 @@ pub(super) fn run(
             return;
         }
     };
-    execute_admitted(&witness, startup, policy.fuel, report, scratch);
+    execute_admitted(
+        &witness,
+        startup,
+        policy.fuel,
+        report,
+        scratch,
+        #[cfg(feature = "native_setup")]
+        super::setup_storage::execution(execution_storage),
+    );
 }
 
 // Keep the machine's storage below a distinct call boundary. Manifest
 // derivation may use its own large stack frame before a witness is available.
 #[inline(never)]
-fn execute_admitted(
-    witness: &admitted_edition<'_>,
+fn execute_admitted<'a>(
+    #[cfg(not(feature = "native_setup"))] witness: &admitted_edition<'a>,
+    #[cfg(feature = "native_setup")] witness: &admitted_program<'a, '_>,
     startup: &program_descriptor,
     fuel: usize,
     report: &mut [u8],
     scratch: &mut [u8],
+    #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
 ) {
     let mut sink = scoped_console {
         identity: witness.identity(),
@@ -123,8 +154,12 @@ fn execute_admitted(
         witness,
         limits {
             instructions: fuel,
+            #[cfg(feature = "native_setup")]
+            frames: anomalous_program_executor::flow::maximum_frames,
             output_bytes: wire::output_budget as usize,
         },
+        #[cfg(feature = "native_setup")]
+        workspace,
         &mut sink,
     );
     assert_eq!(execution.edition_identity, witness.identity());
@@ -197,6 +232,37 @@ fn execution_reason(failure: error) -> u32 {
         error::authority => wire::reason::authority,
         error::invalid_state => wire::reason::invalid_state,
         error::invalid_limits => wire::reason::invalid_limits,
-        _ => panic!("unavailable profile-1 execution outcome"),
+        #[cfg(feature = "native_setup")]
+        error::frame_limit => wire::reason::frame_limit,
+        #[cfg(feature = "native_setup")]
+        error::stack_limit => wire::reason::stack_limit,
+        #[cfg(feature = "native_setup")]
+        error::generated_fallthrough => wire::reason::generated_fallthrough,
+        #[cfg(feature = "native_setup")]
+        error::text_limit => wire::reason::text_limit,
+        #[cfg(feature = "native_setup")]
+        error::array_limit => wire::reason::array_limit,
+        #[cfg(feature = "native_setup")]
+        error::array_bounds => wire::reason::array_bounds,
+        #[cfg(feature = "native_setup")]
+        error::record_limit => wire::reason::record_limit,
+        #[cfg(feature = "native_setup")]
+        error::global_uninitialized => wire::reason::global_uninitialized,
+        #[cfg(feature = "native_setup")]
+        error::enum_shape => wire::reason::enum_shape,
+        #[cfg(feature = "native_setup")]
+        error::scalar_conversion => wire::reason::scalar_conversion,
+        #[cfg(feature = "native_setup")]
+        error::record_uninitialized => wire::reason::record_uninitialized,
+        #[cfg(feature = "native_setup")]
+        error::buffer_released => wire::reason::buffer_released,
+        #[cfg(feature = "native_setup")]
+        error::program_panic => wire::reason::program_panic,
+        #[cfg(feature = "native_setup")]
+        error::nildata_limit => wire::reason::nildata_limit,
+        #[cfg(feature = "native_setup")]
+        error::nildata_operation => wire::reason::nildata_operation,
+        #[cfg(any(not(feature = "native_setup"), not(target_os = "none")))]
+        _ => panic!("unavailable native execution outcome"),
     }
 }

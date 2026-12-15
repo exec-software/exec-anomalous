@@ -374,7 +374,9 @@ pub(super) fn prepare_fixtures(root: &Path, build: &Path) -> Result<Vec<PathBuf>
 }
 
 pub(super) fn selected(features: &[&str]) -> bool {
-    (features.contains(&feature) || features.contains(&native_execution_smoke::feature))
+    (features.contains(&feature)
+        || features.contains(&native_execution_smoke::feature)
+        || features.contains(&native_setup_smoke::feature))
         && !features.iter().any(|value| {
             matches!(
                 *value,

@@ -52,6 +52,7 @@ mod native_relaunch_smoke;
 mod native_repeated_smoke;
 mod native_runtime_artifact;
 mod native_runtime_smoke;
+mod native_setup_smoke;
 mod ny_object_artifact;
 mod ny_object_smoke;
 mod ny_vessel_artifact;
@@ -835,6 +836,7 @@ const all_kernel_features: &[&str] = &[
     native_runtime_smoke::feature,
     native_manifest_smoke::feature,
     native_execution_smoke::feature,
+    native_setup_smoke::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -2563,6 +2565,27 @@ fn run() -> Result<(), String> {
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_runtime_smoke::verify_transcript(&transcript)
         }
+        Some("native-setup-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_image(&root, &root.join("build")).map(|_| ())
+        }
+        Some("build-native-setup") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_smoke::smoke()
+        }
+        Some("verify-native-setup-log") => {
+            let path = arguments
+                .next()
+                .ok_or("verify-native-setup-log requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            native_setup_smoke::verify_transcript(&transcript)
+        }
         Some("native-execution-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3485,6 +3508,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_smoke::feature)
+        && !expanded.contains(&native_execution_smoke::feature)
+    {
+        expanded.push(native_execution_smoke::feature);
+    }
     if expanded.contains(&native_execution_smoke::feature)
         && !expanded.contains(&native_manifest_smoke::feature)
     {
@@ -3655,7 +3683,13 @@ fn build_image_with_context(
     let native_manifest_selected = native_manifest_smoke::selected(kernel_features);
     let native_execution_selected =
         native_manifest_selected && kernel_features.contains(&native_execution_smoke::feature);
-    let native_manifest_payload = if native_execution_selected {
+    let native_setup_selected =
+        native_execution_selected && kernel_features.contains(&native_setup_smoke::feature);
+    let native_manifest_payload = if native_setup_selected {
+        Some(native_manifest_artifact::package_setup_image(
+            &root, &build,
+        )?)
+    } else if native_execution_selected {
         Some(native_manifest_artifact::package_execution_image(
             &root, &build,
         )?)
@@ -4013,6 +4047,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_setup_selected {
+        "native-setup-test.img"
     } else if native_execution_selected {
         "native-execution-test.img"
     } else if native_manifest_selected {
@@ -6893,6 +6929,7 @@ fn inspect_normal_feature_exclusion(
     native_manifest_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_manifest_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_execution_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_program_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_program_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -16454,6 +16491,10 @@ Usage:\n\
   cargo xtask program-manifest-pack INPUT_NIL OUTPUT.re package a bounded unsigned program image\n\
   cargo xtask program-manifest-inspect PACKAGE CEILING rederive claims under none|console_write\n\
   cargo xtask program-manifest-proof check bounded host-only admission and refusal fixtures\n\
+  cargo xtask native-setup-inspect inspect the scoped setup interpreter vessel\n\
+  cargo xtask build-native-setup build the opt-in Antimatter setup witness\n\
+  cargo xtask smoke-native-setup verify the guest response against the pinned Linux capture\n\
+  cargo xtask verify-native-setup-log LOG verify a captured setup log\n\
   cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\
   cargo xtask smoke-native-execution verify admitted NIL execution and guest retirement\n\
@@ -20508,6 +20549,7 @@ mod tests {
             native_runtime_smoke::feature,
             native_manifest_smoke::feature,
             native_execution_smoke::feature,
+            native_setup_smoke::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,

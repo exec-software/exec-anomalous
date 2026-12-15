@@ -1,4 +1,4 @@
-//! Iterative host-only execution of the separately admitted control-flow profile.
+//! Iterative execution of separately admitted control-flow profiles.
 //! Storage is caller-owned, fixed-capacity and scrubbed at both ends of a run.
 
 use super::{
@@ -35,7 +35,7 @@ mod fault;
 mod float_console;
 #[cfg(not(target_os = "none"))]
 mod memory;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
 mod nildata;
 mod text;
 mod typed_scalar;
@@ -226,7 +226,7 @@ pub struct execution_workspace<'a> {
     stats: statistics,
     line: usize,
     text: text_arena,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
     nildata: nildata::workspace,
     #[cfg(not(target_os = "none"))]
     memory: memory::arena,
@@ -260,7 +260,7 @@ impl<'a> execution_workspace<'a> {
             },
             line: 0,
             text: text_arena::new(),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
             nildata: nildata::workspace::new(),
             #[cfg(not(target_os = "none"))]
             memory: memory::arena::new(),
@@ -284,7 +284,7 @@ impl<'a> execution_workspace<'a> {
         self.stats = statistics::default();
         self.line = 0;
         self.text.clear();
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
         self.nildata.clear();
         #[cfg(not(target_os = "none"))]
         self.memory.clear();
@@ -950,10 +950,13 @@ impl<'a> execution_workspace<'a> {
                         continue;
                     }
                 }
-                operation::nildata_request => {
-                    #[cfg(target_os = "none")]
-                    return Err(error::invalid_state);
-                    #[cfg(not(target_os = "none"))]
+                operation::nildata_request { boolean } => {
+                    #[cfg(all(target_os = "none", not(feature = "native_setup")))]
+                    {
+                        let _ = boolean;
+                        return Err(error::invalid_state);
+                    }
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
                     {
                         let index = self.integer()?;
                         let argument = self.pop()?;
@@ -964,6 +967,7 @@ impl<'a> execution_workspace<'a> {
                             source,
                             argument,
                             index,
+                            boolean,
                         };
                         let handle =
                             self.nildata

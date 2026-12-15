@@ -16,6 +16,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter first-run setup response (2026-12-15)
+
+The default-off profile-54 guest runs the shared Matrix setup
+paragraphs with a scoped absent-state fixture and matches the exact
+113-byte Linux response. It verifies typed JSON Boolean handling,
+invalid-state results, console ceiling denial and task retirement.
+The complete Antimatter service and renderer still require their
+native state and platform bindings.
+[ADR 0173](../adr/0173-qualify-the-first-native-antimatter-setup-response.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Setup%20Log.md)
+
 ## First admitted native NIL execution (2026-12-15)
 
 The default-off interpreter vessel executes the sealed, authored

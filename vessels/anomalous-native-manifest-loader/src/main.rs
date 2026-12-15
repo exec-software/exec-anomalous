@@ -5,7 +5,8 @@
 
 //! Read one external immutable package and admit its semantic manifest in
 //! userspace. The admission vessel reports its witness and the separately
-//! enabled execution vessel runs profile 1 against a task-bound console.
+//! enabled execution vessel runs profile 1 or the typed setup witness against
+//! a task-bound console.
 
 use anomalous_native_runtime::{
     console_error, console_transport, edition_error, edition_reader, edition_receipt,
@@ -14,7 +15,9 @@ use anomalous_native_runtime::{
 };
 #[cfg(not(feature = "native_execution"))]
 use anomalous_native_runtime::{console_writer, service};
-#[cfg(feature = "native_execution")]
+#[cfg(feature = "native_setup")]
+use anomalous_program_flow::setup_response::maximum_image_bytes;
+#[cfg(all(feature = "native_execution", not(feature = "native_setup")))]
 use anomalous_program_manifest::maximum_image_bytes;
 #[cfg(not(feature = "native_execution"))]
 use anomalous_program_manifest::{admit, admitted_edition, authority, error, maximum_image_bytes};
@@ -28,6 +31,8 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 
 #[cfg(feature = "native_execution")]
 mod native_execution;
+#[cfg(feature = "native_setup")]
+mod setup_storage;
 
 #[repr(C)]
 struct call_record {
@@ -260,6 +265,9 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     let report = &mut report_storage[..wire::report_bytes];
     #[cfg(feature = "native_execution")]
     let report = &mut report_storage[..native_execution::report_bytes];
+    #[cfg(feature = "native_setup")]
+    let (package_storage, workspace_storage) =
+        package_storage.split_at_mut(image_length.next_multiple_of(setup_storage::alignment));
     let image = &mut package_storage[..image_length];
     let mut reader = edition_reader::new(
         startup.edition().unwrap(),
@@ -297,6 +305,8 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         report,
         scratch,
         (reader.reads(), reader.bytes_read()),
+        #[cfg(feature = "native_setup")]
+        workspace_storage,
     );
     // The fixed diagnostic remains in the private arena for the terminal gate
     // to copy. Opcode5 revokes services; it cannot return into this task.

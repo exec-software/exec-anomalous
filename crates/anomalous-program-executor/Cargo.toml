@@ -10,6 +10,7 @@ publish = false
 
 [features]
 host_conformance = ["anomalous-program-flow/host_conformance"]
+native_setup = ["anomalous-program-flow/native_setup"]
 
 [[example]]
 name = "program_conformance_probe"

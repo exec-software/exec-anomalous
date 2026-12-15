@@ -11,7 +11,7 @@ pub(super) struct text_span {
 }
 
 impl text_span {
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
     pub(super) fn new(start: usize, length: usize) -> Self {
         Self { start, length }
     }
@@ -263,8 +263,9 @@ impl text_arena {
                 }
                 // The source is wholly inside committed storage; the destination
                 // is wholly beyond it. A span cannot alias a pending allocation.
-                self.storage
-                    .copy_within(span.start..span.start + length, *cursor);
+                let (committed, available) = self.storage.split_at_mut(self.used);
+                available[*cursor - self.used..end - self.used]
+                    .copy_from_slice(&committed[span.start..span.start + length]);
                 *cursor = end;
                 Ok(())
             }

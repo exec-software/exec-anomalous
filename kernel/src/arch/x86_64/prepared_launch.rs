@@ -586,16 +586,25 @@ impl prepared_launch {
             && !mixed_workspace;
         #[cfg(not(feature = "native_execution_test"))]
         let execution = false;
+        #[cfg(feature = "native_setup_test")]
+        let setup = self.arena_base.is_some()
+            && self.arena_kind == Some(super::arena_profile::arena_profile::setup)
+            && self.expected_code_pages == super::arena_profile::setup_code_pages
+            && !workspace
+            && !mixed_workspace;
+        #[cfg(not(feature = "native_setup_test"))]
+        let setup = false;
         if !(matches!(self.expected_code_pages, 1 | 8)
             || (program && self.expected_code_pages == 2)
             || (manifest_loader && self.expected_code_pages == 5)
+            || setup
             || ((workspace || mixed_workspace) && self.expected_code_pages == 32))
             || plan.regions().count() != usize::from(self.mapping_count())
             || self.mapping.residency().is_none()
         {
             return Err(launch_error::invalid_profile);
         }
-        if (manifest_loader || execution)
+        if (manifest_loader || execution || setup)
             && self.admission.bounds().initial_stack_pointer()
                 != super::mapping_plan::user_address_limit - 2 * page_size
         {

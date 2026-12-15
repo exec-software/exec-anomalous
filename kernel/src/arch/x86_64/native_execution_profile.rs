@@ -1,18 +1,38 @@
 //! Profile-specific evidence for a native userspace interpreter.
 
-use super::super::super::arena_profile::manifest_loader_arena_bases;
+#[cfg(not(feature = "native_setup_test"))]
+use super::super::super::arena_profile::manifest_loader_arena_bases as arena_bases;
+#[cfg(feature = "native_setup_test")]
+use super::super::super::arena_profile::setup_arena_bases as arena_bases;
 use super::*;
-use anomalous_native_runtime::execution_report::{reason, report, report_bytes, status};
+use anomalous_native_runtime::execution_report::{
+    reason, report, report_bytes, report_error, status,
+};
 
+#[cfg(not(feature = "native_setup_test"))]
 pub(super) use super::super::super::arena_profile::execution_code_pages as program_code_pages;
+#[cfg(feature = "native_setup_test")]
+pub(super) use super::super::super::arena_profile::setup_code_pages as program_code_pages;
+#[cfg(not(feature = "native_setup_test"))]
 pub(super) const arena_bytes: u64 = 131_072;
-const stack_bytes: u64 = 32_768;
-pub(super) const expected_data_frames: usize = program_code_pages as usize + 46;
+#[cfg(feature = "native_setup_test")]
+pub(super) const arena_bytes: u64 = 1_310_720;
+#[cfg(not(feature = "native_setup_test"))]
+pub(super) const stack_bytes: u64 = 32_768;
+#[cfg(feature = "native_setup_test")]
+pub(super) const stack_bytes: u64 = 1_048_576;
+// Two private data pages and four kernel transition stack pages.
+pub(super) const expected_data_frames: usize =
+    (program_code_pages + (arena_bytes + stack_bytes) / paging::page_size + 6) as usize;
 const scenarios_count: usize = 4;
+#[cfg(not(feature = "native_setup_test"))]
 const console_bytes: u64 = 26;
+#[cfg(feature = "native_setup_test")]
+const console_bytes: u64 = 113;
 
 // The existing compiler-produced console and arithmetic packages have
 // provisioning identities independent of their semantic manifests.
+#[cfg(not(feature = "native_setup_test"))]
 const sources: [(&[u8], u64, u64); scenarios_count] = [
     (b"opt/anomalous-execution-0", 596, 0x771a45936b84d907),
     (b"opt/anomalous-execution-1", 596, 0x771a45936b84d907),
@@ -20,21 +40,42 @@ const sources: [(&[u8], u64, u64); scenarios_count] = [
     (b"opt/anomalous-execution-3", 856, 0x991225a06ba96b59),
 ];
 
+// Exact textual Matrix witness packages, bound independently at provisioning.
+#[cfg(feature = "native_setup_test")]
+const sources: [(&[u8], u64, u64); scenarios_count] = [
+    (b"opt/anomalous-setup-0", 40_554, 0xc6b165f4e6137e82),
+    (b"opt/anomalous-setup-1", 40_016, 0xb7b4478aa69318d9),
+    (b"opt/anomalous-setup-2", 40_104, 0xb2636295a5f14184),
+    (b"opt/anomalous-setup-3", 40_554, 0xc6b165f4e6137e82),
+];
+
 pub(super) fn scenario(index: usize) -> scenario_profile {
     let &(source_name, edition_length, source_fnv) = sources
         .get(index)
         .unwrap_or_else(|| fail("execution_scenario"));
-    let console = index < 2;
+    #[cfg(not(feature = "native_setup_test"))]
+    let (console, arguments): (_, &[u8]) =
+        (index < 2, if index == 1 { b"fuel=2" } else { b"fuel=64" });
+    #[cfg(feature = "native_setup_test")]
+    let (console, arguments): (_, &[u8]) = (index < 3, b"fuel=2048");
     scenario_profile {
-        base: manifest_loader_arena_bases[index % manifest_loader_arena_bases.len()],
+        base: arena_bases[index % arena_bases.len()],
         console_handle: if console { 0x62 } else { 0 },
         granted_services: service::file_read | if console { service::console_write } else { 0 },
         edition_handle: 0x41,
         edition_length,
-        arguments: if index == 1 { b"fuel=2" } else { b"fuel=64" },
+        arguments,
         source_fnv,
         source_name,
     }
+}
+
+fn decode(bytes: &[u8]) -> Result<report<'_>, report_error> {
+    #[cfg(not(feature = "native_setup_test"))]
+    let decoded = report::decode(bytes);
+    #[cfg(feature = "native_setup_test")]
+    let decoded = report::decode_setup(bytes);
+    decoded
 }
 
 pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
@@ -48,13 +89,18 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
                 .to_le_bytes(),
         );
     }
-    let value = report::decode(&bytes).unwrap_or_else(|_| fail("execution_report_encoding"));
+    let value = decode(&bytes).unwrap_or_else(|_| fail("execution_report_encoding"));
     let selected = scenario(state.scenario);
     let ceiling = u64::from(selected.granted_services & service::console_write != 0);
     let length = selected.edition_length;
     let reads = length.div_ceil(paging::page_size);
-    let fuel = if state.scenario == 1 { 2 } else { 64 };
-    let writes = ceiling;
+    #[cfg(not(feature = "native_setup_test"))]
+    let (fuel, writes) = (if state.scenario == 1 { 2 } else { 64 }, ceiling);
+    #[cfg(feature = "native_setup_test")]
+    let (fuel, writes) = (
+        anomalous_native_runtime::execution_report::setup_fuel,
+        u64::from(state.scenario == 0),
+    );
     // Kernel checks launch and gate facts against its retained task.
     // The host verifies the reported language result and exact bytes.
     if state.granted[2] != selected.granted_services
@@ -132,7 +178,7 @@ fn emit(vendor: &str, initial: frame_accounting, records: &[program_record; scen
         {
             fail("execution_bootstrap_record");
         }
-        let value = report::decode(&record.report).unwrap_or_else(|_| fail("execution_record"));
+        let value = decode(&record.report).unwrap_or_else(|_| fail("execution_record"));
         let status = match value.status() {
             status::returned => {
                 returned += 1;
