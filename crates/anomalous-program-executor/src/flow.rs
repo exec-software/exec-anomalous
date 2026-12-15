@@ -6,13 +6,17 @@ use super::{
     publish_decoded_console, statistics,
 };
 #[cfg(not(target_os = "none"))]
-use super::{clock_request, monotonic_clock, sleep_request, time_provider};
+use super::{clock_request, entropy_provider, monotonic_clock, sleep_request, time_provider};
 use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
 #[cfg(not(target_os = "none"))]
 use anomalous_program_manifest::authority;
 
 mod array;
 use array::{array_arena, array_handle};
+#[cfg(not(target_os = "none"))]
+mod entropy;
+#[cfg(not(target_os = "none"))]
+pub use entropy::{maximum_entropy_bytes, maximum_entropy_requests};
 mod record;
 use record::{record_arena, record_handle};
 mod enumeration;
@@ -100,6 +104,8 @@ pub(crate) struct services<'a, S> {
     clock: Option<&'a mut dyn monotonic_clock>,
     #[cfg(not(target_os = "none"))]
     time: Option<&'a mut dyn time_provider>,
+    #[cfg(not(target_os = "none"))]
+    entropy: Option<&'a mut dyn entropy_provider>,
 }
 
 impl<'a, S> services<'a, S> {
@@ -110,6 +116,8 @@ impl<'a, S> services<'a, S> {
             clock: None,
             #[cfg(not(target_os = "none"))]
             time: None,
+            #[cfg(not(target_os = "none"))]
+            entropy: None,
         }
     }
 
@@ -125,6 +133,14 @@ impl<'a, S> services<'a, S> {
     pub(crate) fn time(sink: &'a mut S, time: &'a mut impl time_provider) -> Self {
         Self {
             time: Some(time),
+            ..Self::console(sink)
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(crate) fn entropy(sink: &'a mut S, entropy: &'a mut impl entropy_provider) -> Self {
+        Self {
+            entropy: Some(entropy),
             ..Self::console(sink)
         }
     }
@@ -536,11 +552,15 @@ impl<'a> execution_workspace<'a> {
             mut clock,
             #[cfg(not(target_os = "none"))]
             mut time,
+            #[cfg(not(target_os = "none"))]
+            entropy,
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
         #[cfg(not(target_os = "none"))]
         let (mut time_requests, mut slept_milliseconds) = (0, 0);
+        #[cfg(not(target_os = "none"))]
+        let mut entropy = entropy::draws::new(entropy, identity);
         loop {
             let current = self.current()?;
             let function = program
@@ -605,6 +625,14 @@ impl<'a> execution_workspace<'a> {
                 operation::integer_text => {
                     let number = self.integer()?;
                     let span = self.text.integer(number)?;
+                    self.push(value::computed_text(span))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::boolean_text => {
+                    let value::boolean(flag) = self.pop()? else {
+                        return Err(error::invalid_state);
+                    };
+                    let span = self.text.integer(i64::from(flag))?;
                     self.push(value::computed_text(span))?;
                 }
                 operation::text_byte_at => {
@@ -712,6 +740,20 @@ impl<'a> execution_workspace<'a> {
                             Some(payload),
                         )?))?;
                     }
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::entropy { form, layout } => {
+                    if granted & authority::entropy_read == 0 {
+                        return Err(error::authority);
+                    }
+                    let argument = self.integer()?;
+                    let (variant, payload) = entropy.request(form, argument, &mut self.text)?;
+                    self.push(value::enumeration(enum_value::new(
+                        program,
+                        layout,
+                        variant,
+                        Some(payload),
+                    )?))?;
                 }
                 #[cfg(not(target_os = "none"))]
                 operation::monotonic_clock_read => {
@@ -1404,6 +1446,7 @@ fn value_kind(value: value<'_>) -> kind {
 
 /// Execute only a validated control-flow witness.
 /// A reached clock read returns a service refusal through this entry.
+/// A valid entropy draw reports the NIL source-unavailable error.
 /// Every outcome clears the internal frame/value storage. Earlier acknowledged
 /// sink effects remain committed, and failed requests stop dispatch.
 pub fn execute<'a>(
@@ -1458,6 +1501,25 @@ pub fn execute_with_time<'a>(
         budget,
         workspace,
         services::time(sink, time),
+    )
+}
+
+/// Execute an admitted host witness with an explicit source of entropy.
+#[cfg(not(target_os = "none"))]
+pub fn execute_with_entropy<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    entropy: &mut impl entropy_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services::entropy(sink, entropy),
     )
 }
 
