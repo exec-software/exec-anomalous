@@ -2,18 +2,15 @@
 //! Only the caller has the expected replies. The program gets one scoped read.
 use super::*;
 use anomalous_program_executor::{
-    console_request, console_sink, error as execution_error,
-    flow::{
-        self, execution_workspace, limits, preference_state_provider, preference_state_request,
-    },
+    error as execution_error,
+    flow::{self, execution_workspace, limits},
     service_error,
 };
 use anomalous_program_flow::{
-    admitted_program, authority, preference_kind, preference_response::desktop,
-    validation_workspace,
+    authority, preference_kind, preference_response::desktop, validation_workspace,
 };
 use native_setup_state_smoke::pinned_input;
-use std::cell::Cell;
+use preference_proof::{case, check_console_only, ensure, expected, run_proof};
 
 mod freestanding;
 
@@ -53,135 +50,6 @@ pub(super) const malformed_snapshot: pinned_input = pinned_input {
     bytes: 1,
     sha256: "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96",
 };
-
-fn ensure(condition: bool, message: impl Into<String>) -> Result<(), String> {
-    if !condition {
-        return Err(message.into());
-    }
-    Ok(())
-}
-
-struct snapshot<'a> {
-    identity: [u8; 32],
-    reads: &'a Cell<usize>,
-    contents: Result<Option<&'a [u8]>, service_error>,
-}
-
-impl preference_state_provider for snapshot<'_> {
-    fn read(
-        &mut self,
-        request: preference_state_request,
-        destination: &mut [u8],
-    ) -> Result<Option<usize>, service_error> {
-        self.reads.set(self.reads.get() + 1);
-        if self.reads.get() != 1
-            || request.edition_identity() != self.identity
-            || request.preference() != preference_kind::desktop
-            || request.sequence() != 1
-            || destination.len() != flow::maximum_preference_state_bytes
-        {
-            return Err(service_error::refused);
-        }
-        let Some(bytes) = self.contents? else {
-            return Ok(None);
-        };
-        destination
-            .get_mut(..bytes.len())
-            .ok_or(service_error::refused)?
-            .copy_from_slice(bytes);
-        Ok(Some(bytes.len()))
-    }
-}
-
-struct reply<'a> {
-    identity: [u8; 32],
-    reads: &'a Cell<usize>,
-    writes: usize,
-    bytes: Vec<u8>,
-}
-
-impl console_sink for reply<'_> {
-    fn write(&mut self, request: console_request<'_>) -> Result<(), service_error> {
-        self.writes += 1;
-        if self.reads.get() != 1
-            || self.writes != 1
-            || request.sequence() != 1
-            || request.edition_identity() != self.identity
-            || request.bytes().is_empty()
-            || request.bytes().len() > flow::maximum_preference_output_bytes
-        {
-            return Err(service_error::refused);
-        }
-        self.bytes.extend_from_slice(request.bytes());
-        Ok(())
-    }
-}
-
-struct case<'a> {
-    name: &'static str,
-    contents: Result<Option<&'a [u8]>, service_error>,
-    budget: limits,
-    expected: Result<&'a [u8], execution_error>,
-    reads: usize,
-}
-
-impl case<'_> {
-    fn verify<'a>(
-        &self,
-        admitted: &admitted_program<'a, '_>,
-        workspace: &mut execution_workspace<'a>,
-    ) -> Result<anomalous_program_executor::execution, String> {
-        let identity = admitted.identity();
-        let reads = Cell::new(0);
-        let mut provider = snapshot {
-            identity,
-            reads: &reads,
-            contents: self.contents,
-        };
-        let mut sink = reply {
-            identity,
-            reads: &reads,
-            writes: 0,
-            bytes: Vec::new(),
-        };
-        let result = flow::execute_with_preference_state(
-            admitted,
-            self.budget,
-            workspace,
-            &mut sink,
-            &mut provider,
-        );
-        let expected = self.expected.unwrap_or_default();
-        let writes = usize::from(self.expected.is_ok());
-        ensure(
-            result.outcome == self.expected.map(|_| 0)
-                && result.edition_identity == identity
-                && reads.get() == self.reads
-                && sink.writes == writes
-                && result.statistics.console_calls == writes
-                && result.statistics.output_bytes == expected.len()
-                && sink.bytes == expected,
-            format!(
-                "desktop {} failed with {:?} on line {} after {} steps, {} reads, {} writes and {} bytes",
-                self.name,
-                result.outcome,
-                result.line,
-                result.statistics.instructions,
-                reads.get(),
-                sink.writes,
-                sink.bytes.len()
-            ),
-        )?;
-        println!(
-            "desktop {} matched, instructions={}, reads={}, output_bytes={}",
-            self.name,
-            result.statistics.instructions,
-            reads.get(),
-            expected.len()
-        );
-        Ok(result)
-    }
-}
 
 pub(super) fn prepare_program<'a>(
     source: &'a [u8],
@@ -235,33 +103,18 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
         output_bytes: flow::maximum_preference_output_bytes,
         ..limits::default()
     };
-    // The generic console-only entry has no preference provider. Check
-    // that it cannot bypass the response bound or reach an effect.
-    let reads = Cell::new(0);
-    let mut sink = reply {
-        identity: admitted.identity(),
-        reads: &reads,
-        writes: 0,
-        bytes: Vec::new(),
-    };
-    let generic = flow::execute(&admitted, limits::default(), &mut workspace, &mut sink);
-    ensure(
-        generic.outcome == Err(execution_error::invalid_limits)
-            && generic.statistics.instructions == 0
-            && sink.writes == 0,
-        "generic execution accepted an oversized desktop budget",
-    )?;
+    check_console_only(&admitted, &mut workspace, budget)?;
     let absent = case {
         name: "absent",
         contents: Ok(None),
         budget,
-        expected: Ok(&default),
+        expected: expected::response(&default),
         reads: 1,
     };
     let present = case {
         name: "stored",
         contents: Ok(Some(&saved)),
-        expected: Ok(&stored),
+        expected: expected::response(&stored),
         ..absent
     };
     // Share both the admission and the workspaces across successes and failures.
@@ -271,13 +124,13 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
         &case {
             name: "malformed",
             contents: Ok(Some(&invalid)),
-            expected: Ok(&malformed),
+            expected: expected::response(&malformed),
             ..absent
         },
         &case {
             name: "refused",
             contents: Err(service_error::refused),
-            expected: Err(execution_error::service),
+            expected: expected::stopped(execution_error::service),
             ..absent
         },
         &case {
@@ -286,7 +139,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
                 output_bytes: stored.len() - 1,
                 ..budget
             },
-            expected: Err(execution_error::output_limit),
+            expected: expected::stopped(execution_error::output_limit),
             ..present
         },
         &case {
@@ -295,7 +148,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
                 output_bytes: budget.output_bytes + 1,
                 ..budget
             },
-            expected: Err(execution_error::invalid_limits),
+            expected: expected::stopped(execution_error::invalid_limits),
             reads: 0,
             ..present
         },
@@ -305,7 +158,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
                 instructions: 4096,
                 ..budget
             },
-            expected: Err(execution_error::instruction_limit),
+            expected: expected::stopped(execution_error::instruction_limit),
             ..present
         },
         &case {
@@ -314,7 +167,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
                 instructions: 0,
                 ..budget
             },
-            expected: Err(execution_error::instruction_limit),
+            expected: expected::stopped(execution_error::instruction_limit),
             reads: 0,
             ..present
         },
@@ -323,7 +176,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
             ..present
         },
     ] {
-        let reference = test.verify(&admitted, &mut workspace)?;
+        let reference = test.verify(preference_kind::desktop, &admitted, &mut workspace)?;
         if let Some(path) = &probe {
             freestanding::compare(path, &image, test, reference)?;
         }
@@ -337,19 +190,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
 }
 
 pub(super) fn run(standalone: bool) -> Result<(), String> {
-    let directory = env::var_os(fixture_variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_dir())
-        .ok_or_else(|| {
-            format!(
-                "set {fixture_variable} to the absolute directory of the pinned desktop fixtures"
-            )
-        })?;
-    thread::Builder::new()
-        .name("desktop-preferences-proof".to_owned())
-        .stack_size(16 * 1024 * 1024)
-        .spawn(move || prove(&directory, standalone))
-        .map_err(|error| format!("start desktop preferences proof: {error}"))?
-        .join()
-        .map_err(|_| "desktop preferences proof panicked".to_owned())?
+    run_proof("desktop", fixture_variable, move |directory| {
+        prove(directory, standalone)
+    })
 }

@@ -11,6 +11,12 @@ pub const derivation_profile: u32 = 54;
 pub use super::{maximum_edition_bytes, maximum_image_bytes};
 
 const option_alias: &str = "enum antimatter::main::Option_nil__std__nildata__Value_";
+const legacy_alias_slots: usize = 4;
+#[cfg(not(target_os = "none"))]
+const alias_slots: usize = super::preference_response::sidebar::aliases;
+#[cfg(target_os = "none")]
+const alias_slots: usize = legacy_alias_slots;
+
 const data_annotation: &str = "@intrinsic(\"nildata.request\")";
 const console_annotation: &str = "@intrinsic(\"console.write\")";
 const state_annotation: &str = "@intrinsic(\"antimatter.setup_state.read\")";
@@ -158,6 +164,19 @@ impl mode {
         matches!(self, Self::preference(super::preference_kind::desktop))
     }
 
+    #[cfg(not(target_os = "none"))]
+    const fn sidebar(self) -> bool {
+        matches!(self, Self::preference(super::preference_kind::sidebar))
+    }
+
+    const fn aliases(self) -> usize {
+        #[cfg(not(target_os = "none"))]
+        if self.sidebar() {
+            return alias_slots;
+        }
+        legacy_alias_slots
+    }
+
     const fn wrappers(self) -> usize {
         match self {
             Self::response => 2,
@@ -169,6 +188,10 @@ impl mode {
             Self::preference(super::preference_kind::appearance) => 3,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::preference(super::preference_kind::desktop) => wrapper_slots,
+            #[cfg(not(target_os = "none"))]
+            Self::preference(super::preference_kind::sidebar) => {
+                super::preference_response::sidebar::wrapper_slots
+            }
         }
     }
 }
@@ -177,7 +200,7 @@ impl mode {
 pub(super) struct metadata {
     annotations: [Option<line_marker>; wrapper_slots],
     intrinsics: [Option<line_marker>; wrapper_slots],
-    aliases: [Option<line_marker>; 4],
+    aliases: [Option<line_marker>; alias_slots],
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     inert_clock: Option<line_marker>,
 }
@@ -188,7 +211,7 @@ impl metadata {
         let mut lines = text.lines().enumerate();
         let mut annotations = [None; wrapper_slots];
         let mut intrinsics = [None; wrapper_slots];
-        let mut aliases = [None; 4];
+        let mut aliases = [None; alias_slots];
         #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
         let mut inert_clock = None;
         let wrappers = mode.wrappers();
@@ -196,7 +219,7 @@ impl metadata {
         while let Some((index, raw)) = lines.next() {
             let line = raw.trim();
             if line == option_alias {
-                *aliases
+                *aliases[..mode.aliases()]
                     .iter_mut()
                     .find(|start| start.is_none())
                     .ok_or(error::limit)? = Some(mark(index));
@@ -254,6 +277,18 @@ impl metadata {
                 _ if mode.desktop() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
                     super::preference_response::desktop::wrapper(line, header)
+                        .ok_or(error::unsupported)?
+                }
+                #[cfg(not(target_os = "none"))]
+                super::preference_response::sidebar::state_annotation if mode.sidebar() => (
+                    2,
+                    super::preference_response::sidebar::state_header,
+                    super::preference_response::sidebar::state_body,
+                ),
+                #[cfg(not(target_os = "none"))]
+                _ if mode.sidebar() => {
+                    let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
+                    super::preference_response::sidebar::wrapper(line, header)
                         .ok_or(error::unsupported)?
                 }
                 _ => return Err(error::unsupported),
@@ -372,6 +407,12 @@ pub(super) fn parse_response<'a>(
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     let limit = if mode.desktop() {
         super::preference_response::desktop::maximum_edition_bytes
+    } else {
+        limit
+    };
+    #[cfg(not(target_os = "none"))]
+    let limit = if mode.sidebar() {
+        super::preference_response::sidebar::maximum_edition_bytes
     } else {
         limit
     };
@@ -848,6 +889,173 @@ mod tests {
                 assert_eq!(
                     desktop::encode(changed.as_bytes(), &mut image, &mut workspace),
                     Err(error::unsupported),
+                );
+            }
+            assert!(image.iter().all(|byte| *byte == 0));
+        });
+    }
+
+    fn sidebar_edition() -> String {
+        use crate::preference_response::{desktop, sidebar};
+        use std::fmt::Write;
+
+        let mut source = edition("").replacen(
+            "module root\n",
+            concat!(
+                "module root\n",
+                "# String constants\nconst S1 = \"test\"\n",
+                "# Struct definitions\n",
+                "struct nil::std::nildata::Value\nencoded: String\nend struct\n",
+                "struct antimatter::sidebar::Project_entry\n",
+                "identifier: String\nparent_id: String\nnode: nil::std::nildata::Value\nend struct\n",
+                "# Enum definitions\n",
+                "enum nil::std::core::Option<text>\nSome: text\nNone\nend enum\n",
+                "enum nil::std::core::Result<i64,text>\nOk: i64\nError: text\nend enum\n",
+                "enum nil::std::core::Result<array<antimatter::sidebar::Project_entry>,text>\n",
+                "Ok: array<antimatter::sidebar::Project_entry>\nError: text\nend enum\n",
+            ),
+            1,
+        ).replace("Verify the setup profile boundaries", sidebar::intent);
+        let alias = format!("{option_alias}\nSome: nil::std::nildata::Value\nNone\nend enum\n");
+        let initializer = concat!(
+            "# declaration_line 1\nfunction __globals_init__ -> void:\n",
+            "PUSH_CONST_STR S1\nSTORE_GLOBAL antimatter::sidebar::default_sidebar text\nRET\nend function\n",
+        );
+        source = source.replacen(
+            console_annotation,
+            &format!(
+                "{}{initializer}{console_annotation}",
+                alias.repeat(sidebar::aliases)
+            ),
+            1,
+        );
+        let port = (
+            sidebar::state_annotation,
+            sidebar::state_header,
+            sidebar::state_body,
+        );
+        for (annotation, header, body) in [port].into_iter().chain(
+            desktop::test_wrappers()
+                .filter(|(annotation, header, _)| sidebar::wrapper(annotation, header).is_some()),
+        ) {
+            writeln!(
+                source,
+                "{annotation}\n# declaration_line 1\n{header}\n{}\nend function",
+                body.join("\n"),
+            )
+            .unwrap();
+        }
+        source.push_str(concat!(
+            "# declaration_line 1\n",
+            "function projects -> nil::std::core::Result<array<antimatter::sidebar::Project_entry>,text>:\n",
+            "NEW_ARRAY_LITERAL 0 antimatter::sidebar::Project_entry\nSTORE_LOCAL projects\n",
+            "LOAD_LOCAL projects\nNEW_STRUCT antimatter::sidebar::Project_entry\nCALL array__push 2\n",
+            "LOAD_LOCAL projects\n",
+            "NEW_VARIANT Result::Ok 1 nil::std::core::Result<array<antimatter::sidebar::Project_entry>,text> ",
+            "array<antimatter::sidebar::Project_entry>\nRET\nend function\n",
+        ));
+        source
+    }
+
+    #[test]
+    fn sidebar_admission_binds_the_new_scope_and_nominal_array() {
+        use crate::{
+            operation, preference_kind,
+            preference_response::{appearance, desktop, sidebar},
+        };
+
+        super::super::tests::checked(|| {
+            let source = sidebar_edition();
+            assert!(matches!(
+                metadata::scan(source.as_bytes(), mode::response),
+                Err(error::limit)
+            ));
+            let mut workspace = validation_workspace::new();
+            let mut image = vec![0; sidebar::maximum_image_bytes];
+            let length = sidebar::encode(source.as_bytes(), &mut image, &mut workspace).unwrap();
+            let image = &image[..length];
+            let ceiling = authority::console_write | authority::sidebar_state_read;
+            let admitted = sidebar::admit(image, ceiling, &mut workspace).unwrap();
+            assert_eq!(admitted.edition(), source.as_bytes());
+            assert_eq!(admitted.required_services(), ceiling);
+            assert!(admitted.program().instructions().iter().any(|row| matches!(
+                row.operation,
+                operation::preference_read {
+                    preference: preference_kind::sidebar,
+                    ..
+                }
+            )));
+            assert_eq!(
+                sidebar::admit(image, authority::console_write, &mut workspace).err(),
+                Some(error::ceiling)
+            );
+            for unrelated in [
+                authority::setup_state_read,
+                authority::appearance_state_read,
+                authority::desktop_state_read,
+            ] {
+                assert_eq!(
+                    sidebar::admit(image, ceiling | unrelated, &mut workspace).err(),
+                    Some(error::ceiling)
+                );
+            }
+            assert_eq!(
+                appearance::admit(image, authority::console_write, &mut workspace).err(),
+                Some(error::profile)
+            );
+            assert_eq!(
+                desktop::admit(image, authority::console_write, &mut workspace).err(),
+                Some(error::profile)
+            );
+        });
+    }
+
+    #[test]
+    fn sidebar_rejects_altered_wrappers_defaults_aliases_and_project_types() {
+        use crate::preference_response::sidebar;
+
+        super::super::tests::checked(|| {
+            let source = sidebar_edition();
+            let alias = format!("{option_alias}\nSome: nil::std::nildata::Value\nNone\nend enum");
+            let cases = [
+                (
+                    source.replace(sidebar::intent, "Other context"),
+                    error::intent,
+                ),
+                (
+                    source.replace(sidebar::default_key, "unrelated::default"),
+                    error::unsupported,
+                ),
+                (
+                    source.replace("sidebar_state.read 0", "sidebar_state.read 1"),
+                    error::syntax,
+                ),
+                (
+                    source.replace("sidebar_state.read", "appearance_state.read"),
+                    error::unsupported,
+                ),
+                (
+                    source.replace("node: nil::std::nildata::Value", "node: String"),
+                    error::syntax,
+                ),
+                (
+                    source.replace(
+                        "NEW_ARRAY_LITERAL 0 antimatter::sidebar::Project_entry",
+                        "NEW_ARRAY_LITERAL 1 antimatter::sidebar::Project_entry",
+                    ),
+                    error::unsupported,
+                ),
+                (
+                    source.replacen(&alias, &format!("{alias}\n{alias}"), 1),
+                    error::limit,
+                ),
+            ];
+            let mut image = vec![0; sidebar::maximum_image_bytes];
+            for (changed, expected) in &cases {
+                let mut workspace = validation_workspace::new();
+                assert_eq!(
+                    sidebar::encode(changed.as_bytes(), &mut image, &mut workspace),
+                    Err(*expected)
                 );
             }
             assert!(image.iter().all(|byte| *byte == 0));

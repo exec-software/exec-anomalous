@@ -220,7 +220,7 @@ pub(super) fn compare(
         reference.statistics.output_bytes as u32,
     ];
     ensure(
-        report.effects == expected && report.body == test.expected.unwrap_or_default(),
+        report.effects == expected && report.body == test.expected.bytes(),
         format!(
             "freestanding desktop {} disagreed with host or Linux",
             test.name

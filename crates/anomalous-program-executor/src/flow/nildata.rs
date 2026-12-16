@@ -133,6 +133,8 @@ pub(super) struct arguments<'a> {
     pub(super) boolean: bool,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) desktop: bool,
+    #[cfg(not(target_os = "none"))]
+    pub(super) sidebar: bool,
 }
 
 pub(super) struct workspace {
@@ -239,6 +241,18 @@ impl workspace {
         let structured_content = false;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let structured_content = structured_content || arguments.desktop;
+        #[cfg(any(
+            not(target_os = "none"),
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))]
+        let serialized_text = structured_content;
+        #[cfg(not(target_os = "none"))]
+        let serialized_text = serialized_text || arguments.sidebar;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let numeric_text = arguments.desktop;
+        #[cfg(not(target_os = "none"))]
+        let numeric_text = numeric_text || arguments.sidebar;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
@@ -250,7 +264,7 @@ impl workspace {
                 feature = "native_setup_completion",
                 feature = "native_desktop_preferences"
             ))]
-            b"string" if structured_content => {
+            b"string" if serialized_text => {
                 require(
                     core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
                     "JSON requires valid UTF-8",
@@ -296,9 +310,9 @@ impl workspace {
                 feature = "native_setup_completion",
                 feature = "native_desktop_preferences"
             ))]
-            b"to_json" if structured_content => Ok(reply::canonical(0)),
+            b"to_json" if serialized_text => Ok(reply::canonical(0)),
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-            b"number" if arguments.desktop => {
+            b"number" if numeric_text => {
                 require(
                     matches!(root.kind, json_kind::integer | json_kind::decimal),
                     "expected number",
@@ -813,6 +827,8 @@ mod tests {
             boolean: false,
             #[cfg(not(target_os = "none"))]
             desktop: false,
+            #[cfg(not(target_os = "none"))]
+            sidebar: false,
         };
 
         text.used = maximum_text_bytes - 2;
@@ -857,6 +873,8 @@ mod tests {
             boolean: false,
             #[cfg(not(target_os = "none"))]
             desktop: false,
+            #[cfg(not(target_os = "none"))]
+            sidebar: false,
         };
         let first = requests
             .request(request(), &mut text, &mut arrays, false)
@@ -898,6 +916,8 @@ mod tests {
             boolean,
             #[cfg(not(target_os = "none"))]
             desktop: false,
+            #[cfg(not(target_os = "none"))]
+            sidebar: false,
         };
 
         assert!(matches!(
@@ -942,6 +962,7 @@ mod tests {
             index,
             boolean: false,
             desktop: true,
+            sidebar: false,
         }
     }
 
@@ -959,6 +980,45 @@ mod tests {
                 value::computed_text(span) => assert_eq!(text.bytes(span), Ok(expected.as_bytes())),
                 _ => panic!("invalid NILData reply"),
             }
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn sidebar_quotes_and_serializes_with_read_only_nildata_operations() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, expected) in [
+            ("string", "", r#"é\t\"x\""#, r#""é\u0009\"x\"""#),
+            (
+                "to_json",
+                r#"{"z":null,"a":2e+02}"#,
+                "",
+                r#"{"a":2e+02,"z":null}"#,
+            ),
+            ("number", " -1.2300E+4 ", "", "-1.2300E+4"),
+        ] {
+            let request = arguments {
+                desktop: false,
+                sidebar: true,
+                ..desktop_arguments(operation, source, argument, 0)
+            };
+            let reply = requests
+                .request(request, &mut text, &mut arrays, false)
+                .unwrap();
+            assert_reply(&arrays, &text, reply, "", expected);
+        }
+        for operation in ["array", "object", "set", "append", "key", "integer", "flag"] {
+            let request = arguments {
+                desktop: false,
+                sidebar: true,
+                ..desktop_arguments(operation, "{}", "", 0)
+            };
+            assert!(matches!(
+                requests.request(request, &mut text, &mut arrays, false),
+                Err(error::nildata_operation)
+            ));
         }
     }
 
@@ -1196,6 +1256,8 @@ mod tests {
                 boolean: true,
                 #[cfg(not(target_os = "none"))]
                 desktop: false,
+                #[cfg(not(target_os = "none"))]
+                sidebar: false,
             };
             let reply = requests
                 .request(request(), &mut text, &mut arrays, true)
@@ -1222,6 +1284,8 @@ mod tests {
                         boolean: true,
                         #[cfg(not(target_os = "none"))]
                         desktop: false,
+                        #[cfg(not(target_os = "none"))]
+                        sidebar: false,
                     },
                     &mut text,
                     &mut arrays,
