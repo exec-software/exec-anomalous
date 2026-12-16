@@ -16,6 +16,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Freestanding Antimatter sidebar loading (2026-12-16)
+
+The profile-59 `sidebar:load` program runs as a freestanding executable
+in a Linux test process. Its workspaces, maximum package and transfer
+pages use 294 of 320 arena pages. Six-project replies fit after the
+sidebar gained access to the existing desktop array capacity. Exhausting
+the instruction budget after a write publishes no bytes. The Linux
+WebView consumed the result alongside three guest queries. Integrating
+sidebar loading into that guest remains open.
+[ADR 0184](../adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
+[Qualification log](../../notebook/Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
+
 ## Antimatter sidebar loading on the host (2026-12-16)
 
 Profile 59 executes the release-derived `sidebar:load` query with one

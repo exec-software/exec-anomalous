@@ -10,9 +10,7 @@ use anomalous_program_flow::{
     authority, preference_kind, preference_response::desktop, validation_workspace,
 };
 use native_setup_state_smoke::pinned_input;
-use preference_proof::{case, check_console_only, ensure, expected, run_proof};
-
-mod freestanding;
+use preference_proof::{case, check_console_only, ensure, expected, probe, run_proof};
 
 const fixture_variable: &str = "ANOMALOUS_DESKTOP_PREFERENCES_FIXTURES";
 const required: u64 = authority::console_write | authority::desktop_state_read;
@@ -72,7 +70,9 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let invalid = malformed_snapshot.read(directory)?;
     let mut validation = validation_workspace::new();
     let image = prepare_program(&source, &mut validation)?;
-    let probe = standalone.then(freestanding::build).transpose()?;
+    let probe = standalone
+        .then(|| probe::build(preference_kind::desktop))
+        .transpose()?;
     for ceiling in [
         authority::console_write,
         authority::desktop_state_read,
@@ -84,8 +84,8 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
                 == Some(anomalous_program_flow::error::ceiling),
             format!("desktop admission did not reject ceiling {ceiling:#x}"),
         )?;
-        if let Some(path) = &probe {
-            freestanding::denied(path, &image, ceiling)?;
+        if let Some(probe) = &probe {
+            probe.denied(&image, ceiling)?;
         }
     }
     let admitted = desktop::admit(&image, required, &mut validation)
@@ -177,8 +177,8 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
         },
     ] {
         let reference = test.verify(preference_kind::desktop, &admitted, &mut workspace)?;
-        if let Some(path) = &probe {
-            freestanding::compare(path, &image, test, reference)?;
+        if let Some(probe) = &probe {
+            probe.compare(&image, test, reference)?;
         }
     }
     println!(

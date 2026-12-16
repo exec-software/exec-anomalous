@@ -303,7 +303,7 @@ impl edition_syntax {
             Self::text_preference_response(_, preference_kind::desktop) => {
                 preference_response::desktop::maximum_edition_bytes
             }
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::text_preference_response(_, preference_kind::sidebar) => {
                 preference_response::sidebar::maximum_edition_bytes
             }
@@ -331,7 +331,7 @@ impl edition_syntax {
 
     const fn sidebar_preference(self) -> bool {
         match self {
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::text_preference_response(_, preference_kind::sidebar) => true,
             _ => false,
         }
@@ -344,7 +344,7 @@ impl edition_syntax {
                 .setup_metadata()
                 .is_some_and(|metadata| metadata.wrapper_at(slot, line));
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if self.sidebar_preference() {
             return preference_response::sidebar::wrapper_slot(slot).is_some_and(|slot| {
                 self.setup_metadata()
@@ -374,7 +374,7 @@ impl edition_syntax {
         cfg!(all(
             target_os = "none",
             feature = "native_desktop_preferences"
-        )) && self.desktop_preference()
+        )) && (self.desktop_preference() || self.sidebar_preference())
     }
 
     const fn block_limit(self) -> usize {
@@ -385,7 +385,7 @@ impl edition_syntax {
             }
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::text_preference_response(_, preference_kind::desktop) => desktop_basic_blocks,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::text_preference_response(_, preference_kind::sidebar) => {
                 preference_response::sidebar::maximum_blocks
             }
@@ -423,7 +423,7 @@ impl edition_syntax {
             }
             #[cfg(not(target_os = "none"))]
             Self::binary_immutable_arrays => None,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::text_preference_response(_, preference_kind::sidebar) => {
                 Some(operation::array_push_text_or_record)
             }
@@ -508,7 +508,7 @@ impl edition_syntax {
         match self {
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::text_preference_response(_, preference_kind::desktop) => true,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::text_preference_response(_, preference_kind::sidebar) => true,
             #[cfg(not(target_os = "none"))]
             Self::binary_byte_substring
@@ -1414,9 +1414,9 @@ pub enum operation {
     initialize_desktop_default,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     load_desktop_default(usize),
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     initialize_sidebar_default,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     load_sidebar_default(usize),
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     desktop_char_code,
@@ -2727,7 +2727,7 @@ impl<'a> validation_workspace<'a> {
         if syntax.desktop_preference() {
             self.preference_default_constant(operation::initialize_desktop_default)?;
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if syntax.sidebar_preference() {
             if self.plan.intent != preference_response::sidebar::intent {
                 return Err(error::intent);
@@ -2764,7 +2764,7 @@ impl<'a> validation_workspace<'a> {
             self.plan.classes.reset();
         }
         self.resolve(profile, syntax)?;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if syntax.sidebar_preference() {
             self.validate_sidebar_project_layout()?;
         }
@@ -2831,7 +2831,7 @@ impl<'a> validation_workspace<'a> {
         }
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     fn validate_sidebar_project_layout(&self) -> Result<(), error> {
         let Some(index) = self
             .plan
@@ -2958,7 +2958,7 @@ impl<'a> validation_workspace<'a> {
             ] if syntax.desktop_preference() => operation::load_desktop_default(
                 self.preference_default_constant(operation::initialize_desktop_default)?,
             ),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             [
                 "STORE_GLOBAL",
                 preference_response::sidebar::default_key,
@@ -2968,7 +2968,7 @@ impl<'a> validation_workspace<'a> {
             {
                 operation::initialize_sidebar_default
             }
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             [
                 "LOAD_GLOBAL",
                 preference_response::sidebar::default_key,
@@ -3268,7 +3268,7 @@ impl<'a> validation_workspace<'a> {
                     preference: preference_kind::desktop,
                 }
             }
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             [
                 "INTEROP_CALL",
                 "intrinsic",
@@ -3359,7 +3359,7 @@ impl<'a> validation_workspace<'a> {
                     chat_event if syntax.chat_event_arrays() => {
                         kind::record(self.record_index(chat_event)?)
                     }
-                    #[cfg(not(target_os = "none"))]
+                    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                     preference_response::sidebar::project_entry
                         if syntax.sidebar_preference() && count == 0 =>
                     {
@@ -4754,13 +4754,13 @@ impl<'a> validation_workspace<'a> {
                     }
                     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                     operation::load_desktop_default(_) => state.push(kind::text)?,
-                    #[cfg(not(target_os = "none"))]
+                    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                     operation::initialize_sidebar_default => {
                         if state.pop()? != kind::text {
                             return Err(error::syntax);
                         }
                     }
-                    #[cfg(not(target_os = "none"))]
+                    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                     operation::load_sidebar_default(_) => state.push(kind::text)?,
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                     operation::setup_state_write { layout } => {
@@ -5377,7 +5377,7 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::derivation_profile => {
             authority::known | authority::sidebar_state_read
         }
@@ -5627,7 +5627,7 @@ fn value_kind(
         choice_records::sse_event_array if syntax.sse_feed() => {
             nominal_array_kind(choice_records::sse_event, records)
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::project_array if syntax.sidebar_preference() => {
             nominal_array_kind(preference_response::sidebar::project_entry, records)
         }
@@ -5980,7 +5980,7 @@ fn signature_type_code(
         "f64" => Ok(136),
         // The qualified binary slice admits a single exact nominal array identity.
         choice_records::sse_event_array if syntax.sse_feed() => Ok(137),
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::project_array if syntax.sidebar_preference() => Ok(138),
         _ => {
             if let Some(index) = records.iter().position(|record| record.name == value) {
@@ -6049,7 +6049,7 @@ fn choice_payload_kind(
         Some(choice_records::sse_event_array) if syntax.sse_feed() => {
             nominal_array_kind(choice_records::sse_event, records).map(Some)
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         Some(preference_response::sidebar::project_array) if syntax.sidebar_preference() => {
             nominal_array_kind(preference_response::sidebar::project_entry, records).map(Some)
         }

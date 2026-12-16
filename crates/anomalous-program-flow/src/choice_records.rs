@@ -118,7 +118,7 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
             _ => {}
         }
     }
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     if syntax.sidebar_preference() && name == super::preference_response::sidebar::project_result {
         return Ok(Some(choice::result(
             super::preference_response::sidebar::project_array,

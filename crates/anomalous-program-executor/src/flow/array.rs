@@ -97,7 +97,7 @@ impl<'a> array_arena<'a> {
     }
 
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-    pub(super) fn use_desktop_capacity(&mut self) {
+    pub(super) fn use_preference_capacity(&mut self) {
         self.descriptor_limit = super::maximum_desktop_arrays;
     }
 
@@ -689,11 +689,11 @@ end function
 
     #[cfg(not(target_os = "none"))]
     #[test]
-    fn desktop_descriptor_capacity_is_local_to_one_execution() {
+    fn preference_descriptor_capacity_is_local_to_one_execution() {
         let mut arrays = array_arena::new();
         for limit in [maximum_arrays, descriptor_slots, maximum_arrays] {
             if limit == descriptor_slots {
-                arrays.use_desktop_capacity();
+                arrays.use_preference_capacity();
             }
             for _ in 0..limit {
                 arrays.allocate(&[], kind::text).unwrap();

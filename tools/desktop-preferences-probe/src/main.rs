@@ -2,7 +2,7 @@
 #![no_main]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Standalone qualification of the freestanding profile-58 libraries. Only
+//! Standalone qualification of one freestanding preference profile. Only
 //! the test transport knows about the Linux host. No kernel launch or renderer
 //! grant is created by this process.
 
@@ -13,12 +13,21 @@ use anomalous_program_executor::{
     },
     service_error,
 };
-use anomalous_program_flow::{
-    error as admission_error, preference_kind, preference_response::desktop, validation_workspace,
-};
+use anomalous_program_flow::{error as admission_error, preference_kind, validation_workspace};
 use core::{cell::Cell, mem::MaybeUninit};
 
 mod transport;
+
+// Select admission and the object scope together at build time. No request
+// field can switch the profile or increase the package reservation.
+#[cfg(not(feature = "sidebar-probe"))]
+use anomalous_program_flow::preference_response::desktop as profile;
+#[cfg(feature = "sidebar-probe")]
+use anomalous_program_flow::preference_response::sidebar as profile;
+#[cfg(not(feature = "sidebar-probe"))]
+const preference: preference_kind = preference_kind::desktop;
+#[cfg(feature = "sidebar-probe")]
+const preference: preference_kind = preference_kind::sidebar;
 
 const page: usize = 4096;
 const report_bytes: usize = 40;
@@ -31,7 +40,7 @@ const refused: u32 = u32::MAX - 1;
 struct buffers<'a> {
     reply: [u8; page],
     snapshot: [u8; page],
-    package: [u8; desktop::maximum_image_bytes],
+    package: [u8; profile::maximum_image_bytes],
     validation: MaybeUninit<validation_workspace<'a>>,
     execution: MaybeUninit<execution_workspace<'a>>,
 }
@@ -72,7 +81,7 @@ impl preference_state_provider for snapshot<'_> {
         self.reads.set(self.reads.get() + 1);
         if self.reads.get() != 1
             || request.sequence() != 1
-            || request.preference() != preference_kind::desktop
+            || request.preference() != preference
             || request.edition_identity() != self.identity
             || destination.len() != page
         {
@@ -158,8 +167,8 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
     let validation = initialize_validation(&mut storage.validation);
     // Resolve the complete image before denying its grants. A second
     // admission must switch from block states back to clean parser tables.
-    let denied = desktop::admit(image, 0, validation).err();
-    let admitted = match desktop::admit(image, ceiling, validation) {
+    let denied = profile::admit(image, 0, validation).err();
+    let admitted = match profile::admit(image, ceiling, validation) {
         Ok(program) => program,
         Err(failure) => {
             put(
@@ -196,6 +205,9 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
         flow::execute_with_preference_state(&admitted, budget, workspace, &mut sink, &mut provider);
     let status = match result.outcome {
         Ok(0) => 0,
+        // Preserve the sidebar witness's document and project rejections.
+        #[cfg(feature = "sidebar-probe")]
+        Ok(code @ 42..=44) => code as u32,
         Err(error::output_limit) => 1,
         Err(error::instruction_limit) => 2,
         Err(error::service) => 3,
@@ -205,7 +217,7 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
     if result.edition_identity != identity
         || result.statistics.console_calls != sink.writes as usize
         || result.statistics.output_bytes != sink.length
-        || (status != 0 && sink.length != 0)
+        || (status != 0 && status != 2 && sink.length != 0)
     {
         transport::exit(3);
     }
@@ -214,7 +226,11 @@ extern "C" fn probe_run<'a>(storage: &'a mut buffers<'a>) {
     put(header, 8, result.line as u32);
     put(header, 12, reads.get());
     put(header, 16, sink.writes);
-    put(header, 20, sink.length as u32);
+    // A write only stages the body. Fuel can run out between the console
+    // operation and the final return. Report the call but withhold its bytes.
+    if status == 0 {
+        put(header, 20, sink.length as u32);
+    }
 }
 
 #[panic_handler]

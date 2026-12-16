@@ -52,8 +52,8 @@ pub const maximum_locals: usize = 128;
 pub const maximum_text_bytes: usize = 65536;
 /// Array and buffer descriptors and backing cells are charged for the run.
 pub const maximum_arrays: usize = 128;
-/// Profile 58 shares the element limit but also needs the short-lived
-/// two-cell results of repeated NILData calls during shortcut normalization.
+/// The desktop and sidebar queries share this descriptor capacity for
+/// short-lived NILData results. The element limit stays fixed.
 #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 pub const maximum_desktop_arrays: usize = 192;
 pub const maximum_array_elements: usize = 1024;
@@ -225,7 +225,7 @@ pub(crate) struct services<'a, S> {
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
     preference_state: Option<&'a mut dyn preference_state_provider>,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-    desktop: bool,
+    extended_preference_arrays: bool,
 }
 
 impl<'a, S> services<'a, S> {
@@ -247,7 +247,7 @@ impl<'a, S> services<'a, S> {
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             preference_state: None,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-            desktop: false,
+            extended_preference_arrays: false,
         }
     }
 
@@ -687,20 +687,20 @@ impl<'a> execution_workspace<'a> {
         {
             return Err(error::invalid_limits);
         }
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let sidebar = granted & authority::sidebar_state_read != 0;
         // Bound desktop and sidebar replies at the generic entry point too.
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let bounded_preference_output = granted & authority::desktop_state_read != 0;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let bounded_preference_output = bounded_preference_output || sidebar;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         if bounded_preference_output && budget.output_bytes > maximum_preference_output_bytes {
             return Err(error::invalid_limits);
         }
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-        if services.desktop {
-            self.arrays.use_desktop_capacity();
+        if services.extended_preference_arrays {
+            self.arrays.use_preference_capacity();
         }
         self.call(program, program.main(), 0, budget, None)?;
         let services {
@@ -736,7 +736,7 @@ impl<'a> execution_workspace<'a> {
         let mut appearance_default_initialized = false;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let mut desktop_default_initialized = false;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let mut sidebar_default_initialized = false;
         loop {
             let current = self.current()?;
@@ -1142,7 +1142,10 @@ impl<'a> execution_workspace<'a> {
                                 feature = "native_desktop_preferences"
                             ))]
                             desktop,
-                            #[cfg(not(target_os = "none"))]
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_sidebar_preferences"
+                            ))]
                             sidebar,
                         };
                         let handle = self.nildata.request(
@@ -1247,14 +1250,14 @@ impl<'a> execution_workspace<'a> {
                         .escaped;
                     self.push(value::text(text))?;
                 }
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 operation::initialize_sidebar_default => {
                     if !matches!(self.pop()?, value::text(_)) {
                         return Err(error::invalid_state);
                     }
                     sidebar_default_initialized = true;
                 }
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 operation::load_sidebar_default(index) => {
                     if !sidebar_default_initialized {
                         return Err(error::global_uninitialized);
@@ -2011,12 +2014,13 @@ pub fn execute_with_preference_state<'a>(
 ) -> execution {
     let accepted = admitted.profile() == preference_response::appearance::derivation_profile;
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-    let desktop = admitted.profile() == preference_response::desktop::derivation_profile;
+    let extended_preference_arrays =
+        admitted.profile() == preference_response::desktop::derivation_profile;
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+    let extended_preference_arrays = extended_preference_arrays
+        || admitted.profile() == preference_response::sidebar::derivation_profile;
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-    let accepted = accepted || desktop;
-    #[cfg(not(target_os = "none"))]
-    let accepted =
-        accepted || admitted.profile() == preference_response::sidebar::derivation_profile;
+    let accepted = accepted || extended_preference_arrays;
     if !accepted {
         return execution {
             outcome: Err(error::authority),
@@ -2042,7 +2046,7 @@ pub fn execute_with_preference_state<'a>(
         services {
             preference_state: Some(provider),
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-            desktop,
+            extended_preference_arrays,
             ..services::console(sink)
         },
     )
