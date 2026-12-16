@@ -22,6 +22,8 @@ use crate::startup::user_end;
 pub const program_startup_size: usize = 256;
 /// ANPG v2 uses the same fixed span with an independent setup-state handle.
 pub const setup_state_startup_size: usize = program_startup_size;
+/// ANPG v3 carries independent scoped effects in the existing fixed span.
+pub const setup_completion_startup_size: usize = program_startup_size;
 
 /// Arena bounds for a program-bearing task.
 ///
@@ -54,6 +56,10 @@ pub mod service {
     pub const clock_read: u64 = 1 << 2;
     /// Read the one immutable setup-state entry bound by an ANPG v2 launch.
     pub const setup_state_read: u64 = 1 << 3;
+    pub const setup_state_write: u64 = 1 << 4;
+    pub const setup_clock_read: u64 = 1 << 5;
+
+    pub const setup_completion: u64 = setup_state_read | setup_state_write | setup_clock_read;
 
     /// Families understood by the v1 descriptor. Its decoder refuses an
     /// extended grant so the caller must explicitly select the newer launch.
@@ -95,7 +101,7 @@ impl granted_handle {
     }
 }
 
-/// The fixed header ends with the v1 reserved word or the v2 state handle.
+/// The fixed header ends with the v1 reserved word or the v2/v3 setup handle.
 /// The one-byte argument length precedes the remaining argument storage.
 const header_size: usize = 64;
 const arguments_offset: usize = header_size + 1;
@@ -104,6 +110,7 @@ const magic: [u8; 4] = *b"ANPG";
 /// size it was compiled against rather than trusting a length it was handed.
 const version: [u8; 4] = [1, 0, 0, 1];
 const setup_state_version: [u8; 4] = [2, 0, 0, 1];
+const setup_completion_version: [u8; 4] = [3, 0, 0, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum program_startup_error {
@@ -405,6 +412,82 @@ impl setup_state_launch {
     }
 }
 
+/// ANPG v3 binds one setup extent and a scoped clock to a task. The common
+/// handle identifies the scope. Each operation still requires its own grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct setup_completion_launch {
+    program: program_descriptor,
+    state: Option<setup_state_grant>,
+    grants: u64,
+}
+
+impl setup_completion_launch {
+    pub fn try_new(
+        program: program_descriptor,
+        handle: Option<u64>,
+        grants: u64,
+    ) -> Result<Self, program_startup_error> {
+        if grants & !service::setup_completion != 0 {
+            return Err(program_startup_error::services);
+        }
+        if (grants != 0) != handle.is_some()
+            || handle.is_some_and(|handle| {
+                handle == 0 || handle == program.edition_handle || handle == program.console_handle
+            })
+        {
+            return Err(program_startup_error::setup_state);
+        }
+        Ok(Self {
+            program,
+            state: handle.map(setup_state_grant),
+            grants,
+        })
+    }
+
+    pub const fn program(&self) -> &program_descriptor {
+        &self.program
+    }
+
+    pub const fn state(&self) -> Option<setup_state_grant> {
+        self.state
+    }
+
+    pub const fn granted_services(&self) -> u64 {
+        self.program.granted_services() | self.grants
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, program_startup_error> {
+        if bytes.len() != setup_completion_startup_size
+            || bytes[..4] != magic
+            || bytes[4..8] != setup_completion_version
+        {
+            return Err(program_startup_error::encoding);
+        }
+        let grants = u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+        let handle = u64::from_le_bytes(bytes[56..64].try_into().unwrap());
+
+        let mut original: [u8; program_startup_size] = bytes.try_into().unwrap();
+        original[4..8].copy_from_slice(&version);
+        original[48..56].copy_from_slice(&(grants & !service::setup_completion).to_le_bytes());
+        original[56..64].fill(0);
+        Self::try_new(
+            program_descriptor::decode(&original)?,
+            (handle != 0).then_some(handle),
+            grants & service::setup_completion,
+        )
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> [u8; setup_completion_startup_size] {
+        let mut bytes = self.program.encode();
+        bytes[4..8].copy_from_slice(&setup_completion_version);
+        bytes[48..56].copy_from_slice(&self.granted_services().to_le_bytes());
+        bytes[56..64]
+            .copy_from_slice(&self.state.map_or(0, setup_state_grant::value).to_le_bytes());
+        bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +513,48 @@ mod tests {
         assert_eq!(descriptor.arena_length(), minimum_arena_bytes);
         assert_eq!(descriptor.edition_length(), 334);
         assert_eq!(descriptor.arguments(), b"scanner-cli\0--quiet");
+    }
+
+    #[test]
+    fn setup_completion_launch_keeps_grants_independent_and_old_versions_sealed() {
+        let program = valid();
+        for step in 0..=7 {
+            let grants = step << 3;
+            let handle = (grants != 0).then_some(11);
+            let launch = setup_completion_launch::try_new(program, handle, grants).unwrap();
+            let encoded = launch.encode();
+            let decoded = setup_completion_launch::decode(&encoded).unwrap();
+            assert_eq!(decoded, launch);
+            assert_eq!(decoded.granted_services(), service::console_write | grants);
+            assert_eq!(decoded.state().map(setup_state_grant::value), handle);
+            assert_eq!(decoded.program(), &program);
+            assert!(program_descriptor::decode(&encoded).is_err());
+            assert!(setup_state_launch::decode(&encoded).is_err());
+        }
+        assert!(setup_completion_launch::decode(&program.encode()).is_err());
+        for handle in [Some(0), Some(7), Some(9), None] {
+            assert_eq!(
+                setup_completion_launch::try_new(program, handle, service::setup_state_write),
+                Err(program_startup_error::setup_state)
+            );
+        }
+        assert_eq!(
+            setup_completion_launch::try_new(program, Some(11), 0),
+            Err(program_startup_error::setup_state)
+        );
+        assert_eq!(
+            setup_completion_launch::try_new(program, Some(11), service::file_read),
+            Err(program_startup_error::services)
+        );
+        let mut bytes =
+            setup_completion_launch::try_new(program, Some(11), service::setup_clock_read)
+                .unwrap()
+                .encode();
+        bytes[56..64].fill(0);
+        assert_eq!(
+            setup_completion_launch::decode(&bytes),
+            Err(program_startup_error::setup_state)
+        );
     }
 
     #[test]

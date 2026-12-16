@@ -61,6 +61,8 @@ pub(super) const setup_arena_bases: [u64; 2] = [0xa04000, 0xc04000];
 pub(super) const setup_code_pages: u64 = 36;
 #[cfg(feature = "native_setup_state_test")]
 pub(super) const setup_state_code_pages: u64 = 36;
+#[cfg(feature = "native_setup_completion_test")]
+pub(super) const setup_completion_code_pages: u64 = 39;
 
 #[cfg(any(
     test,
@@ -133,6 +135,8 @@ pub(super) enum arena_profile {
     setup,
     #[cfg(feature = "native_setup_state_test")]
     setup_state,
+    #[cfg(feature = "native_setup_completion_test")]
+    setup_completion,
 }
 
 #[cfg(any(
@@ -156,6 +160,8 @@ impl arena_profile {
             Self::setup => setup_code_pages,
             #[cfg(feature = "native_setup_state_test")]
             Self::setup_state => setup_state_code_pages,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => setup_completion_code_pages,
         }
     }
 
@@ -173,6 +179,8 @@ impl arena_profile {
             Self::setup => 320,
             #[cfg(feature = "native_setup_state_test")]
             Self::setup_state => 320,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => 320,
         }
     }
 
@@ -190,6 +198,8 @@ impl arena_profile {
             Self::setup => 256,
             #[cfg(feature = "native_setup_state_test")]
             Self::setup_state => 256,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => 256,
         }
     }
 
@@ -218,6 +228,8 @@ impl arena_profile {
             Self::setup => setup_arena_bases.contains(&base),
             #[cfg(feature = "native_setup_state_test")]
             Self::setup_state => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => setup_arena_bases.contains(&base),
         }
     }
 
@@ -227,6 +239,8 @@ impl arena_profile {
             Self::setup => true,
             #[cfg(feature = "native_setup_state_test")]
             Self::setup_state => true,
+            #[cfg(feature = "native_setup_completion_test")]
+            Self::setup_completion => true,
             _ => false,
         }
     }

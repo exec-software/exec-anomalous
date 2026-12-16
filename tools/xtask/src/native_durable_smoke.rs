@@ -547,10 +547,9 @@ fn qemu_path(path: &Path) -> Result<&str, String> {
     Ok(value)
 }
 
-pub(super) fn command(
+pub(super) fn command_with_disks(
     image: &Path,
     disk: &Path,
-    input: &Path,
     memory: &str,
 ) -> Result<Command, String> {
     let mut command = Command::new("qemu-system-x86_64");
@@ -560,8 +559,25 @@ pub(super) fn command(
         .args(["-device", "isa-ide,id=proof_ide,iobase=0x170,iobase2=0x376,irq=15"])
         .arg("-drive").arg(format!("if=none,id=proof_data,file={},format=raw,cache=writeback,cache.no-flush=off,werror=report,rerror=report", qemu_path(disk)?))
         .args(["-device", "ide-hd,drive=proof_data,bus=proof_ide.0,unit=0,logical_block_size=512,physical_block_size=512"])
-        .arg("-fw_cfg").arg(format!("name=opt/anomalous-durable,file={}", qemu_path(input)?))
         .args(["-no-reboot", "-display", "none"]);
+    Ok(command)
+}
+
+pub(super) fn firmware_file(command: &mut Command, name: &str, path: &Path) -> Result<(), String> {
+    command
+        .arg("-fw_cfg")
+        .arg(format!("name={name},file={}", qemu_path(path)?));
+    Ok(())
+}
+
+pub(super) fn command(
+    image: &Path,
+    disk: &Path,
+    input: &Path,
+    memory: &str,
+) -> Result<Command, String> {
+    let mut command = command_with_disks(image, disk, memory)?;
+    firmware_file(&mut command, "opt/anomalous-durable", input)?;
     Ok(command)
 }
 
@@ -572,25 +588,26 @@ pub(super) fn run_boot(
     memory: &str,
     log: &Path,
 ) -> Result<(ExitStatus, String), String> {
+    run_configured_boot(image, command(image, disk, input, memory)?, log)
+}
+
+pub(super) fn run_configured_boot(
+    image: &Path,
+    command: Command,
+    log: &Path,
+) -> Result<(ExitStatus, String), String> {
     let before = sha256(image)?;
     // The inner child guard reaps on every path before this postcondition,
     // including timeouts and failed diagnostic reads.
-    let result = run_boot_inner(image, disk, input, memory, log);
+    let result = run_boot_inner(command, log);
     if sha256(image)? != before {
         return Err("durable VM changed its disposable boot-image copy".into());
     }
     result
 }
 
-fn run_boot_inner(
-    image: &Path,
-    disk: &Path,
-    input: &Path,
-    memory: &str,
-    log: &Path,
-) -> Result<(ExitStatus, String), String> {
+fn run_boot_inner(mut command: Command, log: &Path) -> Result<(ExitStatus, String), String> {
     let err = log.with_extension("stderr.log");
-    let mut command = command(image, disk, input, memory)?;
     command
         .args([
             "-serial",

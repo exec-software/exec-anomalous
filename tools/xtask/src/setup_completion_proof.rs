@@ -103,23 +103,23 @@ const prior_response_pin: pin = pin {
     sha: "24c060bbdb8c349ede6738443fdd69b17d160dc85a99bee0a839bc74317a9af4",
 };
 
-struct setup_transition {
-    initial: Option<Vec<u8>>,
-    response: Vec<u8>,
-    committed: Vec<u8>,
-    clock_ms: i64,
+pub(super) struct setup_transition {
+    pub(super) initial: Option<Vec<u8>>,
+    pub(super) response: Vec<u8>,
+    pub(super) committed: Vec<u8>,
+    pub(super) clock_ms: i64,
 }
 
-struct fixtures {
-    edition: Vec<u8>,
-    first_run: setup_transition,
-    saved_pending: setup_transition,
+pub(super) struct fixtures {
+    pub(super) edition: Vec<u8>,
+    pub(super) first_run: setup_transition,
+    pub(super) saved_pending: setup_transition,
     prior_state: Vec<u8>,
     prior_response: Vec<u8>,
 }
 
 impl fixtures {
-    fn read() -> Result<Self, String> {
+    pub(super) fn read() -> Result<Self, String> {
         let directory = env::var_os(fixture_variable)
             .map(PathBuf::from)
             .ok_or_else(|| {
@@ -442,19 +442,23 @@ struct completion_proof<'a> {
     identity: [u8; 32],
 }
 
+pub(super) fn encode_pinned_edition(edition: &[u8]) -> Result<Vec<u8>, String> {
+    let mut workspace = validation_workspace::new();
+    let mut image = vec![0; completion::maximum_image_bytes];
+    let encoded = completion::encode(edition, &mut image, &mut workspace).map_err(|error| {
+        format!(
+            "package the pinned setup completion edition: {}",
+            error.as_str()
+        )
+    })?;
+    image.truncate(encoded);
+    package_pin.verify(&image)?;
+    Ok(image)
+}
+
 impl<'a> completion_proof<'a> {
     fn new(fixtures: &'a fixtures) -> Result<Self, String> {
-        let mut workspace = validation_workspace::new();
-        let mut image = vec![0; completion::maximum_image_bytes];
-        let encoded =
-            completion::encode(&fixtures.edition, &mut image, &mut workspace).map_err(|error| {
-                format!(
-                    "package the pinned setup completion edition: {}",
-                    error.as_str()
-                )
-            })?;
-        image.truncate(encoded);
-        package_pin.verify(&image)?;
+        let image = encode_pinned_edition(&fixtures.edition)?;
         Ok(Self {
             image,
             fixtures,

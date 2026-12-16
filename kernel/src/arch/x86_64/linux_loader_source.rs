@@ -549,6 +549,28 @@ impl directory_scan {
     }
 }
 
+/// Read the proof controller's optional exact Unix-millisecond sample. A
+/// missing item selects cold reopen; malformed input fails admission.
+///
+/// # Safety
+/// The sole BSP owns read-only fw_cfg with interrupts and NMI excluded.
+#[cfg(feature = "native_setup_completion_test")]
+pub(super) unsafe fn setup_completion_clock() -> Result<Option<i64>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    let mut ports = hardware_ports;
+    let mut stream =
+        match firmware_stream::open(&mut ports, 8, b"opt/anomalous-setup-completion-clock", 8) {
+            Ok(stream) => stream,
+            Err(source_load_error::missing_entry) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+    let mut sample = [0; 8];
+    stream.read(&mut ports, &mut sample)?;
+    Ok(Some(i64::from_le_bytes(sample)))
+}
+
 struct firmware_stream {
     remaining: u64,
 }

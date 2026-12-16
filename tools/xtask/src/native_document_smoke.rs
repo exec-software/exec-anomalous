@@ -36,6 +36,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                             | native_execution_smoke::feature
                             | native_setup_smoke::feature
                             | native_setup_state_smoke::feature
+                            | native_setup_completion_smoke::feature
                     )
                 })
                 .chain(core::iter::once(native_runtime_smoke::feature))

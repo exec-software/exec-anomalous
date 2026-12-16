@@ -6,7 +6,12 @@ use anomalous_native_runtime::{
 };
 #[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_executor::flow::execute;
-#[cfg(feature = "native_setup_state")]
+#[cfg(feature = "native_setup_completion")]
+use anomalous_program_executor::flow::execute_with_setup_completion as execute;
+#[cfg(all(
+    feature = "native_setup_state",
+    not(feature = "native_setup_completion")
+))]
 use anomalous_program_executor::flow::execute_with_setup_state as execute;
 #[cfg(feature = "native_setup")]
 use anomalous_program_executor::flow::{execution_workspace, limits};
@@ -17,7 +22,12 @@ use anomalous_program_executor::{execute, limits};
 use anomalous_program_flow::admitted_program;
 #[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_flow::setup_response;
-#[cfg(feature = "native_setup_state")]
+#[cfg(feature = "native_setup_completion")]
+use anomalous_program_flow::setup_response::completion as setup_response;
+#[cfg(all(
+    feature = "native_setup_state",
+    not(feature = "native_setup_completion")
+))]
 use anomalous_program_flow::setup_response::state as setup_response;
 #[cfg(not(feature = "native_setup"))]
 use anomalous_program_manifest::{admit, admitted_edition};
@@ -33,7 +43,12 @@ pub(super) struct policy {
 impl policy {
     pub(super) fn from_startup(
         startup: &program_descriptor,
-        #[cfg(feature = "native_setup_state")] state_granted: bool,
+        #[cfg(all(
+            feature = "native_setup_state",
+            not(feature = "native_setup_completion")
+        ))]
+        state_granted: bool,
+        #[cfg(feature = "native_setup_completion")] setup_grants: u64,
     ) -> Self {
         let grants = startup.granted_services();
         assert_eq!(
@@ -45,10 +60,30 @@ impl policy {
         } else {
             0
         };
-        #[cfg(feature = "native_setup_state")]
+        #[cfg(all(
+            feature = "native_setup_state",
+            not(feature = "native_setup_completion")
+        ))]
         let ceiling = ceiling
             | if state_granted {
                 authority::setup_state_read
+            } else {
+                0
+            };
+        #[cfg(feature = "native_setup_completion")]
+        let ceiling = ceiling
+            | if setup_grants & service::setup_state_read != 0 {
+                authority::setup_state_read
+            } else {
+                0
+            }
+            | if setup_grants & service::setup_state_write != 0 {
+                authority::setup_state_write
+            } else {
+                0
+            }
+            | if setup_grants & service::setup_clock_read != 0 {
+                authority::wall_clock_read
             } else {
                 0
             };
@@ -57,8 +92,10 @@ impl policy {
             b"fuel=64" => 64,
             #[cfg(not(feature = "native_setup"))]
             b"fuel=2" => 2,
-            #[cfg(feature = "native_setup")]
+            #[cfg(all(feature = "native_setup", not(feature = "native_setup_completion")))]
             b"fuel=2048" => wire::setup_fuel as usize,
+            #[cfg(feature = "native_setup_completion")]
+            b"fuel=4096" => wire::setup_completion_fuel as usize,
             _ => panic!("native execution fuel argument"),
         };
         Self { ceiling, fuel }
@@ -157,7 +194,14 @@ fn execute_admitted<'a>(
     report: &mut [u8],
     scratch: &mut [u8],
     #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
-    #[cfg(feature = "native_setup_state")] state: super::native_setup_state::transport<'_>,
+    #[cfg(feature = "native_setup_completion")] state: super::native_setup_completion::transport<
+        '_,
+    >,
+    #[cfg(all(
+        feature = "native_setup_state",
+        not(feature = "native_setup_completion")
+    ))]
+    state: super::native_setup_state::transport<'_>,
 ) {
     let mut sink = scoped_console {
         identity: witness.identity(),
@@ -285,6 +329,8 @@ fn execution_reason(failure: error) -> u32 {
         error::nildata_limit => wire::reason::nildata_limit,
         #[cfg(feature = "native_setup")]
         error::nildata_operation => wire::reason::nildata_operation,
+        #[cfg(feature = "native_setup_completion")]
+        error::setup_commit_unknown => wire::reason::setup_commit_unknown,
         #[cfg(any(not(feature = "native_setup"), not(target_os = "none")))]
         _ => panic!("unavailable native execution outcome"),
     }
