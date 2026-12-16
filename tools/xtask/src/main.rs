@@ -65,6 +65,7 @@ mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
 mod program_manifest;
+mod setup_completion_proof;
 mod shared_veil_smoke;
 mod source_execute_artifact;
 mod source_execute_smoke;
@@ -2587,6 +2588,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_setup_smoke::verify_transcript(&transcript)
+        }
+        Some("setup-completion-proof") => {
+            reject_extra_arguments(arguments)?;
+            setup_completion_proof::run()
         }
         Some("native-setup-state-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -16537,6 +16542,7 @@ Usage:\n\
   cargo xtask build-native-setup-state build the opt-in setup snapshot witness\n\
   cargo xtask smoke-native-setup-state verify guest snapshot handling and Linux response parity\n\
   cargo xtask verify-native-setup-state-log LOG verify a captured setup-state log\n\
+  cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
   cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\
   cargo xtask smoke-native-execution verify admitted NIL execution and guest retirement\n\

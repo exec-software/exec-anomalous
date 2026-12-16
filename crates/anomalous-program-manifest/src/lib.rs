@@ -29,7 +29,6 @@ const version: u16 = 1;
 pub mod authority {
     pub const console_write: u64 = 1;
     pub const monotonic_clock_read: u64 = 1 << 2;
-    #[cfg(not(target_os = "none"))]
     pub const wall_clock_read: u64 = 1 << 3;
     #[cfg(not(target_os = "none"))]
     pub const sleep: u64 = 1 << 4;
@@ -39,6 +38,8 @@ pub mod authority {
     pub const file_time: u64 = 1 << 6;
     /// Read the single setup snapshot attached to a profile-55 launch.
     pub const setup_state_read: u64 = 1 << 7;
+    /// Commit the setup object attached to a profile-56 execution.
+    pub const setup_state_write: u64 = 1 << 8;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded profile-2 and explicitly selected profile-3 through profile-54 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-56 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -526,6 +526,12 @@ impl edition_syntax {
             Self::text_setup_response(metadata) => Some(metadata),
             _ => None,
         }
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    fn setup_completion(self) -> bool {
+        self.setup_metadata()
+            .is_some_and(setup_response::metadata::completion)
     }
 
     const fn nildata_request(self) -> bool {
@@ -1231,8 +1237,8 @@ pub enum file_time_form {
 pub enum operation {
     integer(i64),
     /// A canonical zero/one argument to a checked boolean-normalizing callee.
-    #[cfg(not(target_os = "none"))]
-    fault_bool_argument(bool),
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    boolean_literal(bool),
     /// Exact finite IEEE-754 binary64 bits, including the sign of zero.
     float(u64),
     scalar_cast(scalar_cast),
@@ -1261,11 +1267,19 @@ pub enum operation {
     convert_i32_to_char,
     nildata_request {
         boolean: bool,
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        completion: bool,
     },
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     setup_state_read {
         layout: u8,
     },
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    setup_state_write {
+        layout: u8,
+    },
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    setup_clock_read,
     /// Read one signed millisecond value from the granted monotonic clock service.
     #[cfg(not(target_os = "none"))]
     monotonic_clock_read,
@@ -2786,7 +2800,11 @@ impl<'a> validation_workspace<'a> {
                 "nildata.request",
                 "4",
                 "array<text>",
-            ] if syntax.nildata_request() => operation::nildata_request { boolean: false },
+            ] if syntax.nildata_request() => operation::nildata_request {
+                boolean: false,
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                completion: false,
+            },
             #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
             [
                 "INTEROP_CALL",
@@ -2798,7 +2816,11 @@ impl<'a> validation_workspace<'a> {
                 .setup_metadata()
                 .is_some_and(|metadata| metadata.nildata_at(physical_line - 1)) =>
             {
-                operation::nildata_request { boolean: true }
+                operation::nildata_request {
+                    boolean: true,
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    completion: syntax.setup_completion(),
+                }
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
             [
@@ -2812,6 +2834,21 @@ impl<'a> validation_workspace<'a> {
                 .is_some_and(|metadata| metadata.state_at(physical_line - 1)) =>
             {
                 operation::setup_state_read {
+                    layout: self.enum_reference(result, profile, syntax)?,
+                }
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.setup_state.write",
+                "1",
+                result @ choice_records::bool_result_schema,
+            ] if syntax
+                .setup_metadata()
+                .is_some_and(|metadata| metadata.write_at(physical_line - 1)) =>
+            {
+                operation::setup_state_write {
                     layout: self.enum_reference(result, profile, syntax)?,
                 }
             }
@@ -2881,6 +2918,8 @@ impl<'a> validation_workspace<'a> {
             }
             #[cfg(not(target_os = "none"))]
             ["PARALLEL_MAP", _, _, _] if syntax.parallel_time() => return Err(error::unsupported),
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            ["TIME_NOW"] if syntax.setup_completion() => operation::setup_clock_read,
             #[cfg(not(target_os = "none"))]
             ["TIME_NOW"] if syntax.parallel_time() => operation::wall_clock_read,
             #[cfg(not(target_os = "none"))]
@@ -3168,6 +3207,14 @@ impl<'a> validation_workspace<'a> {
             #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
             operation::setup_state_read { .. } => {
                 self.plan.authority |= authority::setup_state_read;
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            operation::setup_state_write { .. } => {
+                self.plan.authority |= authority::setup_state_write;
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            operation::setup_clock_read => {
+                self.plan.authority |= authority::wall_clock_read;
             }
             #[cfg(not(target_os = "none"))]
             operation::monotonic_clock_read => {
@@ -3595,7 +3642,17 @@ impl<'a> validation_workspace<'a> {
                             }
                             #[cfg(not(target_os = "none"))]
                             if syntax.typed_faults() && count == 1 {
-                                self.normalize_fault_bool_argument(start, pc, target);
+                                self.normalize_bool_argument(start, pc, target);
+                            }
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_setup_completion"
+                            ))]
+                            if syntax.setup_completion()
+                                && count == 1
+                                && name == "nil__std__nildata__boolean_value"
+                            {
+                                self.normalize_bool_argument(start, pc, target);
                             }
                             operation::call(target)
                         } else if let Some(newline) = builtin(name) {
@@ -3730,6 +3787,31 @@ impl<'a> validation_workspace<'a> {
         Ok(())
     }
 
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    fn normalize_bool_argument(&mut self, start: usize, pc: usize, target: usize) {
+        if pc == start {
+            return;
+        }
+        let operation::integer(literal @ (0 | 1)) = self.plan.instructions[pc - 1].operation else {
+            return;
+        };
+        let callee = &self.plan.functions[target];
+        if callee.parameter_kinds() != [kind::boolean] || callee.end - callee.start < 4 {
+            return;
+        }
+        let prologue = &self.plan.instructions[callee.start..callee.start + 4];
+        if let operation::store(index) = prologue[0].operation
+            && callee.local_names[index] == callee.parameter_names[0]
+            && prologue[1].operation == operation::load(index)
+            && prologue[2].operation == operation::scalar_cast(scalar_cast::boolean)
+            && prologue[3].operation == operation::store(index)
+        {
+            // A direct jump must land on a label. This immediate literal
+            // therefore feeds this exact boolean-normalizing call on every path.
+            self.plan.instructions[pc - 1].operation = operation::boolean_literal(literal != 0);
+        }
+    }
+
     fn enqueue(
         &mut self,
         destination: usize,
@@ -3851,8 +3933,8 @@ impl<'a> validation_workspace<'a> {
                 }
                 match self.plan.instructions[pc].operation {
                     operation::integer(_) => state.push(kind::integer)?,
-                    #[cfg(not(target_os = "none"))]
-                    operation::fault_bool_argument(_) => state.push(kind::boolean)?,
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    operation::boolean_literal(_) => state.push(kind::boolean)?,
                     #[cfg(not(target_os = "none"))]
                     operation::monotonic_clock_read => state.push(kind::integer)?,
                     #[cfg(not(target_os = "none"))]
@@ -4041,6 +4123,15 @@ impl<'a> validation_workspace<'a> {
                     operation::setup_state_read { layout } => {
                         state.push(kind::enumeration(layout))?;
                     }
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    operation::setup_state_write { layout } => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::enumeration(layout))?;
+                    }
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    operation::setup_clock_read => state.push(kind::integer)?,
                     operation::convert_try_to_i64 { layout } => {
                         if state.pop()? != kind::text {
                             return Err(error::syntax);
@@ -4606,6 +4697,13 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        setup_response::completion::derivation_profile => {
+            authority::known
+                | authority::setup_state_read
+                | authority::setup_state_write
+                | authority::wall_clock_read
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
         setup_response::state::derivation_profile => authority::known | authority::setup_state_read,
         #[cfg(not(target_os = "none"))]
@@ -4976,6 +5074,14 @@ fn instruction_fields(
                 "1",
                 choice_records::i64_result_schema,
             ] if syntax.chat_json_decoder() => Some(4),
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.setup_state.write",
+                "1",
+                choice_records::bool_result_schema,
+            ] if syntax.setup_completion() => Some(4),
             #[cfg(not(target_os = "none"))]
             [
                 "INTEROP_CALL",
@@ -5033,6 +5139,10 @@ fn parse_function<'a>(
         identifier(name)?;
     }
     if builtin(name).is_some() {
+        return Err(error::unsupported);
+    }
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    if syntax.setup_completion() && name == setup_response::clock_wrapper_name {
         return Err(error::unsupported);
     }
     function.name = name;

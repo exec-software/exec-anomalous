@@ -29,6 +29,8 @@ pub(super) struct parser<'a, 'w> {
     nodes: &'a mut [node],
     budget: &'w mut work,
     position: usize,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    document_start: usize,
     used: usize,
 }
 
@@ -49,13 +51,49 @@ impl<'a, 'w> parser<'a, 'w> {
             nodes,
             budget,
             position: 0,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            document_start: 0,
             used: 0,
         }
         .document()
     }
 
+    /// Parse a second disjoint document without invalidating existing nodes.
+    /// Stored spans address the full scratch, while diagnostics stay relative
+    /// to the individual JSON argument.
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    pub(super) fn parse_at(
+        input: &'a mut [u8],
+        document_start: usize,
+        nodes: &'a mut [node],
+        node_start: usize,
+        budget: &'w mut work,
+    ) -> Result<usize, failure> {
+        let document = &input[document_start..];
+        budget.charge(document.len())?;
+        core::str::from_utf8(document)
+            .map_err(|_| failure::semantic(diagnostic::plain("JSON requires valid UTF-8")))?;
+        // Scan forwards through the original source. Strings only overwrite
+        // bytes already scanned, so byte offsets and other lexemes stay intact.
+        budget.charge(document.len())?;
+        let mut parser = Self {
+            input,
+            nodes,
+            budget,
+            position: document_start,
+            document_start,
+            used: node_start,
+        };
+        parser.document()?;
+        Ok(parser.used)
+    }
+
     fn document(&mut self) -> Result<(), failure> {
-        let mut stack = [frame::new(0); maximum_depth + 1];
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        let initial_node = self.used;
+        #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+        let initial_node = 0;
+        let mut stack = [frame::new(initial_node); maximum_depth + 1];
         let (_, container) = self.value()?;
         let mut depth = usize::from(container);
         while depth != 0 {
@@ -125,7 +163,10 @@ impl<'a, 'w> parser<'a, 'w> {
                 match key.bytes(self.input).cmp(other.bytes(self.input)) {
                     Ordering::Less => break,
                     Ordering::Equal => {
-                        return Err(failure::semantic(diagnostic::duplicate(key, self.position)));
+                        return Err(failure::semantic(diagnostic::duplicate(
+                            key,
+                            self.relative_position(),
+                        )));
                     }
                     Ordering::Greater => {
                         previous = next;
@@ -333,6 +374,18 @@ impl<'a, 'w> parser<'a, 'w> {
     }
 
     fn at(&self, message: &'static str) -> failure {
-        failure::semantic(diagnostic::offset(message, self.position))
+        failure::semantic(diagnostic::offset(message, self.relative_position()))
+    }
+
+    #[inline(always)]
+    fn relative_position(&self) -> usize {
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        {
+            self.position - self.document_start
+        }
+        #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+        {
+            self.position
+        }
     }
 }

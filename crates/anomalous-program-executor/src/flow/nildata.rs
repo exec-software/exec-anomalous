@@ -116,6 +116,8 @@ enum reply {
     literal(&'static [u8]),
     canonical(u16),
     decoded(span),
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    quoted(span),
     size(usize),
 }
 
@@ -153,8 +155,14 @@ impl workspace {
         arguments: arguments<'a>,
         text: &mut text_arena,
         arrays: &mut array_arena<'a>,
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))] completion: bool,
     ) -> Result<array_handle, error> {
-        let result = self.read_reply(arguments, text);
+        let result = self.read_reply(
+            arguments,
+            text,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            completion,
+        );
         let start = text.used;
         let mut writer = writer {
             output: &mut text.storage[start..],
@@ -202,6 +210,7 @@ impl workspace {
         &mut self,
         arguments: arguments<'_>,
         text: &text_arena,
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))] completion: bool,
     ) -> Result<reply, failure> {
         let mut end = 0;
         let source = self.stage(text, arguments.source, &mut end)?;
@@ -216,6 +225,20 @@ impl workspace {
         }
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            b"string" if completion => {
+                require(
+                    core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
+                    "JSON requires valid UTF-8",
+                )?;
+                return Ok(reply::quoted(argument));
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            b"integer" | b"flag" if completion => {
+                return self.construct(argument, operation.bytes(&self.input) == b"flag");
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            b"set" if completion => return self.set_member(source, argument),
             b"load"
             | b"legacy"
             | b"import_legacy_compiler"
@@ -238,6 +261,8 @@ impl workspace {
         let root = self.nodes[0];
         match operation.bytes(&self.input) {
             b"from_json" => Ok(reply::canonical(0)),
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            b"to_json" if completion => Ok(reply::canonical(0)),
             b"kind" => Ok(reply::literal(root.kind.name())),
             b"boolean" if arguments.boolean => {
                 require(root.kind == json_kind::boolean, "expected boolean")?;
@@ -293,6 +318,91 @@ impl workspace {
             | b"erase_at" | b"key" | b"set" | b"append" => Err(error::nildata_operation.into()),
             _ => Err(diagnostic::plain("unknown NILData operation").into()),
         }
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    fn construct(&mut self, argument: span, flag: bool) -> Result<reply, failure> {
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let parsed = self.nodes[0];
+        let exact = parsed.text.start == argument.start && parsed.text.end == argument.end;
+        if flag {
+            require(parsed.kind == json_kind::boolean, "expected true or false")?;
+            require(exact, "boolean constructor requires exactly true or false")?;
+        } else {
+            require(
+                matches!(parsed.kind, json_kind::integer | json_kind::decimal),
+                "expected JSON number",
+            )?;
+            require(
+                parsed.kind == json_kind::integer,
+                "integer cannot contain a fraction or exponent",
+            )?;
+            require(exact, "number constructor requires one exact number lexeme")?;
+        }
+        Ok(reply::canonical(0))
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    fn set_member(&mut self, source: span, argument: span) -> Result<reply, failure> {
+        let node_count = json::parser::parse_at(
+            &mut self.input[..source.end],
+            0,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let root = self.nodes[0];
+        require(root.kind == json_kind::object, "expected object")?;
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            node_count,
+            &mut self.budget,
+        )?;
+        let pair = self.nodes[node_count];
+        require(pair.kind == json_kind::array, "expected [key, value] pair")?;
+        require(pair.count == 2, "set requires [key, value]")?;
+        let key = self.nodes[usize::from(pair.child)];
+        require(key.kind == json_kind::text, "expected text member name")?;
+        let value = key.next;
+        let key_bytes = key.text.bytes(&self.input);
+        let mut before = none;
+        let mut next = root.child;
+        let mut inserted = true;
+        while next != none {
+            let item = self.nodes[usize::from(next)];
+            let candidate = item.key.bytes(&self.input);
+            self.budget
+                .charge(candidate.len().min(key_bytes.len()) + 1)?;
+            match candidate.cmp(key_bytes) {
+                core::cmp::Ordering::Less => {
+                    before = next;
+                    next = item.next;
+                }
+                core::cmp::Ordering::Equal => {
+                    next = item.next;
+                    inserted = false;
+                    break;
+                }
+                core::cmp::Ordering::Greater => break,
+            }
+        }
+        self.nodes[0].count += usize::from(inserted);
+        self.nodes[usize::from(value)].key = key.text;
+        self.nodes[usize::from(value)].next = next;
+        if before == none {
+            self.nodes[0].child = value;
+        } else {
+            self.nodes[usize::from(before)].next = value;
+        }
+        Ok(reply::canonical(0))
     }
 
     fn stage(
@@ -383,6 +493,8 @@ impl writer<'_> {
         match reply {
             reply::literal(bytes) => self.append(bytes),
             reply::decoded(span) => self.append(span.bytes(input)),
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            reply::quoted(span) => self.quote(span.bytes(input)),
             reply::size(number) => self.append(decimal(number, &mut [0; 20])),
             reply::canonical(index) => self.canonical(index, input, nodes),
         }
@@ -565,7 +677,7 @@ mod tests {
         text.used = maximum_text_bytes - 2;
         text.storage[text.used - 1] = 42;
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::text_limit)
         ));
         assert_eq!(text.used, maximum_text_bytes - 2);
@@ -578,7 +690,7 @@ mod tests {
             arrays.allocate(&[], kind::text).unwrap();
         }
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::array_limit)
         ));
         assert_eq!(text.used, 0);
@@ -603,12 +715,16 @@ mod tests {
             index: 0,
             boolean: false,
         };
-        let first = requests.request(request(), &mut text, &mut arrays).unwrap();
+        let first = requests
+            .request(request(), &mut text, &mut arrays, false)
+            .unwrap();
         for _ in 1..21 {
-            requests.request(request(), &mut text, &mut arrays).unwrap();
+            requests
+                .request(request(), &mut text, &mut arrays, false)
+                .unwrap();
         }
         assert!(matches!(
-            requests.request(request(), &mut text, &mut arrays),
+            requests.request(request(), &mut text, &mut arrays, false),
             Err(error::nildata_limit)
         ));
         assert_eq!(text.used, source_bytes + 21 * b"text".len());
@@ -621,7 +737,9 @@ mod tests {
         assert_eq!(requests.budget.0, maximum_work);
         assert!(requests.input.iter().all(|byte| *byte == 0));
         assert!(requests.nodes.iter().all(|node| node.child == none));
-        requests.request(request(), &mut text, &mut arrays).unwrap();
+        requests
+            .request(request(), &mut text, &mut arrays, false)
+            .unwrap();
     }
 
     #[test]
@@ -638,7 +756,7 @@ mod tests {
         };
 
         assert!(matches!(
-            requests.request(request("true", false), &mut text, &mut arrays),
+            requests.request(request("true", false), &mut text, &mut arrays, false),
             Err(error::nildata_operation)
         ));
         assert!(arrays.is_clear());
@@ -646,7 +764,7 @@ mod tests {
 
         for (source, expected) in [(" true ", b"true".as_slice()), ("false", b"false")] {
             let reply = requests
-                .request(request(source, true), &mut text, &mut arrays)
+                .request(request(source, true), &mut text, &mut arrays, false)
                 .unwrap();
             assert!(matches!(arrays.get(reply, 0), Ok(value::text(""))));
             assert!(matches!(
@@ -656,12 +774,112 @@ mod tests {
         }
 
         let reply = requests
-            .request(request(r#"\"true\""#, true), &mut text, &mut arrays)
+            .request(request(r#"\"true\""#, true), &mut text, &mut arrays, false)
             .unwrap();
         assert!(matches!(
             arrays.get(reply, 0),
             Ok(value::computed_text(span)) if text.bytes(span) == Ok(&b"expected boolean"[..])
         ));
         assert!(matches!(arrays.get(reply, 1), Ok(value::text(""))));
+    }
+
+    #[test]
+    fn completion_preserves_constructor_lexemes_and_ordered_object_members() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, error_text, expected) in [
+            ("integer", "invalid", "-0", "", "-0"),
+            (
+                "integer",
+                "invalid",
+                "1.00",
+                "integer cannot contain a fraction or exponent",
+                "",
+            ),
+            (
+                "integer",
+                "",
+                " 42",
+                "number constructor requires one exact number lexeme",
+                "",
+            ),
+            ("flag", "invalid", "false", "", "false"),
+            (
+                "flag",
+                "invalid",
+                " true ",
+                "boolean constructor requires exactly true or false",
+                "",
+            ),
+            ("string", "invalid", "café\n", "", r#""café\u000a""#),
+            (
+                "set",
+                r#"{"z":true,"a":{"old":1}}"#,
+                r#"["a",{"new":[1,null]}]"#,
+                "",
+                r#"{"a":{"new":[1,null]},"z":true}"#,
+            ),
+            (
+                "set",
+                r#"{"z":true,"a":1}"#,
+                r#"["m",false]"#,
+                "",
+                r#"{"a":1,"m":false,"z":true}"#,
+            ),
+            ("set", "{}", "[1]", "set requires [key, value]", ""),
+            (
+                "set",
+                "{}",
+                r#"["a",]"#,
+                "expected JSON value at JSON byte 5",
+                "",
+            ),
+            (
+                "to_json",
+                r#" {"z":true, "a": [ 1.00 ]} "#,
+                "",
+                "",
+                r#"{"a":[1.00],"z":true}"#,
+            ),
+        ] {
+            let request = || arguments {
+                operation: value::text(operation),
+                source: value::text(source),
+                argument: value::text(argument),
+                index: 0,
+                boolean: true,
+            };
+            let reply = requests
+                .request(request(), &mut text, &mut arrays, true)
+                .unwrap();
+            for (index, expected) in [error_text, expected].into_iter().enumerate() {
+                let item = arrays.get(reply, index as i64).unwrap();
+                match item {
+                    value::text("") => assert_eq!(expected, ""),
+                    value::computed_text(span) => {
+                        assert_eq!(text.bytes(span), Ok(expected.as_bytes()))
+                    }
+                    _ => panic!("invalid NILData response"),
+                }
+            }
+        }
+        for operation in ["integer", "flag", "string", "set", "to_json"] {
+            assert!(matches!(
+                requests.request(
+                    arguments {
+                        operation: value::text(operation),
+                        source: value::text("{}"),
+                        argument: value::text(""),
+                        index: 0,
+                        boolean: true,
+                    },
+                    &mut text,
+                    &mut arrays,
+                    false,
+                ),
+                Err(error::nildata_operation)
+            ));
+        }
     }
 }

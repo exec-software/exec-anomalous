@@ -1,5 +1,6 @@
 .PHONY: native-setup-inspect native-setup-image native-setup-smoke
 .PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
+.PHONY: setup-completion-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
@@ -177,6 +178,9 @@ native-setup-state-image:
 
 native-setup-state-smoke:
 	cargo xtask smoke-native-setup-state
+
+setup-completion-proof:
+	cargo xtask setup-completion-proof
 
 native-execution-inspect:
 	cargo xtask native-execution-inspect
@@ -591,6 +595,7 @@ check:
 	cargo clippy --package anomalous-program-executor --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-executor --all-targets --features host_conformance -- -D warnings
 	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_setup_completion -- -D warnings
 	cargo clippy --package anomalous-program-manifest --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets -- -D warnings
 	cargo clippy --package anomalous-document-protocol --all-targets --features remote_workspace -- -D warnings

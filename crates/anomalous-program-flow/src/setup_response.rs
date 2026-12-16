@@ -44,20 +44,93 @@ const console_body: &[&str] = &[
     "RET",
 ];
 
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const write_annotation: &str = "@intrinsic(\"antimatter.setup_state.write\")";
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const write_header: &str = "function antimatter__state___setup_state_write(content: text) -> nil::std::core::Result<bool,text>:";
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const write_body: &[&str] = &[
+    "STORE_LOCAL content",
+    "LOAD_LOCAL content",
+    "INTEROP_CALL intrinsic antimatter.setup_state.write 1 nil::std::core::Result<bool,text>",
+    "RET",
+];
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const clock_annotation: &str = "@intrinsic(time.now)";
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub(super) const clock_wrapper_name: &str = "antimatter__setup__matrix_now_milliseconds";
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const clock_wrapper: &[&str] = &[
+    "# declaration_line 0",
+    "function antimatter__setup__matrix_now_milliseconds -> i64:",
+    "INTEROP_CALL intrinsic time.now 0 i64",
+    "RET",
+    "end function",
+];
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+const wrapper_slots: usize = 4;
+#[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+const wrapper_slots: usize = 3;
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+type line_marker = core::num::NonZeroUsize;
+#[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+type line_marker = usize;
+
+fn mark(index: usize) -> line_marker {
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    return line_marker::new(index + 1).expect("edition length bounds the line index");
+    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+    index
+}
+
+fn position(marker: line_marker) -> usize {
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    return marker.get() - 1;
+    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+    marker
+}
+
+#[derive(Clone, Copy)]
+enum mode {
+    response,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+    state,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    completion,
+}
+
+impl mode {
+    const fn wrappers(self) -> usize {
+        match self {
+            Self::response => 2,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+            Self::state => 3,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            Self::completion => 4,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct metadata {
-    annotations: [Option<usize>; 3],
-    intrinsics: [Option<usize>; 3],
-    aliases: [Option<usize>; 4],
+    annotations: [Option<line_marker>; wrapper_slots],
+    intrinsics: [Option<line_marker>; wrapper_slots],
+    aliases: [Option<line_marker>; 4],
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    inert_clock: Option<line_marker>,
 }
 
 impl metadata {
-    fn scan(edition: &[u8], with_state: bool) -> Result<Self, error> {
+    fn scan(edition: &[u8], mode: mode) -> Result<Self, error> {
         let text = core::str::from_utf8(edition).map_err(|_| error::edition)?;
         let mut lines = text.lines().enumerate();
-        let mut annotations = [None; 3];
-        let mut intrinsics = [None; 3];
+        let mut annotations = [None; wrapper_slots];
+        let mut intrinsics = [None; wrapper_slots];
         let mut aliases = [None; 4];
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        let mut inert_clock = None;
+        let wrappers = mode.wrappers();
 
         while let Some((index, raw)) = lines.next() {
             let line = raw.trim();
@@ -65,7 +138,7 @@ impl metadata {
                 *aliases
                     .iter_mut()
                     .find(|start| start.is_none())
-                    .ok_or(error::limit)? = Some(index);
+                    .ok_or(error::limit)? = Some(mark(index));
                 for row in ["Some: nil::std::nildata::Value", "None", "end enum"] {
                     if lines.next().map(|(_, raw)| raw.trim()) != Some(row) {
                         return Err(error::syntax);
@@ -76,13 +149,34 @@ impl metadata {
             if !line.starts_with("@intrinsic(") {
                 continue;
             }
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            if wrappers == 4 && line == clock_annotation {
+                if inert_clock.replace(mark(index)).is_some() {
+                    return Err(error::syntax);
+                }
+                // Matrix lowers the actual expression to TIME_NOW and leaves
+                // an unused source helper. Verify the helper before omitting it
+                // so it cannot provide a second callable clock import.
+                for row in clock_wrapper {
+                    let (_, raw) = lines.next().ok_or(error::syntax)?;
+                    if !raw
+                        .split_ascii_whitespace()
+                        .eq(row.split_ascii_whitespace())
+                    {
+                        return Err(error::syntax);
+                    }
+                }
+                continue;
+            }
             let (slot, header, body) = match line {
                 data_annotation => (0, data_header, data_body),
                 console_annotation => (1, console_header, console_body),
-                state_annotation if with_state => (2, state_header, state_body),
+                state_annotation if wrappers >= 3 => (2, state_header, state_body),
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                write_annotation if wrappers == 4 => (3, write_header, write_body),
                 _ => return Err(error::unsupported),
             };
-            if annotations[slot].replace(index).is_some() {
+            if annotations[slot].replace(mark(index)).is_some() {
                 return Err(error::syntax);
             }
             let declaration = lines.next().ok_or(error::syntax)?.1.trim();
@@ -105,7 +199,7 @@ impl metadata {
                     return Err(error::syntax);
                 }
                 if row.starts_with("INTEROP_CALL ") {
-                    intrinsics[slot] = Some(physical_line);
+                    intrinsics[slot] = Some(mark(physical_line));
                 }
             }
             if lines.next().map(|(_, raw)| raw.trim()) != Some("end function") {
@@ -113,41 +207,63 @@ impl metadata {
             }
         }
 
-        if intrinsics[..2 + usize::from(with_state)]
-            .iter()
-            .any(Option::is_none)
-        {
+        if intrinsics[..wrappers].iter().any(Option::is_none) {
+            return Err(error::unsupported);
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        if wrappers == 4 && inert_clock.is_none() {
             return Err(error::unsupported);
         }
         Ok(Self {
             annotations,
             intrinsics,
             aliases,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            inert_clock,
         })
     }
 
     pub(super) fn skips_annotation(self, line: usize) -> bool {
-        self.annotations.contains(&Some(line))
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        if self
+            .inert_clock
+            .map(position)
+            .is_some_and(|start| (start..=start + clock_wrapper.len()).contains(&line))
+        {
+            return true;
+        }
+        self.annotations.contains(&Some(mark(line)))
     }
 
     pub(super) fn skips_alias(self, line: usize) -> bool {
         self.aliases
             .into_iter()
             .flatten()
+            .map(position)
             .any(|index| (index..index + 4).contains(&line))
     }
 
     pub(super) fn nildata_at(self, line: usize) -> bool {
-        self.intrinsics[0] == Some(line)
+        self.intrinsics[0] == Some(mark(line))
     }
 
     pub(super) fn console_at(self, line: usize) -> bool {
-        self.intrinsics[1] == Some(line)
+        self.intrinsics[1] == Some(mark(line))
     }
 
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     pub(super) fn state_at(self, line: usize) -> bool {
-        self.intrinsics[2] == Some(line)
+        self.intrinsics[2] == Some(mark(line))
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    pub(super) fn completion(self) -> bool {
+        self.intrinsics[3].is_some()
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    pub(super) fn write_at(self, line: usize) -> bool {
+        self.intrinsics[3] == Some(mark(line))
     }
 }
 
@@ -156,14 +272,14 @@ pub(super) fn parse<'a>(
     workspace: &mut validation_workspace<'a>,
     purpose: validation_purpose,
 ) -> Result<(), error> {
-    parse_response(edition, workspace, purpose, false)
+    parse_response(edition, workspace, purpose, mode::response)
 }
 
 fn parse_response<'a>(
     edition: &'a [u8],
     workspace: &mut validation_workspace<'a>,
     purpose: validation_purpose,
-    with_state: bool,
+    mode: mode,
 ) -> Result<(), error> {
     if edition.is_empty() || edition.len() > maximum_edition_bytes {
         return Err(error::edition);
@@ -172,7 +288,7 @@ fn parse_response<'a>(
         edition,
         parse_profile::choice_records,
         purpose,
-        edition_syntax::text_setup_response(metadata::scan(edition, with_state)?),
+        edition_syntax::text_setup_response(metadata::scan(edition, mode)?),
     )
 }
 
@@ -180,8 +296,8 @@ fn parse_response<'a>(
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 pub mod state {
     use super::{
-        admit_with_limit, admitted_program, encode_plan, error, parse_response, validation_purpose,
-        validation_workspace,
+        admit_with_limit, admitted_program, encode_plan, error, mode, parse_response,
+        validation_purpose, validation_workspace,
     };
     pub use super::{maximum_edition_bytes, maximum_image_bytes};
 
@@ -192,7 +308,12 @@ pub mod state {
         output: &mut [u8],
         workspace: &mut validation_workspace<'a>,
     ) -> Result<usize, error> {
-        parse_response(edition, workspace, validation_purpose::production, true)?;
+        parse_response(
+            edition,
+            workspace,
+            validation_purpose::production,
+            mode::state,
+        )?;
         encode_plan(edition, output, &workspace.plan, derivation_profile)
     }
 
@@ -208,7 +329,60 @@ pub mod state {
             derivation_profile,
             maximum_edition_bytes,
             |workspace, edition| {
-                parse_response(edition, workspace, validation_purpose::production, true)
+                parse_response(
+                    edition,
+                    workspace,
+                    validation_purpose::production,
+                    mode::state,
+                )
+            },
+        )
+    }
+}
+
+/// The setup-completion edition with a separately authorized clock and commit.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub mod completion {
+    use super::{
+        admit_with_limit, admitted_program, encode_plan, error, mode, parse_response,
+        validation_purpose, validation_workspace,
+    };
+    pub use super::{maximum_edition_bytes, maximum_image_bytes};
+
+    pub const derivation_profile: u32 = 56;
+
+    pub fn encode<'a>(
+        edition: &'a [u8],
+        output: &mut [u8],
+        workspace: &mut validation_workspace<'a>,
+    ) -> Result<usize, error> {
+        parse_response(
+            edition,
+            workspace,
+            validation_purpose::production,
+            mode::completion,
+        )?;
+        encode_plan(edition, output, &workspace.plan, derivation_profile)
+    }
+
+    pub fn admit<'a, 'w>(
+        image: &'a [u8],
+        ceiling: u64,
+        workspace: &'w mut validation_workspace<'a>,
+    ) -> Result<admitted_program<'a, 'w>, error> {
+        admit_with_limit(
+            image,
+            ceiling,
+            workspace,
+            derivation_profile,
+            maximum_edition_bytes,
+            |workspace, edition| {
+                parse_response(
+                    edition,
+                    workspace,
+                    validation_purpose::production,
+                    mode::completion,
+                )
             },
         )
     }
@@ -281,15 +455,15 @@ mod tests {
     #[test]
     fn checks_the_complete_wrapper_and_exact_alias_payload() {
         let valid = edition("");
-        assert!(metadata::scan(valid.as_bytes(), false).is_ok());
+        assert!(metadata::scan(valid.as_bytes(), mode::response).is_ok());
         let swapped = valid.replacen("STORE_LOCAL index", "STORE_LOCAL operation", 1);
         assert!(matches!(
-            metadata::scan(swapped.as_bytes(), false),
+            metadata::scan(swapped.as_bytes(), mode::response),
             Err(error::syntax)
         ));
         let changed = edition(&format!("{option_alias}\nSome: text\nNone\nend enum\n"));
         assert!(matches!(
-            metadata::scan(changed.as_bytes(), false),
+            metadata::scan(changed.as_bytes(), mode::response),
             Err(error::syntax)
         ));
     }
@@ -340,6 +514,55 @@ mod tests {
                 state::encode(duplicate.as_bytes(), &mut image, &mut workspace),
                 Err(error::unsupported)
             );
+        });
+    }
+
+    #[test]
+    fn setup_completion_binds_the_commit_and_keeps_the_clock_wrapper_inert() {
+        super::super::tests::checked(|| {
+            let scoped = edition(&format!(
+                "{state_annotation}\n# declaration_line 1\n{state_header}\n{}\nend function\n{write_annotation}\n# declaration_line 1\n{write_header}\n{}\nend function\n{clock_annotation}\n{}\n# declaration_line 1\nfunction sample -> i64:\nTIME_NOW\nRET\nend function\n",
+                state_body.join("\n"),
+                write_body.join("\n"),
+                clock_wrapper.join("\n"),
+            ))
+            .replacen(
+                "module root\n",
+                "module root\n# Enum definitions\nenum nil::std::core::Option<text>\nSome: text\nNone\nend enum\nenum nil::std::core::Result<bool,text>\nOk: bool\nError: text\nend enum\n",
+                1,
+            );
+            let mut workspace = validation_workspace::new();
+            let mut image = vec![0; maximum_image_bytes];
+            assert_eq!(
+                state::encode(scoped.as_bytes(), &mut image, &mut workspace),
+                Err(error::unsupported)
+            );
+            let length = completion::encode(scoped.as_bytes(), &mut image, &mut workspace).unwrap();
+            let rights = authority::console_write
+                | authority::setup_state_read
+                | authority::setup_state_write
+                | authority::wall_clock_read;
+            assert_eq!(
+                completion::admit(&image[..length], rights, &mut workspace)
+                    .unwrap()
+                    .required_services(),
+                rights
+            );
+            for extra in [
+                format!(
+                    "# declaration_line 1\nfunction {clock_wrapper_name} -> i64:\nPUSH_CONST 0\nRET\nend function\n"
+                ),
+                format!(
+                    "# declaration_line 1\nfunction extra -> i64:\nCALL {clock_wrapper_name} 0\nRET\nend function\n"
+                ),
+            ] {
+                let mut workspace = validation_workspace::new();
+                let changed = format!("{scoped}{extra}");
+                assert_eq!(
+                    completion::encode(changed.as_bytes(), &mut image, &mut workspace),
+                    Err(error::unsupported)
+                );
+            }
         });
     }
 }
