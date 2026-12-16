@@ -63,6 +63,8 @@ pub(super) const setup_code_pages: u64 = 36;
 pub(super) const setup_state_code_pages: u64 = 36;
 #[cfg(feature = "native_setup_completion_test")]
 pub(super) const setup_completion_code_pages: u64 = 39;
+#[cfg(feature = "native_setup_bridge_test")]
+pub(super) const setup_bridge_code_pages: u64 = 37;
 
 #[cfg(any(
     test,
@@ -137,6 +139,8 @@ pub(super) enum arena_profile {
     setup_state,
     #[cfg(feature = "native_setup_completion_test")]
     setup_completion,
+    #[cfg(feature = "native_setup_bridge_test")]
+    setup_bridge,
 }
 
 #[cfg(any(
@@ -162,6 +166,8 @@ impl arena_profile {
             Self::setup_state => setup_state_code_pages,
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => setup_completion_code_pages,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => setup_bridge_code_pages,
         }
     }
 
@@ -181,6 +187,8 @@ impl arena_profile {
             Self::setup_state => 320,
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => 320,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => 320,
         }
     }
 
@@ -200,6 +208,8 @@ impl arena_profile {
             Self::setup_state => 256,
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => 256,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => 256,
         }
     }
 
@@ -230,6 +240,8 @@ impl arena_profile {
             Self::setup_state => setup_arena_bases.contains(&base),
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => setup_arena_bases.contains(&base),
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => setup_arena_bases.contains(&base),
         }
     }
 
@@ -241,6 +253,8 @@ impl arena_profile {
             Self::setup_state => true,
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => true,
+            #[cfg(feature = "native_setup_bridge_test")]
+            Self::setup_bridge => true,
             _ => false,
         }
     }

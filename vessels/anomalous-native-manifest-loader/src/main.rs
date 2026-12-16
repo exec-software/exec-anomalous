@@ -9,29 +9,41 @@
 
 #[cfg(not(feature = "native_setup_state"))]
 use anomalous_native_runtime::program_descriptor;
-#[cfg(feature = "native_setup_completion")]
+#[cfg(feature = "native_setup_bridge")]
+use anomalous_native_runtime::setup_bridge_launch;
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
 use anomalous_native_runtime::setup_completion_launch;
 #[cfg(all(
     feature = "native_setup_state",
-    not(feature = "native_setup_completion")
+    not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
 ))]
 use anomalous_native_runtime::setup_state_launch;
 #[cfg(feature = "native_setup_state")]
 use anomalous_native_runtime::setup_state_read_bytes;
-use anomalous_native_runtime::{
-    console_error, console_transport, edition_error, edition_reader, edition_receipt,
-    edition_transport, manifest_report as wire, maximum_read_bytes, program_startup_size,
-    program_status,
-};
+#[cfg(not(feature = "native_setup_bridge"))]
+use anomalous_native_runtime::{console_error, console_transport};
 #[cfg(not(feature = "native_execution"))]
 use anomalous_native_runtime::{console_writer, service};
-#[cfg(feature = "native_setup_completion")]
+use anomalous_native_runtime::{
+    edition_error, edition_reader, edition_receipt, edition_transport, manifest_report as wire,
+    maximum_read_bytes, program_startup_size, program_status,
+};
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
 use anomalous_program_flow::setup_response::completion::maximum_image_bytes;
 #[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_flow::setup_response::maximum_image_bytes;
-#[cfg(all(
-    feature = "native_setup_state",
-    not(feature = "native_setup_completion")
+#[cfg(any(
+    feature = "native_setup_bridge",
+    all(
+        feature = "native_setup_state",
+        not(feature = "native_setup_completion")
+    )
 ))]
 use anomalous_program_flow::setup_response::state::maximum_image_bytes;
 #[cfg(all(feature = "native_execution", not(feature = "native_setup")))]
@@ -48,11 +60,16 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 
 #[cfg(feature = "native_execution")]
 mod native_execution;
-#[cfg(feature = "native_setup_completion")]
+#[cfg(feature = "native_setup_bridge")]
+mod native_setup_bridge;
+#[cfg(all(
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
 mod native_setup_completion;
 #[cfg(all(
     feature = "native_setup_state",
-    not(feature = "native_setup_completion")
+    not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
 ))]
 mod native_setup_state;
 #[cfg(feature = "native_setup")]
@@ -130,10 +147,12 @@ impl edition_transport for native_edition {
     }
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 struct native_console<'a> {
     scratch: &'a mut [u8],
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 impl console_transport for native_console<'_> {
     fn write(&mut self, channel: u64, bytes: &[u8], sequence: u64) -> Result<usize, console_error> {
         if bytes.len() > self.scratch.len() {
@@ -255,11 +274,16 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     // SAFETY: Startup admits this exact private, initialized ANPG span. Copy
     // it once; subsequent service and policy decisions use only the snapshot.
     unsafe { ptr::copy_nonoverlapping(pointer, descriptor_bytes.as_mut_ptr(), length) };
-    #[cfg(feature = "native_setup_completion")]
+    #[cfg(feature = "native_setup_bridge")]
+    let state_launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(all(
+        feature = "native_setup_completion",
+        not(feature = "native_setup_bridge")
+    ))]
     let state_launch = setup_completion_launch::decode(&descriptor_bytes).unwrap();
     #[cfg(all(
         feature = "native_setup_state",
-        not(feature = "native_setup_completion")
+        not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
     ))]
     let state_launch = setup_state_launch::decode(&descriptor_bytes).unwrap();
     #[cfg(feature = "native_setup_state")]
@@ -282,10 +306,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         &startup,
         #[cfg(all(
             feature = "native_setup_state",
-            not(feature = "native_setup_completion")
+            not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
         ))]
         state_launch.state().is_some(),
-        #[cfg(feature = "native_setup_completion")]
+        #[cfg(any(feature = "native_setup_completion", feature = "native_setup_bridge"))]
         state_launch.granted_services(),
     );
     let image_length = usize::try_from(startup.edition_length()).unwrap();
@@ -346,6 +370,7 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     #[cfg(feature = "native_execution")]
     native_execution::run(
         image,
+        #[cfg(not(feature = "native_setup_bridge"))]
         &startup,
         policy,
         report,
@@ -354,7 +379,16 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         #[cfg(feature = "native_setup")]
         setup_storage::arenas {
             workspaces: workspace_storage,
-            #[cfg(feature = "native_setup_completion")]
+            #[cfg(feature = "native_setup_bridge")]
+            state: native_setup_bridge::transport {
+                scope: state_launch.state(),
+                grants: state_launch.granted_services(),
+                scratch: state_scratch,
+            },
+            #[cfg(all(
+                feature = "native_setup_completion",
+                not(feature = "native_setup_bridge")
+            ))]
             state: native_setup_completion::transport {
                 grant: state_launch.state(),
                 services: state_launch.granted_services(),
@@ -362,7 +396,7 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
             },
             #[cfg(all(
                 feature = "native_setup_state",
-                not(feature = "native_setup_completion")
+                not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
             ))]
             state: native_setup_state::transport {
                 grant: state_launch.state(),

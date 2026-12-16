@@ -1,0 +1,572 @@
+//! One renderer request and one private setup reply on the opt-in COM2 path.
+
+use super::super::super::arena_profile::setup_arena_bases as arena_bases;
+pub(super) use super::super::super::arena_profile::setup_bridge_code_pages as program_code_pages;
+use super::super::super::native_storage_device::{device, extent_sectors, sector_bytes};
+use super::*;
+use anomalous_native_runtime::{
+    execution_report::{reason, report, report_bytes, status},
+    manifest_report::console_scratch_offset,
+    program_renderer_reply_write_operation as reply_write,
+    program_setup_sector_read_operation as sector_read,
+    renderer_bridge::{self, maximum_body_bytes, status as wire_status},
+    validate_console_text,
+};
+
+pub(super) const arena_bytes: u64 = 1_310_720;
+pub(super) const stack_bytes: u64 = 1_048_576;
+pub(super) const expected_data_frames: usize =
+    (program_code_pages + (arena_bytes + stack_bytes) / paging::page_size + 6) as usize;
+pub(super) const setup_grants: u64 = service::setup_state_read | service::renderer_reply_write;
+const extent_start: u64 = 8;
+const read_trace: u64 = 0x12345;
+const sector_read_mask: u64 = (1 << extent_sectors) - 1;
+const count: usize = 2;
+const fuel: u64 = 2048;
+const edition_length: u64 = 42_471;
+const edition_reads: u64 = edition_length.div_ceil(paging::page_size);
+const denied_ceiling: u64 = 0x80;
+const full_ceiling: u64 = 0x81;
+
+pub(super) fn scenario(index: usize) -> scenario_profile {
+    scenario_profile {
+        base: *arena_bases
+            .get(index)
+            .unwrap_or_else(|| fail("setup_bridge_scenario")),
+        console_handle: 0,
+        granted_services: service::file_read
+            | if index == 0 {
+                service::setup_state_read
+            } else {
+                setup_grants
+            },
+        edition_handle: 0x41 + index as u64,
+        edition_length,
+        arguments: b"fuel=2048",
+        source_fnv: 0xfe65c66cdac715b0,
+        source_name: b"opt/anomalous-renderer-setup",
+        state_handle: Some(0x83 + index as u64),
+    }
+}
+
+pub(super) struct boot_context {
+    device: device,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct observation {
+    sector_attempts: u64,
+    sector_read_mask: u64,
+    sector_reads: u64,
+    sector_trace: u64,
+    reply_attempts: u64,
+    rejected: u64,
+    body_length: usize,
+    body: [u8; maximum_body_bytes],
+}
+
+impl Default for observation {
+    fn default() -> Self {
+        Self {
+            sector_attempts: 0,
+            sector_read_mask: 0,
+            sector_reads: 0,
+            sector_trace: 0,
+            reply_attempts: 0,
+            rejected: 0,
+            body_length: 0,
+            body: [0; maximum_body_bytes],
+        }
+    }
+}
+
+impl observation {
+    fn read_complete(&self) -> bool {
+        self.sector_attempts == extent_sectors
+            && self.sector_reads == extent_sectors
+            && self.sector_read_mask == sector_read_mask
+            && self.sector_trace == read_trace
+    }
+
+    fn staged(&self) -> u64 {
+        u64::from(self.body_length != 0)
+    }
+}
+
+pub(super) struct binding {
+    owner: task_identity,
+    handle: Option<u64>,
+    grants: u64,
+    sector_page: u64,
+    reply_address: u64,
+    device: *mut device,
+    seen: observation,
+}
+
+impl binding {
+    pub(super) fn new(
+        selected: scenario_profile,
+        owner: task_identity,
+        context: &mut boot_context,
+    ) -> Self {
+        Self {
+            owner,
+            handle: selected.state_handle,
+            grants: selected.granted_services & setup_grants,
+            sector_page: selected.base + arena_bytes - paging::page_size,
+            reply_address: selected.base + console_scratch_offset as u64,
+            device: ptr::addr_of_mut!(context.device),
+            seen: observation::default(),
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        self.handle = None;
+        self.grants = 0;
+        self.device = ptr::null_mut();
+    }
+
+    pub(super) fn observation(&mut self) -> observation {
+        core::mem::take(&mut self.seen)
+    }
+}
+
+pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u64) {
+    let result = match frame.accumulator {
+        sector_read => {
+            state.completion.seen.sector_attempts += 1;
+            read_state_sector(state, frame)
+        }
+        reply_write => {
+            state.completion.seen.reply_attempts += 1;
+            stage_reply(state, frame)
+        }
+        _ => Err(program_status::invalid),
+    };
+    match result {
+        Ok((sequence, length)) => (program_status::ok, sequence, length),
+        Err(status) => {
+            state.completion.seen.rejected += 1;
+            (status, 0, 0)
+        }
+    }
+}
+
+fn authorize(state: &program, frame: scheduler_frame, required: u64) -> Result<(), u64> {
+    let scope = &state.completion;
+    if scope.device.is_null() {
+        return Err(program_status::closed);
+    }
+    if scope.owner != state.identity
+        || scope.handle != Some(frame.destination_index)
+        || scope.grants & required == 0
+    {
+        return Err(program_status::denied);
+    }
+    if frame.register_8 != 0 {
+        return Err(program_status::invalid);
+    }
+    Ok(())
+}
+
+fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
+    authorize(state, frame, service::setup_state_read)?;
+    let scope = &mut state.completion;
+    let relative = frame.counter;
+    if frame.data != sector_bytes as u64
+        || relative >= extent_sectors
+        || relative != scope.seen.sector_reads
+        || scope.seen.sector_attempts != relative + 1
+    {
+        return Err(program_status::invalid);
+    }
+    if frame.source_index != scope.sector_page {
+        return Err(program_status::bad_address);
+    }
+    state
+        .execution
+        .preflight_to_user(
+            &state.tasks,
+            &state.circles,
+            &state.scheduler,
+            state.identity,
+            scope.sector_page,
+            sector_bytes,
+        )
+        .map_err(|_| program_status::bad_address)?;
+    let mut scratch = [0; sector_bytes];
+    // SAFETY: Only this authenticated live scope can borrow the controller's
+    // unique device. The sole BSP suspends its controller with IF clear and
+    // NMI masked while the gate and retained current-task copy run.
+    let io = unsafe { &mut *scope.device }.read_sector(relative, &mut scratch);
+    if io.is_ok() {
+        state
+            .execution
+            .copy_to_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                state.identity,
+                scope.sector_page,
+                &scratch,
+            )
+            .unwrap_or_else(|_| fail("setup_bridge_copy_after_preflight"));
+    }
+    scrub(&mut scratch);
+    io.map_err(|_| program_status::unavailable)?;
+    scope.seen.sector_reads += 1;
+    scope.seen.sector_read_mask |= 1 << relative;
+    scope.seen.sector_trace = (scope.seen.sector_trace << 4) | (relative + 1);
+    Ok((relative, sector_bytes as u64))
+}
+
+fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
+    authorize(state, frame, service::renderer_reply_write)?;
+    let scope = &mut state.completion;
+    if frame.counter != 1
+        || !(1..=maximum_body_bytes as u64).contains(&frame.data)
+        || scope.seen.reply_attempts != 1
+        || !scope.seen.read_complete()
+    {
+        return Err(program_status::invalid);
+    }
+    if frame.source_index != scope.reply_address {
+        return Err(program_status::bad_address);
+    }
+    let length = frame.data as usize;
+    let bytes = &mut scope.seen.body[..length];
+    state
+        .execution
+        .copy_from_user(
+            &state.tasks,
+            &state.circles,
+            &state.scheduler,
+            state.identity,
+            scope.reply_address,
+            bytes,
+        )
+        .map_err(|_| program_status::bad_address)?;
+    if validate_console_text(bytes).is_err() {
+        scrub(bytes);
+        return Err(program_status::invalid);
+    }
+    // The bytes are private to the kernel until the resumed coordinator
+    // verifies the execution report and retires the task's mappings/grants.
+    scope.seen.body_length = length;
+    Ok((1, frame.data))
+}
+
+fn scrub(bytes: &mut [u8]) {
+    for byte in bytes {
+        // SAFETY: Every byte belongs to the caller's exclusive scratch range.
+        unsafe { ptr::write_volatile(byte, 0) };
+    }
+}
+
+pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
+    let mut bytes = [0; report_bytes];
+    for (word, chunk) in bytes.chunks_exact_mut(8).enumerate() {
+        chunk.copy_from_slice(
+            &state
+                .execution
+                .read_arena(0, word as u64 * 8)
+                .unwrap_or_else(|| fail("setup_bridge_report_readback"))
+                .to_le_bytes(),
+        );
+    }
+    let value =
+        report::decode_setup_state(&bytes).unwrap_or_else(|_| fail("setup_bridge_report_encoding"));
+    let selected = scenario(state.scenario);
+    let scope = &state.completion;
+    let seen = &scope.seen;
+    let ceiling = if state.scenario == 0 {
+        if *seen != observation::default()
+            || value.status() != status::admission_refused
+            || value.reason() != reason::ceiling
+        {
+            fail("setup_bridge_denied_report");
+        }
+        denied_ceiling
+    } else {
+        if value.required_services() != full_ceiling {
+            fail("setup_bridge_admitted_report");
+        }
+        match value.status() {
+            status::returned if value.result() == Some(0) => {
+                if !seen.read_complete()
+                    || seen.reply_attempts != 1
+                    || seen.staged() != 1
+                    || seen.rejected != 0
+                    || value.reason() != reason::none
+                {
+                    fail("setup_bridge_success_report");
+                }
+            }
+            status::returned | status::execution_refused if seen.staged() == 0 => {}
+            _ => fail("setup_bridge_admitted_report"),
+        }
+        full_ceiling
+    };
+    if state.granted[2] != selected.granted_services
+        || value.ceiling() != ceiling
+        || value.fuel() != fuel
+        || value.image_length() != edition_length
+        || value.read_calls() != edition_reads
+        || value.read_bytes() != edition_length
+        || state.calls != edition_reads + seen.sector_attempts + seen.reply_attempts + 2
+        || state.exits != 1
+        || state.invalid != 0
+        || value.console_calls() != seen.staged()
+        || value.console_bytes() != seen.body_length as u64
+        || seen.body[seen.body_length..].iter().any(|byte| *byte != 0)
+        || state.console_attempts != 0
+        || state.console_rejected != 0
+        || state.console.written() != 0
+        || state.console.bytes_written() != 0
+        || !state.console.is_closed()
+        || state.console_scratch.iter().any(|byte| *byte != 0)
+        || state.edition_attempts != edition_reads
+        || state.edition_rejected != 0
+        || state.edition.reads() != edition_reads
+        || state.edition.bytes_read() != edition_length
+        || state.edition_source_reads != edition_reads
+        || !state.edition.is_closed()
+        || state.edition_scratch.iter().any(|byte| *byte != 0)
+        || state.allocator_service_borrows != 2
+        || state.allocator_nested_denials != 1
+        || scope.handle.is_some()
+        || scope.grants != 0
+        || !scope.device.is_null()
+    {
+        fail("setup_bridge_transport_evidence");
+    }
+    let first_nonzero = (0..stack_bytes)
+        .step_by(8)
+        .find(|&offset| {
+            state
+                .execution
+                .read_stack(0, offset)
+                .unwrap_or_else(|| fail("setup_bridge_stack_readback"))
+                != 0
+        })
+        .unwrap_or_else(|| fail("setup_bridge_stack_evidence"));
+    (bytes, stack_bytes - first_nonzero)
+}
+
+pub(super) fn run(
+    image: program_image,
+    kernel_cr3: u64,
+    bootstrap_stack: u64,
+    initial: frame_accounting,
+) -> ! {
+    let mut bridge = serial_port::com2();
+    bridge.initialize();
+    bridge
+        .send_raw(&renderer_bridge::ready)
+        .unwrap_or_else(|error| fail(error));
+    let mut request = [0; renderer_bridge::request_bytes];
+    bridge
+        .receive_raw(&mut request)
+        .unwrap_or_else(|error| fail(error));
+    let (method, id, request_status) = match renderer_bridge::request::decode(&request) {
+        Ok(request) if request.method() == renderer_bridge::setup_get => {
+            (request.method(), request.id(), wire_status::ok)
+        }
+        Ok(request) => (request.method(), request.id(), wire_status::unsupported),
+        Err(_) => (0, 0, wire_status::bad_request),
+    };
+    let mut serial = serial_port::com1();
+    emit_ready(&mut serial, initial, method, id, request_status);
+    let mut records = if request_status == wire_status::ok {
+        Some(run_setup(image, kernel_cr3, bootstrap_stack, initial))
+    } else {
+        None
+    };
+    interrupts::disable_external_interrupts();
+    if !interrupts::scheduler_interrupts_are_masked() {
+        fail("setup_bridge_final_interrupts");
+    }
+    if let Some(records) = &records {
+        for (index, record) in records.iter().enumerate() {
+            emit_scenario(&mut serial, method, id, index, record);
+        }
+    }
+    let accepted = records.as_ref().map(|records| &records[1].completion);
+    let body = accepted.map_or(&[][..], |seen| &seen.body[..seen.body_length]);
+    let status = if request_status == wire_status::ok && body.is_empty() {
+        wire_status::service_failure
+    } else {
+        request_status
+    };
+    // A successful body can reach this UART only after run_program verifies
+    // the terminal report, restores bootstrap ownership and revokes all task
+    // authority. Unknown and malformed frames never acquire the device.
+    let mut reply = renderer_bridge::reply::try_new(id, status, body)
+        .unwrap_or_else(|_| fail("setup_bridge_reply_encoding"))
+        .encode();
+    bridge.send_raw(&reply).unwrap_or_else(|error| fail(error));
+    scrub(&mut reply);
+    emit_passed(&mut serial, method, id, status, records.as_ref());
+    if let Some(records) = &mut records {
+        scrub(&mut records[1].completion.body);
+    }
+    super::super::super::qemu_exit_success();
+    super::super::super::halt_forever()
+}
+
+fn run_setup(
+    image: program_image,
+    kernel_cr3: u64,
+    bootstrap_stack: u64,
+    initial: frame_accounting,
+) -> [program_record; count] {
+    // SAFETY: The BSP is alone in the boot proof. The runner attaches a
+    // disposable extent on the dedicated secondary-master channel.
+    let mut device = unsafe { device::acquire(extent_start) }
+        .unwrap_or_else(|_| fail("setup_bridge_device_owner"));
+    let geometry = device
+        .identify()
+        .unwrap_or_else(|_| fail("setup_bridge_device_geometry"));
+    if geometry.logical_sector_bytes != sector_bytes as u64 || device.geometry() != Some(geometry) {
+        fail("setup_bridge_device_identity");
+    }
+    let mut context = boot_context { device };
+    let mut vendor = None;
+    core::array::from_fn(|index| {
+        let before = context.device.counters();
+        let (observed_vendor, record) = run_program(
+            image,
+            index,
+            kernel_cr3,
+            bootstrap_stack,
+            initial,
+            &mut context,
+        );
+        let after = context.device.counters();
+        let seen = &record.completion;
+        if (index == 0 && before != after)
+            || after.sectors_read.checked_sub(before.sectors_read) != Some(seen.sector_reads)
+            || after.sectors_written != before.sectors_written
+            || after.flushes != before.flushes
+            || (context.device.is_poisoned() && seen.staged() != 0)
+        {
+            fail("setup_bridge_device_evidence");
+        }
+        if vendor.is_some_and(|vendor| vendor != observed_vendor) {
+            fail("setup_bridge_cpu_evidence");
+        }
+        vendor = Some(observed_vendor);
+        record
+    })
+}
+
+fn emit_ready(
+    serial: &mut serial_port,
+    initial: frame_accounting,
+    method: u32,
+    id: u64,
+    status: wire_status,
+) {
+    let scenarios = if status == wire_status::ok { count } else { 0 };
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","method":{method},"request_id":{id},"request_status":{},"scenarios":{scenarios},"code_pages":{program_code_pages},"program_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_pages":{},"arena_bytes":{arena_bytes},"stack_pages":{},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{expected_table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false}}"#,
+        status as u16,
+        arena_bytes / paging::page_size,
+        stack_bytes / paging::page_size,
+        initial.free,
+    );
+}
+
+fn emit_passed(
+    serial: &mut serial_port,
+    method: u32,
+    id: u64,
+    status: wire_status,
+    records: Option<&[program_record; count]>,
+) {
+    let seen = records.map(|records| &records[1].completion);
+    let tasks = records.map_or(0, |records| records.len());
+    let admission_refused = u64::from(records.is_some());
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.passed","level":"info","method":{method},"request_id":{id},"reply_status":{},"reply_bytes":{},"program_tasks":{tasks},"editions_executed":{admission_refused},"admission_refused":{admission_refused},"edition_reads":{},"sector_reads":{},"sector_writes":0,"sector_flushes":0,"reply_attempts":{},"replies_staged":{},"reply_publications":{},"resources_restored":true,"authority_revoked":true}}"#,
+        status as u16,
+        seen.map_or(0, |seen| seen.body_length),
+        tasks as u64 * edition_reads,
+        seen.map_or(0, |seen| seen.sector_reads),
+        seen.map_or(0, |seen| seen.reply_attempts),
+        seen.map_or(0, observation::staged),
+        u64::from(status == wire_status::ok),
+    );
+}
+
+fn emit_scenario(
+    serial: &mut serial_port,
+    method: u32,
+    id: u64,
+    index: usize,
+    record: &program_record,
+) {
+    if record.granted != record.stated || record.granted[2] != scenario(index).granted_services {
+        fail("setup_bridge_grants_evidence");
+    }
+    let value = report::decode_setup_state(&record.report)
+        .unwrap_or_else(|_| fail("setup_bridge_record_encoding"));
+    let (status, reason) = match value.status() {
+        status::admission_refused => ("admission_refused", "manifest_ceiling"),
+        status::returned => ("returned", "none"),
+        status::execution_refused if value.reason() == reason::service => {
+            ("execution_refused", "service")
+        }
+        _ => ("execution_refused", "executor"),
+    };
+    let seen = &record.completion;
+    let _ = write!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.scenario","level":"info","method":{method},"request_id":{id},"scenario":{index},"arena_base":{},"zeroed_bytes":{},"stack_touched_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"bootstrap_services":{},"console_attempts":{},"console_writes":{},"console_rejected":{},"console_bytes":{},"edition_attempts":{},"edition_reads":{},"edition_rejected":{},"edition_read_bytes":{},"edition_source_reads":{},"allocator_service_borrows":{},"allocator_nested_denials":{},"sector_attempts":{},"sector_read_mask":{},"sector_reads":{},"sector_writes":0,"sector_flushes":0,"sector_trace":{},"reply_attempts":{},"replies_staged":{},"reply_bytes":{},"rejected":{},"status":"{status}","reason":"{reason}","reason_code":{},"instructions":{},"line":{},"resources_restored":true,"authority_revoked":true,"source_released":true,"result":"#,
+        scenario(index).base,
+        record.zeroed_bytes,
+        record.stack_touched_bytes,
+        record.calls,
+        record.timer_ticks,
+        record.invalid,
+        record.exits,
+        record.granted[2],
+        record.console_attempts,
+        record.console_writes,
+        record.console_rejected,
+        record.console_bytes,
+        record.edition_attempts,
+        record.edition_reads,
+        record.edition_rejected,
+        record.edition_read_bytes,
+        record.edition_source_reads,
+        record.allocator_service_borrows,
+        record.allocator_nested_denials,
+        seen.sector_attempts,
+        seen.sector_read_mask,
+        seen.sector_reads,
+        seen.sector_trace,
+        seen.reply_attempts,
+        seen.staged(),
+        seen.body_length,
+        seen.rejected,
+        value.reason(),
+        value.instructions(),
+        value.line(),
+    );
+    match value.result() {
+        Some(result) => {
+            let _ = write!(serial, "{result}");
+        }
+        None => {
+            let _ = write!(serial, "null");
+        }
+    }
+    let _ = write!(serial, r#","report_hex":""#);
+    for byte in record.report {
+        let _ = write!(serial, "{byte:02x}");
+    }
+    let _ = writeln!(serial, r#""}}"#);
+}

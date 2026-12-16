@@ -24,6 +24,8 @@ pub const program_startup_size: usize = 256;
 pub const setup_state_startup_size: usize = program_startup_size;
 /// ANPG v3 carries independent scoped effects in the existing fixed span.
 pub const setup_completion_startup_size: usize = program_startup_size;
+/// ANPG v4 uses the same fixed span for a read-only setup bridge.
+pub const setup_bridge_startup_size: usize = program_startup_size;
 
 /// Arena bounds for a program-bearing task.
 ///
@@ -58,8 +60,10 @@ pub mod service {
     pub const setup_state_read: u64 = 1 << 3;
     pub const setup_state_write: u64 = 1 << 4;
     pub const setup_clock_read: u64 = 1 << 5;
+    pub const renderer_reply_write: u64 = 1 << 6;
 
     pub const setup_completion: u64 = setup_state_read | setup_state_write | setup_clock_read;
+    pub const setup_bridge: u64 = setup_state_read | renderer_reply_write;
 
     /// Families understood by the v1 descriptor. Its decoder refuses an
     /// extended grant so the caller must explicitly select the newer launch.
@@ -101,7 +105,7 @@ impl granted_handle {
     }
 }
 
-/// The fixed header ends with the v1 reserved word or the v2/v3 setup handle.
+/// The fixed header ends with the v1 reserved word or a scoped setup handle.
 /// The one-byte argument length precedes the remaining argument storage.
 const header_size: usize = 64;
 const arguments_offset: usize = header_size + 1;
@@ -111,6 +115,7 @@ const magic: [u8; 4] = *b"ANPG";
 const version: [u8; 4] = [1, 0, 0, 1];
 const setup_state_version: [u8; 4] = [2, 0, 0, 1];
 const setup_completion_version: [u8; 4] = [3, 0, 0, 1];
+const setup_bridge_version: [u8; 4] = [4, 0, 0, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum program_startup_error {
@@ -488,6 +493,80 @@ impl setup_completion_launch {
     }
 }
 
+/// ANPG v4 grants read-only setup access and one renderer reply independently.
+/// The scope handle identifies this launch and confers no console authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct setup_bridge_launch {
+    program: program_descriptor,
+    state: Option<setup_state_grant>,
+    grants: u64,
+}
+
+impl setup_bridge_launch {
+    pub fn try_new(
+        program: program_descriptor,
+        handle: Option<u64>,
+        grants: u64,
+    ) -> Result<Self, program_startup_error> {
+        if program.granted_services() != service::file_read || grants & !service::setup_bridge != 0
+        {
+            return Err(program_startup_error::services);
+        }
+        if (grants != 0) != handle.is_some()
+            || handle.is_some_and(|handle| handle == 0 || handle == program.edition_handle)
+        {
+            return Err(program_startup_error::setup_state);
+        }
+        Ok(Self {
+            program,
+            state: handle.map(setup_state_grant),
+            grants,
+        })
+    }
+
+    pub const fn program(&self) -> &program_descriptor {
+        &self.program
+    }
+
+    pub const fn state(&self) -> Option<setup_state_grant> {
+        self.state
+    }
+
+    pub const fn granted_services(&self) -> u64 {
+        self.program.granted_services() | self.grants
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, program_startup_error> {
+        if bytes.len() != setup_bridge_startup_size
+            || bytes[..4] != magic
+            || bytes[4..8] != setup_bridge_version
+        {
+            return Err(program_startup_error::encoding);
+        }
+        let grants = u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+        let handle = u64::from_le_bytes(bytes[56..64].try_into().unwrap());
+        let mut original: [u8; program_startup_size] = bytes.try_into().unwrap();
+        original[4..8].copy_from_slice(&version);
+        original[48..56].copy_from_slice(&(grants & !service::setup_bridge).to_le_bytes());
+        original[56..64].fill(0);
+        Self::try_new(
+            program_descriptor::decode(&original)?,
+            (handle != 0).then_some(handle),
+            grants & service::setup_bridge,
+        )
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> [u8; setup_bridge_startup_size] {
+        let mut bytes = self.program.encode();
+        bytes[4..8].copy_from_slice(&setup_bridge_version);
+        bytes[48..56].copy_from_slice(&self.granted_services().to_le_bytes());
+        bytes[56..64]
+            .copy_from_slice(&self.state.map_or(0, setup_state_grant::value).to_le_bytes());
+        bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,6 +592,77 @@ mod tests {
         assert_eq!(descriptor.arena_length(), minimum_arena_bytes);
         assert_eq!(descriptor.edition_length(), 334);
         assert_eq!(descriptor.arguments(), b"scanner-cli\0--quiet");
+    }
+
+    #[test]
+    fn setup_bridge_launch_seals_the_read_only_and_reply_grants() {
+        let program = program_descriptor::try_new(
+            base,
+            minimum_arena_bytes,
+            7,
+            334,
+            0,
+            service::file_read,
+            b"fuel=2048",
+        )
+        .unwrap();
+        for grants in [
+            0,
+            service::setup_state_read,
+            service::renderer_reply_write,
+            service::setup_bridge,
+        ] {
+            let handle = (grants != 0).then_some(11);
+            let launch = setup_bridge_launch::try_new(program, handle, grants).unwrap();
+            let bytes = launch.encode();
+            assert_eq!(setup_bridge_launch::decode(&bytes), Ok(launch));
+            assert_eq!(launch.granted_services(), service::file_read | grants);
+            assert_eq!(*launch.program(), program);
+            assert_eq!(launch.state().map(setup_state_grant::value), handle);
+            assert!(program_descriptor::decode(&bytes).is_err());
+            assert!(setup_state_launch::decode(&bytes).is_err());
+            assert!(setup_completion_launch::decode(&bytes).is_err());
+        }
+        assert!(setup_bridge_launch::decode(&program.encode()).is_err());
+        assert!(
+            setup_bridge_launch::decode(
+                &setup_state_launch::try_new(program, Some(11))
+                    .unwrap()
+                    .encode()
+            )
+            .is_err()
+        );
+        for grant in [
+            service::console_write,
+            service::clock_read,
+            service::setup_state_write,
+            service::setup_clock_read,
+            1 << 63,
+        ] {
+            assert_eq!(
+                setup_bridge_launch::try_new(program, Some(11), grant),
+                Err(program_startup_error::services)
+            );
+        }
+        assert_eq!(
+            setup_bridge_launch::try_new(valid(), Some(11), service::setup_bridge),
+            Err(program_startup_error::services)
+        );
+        for handle in [None, Some(0), Some(7)] {
+            assert_eq!(
+                setup_bridge_launch::try_new(program, handle, service::renderer_reply_write),
+                Err(program_startup_error::setup_state)
+            );
+        }
+        let mut forged = setup_bridge_launch::try_new(program, Some(11), service::setup_bridge)
+            .unwrap()
+            .encode();
+        let clock = service::file_read | service::setup_bridge | service::clock_read;
+        forged[48..56].copy_from_slice(&clock.to_le_bytes());
+        assert_eq!(
+            setup_bridge_launch::decode(&forged),
+            Err(program_startup_error::services)
+        );
     }
 
     #[test]

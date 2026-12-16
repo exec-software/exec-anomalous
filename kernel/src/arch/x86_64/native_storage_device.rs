@@ -27,7 +27,31 @@ const status_data: u8 = 0x08;
 const status_error: u8 = 0x01;
 const identify_command: u8 = 0xec;
 const read_command: u8 = 0x20;
+#[cfg(any(
+    test,
+    feature = "native_editor_workspace_test",
+    all(
+        feature = "native_setup_completion_test",
+        not(feature = "native_setup_bridge_test")
+    ),
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
 const write_command: u8 = 0x30;
+#[cfg(any(
+    test,
+    feature = "native_editor_workspace_test",
+    all(
+        feature = "native_setup_completion_test",
+        not(feature = "native_setup_bridge_test")
+    ),
+    all(
+        feature = "native_durable_test",
+        not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+    )
+))]
 const flush_command: u8 = 0xe7;
 
 static controller_claimed: AtomicBool = AtomicBool::new(false);
@@ -102,6 +126,18 @@ impl device {
         self.transport.read_sector(relative, destination)
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     pub fn write_sector(
         &mut self,
         relative: u64,
@@ -110,6 +146,18 @@ impl device {
         self.transport.write_sector(relative, source)
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     pub fn flush(&mut self) -> Result<(), storage_error> {
         self.transport.flush()
     }
@@ -165,6 +213,18 @@ trait port_io {
     fn read_byte(&mut self, port: u16) -> u8;
     fn write_byte(&mut self, port: u16, value: u8);
     fn read_word(&mut self, port: u16) -> u16;
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     fn write_word(&mut self, port: u16, value: u16);
 }
 
@@ -297,6 +357,18 @@ impl<P: port_io> transport<P> {
         result.or_else(|error| self.poison(error))
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     fn write_sector(
         &mut self,
         relative: u64,
@@ -318,6 +390,18 @@ impl<P: port_io> transport<P> {
         Ok(())
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     fn flush(&mut self) -> Result<(), storage_error> {
         self.preflight(true)?;
         let mut budget = poll_budget;
@@ -471,6 +555,18 @@ impl<P: port_io> transport<P> {
         self.ports.read_word(port)
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     fn write_word(&mut self, port: u16, value: u16) {
         self.counters.port_writes = self.counters.port_writes.saturating_add(1);
         self.ports.write_word(port, value);
@@ -564,6 +660,18 @@ impl port_io for hardware_ports {
         value
     }
 
+    #[cfg(any(
+        test,
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
     fn write_word(&mut self, port: u16, value: u16) {
         // SAFETY: Only the fixed data register is used during admitted DRQ.
         unsafe {

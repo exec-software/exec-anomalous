@@ -11,11 +11,16 @@ const execution_bytes: usize = size_of::<execution_workspace<'static>>();
 
 pub(super) struct arenas<'a> {
     pub(super) workspaces: &'a mut [u8],
-    #[cfg(feature = "native_setup_completion")]
+    #[cfg(feature = "native_setup_bridge")]
+    pub(super) state: super::native_setup_bridge::transport<'a>,
+    #[cfg(all(
+        feature = "native_setup_completion",
+        not(feature = "native_setup_bridge")
+    ))]
     pub(super) state: super::native_setup_completion::transport<'a>,
     #[cfg(all(
         feature = "native_setup_state",
-        not(feature = "native_setup_completion")
+        not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
     ))]
     pub(super) state: super::native_setup_state::transport<'a>,
 }

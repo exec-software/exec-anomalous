@@ -27,6 +27,7 @@ mod native_interactive_fixture;
     test,
     feature = "native_editor_workspace_test",
     feature = "native_setup_completion_test",
+    feature = "native_setup_bridge_test",
     all(
         feature = "native_durable_test",
         not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
@@ -421,7 +422,10 @@ mod program_console;
 mod program_edition;
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 mod program_setup_state;
 #[cfg(any(test, feature = "owned_tls_test", feature = "linux_tls_test"))]

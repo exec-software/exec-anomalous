@@ -23,12 +23,22 @@ use super::super::arena_profile::program_arena_bases;
 mod manifest;
 #[cfg(feature = "native_execution_test")]
 #[cfg_attr(
-    not(feature = "native_setup_completion_test"),
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    )),
     path = "native_execution_profile.rs"
 )]
 #[cfg_attr(
-    feature = "native_setup_completion_test",
+    all(
+        feature = "native_setup_completion_test",
+        not(feature = "native_setup_bridge_test")
+    ),
     path = "native_setup_completion_profile.rs"
+)]
+#[cfg_attr(
+    feature = "native_setup_bridge_test",
+    path = "native_setup_bridge_profile.rs"
 )]
 mod native_execution;
 use super::super::owned_execution::{owned_execution_group, user_data_base};
@@ -36,7 +46,10 @@ use super::super::owned_execution::{owned_execution_group, user_data_base};
 use super::super::program_clock;
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 use super::super::program_setup_state;
 use super::super::{linux_loader_source, program_console, program_edition};
@@ -47,7 +60,10 @@ use anomalous_native_runtime::{
 };
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 use anomalous_native_runtime::{
     program_setup_state_read_operation, setup_state_launch, setup_state_read_bytes,
@@ -55,7 +71,10 @@ use anomalous_native_runtime::{
 };
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 const _: () = assert!(
     setup_state_startup_size == program_startup_size
@@ -188,11 +207,19 @@ const event_prefix: &str = "kernel.native_execution_test";
 const event_prefix: &str = "kernel.native_setup_test";
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 const event_prefix: &str = "kernel.native_setup_state_test";
-#[cfg(feature = "native_setup_completion_test")]
+#[cfg(all(
+    feature = "native_setup_completion_test",
+    not(feature = "native_setup_bridge_test")
+))]
 const event_prefix: &str = "kernel.native_setup_completion_test";
+#[cfg(feature = "native_setup_bridge_test")]
+const event_prefix: &str = "kernel.native_setup_bridge_test";
 
 static active: AtomicPtr<program> = AtomicPtr::new(ptr::null_mut());
 static dispatch_active: AtomicBool = AtomicBool::new(false);
@@ -248,7 +275,10 @@ unsafe extern "C" {
 
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_setup_state_payload_start"]
@@ -259,13 +289,25 @@ unsafe extern "C" {
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
-#[cfg(feature = "native_setup_completion_test")]
+#[cfg(all(
+    feature = "native_setup_completion_test",
+    not(feature = "native_setup_bridge_test")
+))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_setup_completion_payload_start"]
     static x86_64_native_program_payload_start: u8;
     #[link_name = "x86_64_native_setup_completion_payload_end"]
     static x86_64_native_program_payload_end: u8;
     #[link_name = "x86_64_native_setup_completion_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+#[cfg(feature = "native_setup_bridge_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_setup_bridge_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_setup_bridge_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_setup_bridge_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
@@ -340,25 +382,40 @@ struct program {
     source: Option<linux_loader_source::source_controller>,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_source: Option<linux_loader_source::source_controller>,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_state: program_setup_state::state,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_attempts: u64,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_source_reads: u64,
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))]
     completion: native_execution::binding,
     live_accounting: Option<frame_accounting>,
     edition_attempts: u64,
@@ -405,15 +462,24 @@ struct program_record {
     allocator_nested_denials: u64,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_attempts: u64,
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     setup_outcome: program_setup_state::outcome,
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))]
     completion: native_execution::observation,
     #[cfg(not(feature = "native_manifest_test"))]
     clock_attempts: u64,
@@ -534,7 +600,10 @@ unsafe fn initialize_storage(
         ptr::addr_of_mut!((*pointer).source).write(None);
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         {
             ptr::addr_of_mut!((*pointer).setup_source).write(None);
@@ -558,7 +627,10 @@ unsafe fn initialize_storage(
 
 #[cfg(all(
     feature = "native_setup_state_test",
-    not(feature = "native_setup_completion_test")
+    not(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))
 ))]
 /// # Safety
 /// Both source owners are retained and the caller has exclusive bootstrap access.
@@ -626,7 +698,10 @@ fn initialize(
     scenario: usize,
     kernel_cr3: u64,
     bootstrap_stack: u64,
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))]
     completion: &mut native_execution::boot_context,
 ) -> &'static mut program {
     let selected = self::scenario(scenario);
@@ -641,10 +716,16 @@ fn initialize(
     let legacy_grants = selected.granted_services;
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     let legacy_grants = selected.granted_services & !service::setup_state_read;
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))]
     let legacy_grants = selected.granted_services & !native_execution::setup_grants;
     let descriptor = program_descriptor::try_new(
         selected.base,
@@ -658,17 +739,30 @@ fn initialize(
     .unwrap_or_else(|_| fail("program_descriptor"));
     #[cfg(all(
         feature = "native_setup_state_test",
-        not(feature = "native_setup_completion_test")
+        not(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))
     ))]
     let setup_launch = setup_state_launch::try_new(descriptor, selected.state_handle)
         .unwrap_or_else(|_| fail("setup_state_descriptor"));
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(all(
+        feature = "native_setup_completion_test",
+        not(feature = "native_setup_bridge_test")
+    ))]
     let setup_launch = anomalous_native_runtime::setup_completion_launch::try_new(
         descriptor,
         selected.state_handle,
         selected.granted_services & native_execution::setup_grants,
     )
     .unwrap_or_else(|_| fail("setup_completion_descriptor"));
+    #[cfg(feature = "native_setup_bridge_test")]
+    let setup_launch = anomalous_native_runtime::setup_bridge_launch::try_new(
+        descriptor,
+        selected.state_handle,
+        selected.granted_services & native_execution::setup_grants,
+    )
+    .unwrap_or_else(|_| fail("setup_bridge_descriptor"));
     #[cfg(not(feature = "native_setup_state_test"))]
     let granted_services = descriptor.granted_services();
     #[cfg(feature = "native_setup_state_test")]
@@ -701,7 +795,10 @@ fn initialize(
         // The retained BSS field owns partial imports through explicit cleanup.
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         let before_sources = allocator.accounting();
         if selected.granted_services & service::file_read != 0 {
@@ -753,7 +850,10 @@ fn initialize(
         }
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         {
             let snapshot = native_execution::snapshot_source(scenario);
@@ -857,14 +957,23 @@ fn initialize(
         let descriptor_matches = program_descriptor::decode(&readback) == Ok(descriptor);
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         let descriptor_matches =
             setup_state_launch::decode(&readback).is_ok_and(|launch| launch.encode() == bytes);
-        #[cfg(feature = "native_setup_completion_test")]
+        #[cfg(all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ))]
         let descriptor_matches =
             anomalous_native_runtime::setup_completion_launch::decode(&readback)
                 .is_ok_and(|launch| launch.encode() == bytes);
+        #[cfg(feature = "native_setup_bridge_test")]
+        let descriptor_matches = anomalous_native_runtime::setup_bridge_launch::decode(&readback)
+            .is_ok_and(|launch| launch.encode() == bytes);
         if !descriptor_matches {
             fail("program_descriptor_readback");
         }
@@ -903,7 +1012,10 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).edition).write(edition);
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         {
             let snapshot_length = native_execution::snapshot_source(scenario)
@@ -919,7 +1031,10 @@ fn initialize(
             .unwrap_or_else(|| fail("program_setup_state_binding"));
             ptr::addr_of_mut!((*pointer).setup_state).write(binding);
         }
-        #[cfg(feature = "native_setup_completion_test")]
+        #[cfg(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))]
         ptr::addr_of_mut!((*pointer).completion).write(native_execution::binding::new(
             selected, identity, completion,
         ));
@@ -939,7 +1054,10 @@ fn run_program(
     kernel_cr3: u64,
     bootstrap_stack: u64,
     initial: frame_accounting,
-    #[cfg(feature = "native_setup_completion_test")]
+    #[cfg(any(
+        feature = "native_setup_completion_test",
+        feature = "native_setup_bridge_test"
+    ))]
     completion: &mut native_execution::boot_context,
 ) -> (&'static str, program_record) {
     // Preparation returns before selection/publication or any guest transfer.
@@ -959,7 +1077,10 @@ fn run_program(
             scenario,
             kernel_cr3,
             bootstrap_stack,
-            #[cfg(feature = "native_setup_completion_test")]
+            #[cfg(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))]
             completion,
         );
         state
@@ -978,12 +1099,16 @@ fn run_program(
         };
         #[cfg(any(
             not(feature = "native_setup_state_test"),
-            feature = "native_setup_completion_test"
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
         ))]
         let (source_frames, source_leases) = (edition_frames, edition_leases);
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         let (source_frames, source_leases) = {
             let state_source = usize::from(state.setup_source.is_some());
@@ -1165,7 +1290,10 @@ fn run_program(
         }
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         if let Some(source) = state.setup_source.as_mut() {
             // SAFETY: Transport is closed, consumers and aliases retired above.
@@ -1217,15 +1345,24 @@ fn run_program(
         allocator_nested_denials: state.allocator_nested_denials,
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         setup_attempts: state.setup_attempts,
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         setup_outcome: state.setup_state.outcome(),
-        #[cfg(feature = "native_setup_completion_test")]
+        #[cfg(any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ))]
         completion: state.completion.observation(),
         #[cfg(not(feature = "native_manifest_test"))]
         clock_attempts: state.clock_attempts,
@@ -1426,8 +1563,12 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
                 (*frame).flags = 0x202;
             }
         }
+        #[cfg(not(feature = "native_setup_bridge_test"))]
         1 => {
-            #[cfg(feature = "native_setup_completion_test")]
+            #[cfg(all(
+                feature = "native_setup_completion_test",
+                not(feature = "native_setup_bridge_test")
+            ))]
             native_execution::validate_console_phase(state);
             state.console_attempts += 1;
             let request = program_console::write_request {
@@ -1549,10 +1690,16 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             state.edition.close();
             #[cfg(all(
                 feature = "native_setup_state_test",
-                not(feature = "native_setup_completion_test")
+                not(any(
+                    feature = "native_setup_completion_test",
+                    feature = "native_setup_bridge_test"
+                ))
             ))]
             state.setup_state.close();
-            #[cfg(feature = "native_setup_completion_test")]
+            #[cfg(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))]
             state.completion.close();
             #[cfg(not(feature = "native_manifest_test"))]
             state.clock.close();
@@ -1566,7 +1713,10 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
         }
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         program_setup_state_read_operation => {
             state.setup_attempts += 1;
@@ -1604,7 +1754,10 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             }
             reply = (result.status, result.sequence, result.length);
         }
-        #[cfg(feature = "native_setup_completion_test")]
+        #[cfg(all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ))]
         anomalous_native_runtime::program_setup_sector_read_operation
         | anomalous_native_runtime::program_setup_sector_write_operation
         | anomalous_native_runtime::program_setup_sector_flush_operation
@@ -1613,6 +1766,15 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             // SAFETY: The authenticated frame remains exclusively retained.
             if !saved_frame_matches(unsafe { &*frame }, &value) {
                 fail("setup_completion_frame_changed");
+            }
+        }
+        #[cfg(feature = "native_setup_bridge_test")]
+        anomalous_native_runtime::program_setup_sector_read_operation
+        | anomalous_native_runtime::program_renderer_reply_write_operation => {
+            reply = native_execution::gate(state, value);
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("setup_bridge_frame_changed");
             }
         }
         // Operations outside the selected profile carry no implicit grant.

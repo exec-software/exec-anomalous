@@ -23,4 +23,5 @@ anomalous-document-protocol = { workspace = true, optional = true }
 native_execution = ["dep:anomalous-program-executor"]
 native_setup = ["native_execution", "anomalous-program-executor/native_setup", "anomalous-program-flow/native_setup"]
 native_setup_state = ["native_setup", "anomalous-program-executor/native_setup_state", "anomalous-program-flow/native_setup_state"]
+native_setup_bridge = ["native_setup_state", "dep:anomalous-document-protocol"]
 native_setup_completion = ["native_setup_state", "dep:anomalous-document-protocol", "anomalous-program-executor/native_setup_completion", "anomalous-program-flow/native_setup_completion"]
