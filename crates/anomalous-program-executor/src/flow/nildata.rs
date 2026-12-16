@@ -133,7 +133,7 @@ pub(super) struct arguments<'a> {
     pub(super) boolean: bool,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) desktop: bool,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     pub(super) sidebar: bool,
 }
 
@@ -247,11 +247,11 @@ impl workspace {
             feature = "native_desktop_preferences"
         ))]
         let serialized_text = structured_content;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let serialized_text = serialized_text || arguments.sidebar;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let numeric_text = arguments.desktop;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         let numeric_text = numeric_text || arguments.sidebar;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
@@ -827,7 +827,7 @@ mod tests {
             boolean: false,
             #[cfg(not(target_os = "none"))]
             desktop: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
         };
 
@@ -873,7 +873,7 @@ mod tests {
             boolean: false,
             #[cfg(not(target_os = "none"))]
             desktop: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
         };
         let first = requests
@@ -916,7 +916,7 @@ mod tests {
             boolean,
             #[cfg(not(target_os = "none"))]
             desktop: false,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             sidebar: false,
         };
 
@@ -1256,7 +1256,7 @@ mod tests {
                 boolean: true,
                 #[cfg(not(target_os = "none"))]
                 desktop: false,
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 sidebar: false,
             };
             let reply = requests
@@ -1284,7 +1284,10 @@ mod tests {
                         boolean: true,
                         #[cfg(not(target_os = "none"))]
                         desktop: false,
-                        #[cfg(not(target_os = "none"))]
+                        #[cfg(any(
+                            not(target_os = "none"),
+                            feature = "native_sidebar_preferences"
+                        ))]
                         sidebar: false,
                     },
                     &mut text,

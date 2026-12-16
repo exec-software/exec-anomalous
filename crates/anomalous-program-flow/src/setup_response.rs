@@ -12,9 +12,9 @@ pub use super::{maximum_edition_bytes, maximum_image_bytes};
 
 const option_alias: &str = "enum antimatter::main::Option_nil__std__nildata__Value_";
 const legacy_alias_slots: usize = 4;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
 const alias_slots: usize = super::preference_response::sidebar::aliases;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(feature = "native_sidebar_preferences")))]
 const alias_slots: usize = legacy_alias_slots;
 
 const data_annotation: &str = "@intrinsic(\"nildata.request\")";
@@ -164,13 +164,13 @@ impl mode {
         matches!(self, Self::preference(super::preference_kind::desktop))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     const fn sidebar(self) -> bool {
         matches!(self, Self::preference(super::preference_kind::sidebar))
     }
 
     const fn aliases(self) -> usize {
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if self.sidebar() {
             return alias_slots;
         }
@@ -188,7 +188,7 @@ impl mode {
             Self::preference(super::preference_kind::appearance) => 3,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::preference(super::preference_kind::desktop) => wrapper_slots,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::preference(super::preference_kind::sidebar) => {
                 super::preference_response::sidebar::wrapper_slots
             }
@@ -279,13 +279,13 @@ impl metadata {
                     super::preference_response::desktop::wrapper(line, header)
                         .ok_or(error::unsupported)?
                 }
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 super::preference_response::sidebar::state_annotation if mode.sidebar() => (
                     2,
                     super::preference_response::sidebar::state_header,
                     super::preference_response::sidebar::state_body,
                 ),
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
                 _ if mode.sidebar() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
                     super::preference_response::sidebar::wrapper(line, header)
@@ -410,7 +410,7 @@ pub(super) fn parse_response<'a>(
     } else {
         limit
     };
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     let limit = if mode.sidebar() {
         super::preference_response::sidebar::maximum_edition_bytes
     } else {

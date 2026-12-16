@@ -3,6 +3,7 @@
 - Status — Accepted for host qualification
 - Date — 2026-12-16
 - Builds on — ADRs 0131, 0180 and 0182
+- Amended by — [ADR 0184](0184-qualify-freestanding-antimatter-sidebar-loading.md) for sidebar array descriptor capacity
 
 ## Context
 

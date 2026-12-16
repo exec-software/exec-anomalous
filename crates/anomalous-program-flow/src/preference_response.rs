@@ -16,7 +16,7 @@ pub enum preference_kind {
     appearance,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     desktop,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
     sidebar,
 }
 
@@ -26,7 +26,7 @@ impl preference_kind {
             Self::appearance => authority::appearance_state_read,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::desktop => authority::desktop_state_read,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
             Self::sidebar => authority::sidebar_state_read,
         }
     }
@@ -239,8 +239,8 @@ pub mod desktop {
     }
 }
 
-/// Host-only admission of the read-only Antimatter sidebar query.
-#[cfg(not(target_os = "none"))]
+/// Admission of the read-only Antimatter sidebar query.
+#[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
 pub mod sidebar {
     use super::{desktop, preference_kind};
     use crate::{

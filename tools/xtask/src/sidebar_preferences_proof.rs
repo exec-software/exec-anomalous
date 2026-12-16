@@ -12,7 +12,7 @@ use anomalous_program_flow::{
     validation_workspace,
 };
 use native_setup_state_smoke::pinned_input;
-use preference_proof::{case, check_console_only, ensure, expected, run_proof};
+use preference_proof::{case, check_console_only, ensure, expected, probe, run_proof};
 
 const fixture_variable: &str = "ANOMALOUS_SIDEBAR_PREFERENCES_FIXTURES";
 const required: u64 = authority::console_write | authority::sidebar_state_read;
@@ -51,6 +51,16 @@ const nested_reply: pinned_input = pinned_input {
     bytes: 409,
     sha256: "0c377528cdd47372792429b56aa216e867b11a1c07c97c7678ecf0c6ac8649b4",
 };
+const six_projects_snapshot: pinned_input = pinned_input {
+    file: "reversed-6.snapshot.json",
+    bytes: 455,
+    sha256: "20f78dd37096d7e91effcb21de87487c2ccdf4174a8439d9788780c4072bebf2",
+};
+const six_projects_reply: pinned_input = pinned_input {
+    file: "reversed-6.response.body",
+    bytes: 476,
+    sha256: "d9c16af6441d50216172051f48837e79190d451aae180820d95168b9ef31a69f",
+};
 const malformed_snapshot: pinned_input = pinned_input {
     file: "malformed.snapshot.json",
     bytes: 1,
@@ -82,7 +92,7 @@ const oversized_reply_snapshot: pinned_input = pinned_input {
     sha256: "df32b7c5a596fc1f56285e81abdb7bfafc873aaed88943d0bde51bd53bd76a5c",
 };
 
-fn check_admission(image: &[u8]) -> Result<(), String> {
+fn check_admission(image: &[u8], standalone: Option<&probe>) -> Result<(), String> {
     let mut validation = validation_workspace::new();
     for ceiling in [
         authority::console_write,
@@ -96,6 +106,9 @@ fn check_admission(image: &[u8]) -> Result<(), String> {
             sidebar::admit(image, ceiling, &mut validation).err() == Some(admission_error::ceiling),
             format!("sidebar admission did not reject ceiling {ceiling:#x}"),
         )?;
+        if let Some(probe) = standalone {
+            probe.denied(image, ceiling)?;
+        }
     }
     ensure(
         desktop::admit(
@@ -118,16 +131,22 @@ fn check_admission(image: &[u8]) -> Result<(), String> {
         sidebar::admit(&changed, required, &mut validation).err()
             == Some(admission_error::identity),
         "sidebar admission did not check the edition digest",
-    )
+    )?;
+    if let Some(probe) = standalone {
+        probe.invalid_image(&changed)?;
+    }
+    Ok(())
 }
 
-fn prove(directory: &Path) -> Result<(), String> {
+fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let source = edition.read(directory)?;
     let default = absent_reply.read(directory)?;
     let saved = saved_snapshot.read(directory)?;
     let stored = saved_reply.read(directory)?;
     let nested = nested_snapshot.read(directory)?;
     let unicode = nested_reply.read(directory)?;
+    let six_projects = six_projects_snapshot.read(directory)?;
+    let six_reply = six_projects_reply.read(directory)?;
     let malformed = malformed_snapshot.read(directory)?;
     let unsupported = unsupported_snapshot.read(directory)?;
     let cyclic = cyclic_snapshot.read(directory)?;
@@ -140,7 +159,10 @@ fn prove(directory: &Path) -> Result<(), String> {
         .map_err(|error| format!("derive sidebar package: {error:?}"))?;
     image.truncate(size);
     package.verify(&image)?;
-    check_admission(&image)?;
+    let probe = standalone
+        .then(|| probe::build(preference_kind::sidebar))
+        .transpose()?;
+    check_admission(&image, probe.as_ref())?;
     let admitted = sidebar::admit(&image, required, &mut validation)
         .map_err(|error| format!("admit sidebar package: {error:?}"))?;
     ensure(
@@ -183,6 +205,14 @@ fn prove(directory: &Path) -> Result<(), String> {
             name: "nested Unicode projects",
             contents: Ok(Some(&nested)),
             expected: expected::response(&unicode),
+            ..absent
+        },
+        // This small document exhausts the ordinary 128 array descriptors.
+        // Each child precedes its parent, so all links need resolving.
+        &case {
+            name: "six projects in reverse order",
+            contents: Ok(Some(&six_projects)),
+            expected: expected::response(&six_reply),
             ..absent
         },
         &case {
@@ -267,6 +297,16 @@ fn prove(directory: &Path) -> Result<(), String> {
             ..present
         },
         &case {
+            // One instruction short of the pinned saved query's return.
+            name: "fuel after staged write",
+            budget: limits {
+                instructions: 21_536,
+                ..budget
+            },
+            expected: expected::exhausted_after_write(&stored),
+            ..present
+        },
+        &case {
             name: "no fuel",
             budget: limits {
                 instructions: 0,
@@ -285,7 +325,10 @@ fn prove(directory: &Path) -> Result<(), String> {
             ..absent
         },
     ] {
-        test.verify(preference_kind::sidebar, &admitted, &mut workspace)?;
+        let reference = test.verify(preference_kind::sidebar, &admitted, &mut workspace)?;
+        if let Some(probe) = &probe {
+            probe.compare(&image, test, reference)?;
+        }
     }
     println!(
         "profile 59 host workspaces use {} bytes for validation and {} for execution",
@@ -295,6 +338,8 @@ fn prove(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn run() -> Result<(), String> {
-    run_proof("sidebar", fixture_variable, prove)
+pub(super) fn run(standalone: bool) -> Result<(), String> {
+    run_proof("sidebar", fixture_variable, move |directory| {
+        prove(directory, standalone)
+    })
 }

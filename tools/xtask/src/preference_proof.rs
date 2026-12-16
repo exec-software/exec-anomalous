@@ -11,6 +11,9 @@ use anomalous_program_executor::{
 use anomalous_program_flow::{admitted_program, preference_kind};
 use std::cell::Cell;
 
+mod freestanding;
+pub(super) use freestanding::probe;
+
 pub(super) fn ensure(condition: bool, message: impl Into<String>) -> Result<(), String> {
     if !condition {
         return Err(message.into());
@@ -79,6 +82,8 @@ impl console_sink for reply<'_> {
 pub(super) enum expected<'a> {
     response(&'a [u8]),
     rejected(i64),
+    /// The sink acknowledged a staged reply before the final return failed.
+    exhausted_after_write(&'a [u8]),
     stopped(execution_error),
 }
 
@@ -86,7 +91,7 @@ impl expected<'_> {
     pub(super) fn bytes(&self) -> &[u8] {
         match self {
             Self::response(bytes) => bytes,
-            Self::rejected(_) | Self::stopped(_) => &[],
+            Self::rejected(_) | Self::stopped(_) | Self::exhausted_after_write(_) => &[],
         }
     }
 
@@ -94,6 +99,7 @@ impl expected<'_> {
         match self {
             Self::response(_) => Ok(0),
             Self::rejected(code) => Ok(code),
+            Self::exhausted_after_write(_) => Err(execution_error::instruction_limit),
             Self::stopped(error) => Err(error),
         }
     }
@@ -135,14 +141,15 @@ impl case<'_> {
             &mut sink,
             &mut provider,
         );
-        let bytes = self.expected.bytes();
-        let writes = usize::from(matches!(self.expected, expected::response(_)));
+        let (writes, staged): (usize, &[u8]) = match self.expected {
+            expected::response(bytes) | expected::exhausted_after_write(bytes) => (1, bytes),
+            _ => (0, &[]),
+        };
         let steps = result.statistics.instructions;
         let accounted = match self.expected {
             expected::stopped(execution_error::invalid_limits) => steps == 0,
-            expected::stopped(execution_error::instruction_limit) => {
-                steps == self.budget.instructions
-            }
+            expected::stopped(execution_error::instruction_limit)
+            | expected::exhausted_after_write(_) => steps == self.budget.instructions,
             _ => steps != 0 && steps <= self.budget.instructions,
         };
         ensure(
@@ -152,8 +159,8 @@ impl case<'_> {
                 && reads.get() == self.reads
                 && sink.writes == writes
                 && result.statistics.console_calls == writes
-                && result.statistics.output_bytes == bytes.len()
-                && sink.bytes == bytes,
+                && result.statistics.output_bytes == staged.len()
+                && sink.bytes == staged,
             format!(
                 "{preference:?} {} failed with {:?} on line {} after {} steps, {} reads, {} writes and {} bytes",
                 self.name,
@@ -171,7 +178,7 @@ impl case<'_> {
             result.outcome,
             result.statistics.instructions,
             reads.get(),
-            bytes.len()
+            self.expected.bytes().len()
         );
         Ok(result)
     }

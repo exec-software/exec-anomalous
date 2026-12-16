@@ -15,6 +15,11 @@ native_setup_state = ["native_setup", "anomalous-program-flow/native_setup_state
 native_setup_completion = ["native_setup_state", "anomalous-program-flow/native_setup_completion"]
 native_renderer_preferences = ["native_setup_state", "anomalous-program-flow/native_renderer_preferences"]
 native_desktop_preferences = ["native_renderer_preferences", "anomalous-program-flow/native_desktop_preferences"]
+native_sidebar_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-flow/native_sidebar_preferences",
+    "anomalous-program-manifest/native_sidebar_preferences",
+]
 
 [[example]]
 name = "program_conformance_probe"

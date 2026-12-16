@@ -81,10 +81,18 @@ its own snapshot grant. Linux still hosts the UI and the other routes.
 The unmodified WebView now also displays projects from `sidebar:load`
 running on the host NIL runtime under profile 59. Six isolated launches
 combined this response with the three guest methods. Two valid Linux
-replies exceeded 512 bytes and the bounded runtime refused both. The
-next step is a freestanding sidebar build with measured memory use.
+replies exceeded 512 bytes and the bounded runtime refused both.
 [ADR 0183](../../docs/adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
+
+The freestanding sidebar program now fits the guest arena with 108,384
+bytes to spare. The original Linux WebView displayed a three-level
+project tree from a 512-byte reply and accepted project selection.
+Sidebar execution still uses a separate Linux test process. The next
+step is to link and measure the four-method guest, bind a read-only
+sidebar snapshot and verify task cleanup before returning its reply.
+[ADR 0184](../../docs/adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

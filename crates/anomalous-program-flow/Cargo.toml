@@ -19,6 +19,10 @@ native_desktop_preferences = [
     "native_renderer_preferences",
     "anomalous-program-manifest/native_desktop_preferences",
 ]
+native_sidebar_preferences = [
+    "native_desktop_preferences",
+    "anomalous-program-manifest/native_sidebar_preferences",
+]
 
 [dependencies]
 anomalous-program-manifest.workspace = true
