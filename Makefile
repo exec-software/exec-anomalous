@@ -1,5 +1,6 @@
 .PHONY: native-setup-inspect native-setup-image native-setup-smoke
 .PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
+.PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
 .PHONY: setup-completion-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
@@ -178,6 +179,15 @@ native-setup-state-image:
 
 native-setup-state-smoke:
 	cargo xtask smoke-native-setup-state
+
+native-setup-completion-inspect:
+	cargo xtask native-setup-completion-inspect
+
+native-setup-completion-image:
+	cargo xtask build-native-setup-completion
+
+native-setup-completion-smoke:
+	cargo xtask smoke-native-setup-completion
 
 setup-completion-proof:
 	cargo xtask setup-completion-proof
@@ -549,6 +559,7 @@ check:
 	cargo test --package kernel --lib --features workspace_dev
 	cargo test --package kernel --lib --features owned_workspace_test
 	cargo test --package kernel --lib --features owned_workspace_cpu_test
+	cargo test --package kernel --lib --features native_setup_state_test program_setup_state::tests
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -614,6 +625,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_test -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_state -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_state_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_completion -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_completion_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

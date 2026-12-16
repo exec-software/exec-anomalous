@@ -6,7 +6,11 @@ pub const magic: &[u8; 8] = b"ANXRPT01";
 pub const version: u16 = 1;
 pub const output_budget: u64 = 256;
 pub const setup_fuel: u64 = 2048;
+pub const setup_completion_fuel: u64 = 4096;
 const setup_state_authority: u64 = 1 << 7;
+const setup_write_authority: u64 = 1 << 8;
+const setup_completion_object_authority: u64 = setup_state_authority | setup_write_authority;
+const setup_completion_authority: u64 = setup_completion_object_authority | (1 << 3);
 
 pub mod offset {
     pub const version: usize = 8;
@@ -66,6 +70,7 @@ pub mod reason {
     pub const program_panic: u32 = 0x117;
     pub const nildata_limit: u32 = 0x118;
     pub const nildata_operation: u32 = 0x119;
+    pub const setup_commit_unknown: u32 = 0x11a;
 
     pub(super) const fn execution(value: u32) -> Option<&'static str> {
         Some(match value {
@@ -104,8 +109,16 @@ pub mod reason {
         })
     }
 
+    pub(super) const fn setup_completion_execution(value: u32) -> Option<&'static str> {
+        if value == setup_commit_unknown {
+            Some("setup_commit_unknown")
+        } else {
+            setup_execution(value)
+        }
+    }
+
     pub const fn as_str(value: u32) -> Option<&'static str> {
-        match setup_execution(value) {
+        match setup_completion_execution(value) {
             Some(name) => Some(name),
             None => crate::manifest_report::reason::as_str(value),
         }
@@ -125,6 +138,7 @@ enum profile {
     scalar,
     setup,
     setup_state,
+    setup_completion,
 }
 
 impl<'a> report<'a> {
@@ -142,6 +156,11 @@ impl<'a> report<'a> {
         Self::decode_for(bytes, profile::setup_state)
     }
 
+    /// Check a receipt from the separately selected durable setup vessel.
+    pub fn decode_setup_completion(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, profile::setup_completion)
+    }
+
     fn decode_for(bytes: &'a [u8], selected: profile) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
@@ -156,6 +175,10 @@ impl<'a> report<'a> {
             profile::scalar => (matches!(value.fuel(), 2 | 64), 1),
             profile::setup => (value.fuel() == setup_fuel, 1),
             profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
+            profile::setup_completion => (
+                value.fuel() == setup_completion_fuel,
+                1 | setup_completion_authority,
+            ),
         };
         if value.ceiling() & !allowed_ceiling != 0
             || !valid_fuel
@@ -189,6 +212,9 @@ impl<'a> report<'a> {
                     || value.required_services() != value.granted_services()
                     || (selected == profile::setup_state
                         && value.required_services() & setup_state_authority == 0)
+                    || (selected == profile::setup_completion
+                        && value.required_services() & setup_completion_object_authority
+                            != setup_completion_object_authority)
                     || value.instructions() > value.fuel()
                     || value.line() > value.edition_length()
                     || value.console_calls() > value.instructions()
@@ -211,6 +237,9 @@ impl<'a> report<'a> {
                         profile::scalar => reason::execution(value.reason()),
                         profile::setup | profile::setup_state => {
                             reason::setup_execution(value.reason())
+                        }
+                        profile::setup_completion => {
+                            reason::setup_completion_execution(value.reason())
                         }
                     };
                     if execution.is_none()
@@ -335,6 +364,50 @@ mod tests {
         assert_eq!(report::decode(&bytes).unwrap().result(), None);
         put32(&mut bytes, offset::instructions, 1);
         assert!(report::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn uncertain_commit_receipt_is_only_valid_for_the_completion_profile() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::execution_refused),
+            (offset::reason, reason::setup_commit_unknown),
+            (offset::image_length, 53092),
+            (offset::edition_length, 52889),
+            (offset::read_calls, 13),
+            (offset::read_bytes, 53092),
+            (offset::fuel, setup_completion_fuel as u32),
+            (offset::instructions, 1274),
+            (offset::line, 586),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        for offset in [
+            offset::ceiling,
+            offset::required_services,
+            offset::granted_services,
+        ] {
+            put32(&mut bytes, offset, setup_completion_authority as u32);
+        }
+        assert_eq!(
+            report::decode_setup_completion(&bytes).unwrap().result(),
+            None
+        );
+        assert!(report::decode_setup_state(&bytes).is_err());
+
+        for offset in [
+            offset::ceiling,
+            offset::required_services,
+            offset::granted_services,
+        ] {
+            put32(&mut bytes, offset, setup_state_authority as u32);
+        }
+        put32(&mut bytes, offset::fuel, setup_fuel as u32);
+        assert!(report::decode_setup_state(&bytes).is_err());
+        assert!(report::decode_setup_completion(&bytes).is_err());
     }
 
     #[test]

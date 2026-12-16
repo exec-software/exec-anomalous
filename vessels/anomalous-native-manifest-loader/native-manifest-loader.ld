@@ -36,7 +36,7 @@ SECTIONS {
 }
 ASSERT(anomalous_native_manifest_loader_entry == anomalous_native_manifest_loader_image_start, "native manifest entry moved")
 /* Each opt-in artifact has its own inspected RX limit. */
-ASSERT(anomalous_native_manifest_loader_image_end - anomalous_native_manifest_loader_image_start <= (DEFINED(anomalous_native_manifest_loader_setup) ? 147456 : (DEFINED(anomalous_native_manifest_loader_execution) ? 32768 : 20480)), "native manifest RX exceeds its selected profile")
+ASSERT(anomalous_native_manifest_loader_image_end - anomalous_native_manifest_loader_image_start <= (DEFINED(anomalous_native_manifest_loader_setup_completion) ? 159744 : (DEFINED(anomalous_native_manifest_loader_setup) ? 147456 : (DEFINED(anomalous_native_manifest_loader_execution) ? 32768 : 20480))), "native manifest RX exceeds its selected profile")
 ASSERT(anomalous_native_manifest_loader_descriptor_start == 0x801000, "native manifest descriptor moved")
 ASSERT(anomalous_native_manifest_loader_descriptor_end - anomalous_native_manifest_loader_descriptor_start == 256, "native manifest descriptor size")
 ASSERT(anomalous_native_manifest_loader_data_end - anomalous_native_manifest_loader_data_start <= 8192, "native manifest RW too large")

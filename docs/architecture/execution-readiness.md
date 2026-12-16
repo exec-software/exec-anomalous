@@ -16,6 +16,19 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Durable native Antimatter setup (2026-12-15)
+
+The default-off setup-completion vessel runs the same profile-56 Matrix
+code used by the renderer. A userspace store reads and replaces one setup
+object on the existing disposable IDE extent. The proof compares the
+response and durable file bytes for first-run and saved-pending setup
+against the pinned Linux release, then starts a fresh guest from the same
+disk. Repeated completion takes its bytes from disk and makes no clock
+request, write or flush. The profile uses an independent control that
+withholds the write grant before dispatch.
+[ADR 0176](../adr/0176-qualify-durable-native-antimatter-setup.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Setup%20Durable%20Log.md)
+
 ## Antimatter setup completion (2026-12-15)
 
 Profile 56 admits the shared Matrix `setup:complete` code used by the
@@ -24,7 +37,7 @@ observed Linux clock sample and commits the complete replacement before
 emitting success. It compares both response and saved bytes with the Linux
 release. Repeated completion reopens the saved object without requesting a
 new timestamp or write. The interpreter builds for the freestanding target.
-The native guest still uses the read-only setup service.
+The earlier profile-55 guest still provides the read-only setup proof.
 [ADR 0175](../adr/0175-qualify-scoped-antimatter-setup-completion.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20Antimatter%20Setup%20Completion%20Log.md)
 

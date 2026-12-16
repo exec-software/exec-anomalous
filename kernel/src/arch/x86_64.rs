@@ -26,6 +26,7 @@ mod native_interactive_fixture;
 #[cfg(any(
     test,
     feature = "native_editor_workspace_test",
+    feature = "native_setup_completion_test",
     all(
         feature = "native_durable_test",
         not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
@@ -418,7 +419,10 @@ mod program_clock;
 mod program_console;
 #[cfg(any(feature = "native_program_test", feature = "native_manifest_test"))]
 mod program_edition;
-#[cfg(feature = "native_setup_state_test")]
+#[cfg(all(
+    feature = "native_setup_state_test",
+    not(feature = "native_setup_completion_test")
+))]
 mod program_setup_state;
 #[cfg(any(test, feature = "owned_tls_test", feature = "linux_tls_test"))]
 mod task_tls;
