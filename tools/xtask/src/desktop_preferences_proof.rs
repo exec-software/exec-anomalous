@@ -15,6 +15,8 @@ use anomalous_program_flow::{
 use native_setup_state_smoke::pinned_input;
 use std::cell::Cell;
 
+mod freestanding;
+
 const fixture_variable: &str = "ANOMALOUS_DESKTOP_PREFERENCES_FIXTURES";
 const required: u64 = authority::console_write | authority::desktop_state_read;
 const edition: pinned_input = pinned_input {
@@ -128,7 +130,7 @@ impl case<'_> {
         &self,
         admitted: &admitted_program<'a, '_>,
         workspace: &mut execution_workspace<'a>,
-    ) -> Result<(), String> {
+    ) -> Result<anomalous_program_executor::execution, String> {
         let identity = admitted.identity();
         let reads = Cell::new(0);
         let mut provider = snapshot {
@@ -177,11 +179,11 @@ impl case<'_> {
             reads.get(),
             expected.len()
         );
-        Ok(())
+        Ok(result)
     }
 }
 
-fn prove(directory: &Path) -> Result<(), String> {
+fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let source = edition.read(directory)?;
     let default = absent_reply.read(directory)?;
     let stored = saved_reply.read(directory)?;
@@ -194,6 +196,7 @@ fn prove(directory: &Path) -> Result<(), String> {
         .map_err(|error| format!("derive desktop preferences package: {error:?}"))?;
     image.truncate(size);
     package.verify(&image)?;
+    let probe = standalone.then(freestanding::build).transpose()?;
     for ceiling in [
         authority::console_write,
         authority::desktop_state_read,
@@ -205,6 +208,9 @@ fn prove(directory: &Path) -> Result<(), String> {
                 == Some(anomalous_program_flow::error::ceiling),
             format!("desktop admission did not reject ceiling {ceiling:#x}"),
         )?;
+        if let Some(path) = &probe {
+            freestanding::denied(path, &image, ceiling)?;
+        }
     }
     let admitted = desktop::admit(&image, required, &mut validation)
         .map_err(|error| format!("admit desktop preferences package: {error:?}"))?;
@@ -309,7 +315,10 @@ fn prove(directory: &Path) -> Result<(), String> {
             ..present
         },
     ] {
-        test.verify(&admitted, &mut workspace)?;
+        let reference = test.verify(&admitted, &mut workspace)?;
+        if let Some(path) = &probe {
+            freestanding::compare(path, &image, test, reference)?;
+        }
     }
     println!(
         "profile 58 host workspaces use {} bytes for validation and {} for execution",
@@ -319,7 +328,7 @@ fn prove(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn run() -> Result<(), String> {
+pub(super) fn run(standalone: bool) -> Result<(), String> {
     let directory = env::var_os(fixture_variable)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute() && path.is_dir())
@@ -331,7 +340,7 @@ pub(super) fn run() -> Result<(), String> {
     thread::Builder::new()
         .name("desktop-preferences-proof".to_owned())
         .stack_size(16 * 1024 * 1024)
-        .spawn(move || prove(&directory))
+        .spawn(move || prove(&directory, standalone))
         .map_err(|error| format!("start desktop preferences proof: {error}"))?
         .join()
         .map_err(|_| "desktop preferences proof panicked".to_owned())?

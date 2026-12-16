@@ -15,6 +15,10 @@ native_setup = []
 native_setup_state = ["native_setup"]
 native_setup_completion = ["native_setup_state"]
 native_renderer_preferences = ["native_setup_state"]
+native_desktop_preferences = [
+    "native_renderer_preferences",
+    "anomalous-program-manifest/native_desktop_preferences",
+]
 
 [dependencies]
 anomalous-program-manifest.workspace = true

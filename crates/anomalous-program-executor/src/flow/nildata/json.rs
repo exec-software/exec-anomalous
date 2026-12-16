@@ -29,7 +29,11 @@ pub(super) struct parser<'a, 'w> {
     nodes: &'a mut [node],
     budget: &'w mut work,
     position: usize,
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     document_start: usize,
     used: usize,
 }
@@ -51,7 +55,11 @@ impl<'a, 'w> parser<'a, 'w> {
             nodes,
             budget,
             position: 0,
-            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
             document_start: 0,
             used: 0,
         }
@@ -61,7 +69,11 @@ impl<'a, 'w> parser<'a, 'w> {
     /// Parse a second disjoint document without invalidating existing nodes.
     /// Stored spans address the full scratch, while diagnostics stay relative
     /// to the individual JSON argument.
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     pub(super) fn parse_at(
         input: &'a mut [u8],
         document_start: usize,
@@ -89,9 +101,19 @@ impl<'a, 'w> parser<'a, 'w> {
     }
 
     fn document(&mut self) -> Result<(), failure> {
-        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        #[cfg(any(
+            not(target_os = "none"),
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))]
         let initial_node = self.used;
-        #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+        #[cfg(all(
+            target_os = "none",
+            not(any(
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))
+        ))]
         let initial_node = 0;
         let mut stack = [frame::new(initial_node); maximum_depth + 1];
         let (_, container) = self.value()?;
@@ -379,11 +401,21 @@ impl<'a, 'w> parser<'a, 'w> {
 
     #[inline(always)]
     fn relative_position(&self) -> usize {
-        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        #[cfg(any(
+            not(target_os = "none"),
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))]
         {
             self.position - self.document_start
         }
-        #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+        #[cfg(all(
+            target_os = "none",
+            not(any(
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))
+        ))]
         {
             self.position
         }

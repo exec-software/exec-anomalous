@@ -3,7 +3,7 @@
 .PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
 .PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
-.PHONY: setup-completion-proof desktop-preferences-proof
+.PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
@@ -211,6 +211,9 @@ native-setup-bridge-smoke:
 
 desktop-preferences-proof:
 	cargo xtask desktop-preferences-proof
+
+desktop-preferences-freestanding-proof:
+	cargo xtask desktop-preferences-freestanding-proof
 
 setup-completion-proof:
 	cargo xtask setup-completion-proof
@@ -653,6 +656,9 @@ check:
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_bridge -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_bridge_test -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_preferences -- -D warnings
+	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
+	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
+	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features probe -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
