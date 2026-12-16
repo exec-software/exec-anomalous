@@ -592,9 +592,9 @@ pub(super) unsafe fn setup_completion_clock() -> Result<Option<i64>, source_load
     Ok(Some(i64::from_le_bytes(sample)))
 }
 
-/// Check provisioning before assigning a task the optional appearance edition.
+/// Check provisioning before assigning a task an optional renderer edition.
 #[cfg(feature = "native_renderer_preferences_test")]
-pub(super) fn appearance_edition_supplied(
+pub(super) fn renderer_edition_supplied(
     length: u64,
     name: &'static [u8],
 ) -> Result<bool, source_load_error> {
@@ -643,6 +643,51 @@ pub(super) fn appearance_snapshot(
     Ok(Some(length))
 }
 
+#[cfg(feature = "native_renderer_desktop_test")]
+pub(super) fn desktop_snapshot(
+    output: &mut [u8; anomalous_native_runtime::desktop_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_desktop_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_desktop_test")]
+fn read_desktop_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::desktop_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-desktop-state";
+    // Keep each accepted, provisioned input exact, including the two limits.
+    // A present zero-byte entry is a different state from an omitted entry.
+    const snapshots: [(usize, u64); 5] = [
+        (365, 0xd8d7c2bb19d05811),
+        (1, 0xaf63f64c860218ba),
+        (235, 0x8a28044d18ce26f1),
+        (4072, 0x1e35a278a64223c9),
+        (0, fnv_offset),
+    ];
+    for (length, expected) in snapshots {
+        let mut stream = match firmware_stream::open_exact(ports, length as u64, name) {
+            Ok(stream) => stream,
+            Err(source_load_error::missing_entry) => return Ok(None),
+            Err(source_load_error::size) => continue,
+            Err(error) => return Err(error),
+        };
+        let bytes = &mut output[..length];
+        if length != 0 {
+            stream.read(ports, bytes)?;
+        }
+        if hash_bytes(fnv_offset, bytes) != expected {
+            bytes.fill(0);
+            return Err(source_load_error::hash);
+        }
+        return Ok(Some(length));
+    }
+    Err(source_load_error::size)
+}
+
 struct firmware_stream {
     remaining: u64,
 }
@@ -654,6 +699,16 @@ impl firmware_stream {
         byte_limit: u64,
     ) -> Result<Self, source_load_error> {
         validate_input(1, expected_length, name, byte_limit)?;
+        Self::open_exact(ports, expected_length, name)
+    }
+
+    // Desktop's compile-time snapshot roster can provision an exact empty
+    // item. General sources still validate their nonempty extent first.
+    fn open_exact(
+        ports: &mut impl firmware_ports,
+        expected_length: u64,
+        name: &'static [u8],
+    ) -> Result<Self, source_load_error> {
         ports.select(0);
         if read_array::<4>(ports) != *b"QEMU" {
             return Err(source_load_error::signature);
@@ -755,6 +810,46 @@ mod tests {
             self.reads += 1;
             byte
         }
+    }
+
+    #[cfg(feature = "native_renderer_desktop_test")]
+    #[test]
+    fn desktop_snapshot_distinguishes_absence_empty_and_wrong_scope() {
+        let desktop = b"opt/anomalous-desktop-state";
+        let appearance = b"opt/anomalous-renderer-appearance-state";
+        let mut output = [0; anomalous_native_runtime::desktop_state_read_bytes];
+
+        let mut wrong_scope = ports::new(&[entry(appearance, 0x31, 1)], b"{");
+        assert_eq!(
+            read_desktop_snapshot(&mut wrong_scope, &mut output),
+            Ok(None)
+        );
+        assert!(!wrong_scope.selections.contains(&0x31));
+        assert!(output.iter().all(|byte| *byte == 0));
+
+        let mut empty = ports::new(&[entry(desktop, 0x31, 0)], b"");
+        assert_eq!(read_desktop_snapshot(&mut empty, &mut output), Ok(Some(0)));
+
+        let mut malformed = ports::new(&[entry(desktop, 0x31, 1)], b"{");
+        assert_eq!(
+            read_desktop_snapshot(&mut malformed, &mut output),
+            Ok(Some(1))
+        );
+        assert_eq!(output[0], b'{');
+
+        let mut tampered = ports::new(&[entry(desktop, 0x31, 1)], b"}");
+        assert_eq!(
+            read_desktop_snapshot(&mut tampered, &mut output),
+            Err(source_load_error::hash)
+        );
+        assert!(output.iter().all(|byte| *byte == 0));
+
+        let mut wrong_extent = ports::new(&[entry(desktop, 0x31, 2)], b"{}");
+        assert_eq!(
+            read_desktop_snapshot(&mut wrong_extent, &mut output),
+            Err(source_load_error::size)
+        );
+        assert!(!wrong_extent.selections.contains(&0x31));
     }
 
     struct ram {

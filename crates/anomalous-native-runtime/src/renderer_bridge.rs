@@ -1,4 +1,4 @@
-//! Correlated setup and appearance requests over the opt-in guest bridge.
+//! Correlated setup and preference requests over the opt-in guest bridge.
 //!
 //! A request names a method and carries no task, storage or console grants.
 //! The guest chooses the scoped service after validating the session frame.
@@ -13,6 +13,7 @@ pub const maximum_wide_body_bytes: usize = 512;
 pub const wide_reply_bytes: usize = reply_header + maximum_wide_body_bytes;
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
+pub const desktop_get: u32 = 3;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -126,9 +127,20 @@ impl status {
 /// publishes the response after it has handled the decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum session_action {
-    setup_get { id: u64 },
-    appearance_get { id: u64 },
-    reply { id: u64, status: status },
+    setup_get {
+        id: u64,
+    },
+    appearance_get {
+        id: u64,
+    },
+    #[cfg(feature = "native_renderer_desktop")]
+    desktop_get {
+        id: u64,
+    },
+    reply {
+        id: u64,
+        status: status,
+    },
 }
 
 /// A bounded serial session. Correlation IDs establish order within this
@@ -138,6 +150,8 @@ pub struct session {
     last_id: u64,
     remaining: usize,
     protocol: u16,
+    #[cfg(feature = "native_renderer_desktop")]
+    desktop: bool,
 }
 
 impl session {
@@ -152,11 +166,22 @@ impl session {
         Self::open_for(request, wide_version)
     }
 
+    /// Enable the desktop method in a negotiated v2 session selected by a
+    /// desktop-capable controller. Ordinary v2 sessions keep the prior methods.
+    #[cfg(feature = "native_renderer_desktop")]
+    pub fn open_desktop(request: request) -> Option<Self> {
+        let mut session = Self::open_v2(request)?;
+        session.desktop = true;
+        Some(session)
+    }
+
     fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
             protocol,
             last_id: request.id(),
             remaining: session_frame_limit,
+            #[cfg(feature = "native_renderer_desktop")]
+            desktop: false,
         })
     }
 
@@ -193,6 +218,8 @@ impl session {
         Some(match request.method() {
             setup_get => session_action::setup_get { id },
             appearance_get if self.is_v2() => session_action::appearance_get { id },
+            #[cfg(feature = "native_renderer_desktop")]
+            desktop_get if self.desktop => session_action::desktop_get { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -336,6 +363,57 @@ mod tests {
                 id: 13,
                 status: status::stale_request
             })
+        );
+    }
+
+    #[cfg(feature = "native_renderer_desktop")]
+    #[test]
+    fn desktop_dispatch_requires_the_selected_wide_session() {
+        let opening = request::try_new(50, open_session).unwrap();
+        let desktop = request::try_new(51, desktop_get).unwrap();
+        assert!(session::open_desktop(desktop).is_none());
+        let mut legacy = session::open(opening).unwrap();
+        let mut wide = session::open_v2(opening).unwrap();
+        assert_eq!(
+            legacy.accept(&desktop.encode()),
+            Some(session_action::reply {
+                id: 51,
+                status: status::unsupported
+            })
+        );
+        assert_eq!(
+            wide.accept(&desktop.encode_v2()),
+            Some(session_action::reply {
+                id: 51,
+                status: status::unsupported
+            })
+        );
+        let mut selected = session::open_desktop(opening).unwrap();
+        assert_eq!(
+            selected.accept(&desktop.encode()),
+            Some(session_action::reply {
+                id: 0,
+                status: status::bad_request
+            })
+        );
+        assert_eq!(
+            selected.accept(&desktop.encode_v2()),
+            Some(session_action::desktop_get { id: 51 })
+        );
+        assert_eq!(
+            selected.accept(&desktop.encode_v2()),
+            Some(session_action::reply {
+                id: 51,
+                status: status::stale_request
+            })
+        );
+        assert_eq!(
+            selected.accept(&request::try_new(52, setup_get).unwrap().encode_v2()),
+            Some(session_action::setup_get { id: 52 })
+        );
+        assert_eq!(
+            selected.accept(&request::try_new(53, appearance_get).unwrap().encode_v2()),
+            Some(session_action::appearance_get { id: 53 })
         );
     }
 

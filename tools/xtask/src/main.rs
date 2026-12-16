@@ -846,6 +846,7 @@ const all_kernel_features: &[&str] = &[
     native_setup_completion_smoke::feature,
     native_setup_bridge_smoke::feature,
     native_setup_bridge_smoke::preferences::feature,
+    native_setup_bridge_smoke::desktop::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -2607,6 +2608,20 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             setup_completion_proof::run()
         }
+        Some("native-renderer-desktop-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_desktop_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-desktop") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::desktop::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-desktop") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::desktop::smoke()
+        }
         Some("native-renderer-preferences-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3593,6 +3608,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_bridge_smoke::desktop::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::preferences::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::preferences::feature);
+    }
     if expanded.contains(&native_setup_bridge_smoke::preferences::feature)
         && !expanded.contains(&native_setup_bridge_smoke::feature)
     {
@@ -3794,7 +3814,13 @@ fn build_image_with_context(
         && kernel_features.contains(&native_setup_bridge_smoke::feature);
     let native_preferences_selected = native_setup_bridge_selected
         && kernel_features.contains(&native_setup_bridge_smoke::preferences::feature);
-    let native_manifest_payload = if native_preferences_selected {
+    let native_desktop_selected = native_preferences_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::desktop::feature);
+    let native_manifest_payload = if native_desktop_selected {
+        Some(native_manifest_artifact::package_renderer_desktop_image(
+            &root, &build,
+        )?)
+    } else if native_preferences_selected {
         Some(native_manifest_artifact::package_renderer_preferences_image(&root, &build)?)
     } else if native_setup_bridge_selected {
         Some(native_manifest_artifact::package_setup_bridge_image(
@@ -4170,6 +4196,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_desktop_selected {
+        "native-renderer-desktop-test.img"
     } else if native_preferences_selected {
         "native-renderer-preferences-test.img"
     } else if native_setup_bridge_selected {
@@ -16636,6 +16664,9 @@ Usage:\n\
   cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
   cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-renderer-desktop-inspect inspect the setup, appearance and desktop vessel\n\
+  cargo xtask build-native-renderer-desktop build the opt-in renderer desktop image\n\
+  cargo xtask smoke-native-renderer-desktop verify interleaved setup, appearance and desktop requests\n\
   cargo xtask native-renderer-preferences-inspect inspect the setup and appearance vessel\n\
   cargo xtask build-native-renderer-preferences build the opt-in renderer preferences image\n\
   cargo xtask smoke-native-renderer-preferences verify interleaved setup and appearance requests\n\
@@ -20704,6 +20735,7 @@ mod tests {
             native_setup_completion_smoke::feature,
             native_setup_bridge_smoke::feature,
             native_setup_bridge_smoke::preferences::feature,
+            native_setup_bridge_smoke::desktop::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,

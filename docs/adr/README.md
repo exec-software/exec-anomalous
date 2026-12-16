@@ -185,3 +185,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0179: Qualify native Antimatter appearance queries](0179-qualify-native-antimatter-appearance-queries.md) — Accepted default-off proof for independent appearance and setup reads in a version-2 session.
 - [0180: Qualify the Antimatter desktop query on the host](0180-qualify-host-antimatter-desktop-preferences.md) — Accepted host profile 58 for the scoped desktop snapshot and bounded renderer response.
 - [0181: Qualify the freestanding Antimatter desktop query](0181-qualify-freestanding-antimatter-desktop-preferences.md) — Accepted opt-in profile 58 with bounded per-function validation and an isolated process proof.
+- [0182: Qualify native Antimatter desktop queries](0182-qualify-native-antimatter-desktop-queries.md) — Accepted default-off guest proof for scoped desktop reads alongside setup and appearance in one session.

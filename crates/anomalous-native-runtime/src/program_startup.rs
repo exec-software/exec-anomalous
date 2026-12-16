@@ -28,6 +28,8 @@ pub const setup_completion_startup_size: usize = program_startup_size;
 pub const setup_bridge_startup_size: usize = program_startup_size;
 /// ANPG v5 grants an independent appearance snapshot and reply scope.
 pub const appearance_bridge_startup_size: usize = program_startup_size;
+/// ANPG v6 grants an independent desktop snapshot and reply scope.
+pub const desktop_bridge_startup_size: usize = program_startup_size;
 
 /// Arena bounds for a program-bearing task.
 ///
@@ -67,6 +69,8 @@ pub mod service {
     pub const setup_completion: u64 = setup_state_read | setup_state_write | setup_clock_read;
     pub const appearance_state_read: u64 = 1 << 7;
     pub const appearance_bridge: u64 = appearance_state_read | renderer_reply_write;
+    pub const desktop_state_read: u64 = 1 << 8;
+    pub const desktop_bridge: u64 = desktop_state_read | renderer_reply_write;
     pub const setup_bridge: u64 = setup_state_read | renderer_reply_write;
 
     /// Families understood by the v1 descriptor. Its decoder refuses an
@@ -120,6 +124,7 @@ const version: [u8; 4] = [1, 0, 0, 1];
 const setup_state_version: [u8; 4] = [2, 0, 0, 1];
 const setup_completion_version: [u8; 4] = [3, 0, 0, 1];
 const appearance_bridge_version: [u8; 4] = [5, 0, 0, 1];
+const desktop_bridge_version: [u8; 4] = [6, 0, 0, 1];
 const setup_bridge_version: [u8; 4] = [4, 0, 0, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,6 +139,7 @@ pub enum program_startup_error {
     arguments,
     setup_state,
     appearance_state,
+    desktop_state,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -509,7 +515,17 @@ impl appearance_state_grant {
     }
 }
 
-/// ANPG v4 and v5 share a layout. Each accepts only its own read service and
+/// Opaque scope for one desktop launch. The live binding checks each effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct desktop_state_grant(u64);
+
+impl desktop_state_grant {
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+/// ANPG v4, v5 and v6 share a layout. Each accepts only its own read service and
 /// the independent renderer reply grant. Neither can grant a console.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct bridge_launch<scope> {
@@ -520,6 +536,7 @@ pub struct bridge_launch<scope> {
 
 pub type setup_bridge_launch = bridge_launch<setup_state_grant>;
 pub type appearance_bridge_launch = bridge_launch<appearance_state_grant>;
+pub type desktop_bridge_launch = bridge_launch<desktop_state_grant>;
 
 impl<scope: Copy> bridge_launch<scope> {
     pub const fn program(&self) -> &program_descriptor {
@@ -603,6 +620,12 @@ bridge_format!(
     appearance_bridge_version,
     appearance_bridge,
     appearance_state
+);
+bridge_format!(
+    desktop_state_grant,
+    desktop_bridge_version,
+    desktop_bridge,
+    desktop_state
 );
 
 #[cfg(test)]
@@ -689,6 +712,55 @@ mod tests {
             setup_bridge_launch::try_new(program, Some(11), service::appearance_state_read)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn desktop_bridge_grants_are_distinct_and_bound_to_one_handle() {
+        let program = program_descriptor::try_new(
+            base,
+            minimum_arena_bytes,
+            7,
+            176_577,
+            0,
+            service::file_read,
+            b"fuel=65536",
+        )
+        .unwrap();
+        for grants in [
+            0,
+            service::desktop_state_read,
+            service::renderer_reply_write,
+            service::desktop_bridge,
+        ] {
+            let handle = (grants != 0).then_some(11);
+            let launch = desktop_bridge_launch::try_new(program, handle, grants).unwrap();
+            let bytes = launch.encode();
+            assert_eq!(&bytes[..8], b"ANPG\x06\x00\x00\x01");
+            assert_eq!(desktop_bridge_launch::decode(&bytes), Ok(launch));
+            assert_eq!(launch.granted_services(), service::file_read | grants);
+            assert_eq!(launch.state().map(desktop_state_grant::value), handle);
+            assert!(program_descriptor::decode(&bytes).is_err());
+            assert!(setup_bridge_launch::decode(&bytes).is_err());
+            assert!(appearance_bridge_launch::decode(&bytes).is_err());
+        }
+        for handle in [None, Some(0), Some(7)] {
+            assert_eq!(
+                desktop_bridge_launch::try_new(program, handle, service::desktop_bridge),
+                Err(program_startup_error::desktop_state)
+            );
+        }
+        let mut bytes = desktop_bridge_launch::try_new(program, Some(11), service::desktop_bridge)
+            .unwrap()
+            .encode();
+        for wrong_grant in [
+            service::appearance_state_read,
+            service::setup_state_read,
+            service::console_write,
+        ] {
+            let grants = service::file_read | service::desktop_bridge | wrong_grant;
+            bytes[48..56].copy_from_slice(&grants.to_le_bytes());
+            assert!(desktop_bridge_launch::decode(&bytes).is_err());
+        }
     }
 
     #[test]

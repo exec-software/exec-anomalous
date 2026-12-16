@@ -16,13 +16,25 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter desktop preferences (2026-12-16)
+
+The opt-in desktop renderer runs three scoped queries in one guest
+session. Its profile-58 `desktop:get` task reproduces the Linux default,
+saved and malformed-state responses. Output and instruction limits
+leave the response empty and the next method can still run. The linked
+vessel occupies 43 executable pages and two writable pages. The original
+WebView consumes the three responses through a Linux relay. The WebView,
+compositor, static assets and remaining routes still run on Linux.
+[ADR 0182](../adr/0182-qualify-native-antimatter-desktop-queries.md) ·
+[Qualification log](../../notebook/Development/2026-12-16%20Native%20Antimatter%20Desktop%20Log.md)
+
 ## Freestanding desktop preferences (2026-12-16)
 
 The default-off profile-58 build for `x86_64-unknown-none` runs
 `desktop:get` in a Linux test process. Its two workspaces, maximum
 package and transfer pages fit the existing 320-page arena. The probe
-uses 41 executable pages. A guest launch needs its own image and stack
-measurements, a native desktop snapshot grant and renderer integration.
+uses 41 executable pages. ADR 0182 records the separate guest launch
+policy and the renderer integration.
 [ADR 0181](../adr/0181-qualify-freestanding-antimatter-desktop-preferences.md) ·
 [Qualification log](../../notebook/Development/2026-12-16%20Freestanding%20Antimatter%20Desktop%20Log.md)
 
@@ -41,7 +53,7 @@ The version-2 renderer session serves `appearance:get` and `setup:get`
 from separate guest tasks. The profile-57 Matrix code reads one immutable
 snapshot or supplies its own default. The setup task alone can read the
 durable setup disk. The Linux WebView receives both responses over one
-connection. Its assets, `desktop:get` and other routes remain Linux-hosted.
+connection. This earlier image leaves `desktop:get` on Linux.
 [ADR 0179](../adr/0179-qualify-native-antimatter-appearance-queries.md) ·
 [Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
 

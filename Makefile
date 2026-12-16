@@ -2,6 +2,7 @@
 .PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
 .PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
 .PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
+.PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
 .PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
@@ -190,6 +191,15 @@ native-setup-completion-image:
 
 native-setup-completion-smoke:
 	cargo xtask smoke-native-setup-completion
+
+native-renderer-desktop-inspect:
+	cargo xtask native-renderer-desktop-inspect
+
+native-renderer-desktop-image:
+	cargo xtask build-native-renderer-desktop
+
+native-renderer-desktop-smoke:
+	cargo xtask smoke-native-renderer-desktop
 
 native-renderer-preferences-inspect:
 	cargo xtask native-renderer-preferences-inspect
@@ -428,6 +438,7 @@ check:
 	cargo test --package anomalous-editor-contract
 	cargo test --package anomalous-editor-contract --features remote_editor
 	cargo test --package anomalous-native-runtime
+	cargo test --package anomalous-native-runtime --features native_renderer_desktop
 	cargo test --package anomalous-program-manifest --all-features
 	cargo test --package anomalous-program-executor
 	cargo test --package anomalous-program-flow
@@ -586,6 +597,7 @@ check:
 	cargo test --package kernel --lib --features owned_workspace_test
 	cargo test --package kernel --lib --features owned_workspace_cpu_test
 	cargo test --package kernel --lib --features native_setup_state_test program_setup_state::tests
+	cargo test --package kernel --lib --features native_renderer_desktop_test
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -625,6 +637,7 @@ check:
 	cargo clippy --package anomalous-editor-contract --all-targets --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-editor-contract --target x86_64-unknown-none --features remote_editor -- -D warnings
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_desktop --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-manifest --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets --features host_conformance -- -D warnings
@@ -656,10 +669,12 @@ check:
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_bridge -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_bridge_test -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_preferences -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_desktop -- -D warnings
 	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
 	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
 	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features probe -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_desktop_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

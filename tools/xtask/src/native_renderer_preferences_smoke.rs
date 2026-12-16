@@ -8,9 +8,9 @@ pub(crate) const feature: &str = "native_renderer_preferences_test";
 pub(crate) const code_pages: u64 = 38;
 pub(super) const edition_fwcfg: &str = "opt/anomalous-renderer-appearance";
 pub(super) const state_fwcfg: &str = "opt/anomalous-renderer-appearance-state";
-const state_event: &str = "kernel.native_setup_bridge_test.appearance_state";
+const appearance_event: &str = "kernel.native_setup_bridge_test.appearance_state";
 const fixture_variable: &str = "ANOMALOUS_NATIVE_RENDERER_PREFERENCES_FIXTURES";
-const envelope: &[u8] = br#"{"channel":"appearance:get","args":[]}"#;
+pub(super) const envelope: &[u8] = br#"{"channel":"appearance:get","args":[]}"#;
 
 pub(super) const profile: task_profile = task_profile {
     image_bytes: 23459,
@@ -37,12 +37,12 @@ const absent: pinned_input = pinned_input {
     bytes: 318,
     sha256: "5b4902ccbb66d74815134239ff8c66354a2cfaa04886de39d15683f162f726dc",
 };
-const stored: pinned_input = pinned_input {
+pub(super) const stored: pinned_input = pinned_input {
     file: "stored-appearance-first.response.body",
     bytes: 284,
     sha256: "cecc8874d0568fcdcc283a2fca0fafc72292bc198dd5591f85821814d7210deb",
 };
-const saved_snapshot: pinned_input = pinned_input {
+pub(super) const saved_snapshot: pinned_input = pinned_input {
     file: "stored-appearance.snapshot.json",
     bytes: 263,
     sha256: "cfff13a006d9d6a83468efa52ac4dce3d8e3092af69c8513d50dfd5a453de83a",
@@ -55,8 +55,9 @@ const invalid_snapshot: pinned_input = pinned_input {
 
 #[derive(Clone, Copy)]
 pub(super) struct firmware<'a> {
-    program: &'a Path,
-    state: Option<&'a Path>,
+    pub(super) program: &'a Path,
+    pub(super) state: Option<&'a Path>,
+    pub(super) desktop: Option<desktop::firmware<'a>>,
 }
 
 impl firmware<'_> {
@@ -64,6 +65,9 @@ impl firmware<'_> {
         durable::firmware_file(command, edition_fwcfg, self.program)?;
         if let Some(state) = self.state {
             durable::firmware_file(command, state_fwcfg, state)?;
+        }
+        if let Some(desktop) = self.desktop {
+            desktop.configure(command)?;
         }
         Ok(())
     }
@@ -78,7 +82,7 @@ pub(crate) fn build() -> Result<built_image, String> {
     Ok(image)
 }
 
-fn prepare_program(directory: &Path, evidence: &Path) -> Result<PathBuf, String> {
+pub(super) fn prepare_program(directory: &Path, evidence: &Path) -> Result<PathBuf, String> {
     let source = edition.read(directory)?;
     let mut workspace = validation_workspace::new();
     let mut image = vec![0; appearance::maximum_image_bytes];
@@ -95,6 +99,11 @@ pub(super) fn verify_state(
     index: usize,
     expected: exchange<'_>,
 ) -> Result<(), String> {
+    let state_event = if expected.method == wire::desktop_get {
+        desktop::state_event
+    } else {
+        appearance_event
+    };
     let admitted = index == 1;
     let state = expected.snapshot.filter(|_| admitted);
     let outcome = match (admitted, state) {
@@ -117,14 +126,14 @@ pub(super) fn verify_state(
     require_string(record, state_event, "outcome", outcome)
 }
 
-fn wide(mut frame: exchange<'_>) -> Result<exchange<'_>, String> {
+pub(super) fn wide(mut frame: exchange<'_>) -> Result<exchange<'_>, String> {
     frame.outgoing = request::try_new(frame.id, frame.method)
         .map_err(|error| format!("construct v2 frame: {error:?}"))?
         .encode_v2();
     Ok(frame)
 }
 
-fn preference_request(bytes: &[u8], id: u64) -> Result<request, String> {
+pub(super) fn preference_request(bytes: &[u8], id: u64) -> Result<request, String> {
     ensure(
         bytes == envelope,
         "expected the canonical renderer appearance:get envelope",
@@ -139,15 +148,20 @@ pub(crate) fn smoke() -> Result<(), String> {
 }
 
 #[cfg(unix)]
-pub(crate) fn smoke() -> Result<(), String> {
-    let fixtures = env::var_os(fixture_variable)
+pub(super) fn fixture_directory() -> Result<PathBuf, String> {
+    env::var_os(fixture_variable)
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute() && dir.is_dir())
         .ok_or_else(|| {
             format!(
                 "set {fixture_variable} to the absolute directory of the pinned appearance fixtures"
             )
-        })?;
+        })
+}
+
+#[cfg(unix)]
+pub(crate) fn smoke() -> Result<(), String> {
+    let fixtures = fixture_directory()?;
     let default_body = absent.read(&fixtures)?;
     let saved_body = stored.read(&fixtures)?;
     let saved = saved_snapshot.read(&fixtures)?;
@@ -201,6 +215,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             }
             let firmware = firmware {
                 program: &program,
+                desktop: None,
                 state: state.map(|_| staged.as_path()),
             };
             let appearance_query = |id| -> Result<exchange<'_>, String> {
@@ -217,6 +232,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     body,
                     snapshot: state,
                     instructions,
+                    limit: None,
                 })
             };
             let completed_setup = label == "stored";
@@ -233,6 +249,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     &first
                 },
                 snapshot: setup_snapshot,
+                limit: None,
                 instructions: if completed_setup { 1690 } else { 1686 },
             };
             let mut frames = vec![
@@ -269,7 +286,12 @@ pub(crate) fn smoke() -> Result<(), String> {
             )?)?);
             let log = guest.run_configured(label, setup_snapshot, &frames, Some(firmware))?;
             let (_, current) = parse_transcript(&log)?;
-            verify_session(&log, &frames, *baseline.get_or_insert(current))?;
+            verify_session(
+                &log,
+                &frames,
+                *baseline.get_or_insert(current),
+                session_image::preferences,
+            )?;
             if let Some(bytes) = state {
                 ensure(
                     durable::bounded_file(&staged, bytes.len())? == bytes,
