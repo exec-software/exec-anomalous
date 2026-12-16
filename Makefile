@@ -4,7 +4,7 @@
 .PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
 .PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
-.PHONY: setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
+.PHONY: sidebar-preferences-proof setup-completion-proof desktop-preferences-proof desktop-preferences-freestanding-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
 .PHONY: native-manifest-inspect native-manifest-image native-manifest-smoke owned-workspace-cpu-image owned-workspace-cpu-inspect owned-workspace-cpu-smoke
 .PHONY: owned-workspace-image owned-workspace-inspect owned-workspace-smoke
@@ -218,6 +218,9 @@ native-setup-bridge-image:
 
 native-setup-bridge-smoke:
 	cargo xtask smoke-native-setup-bridge
+
+sidebar-preferences-proof:
+	cargo xtask sidebar-preferences-proof
 
 desktop-preferences-proof:
 	cargo xtask desktop-preferences-proof

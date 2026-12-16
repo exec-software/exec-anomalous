@@ -16,6 +16,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Antimatter sidebar loading on the host (2026-12-16)
+
+Profile 59 executes the release-derived `sidebar:load` query with one
+scoped read. Default, saved and nested project replies match Linux.
+Malformed documents and invalid projects produce distinct application
+results. Valid replies can exceed the 512-byte session limit. The host
+proof refuses them without a partial write. Sidebar dispatch in the
+guest remains open.
+[ADR 0183](../adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
+[Qualification log](../../notebook/Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
+
 ## Native Antimatter desktop preferences (2026-12-16)
 
 The opt-in desktop renderer runs three scoped queries in one guest

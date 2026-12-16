@@ -1,0 +1,230 @@
+//! Shared host oracle for read-only preference queries. Expected responses
+//! stay outside the provider, which supplies only the requested snapshot.
+use super::*;
+use anomalous_program_executor::{
+    console_request, console_sink, error as execution_error,
+    flow::{
+        self, execution_workspace, limits, preference_state_provider, preference_state_request,
+    },
+    service_error,
+};
+use anomalous_program_flow::{admitted_program, preference_kind};
+use std::cell::Cell;
+
+pub(super) fn ensure(condition: bool, message: impl Into<String>) -> Result<(), String> {
+    if !condition {
+        return Err(message.into());
+    }
+    Ok(())
+}
+
+struct snapshot<'a> {
+    preference: preference_kind,
+    identity: [u8; 32],
+    reads: &'a Cell<usize>,
+    contents: Result<Option<&'a [u8]>, service_error>,
+}
+
+impl preference_state_provider for snapshot<'_> {
+    fn read(
+        &mut self,
+        request: preference_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, service_error> {
+        self.reads.set(self.reads.get() + 1);
+        if self.reads.get() != 1
+            || request.edition_identity() != self.identity
+            || request.preference() != self.preference
+            || request.sequence() != 1
+            || destination.len() != flow::maximum_preference_state_bytes
+        {
+            return Err(service_error::refused);
+        }
+        let Some(bytes) = self.contents? else {
+            return Ok(None);
+        };
+        destination
+            .get_mut(..bytes.len())
+            .ok_or(service_error::refused)?
+            .copy_from_slice(bytes);
+        Ok(Some(bytes.len()))
+    }
+}
+
+struct reply<'a> {
+    identity: [u8; 32],
+    reads: &'a Cell<usize>,
+    writes: usize,
+    bytes: Vec<u8>,
+}
+
+impl console_sink for reply<'_> {
+    fn write(&mut self, request: console_request<'_>) -> Result<(), service_error> {
+        self.writes += 1;
+        if self.reads.get() != 1
+            || self.writes != 1
+            || request.sequence() != 1
+            || request.edition_identity() != self.identity
+            || request.bytes().is_empty()
+            || request.bytes().len() > flow::maximum_preference_output_bytes
+        {
+            return Err(service_error::refused);
+        }
+        self.bytes.extend_from_slice(request.bytes());
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum expected<'a> {
+    response(&'a [u8]),
+    rejected(i64),
+    stopped(execution_error),
+}
+
+impl expected<'_> {
+    pub(super) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::response(bytes) => bytes,
+            Self::rejected(_) | Self::stopped(_) => &[],
+        }
+    }
+
+    fn outcome(self) -> Result<i64, execution_error> {
+        match self {
+            Self::response(_) => Ok(0),
+            Self::rejected(code) => Ok(code),
+            Self::stopped(error) => Err(error),
+        }
+    }
+}
+
+pub(super) struct case<'a> {
+    pub(super) name: &'static str,
+    pub(super) contents: Result<Option<&'a [u8]>, service_error>,
+    pub(super) budget: limits,
+    pub(super) expected: expected<'a>,
+    pub(super) reads: usize,
+}
+
+impl case<'_> {
+    pub(super) fn verify<'a>(
+        &self,
+        preference: preference_kind,
+        admitted: &admitted_program<'a, '_>,
+        workspace: &mut execution_workspace<'a>,
+    ) -> Result<anomalous_program_executor::execution, String> {
+        let identity = admitted.identity();
+        let reads = Cell::new(0);
+        let mut provider = snapshot {
+            preference,
+            identity,
+            reads: &reads,
+            contents: self.contents,
+        };
+        let mut sink = reply {
+            identity,
+            reads: &reads,
+            writes: 0,
+            bytes: Vec::new(),
+        };
+        let result = flow::execute_with_preference_state(
+            admitted,
+            self.budget,
+            workspace,
+            &mut sink,
+            &mut provider,
+        );
+        let bytes = self.expected.bytes();
+        let writes = usize::from(matches!(self.expected, expected::response(_)));
+        let steps = result.statistics.instructions;
+        let accounted = match self.expected {
+            expected::stopped(execution_error::invalid_limits) => steps == 0,
+            expected::stopped(execution_error::instruction_limit) => {
+                steps == self.budget.instructions
+            }
+            _ => steps != 0 && steps <= self.budget.instructions,
+        };
+        ensure(
+            accounted
+                && result.outcome == self.expected.outcome()
+                && result.edition_identity == identity
+                && reads.get() == self.reads
+                && sink.writes == writes
+                && result.statistics.console_calls == writes
+                && result.statistics.output_bytes == bytes.len()
+                && sink.bytes == bytes,
+            format!(
+                "{preference:?} {} failed with {:?} on line {} after {} steps, {} reads, {} writes and {} bytes",
+                self.name,
+                result.outcome,
+                result.line,
+                result.statistics.instructions,
+                reads.get(),
+                sink.writes,
+                sink.bytes.len()
+            ),
+        )?;
+        println!(
+            "{preference:?} {} matched, outcome={:?}, instructions={}, reads={}, output_bytes={}",
+            self.name,
+            result.outcome,
+            result.statistics.instructions,
+            reads.get(),
+            bytes.len()
+        );
+        Ok(result)
+    }
+}
+
+/// Verify that a console-only caller cannot bypass the preference limits
+/// or supply a snapshot through a different service.
+pub(super) fn check_console_only<'a>(
+    admitted: &admitted_program<'a, '_>,
+    workspace: &mut execution_workspace<'a>,
+    budget: limits,
+) -> Result<(), String> {
+    let reads = Cell::new(0);
+    let mut sink = reply {
+        identity: admitted.identity(),
+        reads: &reads,
+        writes: 0,
+        bytes: Vec::new(),
+    };
+    let generic = flow::execute(admitted, limits::default(), workspace, &mut sink);
+    ensure(
+        generic.outcome == Err(execution_error::invalid_limits)
+            && generic.statistics.instructions == 0
+            && sink.writes == 0,
+        "generic execution accepted an oversized preference budget",
+    )?;
+    let unscoped = flow::execute(admitted, budget, workspace, &mut sink);
+    ensure(
+        unscoped.outcome == Err(execution_error::service)
+            && unscoped.statistics.output_bytes == 0
+            && sink.writes == 0,
+        "generic execution did not stop at the missing preference provider",
+    )
+}
+
+pub(super) fn run_proof(
+    name: &'static str,
+    fixture_variable: &str,
+    prove: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let directory = env::var_os(fixture_variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir())
+        .ok_or_else(|| {
+            format!(
+                "set {fixture_variable} to the absolute directory of the pinned {name} fixtures"
+            )
+        })?;
+    thread::Builder::new()
+        .name(format!("{name}-preferences-proof"))
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || prove(&directory))
+        .map_err(|error| format!("start {name} preferences proof: {error}"))?
+        .join()
+        .map_err(|_| format!("{name} preferences proof panicked"))?
+}

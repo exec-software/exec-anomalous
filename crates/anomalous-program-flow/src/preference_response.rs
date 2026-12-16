@@ -16,6 +16,8 @@ pub enum preference_kind {
     appearance,
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     desktop,
+    #[cfg(not(target_os = "none"))]
+    sidebar,
 }
 
 impl preference_kind {
@@ -24,6 +26,8 @@ impl preference_kind {
             Self::appearance => authority::appearance_state_read,
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::desktop => authority::desktop_state_read,
+            #[cfg(not(target_os = "none"))]
+            Self::sidebar => authority::sidebar_state_read,
         }
     }
 }
@@ -232,5 +236,93 @@ pub mod desktop {
         wrappers
             .iter()
             .map(|wrapper| (wrapper.annotation, wrapper.header, wrapper.body))
+    }
+}
+
+/// Host-only admission of the read-only Antimatter sidebar query.
+#[cfg(not(target_os = "none"))]
+pub mod sidebar {
+    use super::{desktop, preference_kind};
+    use crate::{
+        admit_with_limit, admitted_program, encode_plan, error, image_header_bytes,
+        manifest_header_bytes, maximum_intent_bytes,
+        setup_response::{mode, parse_response},
+        validation_purpose, validation_workspace,
+    };
+
+    pub const derivation_profile: u32 = 59;
+    pub const maximum_edition_bytes: usize = 112 * 1024;
+    pub const maximum_image_bytes: usize =
+        image_header_bytes + manifest_header_bytes + maximum_intent_bytes + maximum_edition_bytes;
+
+    pub(crate) const maximum_blocks: usize = 448;
+    pub(crate) const aliases: usize = 5;
+    pub(crate) const wrapper_slots: usize = 5;
+    pub(crate) const convert_slot: usize = 3;
+    pub(crate) const byte_at_slot: usize = 4;
+    pub(crate) const intent: &str = "Read the scoped Antimatter sidebar state.";
+    pub(crate) const default_key: &str = "antimatter::sidebar::default_sidebar";
+    pub(crate) const state_annotation: &str = "@intrinsic(\"antimatter.sidebar_state.read\")";
+    pub(crate) const state_header: &str =
+        "function antimatter__state___sidebar_state_read -> nil::std::core::Option<text>:";
+    pub(crate) const state_body: &[&str] = &[
+        "INTEROP_CALL intrinsic antimatter.sidebar_state.read 0 nil::std::core::Option<text>",
+        "RET",
+    ];
+    pub(crate) const project_entry: &str = "antimatter::sidebar::Project_entry";
+    pub(crate) const project_array: &str = "array<antimatter::sidebar::Project_entry>";
+    pub(crate) const project_result: &str =
+        "nil::std::core::Result<array<antimatter::sidebar::Project_entry>,text>";
+
+    pub(crate) fn wrapper(
+        annotation: &str,
+        header: &str,
+    ) -> Option<(usize, &'static str, &'static [&'static str])> {
+        let (slot, header, body) = desktop::wrapper(annotation, header)?;
+        Some((wrapper_slot(slot)?, header, body))
+    }
+
+    pub(crate) const fn wrapper_slot(slot: usize) -> Option<usize> {
+        match slot {
+            desktop::convert_slot => Some(convert_slot),
+            desktop::byte_at_slot => Some(byte_at_slot),
+            _ => None,
+        }
+    }
+
+    pub fn encode<'a>(
+        edition: &'a [u8],
+        output: &mut [u8],
+        workspace: &mut validation_workspace<'a>,
+    ) -> Result<usize, error> {
+        parse_response(
+            edition,
+            workspace,
+            validation_purpose::production,
+            mode::preference(preference_kind::sidebar),
+        )?;
+        encode_plan(edition, output, &workspace.plan, derivation_profile)
+    }
+
+    pub fn admit<'a, 'w>(
+        image: &'a [u8],
+        ceiling: u64,
+        workspace: &'w mut validation_workspace<'a>,
+    ) -> Result<admitted_program<'a, 'w>, error> {
+        admit_with_limit(
+            image,
+            ceiling,
+            workspace,
+            derivation_profile,
+            maximum_edition_bytes,
+            |workspace, edition| {
+                parse_response(
+                    edition,
+                    workspace,
+                    validation_purpose::production,
+                    mode::preference(preference_kind::sidebar),
+                )
+            },
+        )
     }
 }

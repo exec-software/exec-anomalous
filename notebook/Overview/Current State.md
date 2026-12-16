@@ -78,6 +78,14 @@ its own snapshot grant. Linux still hosts the UI and the other routes.
 [ADR 0182](../../docs/adr/0182-qualify-native-antimatter-desktop-queries.md) ·
 [Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Desktop%20Log.md)
 
+The unmodified WebView now also displays projects from `sidebar:load`
+running on the host NIL runtime under profile 59. Six isolated launches
+combined this response with the three guest methods. Two valid Linux
+replies exceeded 512 bytes and the bounded runtime refused both. The
+next step is a freestanding sidebar build with measured memory use.
+[ADR 0183](../../docs/adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

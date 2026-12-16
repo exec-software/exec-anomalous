@@ -46,6 +46,10 @@ pub mod authority {
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub const desktop_state_read: u64 = 1 << 10;
 
+    /// Read the scoped sidebar object attached to a profile-59 execution.
+    #[cfg(not(target_os = "none"))]
+    pub const sidebar_state_read: u64 = 1 << 11;
+
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;
 }

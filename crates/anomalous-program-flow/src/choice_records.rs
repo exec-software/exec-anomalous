@@ -118,6 +118,13 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
             _ => {}
         }
     }
+    #[cfg(not(target_os = "none"))]
+    if syntax.sidebar_preference() && name == super::preference_response::sidebar::project_result {
+        return Ok(Some(choice::result(
+            super::preference_response::sidebar::project_array,
+            "text",
+        )));
+    }
     if syntax.bundled_file_time() && name == bool_result_schema {
         return Ok(Some(bool_result));
     }

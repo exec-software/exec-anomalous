@@ -687,12 +687,15 @@ impl<'a> execution_workspace<'a> {
         {
             return Err(error::invalid_limits);
         }
-        // A generic execution entry must not let an admitted desktop
-        // program publish a larger response before its first scoped read.
+        #[cfg(not(target_os = "none"))]
+        let sidebar = granted & authority::sidebar_state_read != 0;
+        // Bound desktop and sidebar replies at the generic entry point too.
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
-        if granted & authority::desktop_state_read != 0
-            && budget.output_bytes > maximum_preference_output_bytes
-        {
+        let bounded_preference_output = granted & authority::desktop_state_read != 0;
+        #[cfg(not(target_os = "none"))]
+        let bounded_preference_output = bounded_preference_output || sidebar;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        if bounded_preference_output && budget.output_bytes > maximum_preference_output_bytes {
             return Err(error::invalid_limits);
         }
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
@@ -733,6 +736,8 @@ impl<'a> execution_workspace<'a> {
         let mut appearance_default_initialized = false;
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let mut desktop_default_initialized = false;
+        #[cfg(not(target_os = "none"))]
+        let mut sidebar_default_initialized = false;
         loop {
             let current = self.current()?;
             let function = program
@@ -1137,6 +1142,8 @@ impl<'a> execution_workspace<'a> {
                                 feature = "native_desktop_preferences"
                             ))]
                             desktop,
+                            #[cfg(not(target_os = "none"))]
+                            sidebar,
                         };
                         let handle = self.nildata.request(
                             arguments,
@@ -1231,6 +1238,25 @@ impl<'a> execution_workspace<'a> {
                 #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                 operation::load_desktop_default(index) => {
                     if !desktop_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::initialize_sidebar_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    sidebar_default_initialized = true;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::load_sidebar_default(index) => {
+                    if !sidebar_default_initialized {
                         return Err(error::global_uninitialized);
                     }
                     let text = program
@@ -1988,6 +2014,9 @@ pub fn execute_with_preference_state<'a>(
     let desktop = admitted.profile() == preference_response::desktop::derivation_profile;
     #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     let accepted = accepted || desktop;
+    #[cfg(not(target_os = "none"))]
+    let accepted =
+        accepted || admitted.profile() == preference_response::sidebar::derivation_profile;
     if !accepted {
         return execution {
             outcome: Err(error::authority),

@@ -67,9 +67,11 @@ mod owned_source_smoke;
 mod owned_tls_smoke;
 mod owned_workspace;
 mod owned_workspace_cpu;
+mod preference_proof;
 mod program_manifest;
 mod setup_completion_proof;
 mod shared_veil_smoke;
+mod sidebar_preferences_proof;
 mod source_execute_artifact;
 mod source_execute_smoke;
 mod source_write_artifact;
@@ -2595,6 +2597,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_setup_smoke::verify_transcript(&transcript)
+        }
+        Some("sidebar-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            sidebar_preferences_proof::run()
         }
         Some("desktop-preferences-proof") => {
             reject_extra_arguments(arguments)?;
@@ -16673,6 +16679,7 @@ Usage:\n\
   cargo xtask native-setup-bridge-inspect inspect the measured renderer setup vessel\n\
   cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
   cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
+  cargo xtask sidebar-preferences-proof compare the host sidebar query with Linux captures\n\
   cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\
   cargo xtask desktop-preferences-freestanding-proof run the no-OS desktop query on Linux x86-64\n\
   cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
