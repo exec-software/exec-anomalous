@@ -1,4 +1,4 @@
-//! Exact renderer setup and appearance exchanges over COM2 on a disposable guest disk.
+//! Exact renderer setup and preference exchanges over COM2 on a disposable guest disk.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use super::*;
 use anomalous_native_runtime::renderer_bridge::{self as wire, reply, request, status};
@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "native_renderer_desktop_smoke.rs"]
+pub(super) mod desktop;
 #[path = "native_renderer_preferences_smoke.rs"]
 pub(super) mod preferences;
 
@@ -96,6 +98,10 @@ pub(super) fn build() -> Result<built_image, String> {
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
+        desktop::feature,
+        desktop::edition_fwcfg,
+        desktop::state_fwcfg,
+        "x86_64_native_renderer_desktop",
         preferences::feature,
         preferences::edition_fwcfg,
         preferences::state_fwcfg,
@@ -128,6 +134,7 @@ struct exchange<'a> {
     body: &'a [u8],
     snapshot: Option<&'a [u8]>,
     instructions: u32,
+    limit: Option<desktop::execution_limit>,
 }
 
 impl exchange<'_> {
@@ -136,15 +143,17 @@ impl exchange<'_> {
     }
 
     fn profile(self) -> &'static task_profile {
-        if self.method == wire::appearance_get {
-            &preferences::profile
-        } else {
-            &setup
+        match self.method {
+            wire::desktop_get => &desktop::profile,
+            wire::appearance_get => &preferences::profile,
+            _ => &setup,
         }
     }
 
     fn line(self) -> u32 {
-        if self.status == status::service_failure {
+        if let Some(limit) = self.limit {
+            limit.line()
+        } else if self.status == status::service_failure {
             14
         } else {
             12
@@ -203,6 +212,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: &absent,
             snapshot: None,
             instructions: 1686,
+            limit: None,
         },
         exchange {
             label: "completed",
@@ -213,6 +223,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: &completed.response,
             snapshot: Some(&completed.committed),
             instructions: 1690,
+            limit: None,
         },
         exchange {
             label: "unsupported",
@@ -223,6 +234,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: b"",
             snapshot: None,
             instructions: 0,
+            limit: None,
         },
         exchange {
             label: "malformed",
@@ -233,6 +245,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: b"",
             snapshot: None,
             instructions: 0,
+            limit: None,
         },
     ];
     let mut ram = Vec::new();
@@ -415,6 +428,19 @@ impl bridge_boot<'_> {
         exchanges: &[exchange<'_>],
         preferences: Option<preferences::firmware<'_>>,
     ) -> Result<String, String> {
+        self.run_until_exit(label, snapshot, exchanges, preferences, None)
+    }
+
+    // Negative provisioning tests send one additional request. The guest
+    // must then exit with a recorded failure and no byte of another reply.
+    fn run_until_exit(
+        &self,
+        label: &str,
+        snapshot: Option<&[u8]>,
+        exchanges: &[exchange<'_>],
+        preferences: Option<preferences::firmware<'_>>,
+        rejected: Option<request>,
+    ) -> Result<String, String> {
         let stem = format!("{label}-{}", self.memory);
         let bridge_path = self.sockets.join(format!("{stem}.sock"));
         let qmp_path = self.sockets.join(format!("{stem}.qmp"));
@@ -450,13 +476,26 @@ impl bridge_boot<'_> {
                     ready == wire::ready && ready == *b"ANMRDY01",
                     "unexpected COM2 setup readiness marker",
                 )?;
+                let wide = exchanges
+                    .first()
+                    .is_some_and(|frame| request::decode_v2(&frame.outgoing).is_ok());
                 for (index, &expected) in exchanges.iter().enumerate() {
                     let exchange_stem = if exchanges.len() == 1 {
                         stem.clone()
                     } else {
                         format!("{stem}-{index:02}-{}", expected.label)
                     };
-                    self.transfer(&mut bridge, &exchange_stem, expected, preferences.is_some())?;
+                    self.transfer(&mut bridge, &exchange_stem, expected, wide)?;
+                }
+                if let Some(request) = rejected {
+                    let bytes = request.encode_v2();
+                    write_artifact(
+                        &self.evidence.join(format!("{stem}-rejected.request.bin")),
+                        &bytes,
+                    )?;
+                    bridge
+                        .write_all(&bytes)
+                        .map_err(|error| format!("send provisioning control: {error}"))?;
                 }
                 ensure(
                     Instant::now() < deadline,
@@ -466,7 +505,12 @@ impl bridge_boot<'_> {
             })
             .map_err(|error| format!("setup bridge {stem}: {error}; see {}", log.display()))?;
         ensure(
-            exit.code() == Some(qemu_success_status),
+            exit.code()
+                == Some(if rejected.is_some() {
+                    35
+                } else {
+                    qemu_success_status
+                }),
             format!(
                 "setup bridge {stem} QEMU failed: {exit}; see {}",
                 log.display()
@@ -544,7 +588,7 @@ fn run_sessions(
             control("close", 104, wire::close_session, status::session_closed)?,
         ];
         let transcript = guest.run(label, fixture.snapshot, &frames)?;
-        verify_session(&transcript, &frames, expected_memory)?;
+        verify_session(&transcript, &frames, expected_memory, session_image::setup)?;
     }
 
     let fixture = fixtures[0];
@@ -565,7 +609,7 @@ fn run_sessions(
         control("malformed", 0x7f21, wire::setup_get, status::bad_request)?,
     ];
     let transcript = guest.run("session-budget-absent", fixture.snapshot, &budget)?;
-    verify_session(&transcript, &budget, expected_memory)
+    verify_session(&transcript, &budget, expected_memory, session_image::setup)
 }
 
 fn query(mut fixture: exchange<'_>, id: u64) -> Result<exchange<'_>, String> {
@@ -599,6 +643,7 @@ fn control(
         body: b"",
         snapshot: None,
         instructions: 0,
+        limit: None,
     })
 }
 
@@ -687,21 +732,14 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
     Ok(memory)
 }
 
-fn verify_transaction(
+fn verify_ready(
     ready: &structured_record,
-    scenarios: &[structured_record],
-    passed: &structured_record,
     memory: boot_memory,
     pages: u64,
     expected: exchange<'_>,
 ) -> Result<(), String> {
     let accepted = expected.runs();
-    let appearance = accepted && expected.method == wire::appearance_get;
     let count = if accepted { 2 } else { 0 };
-    ensure(
-        scenarios.len() == if appearance { 4 } else { count },
-        "unexpected setup task count",
-    )?;
     native_document_smoke::verify_numbers(
         ready,
         ready_event,
@@ -728,13 +766,31 @@ fn verify_transaction(
         ],
         &["edition_mapped"],
     )?;
-    require_bool(ready, ready_event, "edition_mapped", false)?;
+    require_bool(ready, ready_event, "edition_mapped", false)
+}
+
+fn verify_transaction(
+    ready: &structured_record,
+    scenarios: &[structured_record],
+    passed: &structured_record,
+    memory: boot_memory,
+    pages: u64,
+    expected: exchange<'_>,
+) -> Result<(), String> {
+    let accepted = expected.runs();
+    let preference = accepted && expected.method != wire::setup_get;
+    let count = if accepted { 2 } else { 0 };
+    ensure(
+        scenarios.len() == if preference { 4 } else { count },
+        "unexpected setup task count",
+    )?;
+    verify_ready(ready, memory, pages, expected)?;
     for (index, task) in scenarios
-        .chunks_exact(if appearance { 2 } else { 1 })
+        .chunks_exact(if preference { 2 } else { 1 })
         .enumerate()
     {
         verify_task(&task[0], index, expected)?;
-        if appearance {
+        if preference {
             preferences::verify_state(&task[1], index, expected)?;
         }
     }
@@ -752,7 +808,7 @@ fn verify_transaction(
             ("editions_executed", passes),
             ("admission_refused", passes),
             ("edition_reads", passes * 2 * expected.profile().reads),
-            ("sector_reads", if appearance { 0 } else { passes * 5 }),
+            ("sector_reads", if preference { 0 } else { passes * 5 }),
             ("sector_writes", 0),
             ("sector_flushes", 0),
             ("reply_attempts", publications),
@@ -765,10 +821,18 @@ fn verify_transaction(
     require_bool(passed, passed_event, "authority_revoked", true)
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum session_image {
+    setup,
+    preferences,
+    desktop,
+}
+
 fn verify_session(
     transcript: &str,
     frames: &[exchange<'_>],
     expected_memory: boot_memory,
+    image: session_image,
 ) -> Result<(), String> {
     let (records, memory) = parse_transcript(transcript)?;
     ensure(
@@ -793,7 +857,13 @@ fn verify_session(
     )?;
 
     let wide = request::decode_v2(&open.outgoing).is_ok();
-    let pages = if wide { preferences::code_pages } else { 37 };
+    let pages = match image {
+        session_image::setup => 37,
+        session_image::preferences => preferences::code_pages,
+        session_image::desktop => desktop::code_pages,
+    };
+    let mut launches = 0u64;
+    let mut desktop_requests = 0u64;
     let mut setup_requests = 0u64;
     let mut appearance_requests = 0u64;
     let mut publications = 0u64;
@@ -807,8 +877,8 @@ fn verify_session(
             continue;
         }
         let accepted = expected.runs();
-        let appearance = accepted && expected.method == wire::appearance_get;
-        let task_records = if appearance {
+        let preference = accepted && expected.method != wire::setup_get;
+        let task_records = if preference {
             4
         } else {
             usize::from(accepted) * 2
@@ -826,7 +896,8 @@ fn verify_session(
             expected,
         )?;
         if accepted {
-            let launch = (setup_requests + appearance_requests) * 2;
+            let launch = launches;
+            launches += 2;
             native_document_smoke::verify_numbers(
                 &block[1 + task_records],
                 grants_event,
@@ -840,12 +911,22 @@ fn verify_session(
                 ],
                 &[],
             )?;
-            if appearance {
-                appearance_requests += 1;
-            } else {
-                setup_requests += 1;
+            match expected.method {
+                wire::setup_get => setup_requests += 1,
+                wire::appearance_get if wide => appearance_requests += 1,
+                wire::desktop_get if wide && image == session_image::desktop => {
+                    desktop_requests += 1
+                }
+                _ => return Err("unexpected renderer task for session".into()),
             }
             publications += u64::from(expected.status == status::ok);
+        } else if image == session_image::desktop
+            && wide
+            && expected.method == wire::desktop_get
+            && expected.status == status::unsupported
+        {
+            // A recognized request with no provisioned edition consumes no task.
+            desktop_requests += 1;
         }
     }
     ensure(
@@ -858,7 +939,7 @@ fn verify_session(
         ("request_id", last.id),
         ("frames", frames.len() as u64),
         ("setup_requests", setup_requests),
-        ("program_tasks", (setup_requests + appearance_requests) * 2),
+        ("program_tasks", launches),
         ("device_identifications", u64::from(setup_requests != 0)),
         ("sector_reads", setup_requests * 5),
         ("sector_writes", 0),
@@ -867,6 +948,9 @@ fn verify_session(
     ];
     if wide {
         totals.push(("appearance_requests", appearance_requests));
+        if image == session_image::desktop {
+            totals.push(("desktop_requests", desktop_requests));
+        }
     }
     native_document_smoke::verify_numbers(
         end,
@@ -891,11 +975,11 @@ fn verify_task(
 ) -> Result<(), String> {
     let admitted = index == 1;
     let profile = expected.profile();
-    let appearance = expected.method == wire::appearance_get;
+    let preference = expected.method != wire::setup_get;
     let edition_reads = profile.reads;
     let staged = u64::from(admitted && expected.status == status::ok);
-    let reads = if appearance { 0 } else { staged * 5 };
-    let snapshot_reads = u64::from(admitted && appearance);
+    let reads = if preference { 0 } else { staged * 5 };
+    let snapshot_reads = u64::from(admitted && preference);
     let length = staged * expected.body.len() as u64;
     let instructions = if admitted {
         u64::from(expected.instructions)
@@ -937,7 +1021,14 @@ fn verify_task(
             ("replies_staged", staged),
             ("reply_bytes", length),
             ("rejected", 0),
-            ("reason_code", if admitted { 0 } else { 13 }),
+            (
+                "reason_code",
+                if admitted {
+                    expected.limit.map_or(0, |limit| u64::from(limit.code()))
+                } else {
+                    13
+                },
+            ),
             ("instructions", instructions),
             ("line", u64::from(expected.line()) * u64::from(admitted)),
         ],
@@ -959,7 +1050,14 @@ fn verify_task(
         touched != 0 && touched <= 1_048_576 && touched.is_multiple_of(8),
         "renderer bridge stack receipt lies outside the guarded stack",
     )?;
-    if admitted {
+    if let Some(limit) = expected.limit.filter(|_| admitted) {
+        require_string(record, scenario_event, "status", "execution_refused")?;
+        require_string(record, scenario_event, "reason", limit.reason())?;
+        ensure(
+            matches!(record.get("result"), Some(json_scalar::null)),
+            "refused desktop execution reported a result",
+        )?;
+    } else if admitted {
         require_string(record, scenario_event, "status", "returned")?;
         require_string(record, scenario_event, "reason", "none")?;
         require_number(record, scenario_event, "result", expected.result())?;
@@ -990,8 +1088,8 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
     report[10..12].copy_from_slice(&128u16.to_le_bytes());
     let (status, reason, edition, instructions, size, writes, line) = if admitted {
         (
-            1u32,
-            0u32,
+            if expected.limit.is_some() { 2u32 } else { 1u32 },
+            expected.limit.map_or(0, desktop::execution_limit::code),
             profile.edition_bytes,
             expected.instructions,
             expected.body.len() as u32,
@@ -1022,7 +1120,9 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
         report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     if admitted {
-        report[64..72].copy_from_slice(&expected.result().to_le_bytes());
+        if expected.limit.is_none() {
+            report[64..72].copy_from_slice(&expected.result().to_le_bytes());
+        }
         for (octet, pair) in report[96..]
             .iter_mut()
             .zip(profile.edition_sha.as_bytes().chunks_exact(2))
@@ -1097,6 +1197,7 @@ mod tests {
             body: b"result",
             snapshot: None,
             instructions: 1686,
+            limit: None,
         };
         let good = reply::try_new(expected.id, expected.status, expected.body)
             .unwrap()

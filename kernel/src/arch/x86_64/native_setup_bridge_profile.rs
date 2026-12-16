@@ -19,6 +19,9 @@ use anomalous_native_runtime::{
 #[cfg(feature = "native_renderer_preferences_test")]
 #[path = "native_renderer_appearance.rs"]
 mod appearance;
+#[cfg(feature = "native_renderer_desktop_test")]
+#[path = "native_renderer_desktop.rs"]
+mod desktop;
 
 #[cfg(not(feature = "native_renderer_preferences_test"))]
 const reply_capacity: usize = maximum_body_bytes;
@@ -65,6 +68,8 @@ enum route {
     setup,
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance,
+    #[cfg(feature = "native_renderer_desktop_test")]
+    desktop,
 }
 
 pub(super) struct boot_context {
@@ -89,6 +94,8 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
         route::setup => scenario(index),
         #[cfg(feature = "native_renderer_preferences_test")]
         route::appearance => appearance::scenario(index),
+        #[cfg(feature = "native_renderer_desktop_test")]
+        route::desktop => desktop::scenario(index),
     };
     selected.edition_handle += first_launch as u64;
     selected.state_handle = selected
@@ -109,6 +116,8 @@ pub(super) struct observation {
     body: [u8; reply_capacity],
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance: appearance::observation,
+    #[cfg(feature = "native_renderer_desktop_test")]
+    desktop: desktop::observation,
 }
 
 impl Default for observation {
@@ -124,6 +133,8 @@ impl Default for observation {
             body: [0; reply_capacity],
             #[cfg(feature = "native_renderer_preferences_test")]
             appearance: appearance::observation::default(),
+            #[cfg(feature = "native_renderer_desktop_test")]
+            desktop: desktop::observation::default(),
         }
     }
 }
@@ -217,6 +228,11 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
             state.completion.seen.appearance.attempts += 1;
             appearance::read(state, frame)
         }
+        #[cfg(feature = "native_renderer_desktop_test")]
+        anomalous_native_runtime::program_desktop_state_read_operation => {
+            state.completion.seen.desktop.attempts += 1;
+            desktop::read(state, frame)
+        }
         _ => Err(program_status::invalid),
     };
     match result {
@@ -225,6 +241,14 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
             if frame.accumulator
                 == anomalous_native_runtime::program_appearance_state_read_operation
                 && appearance::absent(state) =>
+        {
+            (program_status::absent, sequence, 0)
+        }
+        #[cfg(feature = "native_renderer_desktop_test")]
+        Ok((sequence, 0))
+            if frame.accumulator
+                == anomalous_native_runtime::program_desktop_state_read_operation
+                && state.completion.seen.desktop.absent() =>
         {
             (program_status::absent, sequence, 0)
         }
@@ -238,19 +262,15 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
 
 fn authorize(state: &program, frame: scheduler_frame, required: u64) -> Result<(), u64> {
     let scope = &state.completion;
-    if scope.handle.is_none() {
-        return Err(program_status::closed);
-    }
-    if scope.owner != state.identity
-        || scope.handle != Some(frame.destination_index)
-        || scope.grants & required == 0
-    {
-        return Err(program_status::denied);
-    }
-    if frame.register_8 != 0 {
-        return Err(program_status::invalid);
-    }
-    Ok(())
+    super::super::super::program_renderer_scope::authorize(
+        scope.owner,
+        state.identity,
+        scope.handle,
+        frame.destination_index,
+        scope.grants,
+        required,
+        frame.register_8,
+    )
 }
 
 fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
@@ -316,6 +336,12 @@ fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64)
     } else {
         (capacity, read_complete)
     };
+    #[cfg(feature = "native_renderer_desktop_test")]
+    let (capacity, read_complete) = if scope.route == route::desktop {
+        (reply_capacity, scope.seen.desktop.complete())
+    } else {
+        (capacity, read_complete)
+    };
     if frame.counter != 1
         || !(1..=capacity as u64).contains(&frame.data)
         || scope.seen.reply_attempts != 1
@@ -361,6 +387,8 @@ fn decode_report(bytes: &[u8; report_bytes], route: route) -> report<'_> {
         route::setup => report::decode_setup_state(bytes),
         #[cfg(feature = "native_renderer_preferences_test")]
         route::appearance => report::decode_appearance(bytes),
+        #[cfg(feature = "native_renderer_desktop_test")]
+        route::desktop => report::decode_desktop(bytes),
     }
     .unwrap_or_else(|_| fail("setup_bridge_report_encoding"))
 }
@@ -414,6 +442,34 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
                 state_attempts,
             )
         };
+    #[cfg(feature = "native_renderer_desktop_test")]
+    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) =
+        if route == route::desktop {
+            if scope.appearance.is_some()
+                || scope.seen.appearance != appearance::observation::default()
+                || scope.seen.sector_attempts != 0
+            {
+                fail("desktop_scope_evidence");
+            }
+            (
+                desktop::full_ceiling,
+                desktop::denied_ceiling,
+                anomalous_native_runtime::execution_report::desktop_fuel,
+                scope.seen.desktop.complete(),
+                scope.seen.desktop.attempts,
+            )
+        } else {
+            if scope.seen.desktop != desktop::observation::default() {
+                fail("desktop_cross_scope_evidence");
+            }
+            (
+                full_ceiling,
+                denied_ceiling,
+                fuel,
+                read_complete,
+                state_attempts,
+            )
+        };
     let seen = &scope.seen;
     let ceiling = if state.scenario == 0 {
         if *seen != observation::default()
@@ -439,6 +495,14 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
                 }
             }
             status::returned | status::execution_refused if seen.staged() == 0 => {
+                #[cfg(feature = "native_renderer_desktop_test")]
+                if route == route::desktop
+                    && (!desktop::validate_failure(&value, &seen.desktop)
+                        || seen.reply_attempts != 0
+                        || seen.rejected != 0)
+                {
+                    fail("desktop_failure_report");
+                }
                 #[cfg(feature = "native_renderer_preferences_test")]
                 if route == route::appearance
                     && (!matches!(value.result(), Some(42 | 43))
@@ -537,6 +601,8 @@ impl controller {
         let route = match method {
             #[cfg(feature = "native_renderer_preferences_test")]
             renderer_bridge::appearance_get => route::appearance,
+            #[cfg(feature = "native_renderer_desktop_test")]
+            renderer_bridge::desktop_get => route::desktop,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
@@ -546,6 +612,13 @@ impl controller {
             } else {
                 status
             };
+        #[cfg(feature = "native_renderer_desktop_test")]
+        let status = if status == wire_status::ok && route == route::desktop && !desktop::supplied()
+        {
+            wire_status::unsupported
+        } else {
+            status
+        };
         let can_run = status == wire_status::ok
             && match route {
                 route::setup => self
@@ -555,6 +628,8 @@ impl controller {
                     .is_none_or(|device| !device.is_poisoned()),
                 #[cfg(feature = "native_renderer_preferences_test")]
                 route::appearance => true,
+                #[cfg(feature = "native_renderer_desktop_test")]
+                route::desktop => true,
             };
         emit_ready(serial, self.initial, method, id, status, can_run);
         let mut records = can_run.then(|| self.run_query(route));
@@ -567,6 +642,10 @@ impl controller {
                 #[cfg(feature = "native_renderer_preferences_test")]
                 if route == route::appearance {
                     appearance::emit(serial, id, index, record.completion.appearance);
+                }
+                #[cfg(feature = "native_renderer_desktop_test")]
+                if route == route::desktop {
+                    desktop::emit(serial, id, index, record.completion.desktop);
                 }
             }
             if in_session {
@@ -667,7 +746,7 @@ pub(super) fn run(
     let first_frame = receive_request(&mut bridge);
     #[cfg(feature = "native_renderer_preferences_test")]
     if let Ok(request) = renderer_bridge::request::decode_v2(&first_frame)
-        && let Some(session) = session::open_v2(request)
+        && let Some(session) = open_wide_session(request)
     {
         controller.wide = true;
         run_session(
@@ -712,6 +791,14 @@ pub(super) fn run(
     finish_boot()
 }
 
+#[cfg(feature = "native_renderer_preferences_test")]
+fn open_wide_session(request: renderer_bridge::request) -> Option<session> {
+    #[cfg(feature = "native_renderer_desktop_test")]
+    return session::open_desktop(request);
+    #[cfg(not(feature = "native_renderer_desktop_test"))]
+    session::open_v2(request)
+}
+
 fn finish_boot() -> ! {
     super::super::super::qemu_exit_success();
     super::super::super::halt_forever()
@@ -740,6 +827,8 @@ fn run_session(
     let mut setup_requests = 0;
     #[cfg(feature = "native_renderer_preferences_test")]
     let mut appearance_requests = 0;
+    #[cfg(feature = "native_renderer_desktop_test")]
+    let mut desktop_requests = 0;
     let mut reply_publications = 0;
     let (id, termination) = loop {
         let frame = receive_request(bridge);
@@ -771,6 +860,15 @@ fn run_session(
                     method: renderer_bridge::appearance_get,
                     id,
                     status: wire_status::unsupported,
+                }
+            }
+            #[cfg(feature = "native_renderer_desktop_test")]
+            session_action::desktop_get { id } => {
+                desktop_requests += 1;
+                exchange {
+                    method: renderer_bridge::desktop_get,
+                    id,
+                    status: wire_status::ok,
                 }
             }
             session_action::reply {
@@ -818,6 +916,8 @@ fn run_session(
     #[cfg(feature = "native_renderer_preferences_test")]
     if controller.wide {
         let _ = write!(serial, r#","appearance_requests":{appearance_requests}"#);
+        #[cfg(feature = "native_renderer_desktop_test")]
+        let _ = write!(serial, r#","desktop_requests":{desktop_requests}"#);
     }
     let _ = writeln!(serial, "}}");
 }
@@ -949,6 +1049,13 @@ fn emit_scenario(
             ("execution_refused", "service")
         }
         _ => ("execution_refused", "executor"),
+    };
+    #[cfg(feature = "native_renderer_desktop_test")]
+    let reason = if route == route::desktop && value.status() == status::execution_refused {
+        anomalous_native_runtime::execution_report::reason::as_str(value.reason())
+            .unwrap_or_else(|| fail("desktop_report_reason"))
+    } else {
+        reason
     };
     let seen = &record.completion;
     let _ = write!(

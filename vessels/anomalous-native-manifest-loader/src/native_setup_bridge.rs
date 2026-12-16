@@ -19,17 +19,111 @@ use anomalous_program_executor::{
 
 #[cfg(feature = "native_renderer_preferences")]
 use anomalous_native_runtime::{
-    appearance_state_grant, appearance_state_read_bytes, program_appearance_state_read_operation,
+    appearance_bridge_launch, appearance_state_grant, appearance_state_read_bytes,
+    program_appearance_state_read_operation, program_descriptor, setup_bridge_launch,
+};
+#[cfg(feature = "native_renderer_desktop")]
+use anomalous_native_runtime::{
+    desktop_bridge_launch, desktop_state_grant, desktop_state_read_bytes,
+    program_desktop_state_read_operation,
 };
 #[cfg(feature = "native_renderer_preferences")]
 use anomalous_program_executor::flow::{preference_state_provider, preference_state_request};
 #[cfg(feature = "native_renderer_preferences")]
 use anomalous_program_flow::preference_response::preference_kind;
 
+#[cfg(feature = "native_renderer_preferences")]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum route {
+    setup,
+    appearance,
+    #[cfg(feature = "native_renderer_desktop")]
+    desktop,
+}
+
+#[cfg(feature = "native_renderer_preferences")]
+pub(super) enum launch {
+    setup(setup_bridge_launch),
+    appearance(appearance_bridge_launch),
+    #[cfg(feature = "native_renderer_desktop")]
+    desktop(desktop_bridge_launch),
+}
+
+#[cfg(feature = "native_renderer_preferences")]
+impl launch {
+    pub(super) fn decode(bytes: &[u8]) -> Self {
+        #[cfg(feature = "native_renderer_desktop")]
+        if let Ok(desktop) = desktop_bridge_launch::decode(bytes) {
+            return Self::desktop(desktop);
+        }
+        if let Ok(appearance) = appearance_bridge_launch::decode(bytes) {
+            Self::appearance(appearance)
+        } else {
+            Self::setup(setup_bridge_launch::decode(bytes).unwrap())
+        }
+    }
+
+    pub(super) fn route(&self) -> route {
+        match self {
+            Self::setup(_) => route::setup,
+            Self::appearance(_) => route::appearance,
+            #[cfg(feature = "native_renderer_desktop")]
+            Self::desktop(_) => route::desktop,
+        }
+    }
+
+    pub(super) fn program(&self) -> &program_descriptor {
+        match self {
+            Self::setup(launch) => launch.program(),
+            Self::appearance(launch) => launch.program(),
+            #[cfg(feature = "native_renderer_desktop")]
+            Self::desktop(launch) => launch.program(),
+        }
+    }
+
+    pub(super) fn transport<'a>(&self, scratch: &'a mut [u8]) -> transport<'a> {
+        let mut state = transport {
+            scope: None,
+            appearance: None,
+            #[cfg(feature = "native_renderer_desktop")]
+            desktop: None,
+            grants: 0,
+            scratch,
+        };
+        match self {
+            Self::setup(launch) => {
+                state.scope = launch.state();
+                state.grants = launch.granted_services();
+            }
+            Self::appearance(launch) => {
+                state.appearance = launch.state();
+                state.grants = launch.granted_services();
+            }
+            #[cfg(feature = "native_renderer_desktop")]
+            Self::desktop(launch) => {
+                state.desktop = launch.state();
+                state.grants = launch.granted_services();
+            }
+        }
+        state
+    }
+
+    pub(super) fn granted_services(&self) -> u64 {
+        match self {
+            Self::setup(launch) => launch.granted_services(),
+            Self::appearance(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_desktop")]
+            Self::desktop(launch) => launch.granted_services(),
+        }
+    }
+}
+
 pub(super) struct transport<'a> {
     pub(super) scope: Option<setup_state_grant>,
     #[cfg(feature = "native_renderer_preferences")]
-    pub(super) appearance: Option<appearance_state_grant>,
+    appearance: Option<appearance_state_grant>,
+    #[cfg(feature = "native_renderer_desktop")]
+    desktop: Option<desktop_state_grant>,
     pub(super) grants: u64,
     pub(super) scratch: &'a mut [u8],
 }
@@ -39,17 +133,39 @@ impl<'a> transport<'a> {
         let scope = self.scope.map(setup_state_grant::value);
         #[cfg(feature = "native_renderer_preferences")]
         let scope = scope.or_else(|| self.appearance.map(appearance_state_grant::value));
+        #[cfg(feature = "native_renderer_desktop")]
+        let scope = scope.or_else(|| self.desktop.map(desktop_state_grant::value));
         scope.filter(|_| self.grants & service::renderer_reply_write != 0)
     }
 
     #[cfg(feature = "native_renderer_preferences")]
-    pub(super) fn bind_appearance(self, edition_identity: [u8; 32]) -> appearance_reader<'a> {
+    pub(super) fn bind_appearance(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
         assert_eq!(self.scratch.len(), appearance_state_read_bytes);
-        appearance_reader {
+        preference_reader {
             edition_identity,
             grant: self
                 .appearance
-                .filter(|_| self.grants & service::appearance_state_read != 0),
+                .filter(|_| self.grants & service::appearance_state_read != 0)
+                .map(appearance_state_grant::value),
+            #[cfg(feature = "native_renderer_desktop")]
+            preference: preference_kind::appearance,
+            #[cfg(feature = "native_renderer_desktop")]
+            operation: program_appearance_state_read_operation,
+            scratch: self.scratch,
+        }
+    }
+
+    #[cfg(feature = "native_renderer_desktop")]
+    pub(super) fn bind_desktop(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
+        assert_eq!(self.scratch.len(), desktop_state_read_bytes);
+        preference_reader {
+            edition_identity,
+            grant: self
+                .desktop
+                .filter(|_| self.grants & service::desktop_state_read != 0)
+                .map(desktop_state_grant::value),
+            preference: preference_kind::desktop,
+            operation: program_desktop_state_read_operation,
             scratch: self.scratch,
         }
     }
@@ -213,37 +329,48 @@ impl console_sink for staged_reply<'_> {
 }
 
 #[cfg(feature = "native_renderer_preferences")]
-pub(super) struct appearance_reader<'a> {
+pub(super) struct preference_reader<'a> {
     edition_identity: [u8; 32],
-    grant: Option<appearance_state_grant>,
+    grant: Option<u64>,
+    #[cfg(feature = "native_renderer_desktop")]
+    preference: preference_kind,
+    #[cfg(feature = "native_renderer_desktop")]
+    operation: u64,
     scratch: &'a mut [u8],
 }
 
 #[cfg(feature = "native_renderer_preferences")]
-impl preference_state_provider for appearance_reader<'_> {
+impl preference_state_provider for preference_reader<'_> {
     fn read(
         &mut self,
         request: preference_state_request,
         destination: &mut [u8],
     ) -> Result<Option<usize>, service_error> {
+        #[cfg(not(feature = "native_renderer_desktop"))]
+        let (preference, operation) = (
+            preference_kind::appearance,
+            program_appearance_state_read_operation,
+        );
+        #[cfg(feature = "native_renderer_desktop")]
+        let (preference, operation) = (self.preference, self.operation);
         if request.edition_identity() != self.edition_identity
             || request.sequence() != 1
-            || request.preference() != preference_kind::appearance
+            || request.preference() != preference
         {
             return Err(service_error::refused);
         }
         let grant = self.grant.take().ok_or(service_error::refused)?;
         let reply = call(
-            program_appearance_state_read_operation,
-            grant.value(),
+            operation,
+            grant,
             self.scratch.as_mut_ptr() as u64,
-            appearance_state_read_bytes,
+            self.scratch.len(),
             1,
             0,
         );
         let result = match (reply.status, reply.returned_sequence, reply.returned_length) {
             (program_status::absent, 1, 0) => Ok(None),
-            (program_status::ok, 1, length) if length <= appearance_state_read_bytes as u64 => {
+            (program_status::ok, 1, length) if length <= self.scratch.len() as u64 => {
                 let length = length as usize;
                 destination
                     .get_mut(..length)

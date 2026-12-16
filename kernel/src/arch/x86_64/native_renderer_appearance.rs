@@ -25,13 +25,15 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
 }
 
 pub(super) fn supplied() -> bool {
-    linux_loader_source::appearance_edition_supplied(edition_length, edition_name)
+    linux_loader_source::renderer_edition_supplied(edition_length, edition_name)
         .unwrap_or_else(|error| fail(error.as_str()))
 }
 
 pub(in super::super) enum startup_launch {
     setup(setup_bridge_launch),
     appearance(appearance_bridge_launch),
+    #[cfg(feature = "native_renderer_desktop_test")]
+    desktop(anomalous_native_runtime::desktop_bridge_launch),
 }
 
 impl startup_launch {
@@ -39,6 +41,8 @@ impl startup_launch {
         match self {
             Self::setup(launch) => launch.granted_services(),
             Self::appearance(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_desktop_test")]
+            Self::desktop(launch) => launch.granted_services(),
         }
     }
 
@@ -46,6 +50,8 @@ impl startup_launch {
         match self {
             Self::setup(launch) => launch.encode(),
             Self::appearance(launch) => launch.encode(),
+            #[cfg(feature = "native_renderer_desktop_test")]
+            Self::desktop(launch) => launch.encode(),
         }
     }
 }
@@ -56,6 +62,8 @@ impl boot_context {
         match self.route {
             route::setup => service::setup_bridge,
             route::appearance => service::appearance_bridge,
+            #[cfg(feature = "native_renderer_desktop_test")]
+            route::desktop => service::desktop_bridge,
         }
     }
 
@@ -81,6 +89,15 @@ impl boot_context {
                 )
                 .unwrap_or_else(|_| fail("appearance_bridge_descriptor")),
             ),
+            #[cfg(feature = "native_renderer_desktop_test")]
+            route::desktop => startup_launch::desktop(
+                anomalous_native_runtime::desktop_bridge_launch::try_new(
+                    descriptor,
+                    selected.state_handle,
+                    selected.granted_services & service::desktop_bridge,
+                )
+                .unwrap_or_else(|_| fail("desktop_bridge_descriptor")),
+            ),
         }
     }
 
@@ -94,6 +111,9 @@ impl boot_context {
                 setup_bridge_launch::decode(readback).is_ok_and(|value| value.encode() == *expected)
             }
             route::appearance => appearance_bridge_launch::decode(readback)
+                .is_ok_and(|value| value.encode() == *expected),
+            #[cfg(feature = "native_renderer_desktop_test")]
+            route::desktop => anomalous_native_runtime::desktop_bridge_launch::decode(readback)
                 .is_ok_and(|value| value.encode() == *expected),
         }
     }

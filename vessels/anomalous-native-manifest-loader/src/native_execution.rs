@@ -2,6 +2,8 @@
 
 #[cfg(not(feature = "native_setup_bridge"))]
 use super::native_console;
+#[cfg(feature = "native_renderer_preferences")]
+use super::native_setup_bridge::route;
 use super::{put_u32, put_u64};
 #[cfg(not(feature = "native_setup_bridge"))]
 use anomalous_native_runtime::console_writer;
@@ -55,25 +57,41 @@ pub(super) struct policy {
     ceiling: u64,
     fuel: usize,
     #[cfg(feature = "native_renderer_preferences")]
-    appearance: bool,
+    route: route,
 }
 
 impl policy {
     #[cfg(feature = "native_renderer_preferences")]
-    pub(super) fn appearance(startup: &program_descriptor, grants: u64) -> Self {
+    pub(super) fn from_renderer(startup: &program_descriptor, grants: u64, route: route) -> Self {
+        let (read_grant, read_authority, fuel, argument): (u64, u64, u64, &[u8]) = match route {
+            route::setup => return Self::from_startup(startup, grants),
+            route::appearance => (
+                service::appearance_state_read,
+                authority::appearance_state_read,
+                wire::appearance_fuel,
+                b"fuel=4096",
+            ),
+            #[cfg(feature = "native_renderer_desktop")]
+            route::desktop => (
+                service::desktop_state_read,
+                authority::desktop_state_read,
+                wire::desktop_fuel,
+                b"fuel=65536",
+            ),
+        };
         assert_eq!(startup.granted_services(), service::file_read);
-        assert_eq!(startup.arguments(), b"fuel=4096");
+        assert_eq!(startup.arguments(), argument);
         let mut ceiling = 0;
-        if grants & service::appearance_state_read != 0 {
-            ceiling |= authority::appearance_state_read;
+        if grants & read_grant != 0 {
+            ceiling |= read_authority;
         }
         if grants & service::renderer_reply_write != 0 {
             ceiling |= authority::console_write;
         }
         Self {
             ceiling,
-            fuel: wire::appearance_fuel as usize,
-            appearance: true,
+            fuel: fuel as usize,
+            route,
         }
     }
     pub(super) fn from_startup(
@@ -161,7 +179,7 @@ impl policy {
             ceiling,
             fuel,
             #[cfg(feature = "native_renderer_preferences")]
-            appearance: false,
+            route: route::setup,
         }
     }
 }
@@ -221,14 +239,19 @@ pub(super) fn run(
     #[cfg(all(feature = "native_setup", not(feature = "native_renderer_preferences")))]
     let admission = setup_response::admit(image, policy.ceiling, validation);
     #[cfg(feature = "native_renderer_preferences")]
-    let admission = if policy.appearance {
-        anomalous_program_flow::preference_response::appearance::admit(
+    let admission = match policy.route {
+        route::setup => setup_response::admit(image, policy.ceiling, validation),
+        route::appearance => anomalous_program_flow::preference_response::appearance::admit(
             image,
             policy.ceiling,
             validation,
-        )
-    } else {
-        setup_response::admit(image, policy.ceiling, validation)
+        ),
+        #[cfg(feature = "native_renderer_desktop")]
+        route::desktop => anomalous_program_flow::preference_response::desktop::admit(
+            image,
+            policy.ceiling,
+            validation,
+        ),
     };
     #[cfg(not(feature = "native_setup"))]
     let admission = admit(image, policy.ceiling);
@@ -250,7 +273,7 @@ pub(super) fn run(
         startup,
         policy.fuel,
         #[cfg(feature = "native_renderer_preferences")]
-        policy.appearance,
+        policy.route,
         report,
         scratch,
         #[cfg(feature = "native_setup")]
@@ -268,7 +291,7 @@ fn execute_admitted<'a>(
     #[cfg(feature = "native_setup")] witness: &admitted_program<'a, '_>,
     #[cfg(not(feature = "native_setup_bridge"))] startup: &program_descriptor,
     fuel: usize,
-    #[cfg(feature = "native_renderer_preferences")] appearance: bool,
+    #[cfg(feature = "native_renderer_preferences")] route: route,
     report: &mut [u8],
     scratch: &mut [u8],
     #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
@@ -287,11 +310,12 @@ fn execute_admitted<'a>(
     #[cfg(not(feature = "native_renderer_preferences"))]
     let output_bytes = wire::output_budget as usize;
     #[cfg(feature = "native_renderer_preferences")]
-    let output_bytes = if appearance {
-        wire::appearance_output_budget as usize
-    } else {
-        wire::output_budget as usize
-    };
+    let output_bytes = match route {
+        route::setup => wire::output_budget,
+        route::appearance => wire::appearance_output_budget,
+        #[cfg(feature = "native_renderer_desktop")]
+        route::desktop => wire::desktop_output_budget,
+    } as usize;
     #[cfg(feature = "native_setup_bridge")]
     let mut sink = super::native_setup_bridge::staged_reply::new(
         witness.identity(),
@@ -330,22 +354,29 @@ fn execute_admitted<'a>(
         &mut state.bind(witness.identity()),
     );
     #[cfg(feature = "native_renderer_preferences")]
-    let execution = if appearance {
-        anomalous_program_executor::flow::execute_with_preference_state(
-            witness,
-            limits,
-            workspace,
-            &mut sink,
-            &mut state.bind_appearance(witness.identity()),
-        )
-    } else {
-        execute(
+    let execution = match route {
+        route::setup => execute(
             witness,
             limits,
             workspace,
             &mut sink,
             &mut state.bind(witness.identity()),
-        )
+        ),
+        route::appearance => anomalous_program_executor::flow::execute_with_preference_state(
+            witness,
+            limits,
+            workspace,
+            &mut sink,
+            &mut state.bind_appearance(witness.identity()),
+        ),
+        #[cfg(feature = "native_renderer_desktop")]
+        route::desktop => anomalous_program_executor::flow::execute_with_preference_state(
+            witness,
+            limits,
+            workspace,
+            &mut sink,
+            &mut state.bind_desktop(witness.identity()),
+        ),
     };
     assert_eq!(execution.edition_identity, witness.identity());
     #[cfg(feature = "native_setup_bridge")]

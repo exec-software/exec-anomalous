@@ -9,7 +9,10 @@
 
 #[cfg(not(feature = "native_setup_state"))]
 use anomalous_native_runtime::program_descriptor;
-#[cfg(feature = "native_setup_bridge")]
+#[cfg(all(
+    feature = "native_setup_bridge",
+    not(feature = "native_renderer_preferences")
+))]
 use anomalous_native_runtime::setup_bridge_launch;
 #[cfg(all(
     feature = "native_setup_completion",
@@ -280,26 +283,9 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     ))]
     let state_launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
     #[cfg(feature = "native_renderer_preferences")]
-    let (startup, grants, setup_scope, appearance_scope, is_appearance) = if let Ok(launch) =
-        anomalous_native_runtime::appearance_bridge_launch::decode(&descriptor_bytes)
-    {
-        (
-            *launch.program(),
-            launch.granted_services(),
-            None,
-            launch.state(),
-            true,
-        )
-    } else {
-        let launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
-        (
-            *launch.program(),
-            launch.granted_services(),
-            launch.state(),
-            None,
-            false,
-        )
-    };
+    let renderer_launch = native_setup_bridge::launch::decode(&descriptor_bytes);
+    #[cfg(feature = "native_renderer_preferences")]
+    let startup = *renderer_launch.program();
     #[cfg(all(
         feature = "native_setup_completion",
         not(feature = "native_setup_bridge")
@@ -343,15 +329,23 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         state_launch.granted_services(),
     );
     #[cfg(feature = "native_renderer_preferences")]
-    let policy = if is_appearance {
-        native_execution::policy::appearance(&startup, grants)
+    let policy = native_execution::policy::from_renderer(
+        &startup,
+        renderer_launch.granted_services(),
+        renderer_launch.route(),
+    );
+    #[cfg(feature = "native_renderer_desktop")]
+    let image_limit = if renderer_launch.route() == native_setup_bridge::route::desktop {
+        anomalous_program_flow::preference_response::desktop::maximum_image_bytes
     } else {
-        native_execution::policy::from_startup(&startup, grants)
+        maximum_image_bytes
     };
+    #[cfg(not(feature = "native_renderer_desktop"))]
+    let image_limit = maximum_image_bytes;
     let image_length = usize::try_from(startup.edition_length()).unwrap();
-    assert!((1..=maximum_image_bytes).contains(&image_length));
+    assert!((1..=image_limit).contains(&image_length));
     let arena_length = usize::try_from(startup.arena_length()).unwrap();
-    assert!(arena_length >= wire::package_offset + maximum_image_bytes);
+    assert!(arena_length >= wire::package_offset + image_limit);
     // SAFETY: The kernel retains the exact descriptor-named private RW+NX
     // arena. Sole task entry creates this unique borrow once. The report page
     // and package are split into disjoint slices; none escape terminal exit.
@@ -425,12 +419,7 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
                 scratch: state_scratch,
             },
             #[cfg(feature = "native_renderer_preferences")]
-            state: native_setup_bridge::transport {
-                scope: setup_scope,
-                appearance: appearance_scope,
-                grants,
-                scratch: state_scratch,
-            },
+            state: renderer_launch.transport(state_scratch),
             #[cfg(all(
                 feature = "native_setup_completion",
                 not(feature = "native_setup_bridge")

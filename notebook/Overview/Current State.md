@@ -49,11 +49,10 @@ the remaining startup routes are open.
 [ADR 0178](../../docs/adr/0178-qualify-native-antimatter-renderer-sessions.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Renderer%20Session%20Log.md)
 
-The Linux WebView now gets both `appearance:get` and `setup:get` from
+The first version-2 image serves `appearance:get` and `setup:get` in
 one Anomalous guest session. The guest runs the profile-57 appearance
 handler with its own read-only snapshot and returns the default or saved
-settings byte for byte. The next startup route, `desktop:get`, has a
-verified compiler witness larger than the current 64 KiB edition limit.
+settings byte for byte. Its 64 KiB edition limit excludes `desktop:get`.
 Native WebView hosting and writable appearance settings remain open.
 [ADR 0179](../../docs/adr/0179-qualify-native-antimatter-appearance-queries.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
@@ -67,11 +66,17 @@ steps and reply size.
 
 The freestanding profile-58 libraries reproduce all 25 host outcomes in
 an isolated Linux process. The maximum edition, transfer pages and
-workspaces fit the 320-page guest arena. The live guest still needs
-desktop edition delivery, a scoped native read, renderer dispatch and
-a measured code and stack budget.
+workspaces fit the 320-page guest arena.
 [ADR 0181](../../docs/adr/0181-qualify-freestanding-antimatter-desktop-preferences.md) ·
 [Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Desktop%20Log.md)
+
+The desktop image now serves `desktop:get`, `appearance:get` and
+`setup:get` in one Anomalous guest session. The original Linux WebView
+received all three replies with both default and saved settings on
+TCG and KVM. Only setup accesses the disk. Each preference query gets
+its own snapshot grant. Linux still hosts the UI and the other routes.
+[ADR 0182](../../docs/adr/0182-qualify-native-antimatter-desktop-queries.md) ·
+[Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Desktop%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

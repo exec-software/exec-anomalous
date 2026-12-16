@@ -318,7 +318,19 @@ unsafe extern "C" {
     #[link_name = "x86_64_native_setup_bridge_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
-#[cfg(feature = "native_renderer_preferences_test")]
+#[cfg(feature = "native_renderer_desktop_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_renderer_desktop_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_renderer_desktop_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_renderer_desktop_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+#[cfg(all(
+    feature = "native_renderer_preferences_test",
+    not(feature = "native_renderer_desktop_test")
+))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_renderer_preferences_payload_start"]
     static x86_64_native_program_payload_start: u8;
@@ -1829,6 +1841,14 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             // SAFETY: The authenticated frame remains exclusively retained.
             if !saved_frame_matches(unsafe { &*frame }, &value) {
                 fail("appearance_state_frame_changed");
+            }
+        }
+        #[cfg(feature = "native_renderer_desktop_test")]
+        anomalous_native_runtime::program_desktop_state_read_operation => {
+            reply = native_execution::gate(state, value);
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("desktop_state_frame_changed");
             }
         }
         // Operations outside the selected profile carry no implicit grant.
