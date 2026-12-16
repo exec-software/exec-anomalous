@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded profile-2 and explicitly selected profile-3 through profile-57 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-58 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -58,7 +58,15 @@ const function_slots: usize = genuine_sse_functions;
 #[cfg(target_os = "none")]
 const function_slots: usize = maximum_functions;
 #[cfg(not(target_os = "none"))]
-const validation_block_slots: usize = genuine_sse_basic_blocks;
+const validation_block_slots: usize = 640;
+#[cfg(not(target_os = "none"))]
+const constant_slots: usize = 136;
+#[cfg(target_os = "none")]
+const constant_slots: usize = maximum_constants;
+#[cfg(not(target_os = "none"))]
+const label_slots: usize = 320;
+#[cfg(target_os = "none")]
+const label_slots: usize = maximum_basic_blocks;
 #[cfg(target_os = "none")]
 const validation_block_slots: usize = maximum_basic_blocks;
 
@@ -284,6 +292,10 @@ impl edition_syntax {
             Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
                 genuine_sse_decoded_bytes
             }
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::desktop) => {
+                preference_response::desktop::maximum_edition_bytes
+            }
             _ => maximum_edition_bytes,
         }
     }
@@ -291,8 +303,34 @@ impl edition_syntax {
     const fn function_limit(self) -> usize {
         match self {
             #[cfg(not(target_os = "none"))]
-            Self::binary_genuine_json_sse | Self::binary_monotonic_clock => genuine_sse_functions,
+            Self::binary_genuine_json_sse
+            | Self::binary_monotonic_clock
+            | Self::text_preference_response(_, preference_kind::desktop) => genuine_sse_functions,
             _ => maximum_functions,
+        }
+    }
+
+    const fn desktop_preference(self) -> bool {
+        match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::desktop) => true,
+            _ => false,
+        }
+    }
+
+    const fn constant_limit(self) -> usize {
+        if self.desktop_preference() {
+            constant_slots
+        } else {
+            maximum_constants
+        }
+    }
+
+    const fn label_limit(self) -> usize {
+        if self.desktop_preference() {
+            label_slots
+        } else {
+            maximum_basic_blocks
         }
     }
 
@@ -302,6 +340,8 @@ impl edition_syntax {
             Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
                 genuine_sse_basic_blocks
             }
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::desktop) => validation_block_slots,
             _ => maximum_basic_blocks,
         }
     }
@@ -330,6 +370,10 @@ impl edition_syntax {
 
     const fn array_push(self) -> Option<operation> {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::desktop) => {
+                Some(operation::array_push_text)
+            }
             #[cfg(not(target_os = "none"))]
             Self::binary_immutable_arrays => None,
             #[cfg(not(target_os = "none"))]
@@ -411,6 +455,8 @@ impl edition_syntax {
 
     const fn byte_substring(self) -> bool {
         match self {
+            #[cfg(not(target_os = "none"))]
+            Self::text_preference_response(_, preference_kind::desktop) => true,
             #[cfg(not(target_os = "none"))]
             Self::binary_byte_substring
             | Self::binary_text_from_byte
@@ -536,8 +582,10 @@ impl edition_syntax {
 
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     fn setup_completion(self) -> bool {
-        self.setup_metadata()
-            .is_some_and(setup_response::metadata::completion)
+        matches!(
+            self,
+            Self::text_setup_response(metadata) if metadata.completion()
+        )
     }
 
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
@@ -1287,6 +1335,8 @@ pub enum operation {
     convert_i32_to_char,
     nildata_request {
         boolean: bool,
+        #[cfg(not(target_os = "none"))]
+        desktop: bool,
         #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
         completion: bool,
     },
@@ -1303,6 +1353,18 @@ pub enum operation {
     initialize_appearance_default,
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
     load_appearance_default(usize),
+    #[cfg(not(target_os = "none"))]
+    initialize_desktop_default,
+    #[cfg(not(target_os = "none"))]
+    load_desktop_default(usize),
+    #[cfg(not(target_os = "none"))]
+    desktop_char_code,
+    #[cfg(not(target_os = "none"))]
+    desktop_char_from_code,
+    #[cfg(not(target_os = "none"))]
+    desktop_truth_load(usize),
+    #[cfg(not(target_os = "none"))]
+    desktop_text_order(&'static str),
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     setup_state_write {
         layout: u8,
@@ -1631,7 +1693,7 @@ pub struct program<'a> {
     instructions: [instruction; maximum_instructions],
     instruction_count: usize,
     source_debug_lines: [Option<&'a str>; maximum_instructions],
-    constants: [constant<'a>; maximum_constants],
+    constants: [constant<'a>; constant_slots],
     constant_count: usize,
     records: [record_layout<'a>; maximum_record_layouts],
     record_count: usize,
@@ -1666,7 +1728,7 @@ impl<'a> program<'a> {
                 name: "",
                 escaped: "",
                 line: 0,
-            }; maximum_constants],
+            }; constant_slots],
             constant_count: 0,
             records: [record_layout::empty(); maximum_record_layouts],
             record_count: 0,
@@ -1866,7 +1928,7 @@ pub struct validation_workspace<'a> {
     contracts_catalogue: contracts_catalogue::catalogue<'a>,
     references: [(&'a str, usize); maximum_instructions],
     record_field_types: [&'a str; maximum_declared_record_fields],
-    labels: [label<'a>; maximum_basic_blocks],
+    labels: [label<'a>; label_slots],
     label_count: usize,
     block_start: [bool; maximum_instructions],
     blocks: [usize; validation_block_slots],
@@ -1906,7 +1968,7 @@ impl<'a> validation_workspace<'a> {
                 name: "",
                 target: 0,
                 owner: 0,
-            }; maximum_basic_blocks],
+            }; label_slots],
             label_count: 0,
             block_start: [false; maximum_instructions],
             blocks: [0; validation_block_slots],
@@ -2132,13 +2194,8 @@ impl<'a> validation_workspace<'a> {
                         });
                     identifier(name)?;
                     #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
-                    let payload = if syntax.setup_response()
-                        && payload == Some(choice_records::value_option_schema)
-                    {
-                        Some(choice_records::value_option_signature)
-                    } else {
-                        payload
-                    };
+                    let payload =
+                        payload.map(|value| choice_records::normalized_payload(value, syntax));
                     let tag_base = if let Some(choice) = layout.choice {
                         if !choice.variants().contains(&(name, payload)) {
                             return Err(error::syntax);
@@ -2513,7 +2570,7 @@ impl<'a> validation_workspace<'a> {
                     return Err(error::syntax);
                 }
                 let escaped = string_constant(value)?;
-                if self.plan.constant_count == maximum_constants {
+                if self.plan.constant_count == syntax.constant_limit() {
                     return Err(error::limit);
                 }
                 self.plan.constants[self.plan.constant_count] = constant {
@@ -2548,7 +2605,11 @@ impl<'a> validation_workspace<'a> {
         }
         #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
         if syntax.appearance_preference() {
-            self.appearance_default_constant()?;
+            self.preference_default_constant(operation::initialize_appearance_default)?;
+        }
+        #[cfg(not(target_os = "none"))]
+        if syntax.desktop_preference() {
+            self.preference_default_constant(operation::initialize_desktop_default)?;
         }
         if profile.class_dispatch_forms() {
             #[cfg(not(target_os = "none"))]
@@ -2614,7 +2675,7 @@ impl<'a> validation_workspace<'a> {
     }
 
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
-    fn appearance_default_constant(&self) -> Result<usize, error> {
+    fn preference_default_constant(&self, initialize: operation) -> Result<usize, error> {
         let initializer = self
             .plan
             .functions()
@@ -2630,7 +2691,7 @@ impl<'a> validation_workspace<'a> {
         };
         if initializer.return_kind.is_some()
             || initializer.parameter_count != 0
-            || store.operation != operation::initialize_appearance_default
+            || store.operation != initialize
             || terminal.operation != operation::ret
         {
             return Err(error::unsupported);
@@ -2683,6 +2744,13 @@ impl<'a> validation_workspace<'a> {
             && self
                 .contracts_catalogue
                 .file_time_operation_line(physical_line - 1);
+        #[cfg(not(target_os = "none"))]
+        let desktop_wrapper = |slot| {
+            syntax.desktop_preference()
+                && syntax
+                    .setup_metadata()
+                    .is_some_and(|metadata| metadata.wrapper_at(slot, physical_line - 1))
+        };
         let operation = match fields {
             ["PUSH_CONST", value] if profile.typed_scalar_forms() => typed_scalars::literal(value)?,
             ["PUSH_CONST", value] => operation::integer(integer_literal(value, profile)?),
@@ -2713,9 +2781,27 @@ impl<'a> validation_workspace<'a> {
                 "LOAD_GLOBAL",
                 "antimatter::preferences::default_appearance",
                 "text",
-            ] if syntax.appearance_preference() => {
-                operation::load_appearance_default(self.appearance_default_constant()?)
+            ] if syntax.appearance_preference() => operation::load_appearance_default(
+                self.preference_default_constant(operation::initialize_appearance_default)?,
+            ),
+            #[cfg(not(target_os = "none"))]
+            [
+                "STORE_GLOBAL",
+                "antimatter::desktop_preferences::defaults",
+                "text",
+            ] if syntax.desktop_preference()
+                && self.plan.functions[owner].name == "__globals_init__" =>
+            {
+                operation::initialize_desktop_default
             }
+            #[cfg(not(target_os = "none"))]
+            [
+                "LOAD_GLOBAL",
+                "antimatter::desktop_preferences::defaults",
+                "text",
+            ] if syntax.desktop_preference() => operation::load_desktop_default(
+                self.preference_default_constant(operation::initialize_desktop_default)?,
+            ),
             [
                 opcode @ ("LOAD_GLOBAL" | "STORE_GLOBAL"),
                 name,
@@ -2792,7 +2878,8 @@ impl<'a> validation_workspace<'a> {
             },
             ["STR_CONCAT"] if profile.text_forms() => operation::concat,
             ["STRLEN"]
-                if syntax.text_byte_ops()
+                if syntax.desktop_preference()
+                    || syntax.text_byte_ops()
                     || bundled_byte_operation
                     || entropy_wrapper_operation =>
             {
@@ -2809,6 +2896,56 @@ impl<'a> validation_workspace<'a> {
                 if syntax.text_from_byte() || bundled_byte_operation =>
             {
                 operation::text_from_byte
+            }
+            #[cfg(not(target_os = "none"))]
+            ["INTEROP_CALL", "intrinsic", "text.byte_at", "2", "i64"]
+                if desktop_wrapper(preference_response::desktop::byte_at_slot) =>
+            {
+                operation::text_byte_at
+            }
+            #[cfg(not(target_os = "none"))]
+            ["INTEROP_CALL", "intrinsic", "text.from_byte", "1", "i64"]
+                if desktop_wrapper(preference_response::desktop::from_byte_slot) =>
+            {
+                operation::text_from_byte
+            }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "runtime",
+                "_char_code",
+                "1",
+                "i64",
+                "String",
+            ] if desktop_wrapper(preference_response::desktop::char_code_slot) => {
+                operation::desktop_char_code
+            }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "runtime",
+                "_char_from_code",
+                "1",
+                "text",
+                "i32",
+            ] if desktop_wrapper(preference_response::desktop::char_from_code_slot) => {
+                operation::desktop_char_from_code
+            }
+            #[cfg(not(target_os = "none"))]
+            ["INTEROP_CALL", "runtime", "_char_code", "1", "i64"]
+                if syntax.desktop_preference()
+                    && self.plan.functions[owner].name
+                        == preference_response::desktop::byte_upper =>
+            {
+                operation::desktop_char_code
+            }
+            #[cfg(not(target_os = "none"))]
+            ["INTEROP_CALL", "runtime", "_char_from_code", "1", "text"]
+                if syntax.desktop_preference()
+                    && self.plan.functions[owner].name
+                        == preference_response::desktop::byte_upper =>
+            {
+                operation::desktop_char_from_code
             }
             #[cfg(not(target_os = "none"))]
             [
@@ -2881,6 +3018,8 @@ impl<'a> validation_workspace<'a> {
                 "array<text>",
             ] if syntax.nildata_request() => operation::nildata_request {
                 boolean: false,
+                #[cfg(not(target_os = "none"))]
+                desktop: false,
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                 completion: false,
             },
@@ -2897,6 +3036,8 @@ impl<'a> validation_workspace<'a> {
             {
                 operation::nildata_request {
                     boolean: true,
+                    #[cfg(not(target_os = "none"))]
+                    desktop: syntax.desktop_preference(),
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                     completion: syntax.setup_completion(),
                 }
@@ -2934,6 +3075,24 @@ impl<'a> validation_workspace<'a> {
                     preference: preference_kind::appearance,
                 }
             }
+            #[cfg(not(target_os = "none"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.desktop_state.read",
+                "0",
+                result @ "nil::std::core::Option<text>",
+            ] if matches!(
+                syntax,
+                edition_syntax::text_preference_response(metadata, preference_kind::desktop)
+                    if metadata.state_at(physical_line - 1)
+            ) =>
+            {
+                operation::preference_read {
+                    layout: self.enum_reference(result, profile, syntax)?,
+                    preference: preference_kind::desktop,
+                }
+            }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             [
                 "INTEROP_CALL",
@@ -2963,9 +3122,22 @@ impl<'a> validation_workspace<'a> {
                 "convert.try_to_i64",
                 "1",
                 choice_records::i64_result_schema,
-            ] if syntax.chat_json_decoder() => operation::convert_try_to_i64 {
-                layout: self.enum_reference(choice_records::i64_result_schema, profile, syntax)?,
-            },
+            ] if syntax.chat_json_decoder() || {
+                #[cfg(not(target_os = "none"))]
+                let verified = desktop_wrapper(preference_response::desktop::convert_slot);
+                #[cfg(target_os = "none")]
+                let verified = false;
+                verified
+            } =>
+            {
+                operation::convert_try_to_i64 {
+                    layout: self.enum_reference(
+                        choice_records::i64_result_schema,
+                        profile,
+                        syntax,
+                    )?,
+                }
+            }
             #[cfg(not(target_os = "none"))]
             ["NEW_ARRAY_LITERAL", count, "i32"] if syntax.bundled_stdlib_map() => {
                 let count = unsigned(count)?;
@@ -3233,7 +3405,7 @@ impl<'a> validation_workspace<'a> {
                 {
                     return Err(error::syntax);
                 }
-                if self.label_count == maximum_basic_blocks {
+                if self.label_count == syntax.label_limit() {
                     return Err(error::limit);
                 }
                 self.labels[self.label_count] = label {
@@ -3439,12 +3611,7 @@ impl<'a> validation_workspace<'a> {
         {
             let layout = self.enum_reference(name, profile, syntax)?;
             #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
-            let payload =
-                if syntax.setup_response() && payload == choice_records::value_option_schema {
-                    choice_records::value_option_signature
-                } else {
-                    payload
-                };
+            let payload = choice_records::normalized_payload(payload, syntax);
             let (variant, _) = choice
                 .variants()
                 .into_iter()
@@ -3757,6 +3924,10 @@ impl<'a> validation_workspace<'a> {
                             {
                                 self.normalize_bool_argument(start, pc, target);
                             }
+                            #[cfg(not(target_os = "none"))]
+                            if syntax.desktop_preference() {
+                                self.normalize_bool_argument(start, pc, target);
+                            }
                             operation::call(target)
                         } else if let Some(newline) = builtin(name) {
                             if count != 1 {
@@ -3899,15 +4070,26 @@ impl<'a> validation_workspace<'a> {
             return;
         };
         let callee = &self.plan.functions[target];
-        if callee.parameter_kinds() != [kind::boolean] || callee.end - callee.start < 4 {
+        let parameters = callee.parameter_count;
+        if callee.parameter_kinds().last() != Some(&kind::boolean)
+            || callee.end - callee.start < parameters + 3
+        {
             return;
         }
-        let prologue = &self.plan.instructions[callee.start..callee.start + 4];
+        let prologue = &self.plan.instructions[callee.start..callee.start + parameters + 3];
+        // The compiler first stores arguments in reverse order, then immediately
+        // normalizes its last Boolean argument before that local can be observed.
+        if !prologue[..parameters]
+            .iter()
+            .zip(callee.parameter_names[..parameters].iter().rev())
+            .all(|(row, name)| matches!(row.operation, operation::store(index) if callee.local_names[index] == *name))
+        {
+            return;
+        }
         if let operation::store(index) = prologue[0].operation
-            && callee.local_names[index] == callee.parameter_names[0]
-            && prologue[1].operation == operation::load(index)
-            && prologue[2].operation == operation::scalar_cast(scalar_cast::boolean)
-            && prologue[3].operation == operation::store(index)
+            && prologue[parameters].operation == operation::load(index)
+            && prologue[parameters + 1].operation == operation::scalar_cast(scalar_cast::boolean)
+            && prologue[parameters + 2].operation == operation::store(index)
         {
             // A direct jump must land on a label. This immediate literal
             // therefore feeds this exact boolean-normalizing call on every path.
@@ -3980,6 +4162,40 @@ impl<'a> validation_workspace<'a> {
             || (syntax.context_interop() && self.context_declarations.contains(name))
     }
 
+    #[cfg(not(target_os = "none"))]
+    fn desktop_branch_local(&self, owner: usize, local: usize) -> bool {
+        let function = &self.plan.functions[owner];
+        let body = &self.plan.instructions[function.start..function.end];
+        // Converting an integer to its truth value is observable if any
+        // use can inspect the raw value. Check even dead readers, and
+        // require every load to feed a branch without an intervening row.
+        let mut has_reader = false;
+        for (pc, row) in body.iter().enumerate() {
+            match row.operation {
+                operation::load(index) if index == local => {
+                    if !matches!(
+                        body.get(pc + 1).map(|row| row.operation),
+                        Some(operation::branch { .. })
+                    ) {
+                        return false;
+                    }
+                    has_reader = true;
+                }
+                operation::call_local { local: index, .. }
+                | operation::desktop_truth_load(index)
+                | operation::reference_local(index)
+                | operation::own_move(index)
+                | operation::own_bind(index)
+                    if index == local =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        has_reader
+    }
+
     fn validate_flow(
         &mut self,
         profile: parse_profile,
@@ -3994,7 +4210,7 @@ impl<'a> validation_workspace<'a> {
             }
             self.enqueue(start, &state, profile)?;
         }
-        let stream_conditions = syntax.accept_stream_conditions();
+        let stream_conditions = syntax.accept_stream_conditions() || syntax.desktop_preference();
         #[cfg(not(target_os = "none"))]
         let text_inequality = stream_conditions || syntax.typed_faults() || syntax.setup_response();
         #[cfg(target_os = "none")]
@@ -4189,6 +4405,18 @@ impl<'a> validation_workspace<'a> {
                         }
                         state.push(kind::integer)?;
                     }
+                    #[cfg(not(target_os = "none"))]
+                    operation::desktop_char_code => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::desktop_char_from_code => {
+                        state.integer()?;
+                        state.push(kind::text)?;
+                    }
                     operation::text_from_byte => {
                         state.integer()?;
                         state.push(kind::text)?;
@@ -4238,6 +4466,14 @@ impl<'a> validation_workspace<'a> {
                     }
                     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
                     operation::load_appearance_default(_) => state.push(kind::text)?,
+                    #[cfg(not(target_os = "none"))]
+                    operation::initialize_desktop_default => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::load_desktop_default(_) => state.push(kind::text)?,
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                     operation::setup_state_write { layout } => {
                         if state.pop()? != kind::text {
@@ -4452,12 +4688,34 @@ impl<'a> validation_workspace<'a> {
                                         if stream_conditions
                                             && self.plan.functions[owner].local_names[index]
                                                 .starts_with("$ny.temp.logical_and.") => {}
+                                    #[cfg(not(target_os = "none"))]
+                                    operation::store(destination)
+                                        if syntax.desktop_preference()
+                                            && index != destination
+                                            && desktop_logical_local(
+                                                self.plan.functions[owner].local_names[index],
+                                            )
+                                            && desktop_logical_local(
+                                                self.plan.functions[owner].local_names[destination],
+                                            )
+                                            && self.desktop_branch_local(owner, destination) =>
+                                    {
+                                        self.plan.instructions[pc].operation =
+                                            operation::desktop_truth_load(index);
+                                    }
                                     _ => return Err(error::syntax),
                                 }
                                 kind::boolean
                             }
                         };
                         state.push(value)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::desktop_truth_load(index) => {
+                        if !state.locals[index].is_some_and(local_type::boolean_integer_member) {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::boolean)?;
                     }
                     operation::store(index) => {
                         #[cfg(not(target_os = "none"))]
@@ -4505,6 +4763,28 @@ impl<'a> validation_workspace<'a> {
                         state.push(kind::integer)?;
                     }
                     operation::text_equal | operation::text_not_equal => {
+                        if state.pop()? != kind::text || state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                        state.push(kind::integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::compare(opcode @ ("CMP_LT" | "CMP_LE" | "CMP_GT" | "CMP_GE"))
+                        if syntax.desktop_preference() =>
+                    {
+                        let right = state.pop()?;
+                        match (state.pop()?, right) {
+                            (kind::integer, kind::integer) => {}
+                            (kind::text, kind::text) => {
+                                self.plan.instructions[pc].operation =
+                                    operation::desktop_text_order(opcode);
+                            }
+                            _ => return Err(error::syntax),
+                        }
+                        state.push(kind::integer)?;
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    operation::desktop_text_order(_) => {
                         if state.pop()? != kind::text || state.pop()? != kind::text {
                             return Err(error::syntax);
                         }
@@ -4812,6 +5092,10 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
+        #[cfg(not(target_os = "none"))]
+        preference_response::desktop::derivation_profile => {
+            authority::known | authority::desktop_state_read
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
         preference_response::appearance::derivation_profile => {
             authority::known | authority::appearance_state_read
@@ -4981,6 +5265,12 @@ fn label_identifier(name: &str, owner: &str, syntax: edition_syntax) -> Result<(
     } else {
         identifier(name)
     }
+}
+
+#[cfg(not(target_os = "none"))]
+fn desktop_logical_local(name: &str) -> bool {
+    // The declaration parser already checked the decimal temporary suffix.
+    name.starts_with("$ny.temp.logical_and.") || name.starts_with("$ny.temp.logical_or.")
 }
 
 fn local_identifier(value: &str, profile: parse_profile) -> Result<(), error> {
@@ -5192,7 +5482,7 @@ fn instruction_fields(
                 "convert.try_to_i64",
                 "1",
                 choice_records::i64_result_schema,
-            ] if syntax.chat_json_decoder() => Some(4),
+            ] if syntax.chat_json_decoder() || syntax.desktop_preference() => Some(4),
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             [
                 "INTEROP_CALL",
@@ -5449,6 +5739,10 @@ fn choice_payload_kind(
             if syntax.chat_json_decoder() || syntax.setup_response() =>
         {
             choice_option_kind(choice_records::nildata_value, enumerations).map(Some)
+        }
+        #[cfg(not(target_os = "none"))]
+        Some(choice_records::text_option_signature) if syntax.desktop_preference() => {
+            choice_option_kind("text", enumerations).map(Some)
         }
         Some(choice_records::sse_event_array) if syntax.sse_feed() => {
             sse_event_array_kind(records).map(Some)

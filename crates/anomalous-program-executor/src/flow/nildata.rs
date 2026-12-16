@@ -127,6 +127,8 @@ pub(super) struct arguments<'a> {
     pub(super) argument: value<'a>,
     pub(super) index: i64,
     pub(super) boolean: bool,
+    #[cfg(not(target_os = "none"))]
+    pub(super) desktop: bool,
 }
 
 pub(super) struct workspace {
@@ -223,10 +225,18 @@ impl workspace {
             )
             .into());
         }
+        #[cfg(all(target_os = "none", feature = "native_setup_completion"))]
+        let structured_content = completion;
+        #[cfg(not(target_os = "none"))]
+        let structured_content = completion || arguments.desktop;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
+            #[cfg(not(target_os = "none"))]
+            b"object" if arguments.desktop => return Ok(reply::literal(b"{}")),
+            #[cfg(not(target_os = "none"))]
+            b"array" if arguments.desktop => return Ok(reply::literal(b"[]")),
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-            b"string" if completion => {
+            b"string" if structured_content => {
                 require(
                     core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
                     "JSON requires valid UTF-8",
@@ -238,7 +248,9 @@ impl workspace {
                 return self.construct(argument, operation.bytes(&self.input) == b"flag");
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-            b"set" if completion => return self.set_member(source, argument),
+            b"set" if structured_content => return self.set_member(source, argument),
+            #[cfg(not(target_os = "none"))]
+            b"append" if arguments.desktop => return self.append_element(source, argument),
             b"load"
             | b"legacy"
             | b"import_legacy_compiler"
@@ -262,7 +274,17 @@ impl workspace {
         match operation.bytes(&self.input) {
             b"from_json" => Ok(reply::canonical(0)),
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
-            b"to_json" if completion => Ok(reply::canonical(0)),
+            b"to_json" if structured_content => Ok(reply::canonical(0)),
+            #[cfg(not(target_os = "none"))]
+            b"number" if arguments.desktop => {
+                require(
+                    matches!(root.kind, json_kind::integer | json_kind::decimal),
+                    "expected number",
+                )?;
+                Ok(reply::decoded(root.text))
+            }
+            #[cfg(not(target_os = "none"))]
+            b"key" if arguments.desktop => self.object_key(root, arguments.index),
             b"kind" => Ok(reply::literal(root.kind.name())),
             b"boolean" if arguments.boolean => {
                 require(root.kind == json_kind::boolean, "expected boolean")?;
@@ -403,6 +425,93 @@ impl workspace {
             self.nodes[usize::from(before)].next = value;
         }
         Ok(reply::canonical(0))
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn object_key(&mut self, root: node, index: i64) -> Result<reply, failure> {
+        require(root.kind == json_kind::object, "expected object")?;
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        require(index < root.count, "object key index out of range")?;
+        self.budget.charge(index)?;
+        let mut next = root.child;
+        for _ in 0..index {
+            next = self.nodes[usize::from(next)].next;
+        }
+        let key = self.nodes[usize::from(next)].key;
+        require(
+            !key.bytes(&self.input).contains(&0),
+            "text containing NUL cannot be extracted; use its JSON representation",
+        )?;
+        Ok(reply::decoded(key))
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn append_element(&mut self, source: span, argument: span) -> Result<reply, failure> {
+        let node_count = json::parser::parse_at(
+            &mut self.input[..source.end],
+            0,
+            &mut self.nodes,
+            0,
+            &mut self.budget,
+        )?;
+        let root = self.nodes[0];
+        require(root.kind == json_kind::array, "expected array")?;
+        json::parser::parse_at(
+            &mut self.input[..argument.end],
+            argument.start,
+            &mut self.nodes,
+            node_count,
+            &mut self.budget,
+        )?;
+        let element = node_count as u16;
+        self.check_append_depth(element)?;
+        let mut tail = root.child;
+        if tail == none {
+            self.nodes[0].child = element;
+        } else {
+            loop {
+                self.budget.charge(1)?;
+                let next = self.nodes[usize::from(tail)].next;
+                if next == none {
+                    break;
+                }
+                tail = next;
+            }
+            self.nodes[usize::from(tail)].next = element;
+        }
+        self.nodes[0].count += 1;
+        Ok(reply::canonical(0))
+    }
+
+    /// The argument was parsed as a complete document. Attaching it to the
+    /// array adds one level, so reject that extra level before serialization.
+    #[cfg(not(target_os = "none"))]
+    fn check_append_depth(&mut self, mut next: u16) -> Result<(), failure> {
+        let mut siblings = [none; json::maximum_depth];
+        let mut depth = 0;
+        loop {
+            if next == none {
+                if depth == 0 {
+                    return Ok(());
+                }
+                depth -= 1;
+                next = siblings[depth];
+                continue;
+            }
+            self.budget.charge(1)?;
+            require(
+                depth < json::maximum_depth,
+                "NILData nesting exceeds 32 levels",
+            )?;
+            let item = self.nodes[usize::from(next)];
+            if item.child == none {
+                next = item.next;
+            } else {
+                siblings[depth] = item.next;
+                depth += 1;
+                next = item.child;
+            }
+        }
     }
 
     fn stage(
@@ -672,6 +781,8 @@ mod tests {
             argument: value::text(""),
             index: 0,
             boolean: false,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
         };
 
         text.used = maximum_text_bytes - 2;
@@ -714,6 +825,8 @@ mod tests {
             argument: value::text(""),
             index: 0,
             boolean: false,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
         };
         let first = requests
             .request(request(), &mut text, &mut arrays, false)
@@ -753,6 +866,8 @@ mod tests {
             argument: value::text(""),
             index: 0,
             boolean,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
         };
 
         assert!(matches!(
@@ -781,6 +896,206 @@ mod tests {
             Ok(value::computed_text(span)) if text.bytes(span) == Ok(&b"expected boolean"[..])
         ));
         assert!(matches!(arrays.get(reply, 1), Ok(value::text(""))));
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn desktop_arguments<'a>(
+        operation: &'a str,
+        source: &'a str,
+        argument: &'a str,
+        index: i64,
+    ) -> arguments<'a> {
+        arguments {
+            operation: value::text(operation),
+            source: value::text(source),
+            argument: value::text(argument),
+            index,
+            boolean: false,
+            desktop: true,
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn assert_reply(
+        arrays: &array_arena,
+        text: &text_arena,
+        reply: array_handle,
+        expected_error: &str,
+        expected_reply: &str,
+    ) {
+        for (index, expected) in [expected_error, expected_reply].into_iter().enumerate() {
+            match arrays.get(reply, index as i64).unwrap() {
+                value::text("") => assert_eq!(expected, ""),
+                value::computed_text(span) => assert_eq!(text.bytes(span), Ok(expected.as_bytes())),
+                _ => panic!("invalid NILData reply"),
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_operations_preserve_sdk_values_and_diagnostics() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let mut arrays = array_arena::new();
+        for (operation, source, argument, index, expected_error, expected_reply) in [
+            ("object", "not JSON", "[invalid", 0, "", "{}"),
+            ("array", "not JSON", "[invalid", 0, "", "[]"),
+            ("number", " -1.2300E+4 ", "", 0, "", "-1.2300E+4"),
+            ("number", " true ", "", 0, "expected number", ""),
+            ("key", r#"{"z":false,"a":5,"é":null}"#, "", 0, "", "a"),
+            ("key", r#"{"z":false,"a":5,"é":null}"#, "", 2, "", "é"),
+            (
+                "key",
+                r#"{"a":1}"#,
+                "",
+                -1,
+                "object key index out of range",
+                "",
+            ),
+            (
+                "key",
+                r#"{"a":1}"#,
+                "",
+                1,
+                "object key index out of range",
+                "",
+            ),
+            ("key", "[]", "", 0, "expected object", ""),
+            (
+                "key",
+                r#"{"\\u0000":1}"#,
+                "",
+                0,
+                "text containing NUL cannot be extracted; use its JSON representation",
+                "",
+            ),
+            ("append", "[]", "null", 0, "", "[null]"),
+            (
+                "append",
+                r#"[1.00, "a"]"#,
+                r#"{"z":true,"a":[2]}"#,
+                0,
+                "",
+                r#"[1.00,"a",{"a":[2],"z":true}]"#,
+            ),
+            ("append", "{}", "[invalid", 0, "expected array", ""),
+            (
+                "append",
+                "[]",
+                "[1,]",
+                0,
+                "expected JSON value at JSON byte 3",
+                "",
+            ),
+            (
+                "set",
+                r#"{"a":1,"z":0}"#,
+                r#"["z",[ "x" ]]"#,
+                0,
+                "",
+                r#"{"a":1,"z":["x"]}"#,
+            ),
+            (
+                "to_json",
+                r#"{"z":null,"a":2e+02}"#,
+                "",
+                0,
+                "",
+                r#"{"a":2e+02,"z":null}"#,
+            ),
+        ] {
+            let reply = requests
+                .request(
+                    desktop_arguments(operation, source, argument, index),
+                    &mut text,
+                    &mut arrays,
+                    false,
+                )
+                .unwrap();
+            assert_reply(&arrays, &text, reply, expected_error, expected_reply);
+        }
+        for operation in [
+            "object", "array", "number", "key", "append", "string", "set", "to_json",
+        ] {
+            let request = arguments {
+                desktop: false,
+                ..desktop_arguments(operation, "{}", "", 0)
+            };
+            assert!(matches!(
+                requests.request(request, &mut text, &mut arrays, false),
+                Err(error::nildata_operation)
+            ));
+        }
+        for operation in ["integer", "flag", "decimal"] {
+            assert!(matches!(
+                requests.request(
+                    desktop_arguments(operation, "", "1", 0),
+                    &mut text,
+                    &mut arrays,
+                    false
+                ),
+                Err(error::nildata_operation)
+            ));
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_append_bounds_nodes_and_added_nesting() {
+        let mut requests = workspace::new();
+        let mut text = text_arena::new();
+        let width = json::maximum_depth + 1;
+        let mut nested = [b']'; 2 * (json::maximum_depth + 1)];
+        nested[..width].fill(b'[');
+        let parsed_at_limit = core::str::from_utf8(&nested).unwrap();
+        let nesting_limit = &parsed_at_limit[1..parsed_at_limit.len() - 1];
+        let mut arrays = array_arena::new();
+        let reply = requests
+            .request(
+                desktop_arguments("append", "[]", nesting_limit, 0),
+                &mut text,
+                &mut arrays,
+                false,
+            )
+            .unwrap();
+        assert_reply(&arrays, &text, reply, "", parsed_at_limit);
+        let reply = requests
+            .request(
+                desktop_arguments("append", "[]", parsed_at_limit, 0),
+                &mut text,
+                &mut arrays,
+                false,
+            )
+            .unwrap();
+        assert_reply(
+            &arrays,
+            &text,
+            reply,
+            "NILData nesting exceeds 32 levels",
+            "",
+        );
+
+        let mut wide = [b'0'; 2 * maximum_nodes - 1];
+        wide[0] = b'[';
+        wide[wide.len() - 1] = b']';
+        for separator in wide[2..2 * maximum_nodes - 2].iter_mut().step_by(2) {
+            *separator = b',';
+        }
+        let oversized = core::str::from_utf8(&wide).unwrap();
+        let mut arrays = array_arena::new();
+        let used = text.used;
+        assert!(matches!(
+            requests.request(
+                desktop_arguments("append", oversized, "null", 0),
+                &mut text,
+                &mut arrays,
+                false
+            ),
+            Err(error::nildata_limit)
+        ));
+        assert_eq!(text.used, used);
+        assert!(arrays.is_clear());
     }
 
     #[test]
@@ -849,6 +1164,8 @@ mod tests {
                 argument: value::text(argument),
                 index: 0,
                 boolean: true,
+                #[cfg(not(target_os = "none"))]
+                desktop: false,
             };
             let reply = requests
                 .request(request(), &mut text, &mut arrays, true)
@@ -873,6 +1190,8 @@ mod tests {
                         argument: value::text(""),
                         index: 0,
                         boolean: true,
+                        #[cfg(not(target_os = "none"))]
+                        desktop: false,
                     },
                     &mut text,
                     &mut arrays,

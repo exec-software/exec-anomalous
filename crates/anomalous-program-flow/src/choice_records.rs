@@ -39,6 +39,21 @@ pub(super) const i64_result_schema: &str = "nil::std::core::Result<i64,text>";
 #[cfg(not(target_os = "none"))]
 pub(super) const i64_result_signature: &str = "Result<i64,text>";
 const value_option_result: choice<'static> = choice::result(value_option_signature, "text");
+#[cfg(not(target_os = "none"))]
+pub(super) const text_option_signature: &str = "Option<text>";
+#[cfg(not(target_os = "none"))]
+const text_option_result: choice<'static> = choice::result(text_option_signature, "text");
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup"))]
+pub(super) fn normalized_payload(value: &str, syntax: edition_syntax) -> &str {
+    match value {
+        value_option_schema if syntax.setup_response() => value_option_signature,
+        #[cfg(not(target_os = "none"))]
+        "nil::std::core::Option<text>" if syntax.desktop_preference() => text_option_signature,
+        _ => value,
+    }
+}
+
 const bool_result: choice<'static> = choice::result("bool", "text");
 
 /// Validate completely before publishing any output bytes.
@@ -89,6 +104,12 @@ pub(super) fn schema(name: &str, syntax: edition_syntax) -> Result<Option<choice
             return Err(error::limit);
         }
         return Ok(Some(choice::option(payload)));
+    }
+    #[cfg(not(target_os = "none"))]
+    if syntax.desktop_preference()
+        && name == "nil::std::core::Result<nil::std::core::Option<text>,text>"
+    {
+        return Ok(Some(text_option_result));
     }
     if syntax.chat_json_decoder() || syntax.setup_response() {
         match name {

@@ -52,6 +52,10 @@ pub const maximum_locals: usize = 128;
 pub const maximum_text_bytes: usize = 65536;
 /// Array and buffer descriptors and backing cells are charged for the run.
 pub const maximum_arrays: usize = 128;
+/// Profile 58 shares the element limit but also needs the short-lived
+/// two-cell results of repeated NILData calls during shortcut normalization.
+#[cfg(not(target_os = "none"))]
+pub const maximum_desktop_arrays: usize = 192;
 pub const maximum_array_elements: usize = 1024;
 /// Mutable records retain descriptors and typed fields for one run.
 pub const maximum_records: usize = 128;
@@ -220,6 +224,8 @@ pub(crate) struct services<'a, S> {
     setup_completion: Option<&'a mut dyn setup_completion_provider>,
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
     preference_state: Option<&'a mut dyn preference_state_provider>,
+    #[cfg(not(target_os = "none"))]
+    desktop: bool,
 }
 
 impl<'a, S> services<'a, S> {
@@ -240,6 +246,8 @@ impl<'a, S> services<'a, S> {
             setup_completion: None,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             preference_state: None,
+            #[cfg(not(target_os = "none"))]
+            desktop: false,
         }
     }
 
@@ -679,6 +687,18 @@ impl<'a> execution_workspace<'a> {
         {
             return Err(error::invalid_limits);
         }
+        // A generic execution entry must not let an admitted desktop
+        // program publish a larger response before its first scoped read.
+        #[cfg(not(target_os = "none"))]
+        if granted & authority::desktop_state_read != 0
+            && budget.output_bytes > maximum_preference_output_bytes
+        {
+            return Err(error::invalid_limits);
+        }
+        #[cfg(not(target_os = "none"))]
+        if services.desktop {
+            self.arrays.use_desktop_capacity();
+        }
         self.call(program, program.main(), 0, budget, None)?;
         let services {
             sink,
@@ -696,6 +716,7 @@ impl<'a> execution_workspace<'a> {
             mut setup_completion,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             mut preference_state,
+            ..
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
@@ -710,6 +731,8 @@ impl<'a> execution_workspace<'a> {
             (false, false, false);
         #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
         let mut appearance_default_initialized = false;
+        #[cfg(not(target_os = "none"))]
+        let mut desktop_default_initialized = false;
         loop {
             let current = self.current()?;
             let function = program
@@ -792,6 +815,17 @@ impl<'a> execution_workspace<'a> {
                 operation::text_from_byte => {
                     let number = self.integer()?;
                     let span = self.text.byte(number)?;
+                    self.push(value::computed_text(span))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::desktop_char_code => {
+                    let item = self.pop()?;
+                    self.push(value::integer(self.text.desktop_char_code(item)?))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::desktop_char_from_code => {
+                    let number = self.integer()?;
+                    let span = self.text.desktop_char_from_code(number)?;
                     self.push(value::computed_text(span))?;
                 }
                 #[cfg(not(target_os = "none"))]
@@ -1072,6 +1106,8 @@ impl<'a> execution_workspace<'a> {
                 }
                 operation::nildata_request {
                     boolean,
+                    #[cfg(not(target_os = "none"))]
+                    desktop,
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                     completion,
                 } => {
@@ -1092,6 +1128,8 @@ impl<'a> execution_workspace<'a> {
                             argument,
                             index,
                             boolean,
+                            #[cfg(not(target_os = "none"))]
+                            desktop,
                         };
                         let handle = self.nildata.request(
                             arguments,
@@ -1167,6 +1205,25 @@ impl<'a> execution_workspace<'a> {
                 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
                 operation::load_appearance_default(index) => {
                     if !appearance_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::initialize_desktop_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    desktop_default_initialized = true;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::load_desktop_default(index) => {
+                    if !desktop_default_initialized {
                         return Err(error::global_uninitialized);
                     }
                     let text = program
@@ -1387,6 +1444,17 @@ impl<'a> execution_workspace<'a> {
                     let pointer = self.owned_pointer()?;
                     self.memory.write_pointer(pointer, item)?;
                 }
+                #[cfg(not(target_os = "none"))]
+                operation::desktop_truth_load(index) => {
+                    // A nested short-circuit expression can join a comparison
+                    // result and a Boolean literal before the next logical store.
+                    let flag = match self.current()?.locals.get(index).copied().flatten() {
+                        Some(value::boolean(flag)) => flag,
+                        Some(value::integer(number)) => number != 0,
+                        _ => return Err(error::invalid_state),
+                    };
+                    self.push(value::boolean(flag))?;
+                }
                 operation::load(index) => {
                     let item = self
                         .current()?
@@ -1439,6 +1507,20 @@ impl<'a> execution_workspace<'a> {
                         "CMP_LE" => left <= right,
                         "CMP_GT" => left > right,
                         "CMP_GE" => left >= right,
+                        _ => return Err(error::invalid_state),
+                    };
+                    self.push(value::integer(i64::from(result)))?;
+                }
+                #[cfg(not(target_os = "none"))]
+                operation::desktop_text_order(opcode) => {
+                    let right = self.pop()?;
+                    let left = self.pop()?;
+                    let order = self.text.desktop_order(left, right)?;
+                    let result = match opcode {
+                        "CMP_LT" => order.is_lt(),
+                        "CMP_LE" => order.is_le(),
+                        "CMP_GT" => order.is_gt(),
+                        "CMP_GE" => order.is_ge(),
                         _ => return Err(error::invalid_state),
                     };
                     self.push(value::integer(i64::from(result)))?;
@@ -1894,7 +1976,12 @@ pub fn execute_with_preference_state<'a>(
     sink: &mut impl console_sink,
     provider: &mut impl preference_state_provider,
 ) -> execution {
-    if admitted.profile() != preference_response::appearance::derivation_profile {
+    let accepted = admitted.profile() == preference_response::appearance::derivation_profile;
+    #[cfg(not(target_os = "none"))]
+    let desktop = admitted.profile() == preference_response::desktop::derivation_profile;
+    #[cfg(not(target_os = "none"))]
+    let accepted = accepted || desktop;
+    if !accepted {
         return execution {
             outcome: Err(error::authority),
             statistics: statistics::default(),
@@ -1918,6 +2005,8 @@ pub fn execute_with_preference_state<'a>(
         workspace,
         services {
             preference_state: Some(provider),
+            #[cfg(not(target_os = "none"))]
+            desktop,
             ..services::console(sink)
         },
     )

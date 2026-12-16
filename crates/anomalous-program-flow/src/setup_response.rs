@@ -68,7 +68,9 @@ const clock_wrapper: &[&str] = &[
     "end function",
 ];
 
-#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+#[cfg(not(target_os = "none"))]
+const wrapper_slots: usize = super::preference_response::desktop::wrapper_slots;
+#[cfg(all(target_os = "none", feature = "native_setup_completion"))]
 const wrapper_slots: usize = 4;
 #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
 const wrapper_slots: usize = 3;
@@ -111,6 +113,11 @@ impl mode {
         }
     }
 
+    #[cfg(not(target_os = "none"))]
+    const fn desktop(self) -> bool {
+        matches!(self, Self::preference(super::preference_kind::desktop))
+    }
+
     const fn wrappers(self) -> usize {
         match self {
             Self::response => 2,
@@ -119,7 +126,9 @@ impl mode {
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             Self::completion => 4,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
-            Self::preference(_) => 3,
+            Self::preference(super::preference_kind::appearance) => 3,
+            #[cfg(not(target_os = "none"))]
+            Self::preference(super::preference_kind::desktop) => wrapper_slots,
         }
     }
 }
@@ -158,7 +167,10 @@ impl metadata {
                 }
                 continue;
             }
-            if !line.starts_with("@intrinsic(") {
+            let annotated = line.starts_with("@intrinsic(");
+            #[cfg(not(target_os = "none"))]
+            let annotated = annotated || (mode.desktop() && line.starts_with("@interop("));
+            if !annotated {
                 continue;
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
@@ -198,6 +210,12 @@ impl metadata {
                 }
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                 write_annotation if wrappers == 4 => (3, write_header, write_body),
+                #[cfg(not(target_os = "none"))]
+                _ if mode.desktop() => {
+                    let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
+                    super::preference_response::desktop::wrapper(line, header)
+                        .ok_or(error::unsupported)?
+                }
                 _ => return Err(error::unsupported),
             };
             if annotations[slot].replace(mark(index)).is_some() {
@@ -275,6 +293,11 @@ impl metadata {
         self.intrinsics[1] == Some(mark(line))
     }
 
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn wrapper_at(self, slot: usize, line: usize) -> bool {
+        self.intrinsics[slot] == Some(mark(line))
+    }
+
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     pub(super) fn state_at(self, line: usize) -> bool {
         self.intrinsics[2] == Some(mark(line))
@@ -305,7 +328,14 @@ pub(super) fn parse_response<'a>(
     purpose: validation_purpose,
     mode: mode,
 ) -> Result<(), error> {
-    if edition.is_empty() || edition.len() > maximum_edition_bytes {
+    let limit = maximum_edition_bytes;
+    #[cfg(not(target_os = "none"))]
+    let limit = if mode.desktop() {
+        super::preference_response::desktop::maximum_edition_bytes
+    } else {
+        limit
+    };
+    if edition.is_empty() || edition.len() > limit {
         return Err(error::edition);
     }
     let metadata = metadata::scan(edition, mode)?;
@@ -585,6 +615,157 @@ mod tests {
                 let mut isolated = validation_workspace::new();
                 assert!(appearance::encode(changed.as_bytes(), &mut image, &mut isolated).is_err());
             }
+        });
+    }
+
+    fn desktop_edition() -> String {
+        use crate::preference_response::desktop;
+        use std::fmt::Write;
+
+        let mut source = edition("").replacen(
+            "module root\n",
+            concat!(
+                "module root\n",
+                "# String constants\nconst S1 = \"test\"\n",
+                "# Enum definitions\n",
+                "enum nil::std::core::Option<text>\nSome: text\nNone\nend enum\n",
+                "enum nil::std::core::Result<i64,text>\nOk: i64\nError: text\nend enum\n",
+                "# declaration_line 1\nfunction __globals_init__ -> void:\n",
+                "PUSH_CONST_STR S1\n",
+                "STORE_GLOBAL antimatter::desktop_preferences::defaults text\n",
+                "RET\nend function\n",
+            ),
+            1,
+        );
+        for (annotation, header, body) in desktop::test_wrappers() {
+            writeln!(
+                source,
+                "{annotation}\n# declaration_line 1\n{header}\n{}\nend function",
+                body.join("\n"),
+            )
+            .unwrap();
+        }
+        source.push_str(concat!(
+            "# declaration_line 1\nfunction short_circuit -> i64:\n",
+            "PUSH_CONST 0\nJMP_IF fallback\n",
+            "PUSH_CONST 1\nCAST bool\nSTORE_LOCAL $ny.temp.logical_or.0\nJMP joined\n",
+            "LABEL fallback\nPUSH_CONST 1\nSTORE_LOCAL $ny.temp.logical_or.0\n",
+            "LABEL joined\nLOAD_LOCAL $ny.temp.logical_or.0\n",
+            "STORE_LOCAL $ny.temp.logical_and.1\n",
+            "LOAD_LOCAL $ny.temp.logical_and.1\nJMP_IF_NOT branch_else\n",
+            "PUSH_CONST 1\nRET\nLABEL branch_else\nPUSH_CONST 0\nRET\nend function\n",
+        ));
+        source
+    }
+
+    #[test]
+    fn desktop_profile_normalizes_only_checked_logical_temporaries() {
+        use crate::{operation, preference_response::desktop};
+
+        super::super::tests::checked(|| {
+            let source = desktop_edition();
+            let mut image = vec![0; desktop::maximum_image_bytes];
+            let mut workspace = validation_workspace::new();
+            let length = desktop::encode(source.as_bytes(), &mut image, &mut workspace).unwrap();
+            let edition = &image[..length];
+            let ceiling = authority::console_write | authority::desktop_state_read;
+            let admitted = desktop::admit(edition, ceiling, &mut workspace).unwrap();
+            assert_eq!(admitted.edition(), source.as_bytes());
+            assert_eq!(admitted.required_services(), ceiling);
+            assert!(
+                admitted
+                    .program()
+                    .instructions()
+                    .iter()
+                    .any(|row| { matches!(row.operation, operation::desktop_truth_load(_)) })
+            );
+            assert_eq!(
+                desktop::admit(edition, authority::console_write, &mut workspace).err(),
+                Some(error::ceiling),
+            );
+            assert_eq!(
+                crate::preference_response::appearance::admit(
+                    edition,
+                    authority::console_write,
+                    &mut workspace
+                )
+                .err(),
+                Some(error::profile),
+            );
+            let changed = source.replace("$ny.temp.logical_and.1", "ordinary");
+            let mut changed_workspace = validation_workspace::new();
+            assert_eq!(
+                desktop::encode(changed.as_bytes(), &mut image, &mut changed_workspace),
+                Err(error::syntax),
+            );
+        });
+    }
+
+    #[test]
+    fn desktop_logical_temporary_cannot_lose_its_integer_value() {
+        use crate::preference_response::desktop;
+
+        super::super::tests::checked(|| {
+            let source = desktop_edition()
+                .replace(
+                    "PUSH_CONST 0\nJMP_IF fallback",
+                    "PUSH_CONST 1\nJMP_IF fallback",
+                )
+                .replace(
+                    "function main -> i64:\nPUSH_CONST 0\nRET",
+                    "function main -> i64:\nCALL short_circuit 0\nRET",
+                )
+                .replace(
+                    "LABEL fallback\nPUSH_CONST 1",
+                    "LABEL fallback\nPUSH_CONST 42",
+                )
+                .replace(
+                    "PUSH_CONST 1\nRET\nLABEL branch_else",
+                    "LOAD_LOCAL $ny.temp.logical_and.1\nCAST i64\nRET\nLABEL branch_else",
+                );
+            let mut workspace = validation_workspace::new();
+            let mut image = vec![0; desktop::maximum_image_bytes];
+            assert_eq!(
+                desktop::encode(source.as_bytes(), &mut image, &mut workspace),
+                Err(error::syntax),
+            );
+            assert!(image.iter().all(|byte| *byte == 0));
+        });
+    }
+
+    #[test]
+    fn desktop_wrappers_reject_detached_ports_and_clock_even_in_dead_code() {
+        use crate::preference_response::desktop;
+
+        super::super::tests::checked(|| {
+            let source = desktop_edition();
+            let changed_wrapper = source.replace(
+                "INTEROP_CALL runtime _char_code 1 i64 String",
+                "INTEROP_CALL runtime _char_code 1 i64 i64",
+            );
+            let mut image = vec![0; desktop::maximum_image_bytes];
+            let mut workspace = validation_workspace::new();
+            assert_eq!(
+                desktop::encode(changed_wrapper.as_bytes(), &mut image, &mut workspace),
+                Err(error::syntax),
+            );
+
+            for operation in [
+                "INTEROP_CALL runtime _char_code 1 i64",
+                "INTEROP_CALL intrinsic text.byte_at 2 i64",
+                "INTEROP_CALL intrinsic antimatter.desktop_state.read 0 nil::std::core::Option<text>",
+                "TIME_NOW",
+            ] {
+                let changed = format!(
+                    "{source}# declaration_line 1\nfunction unused -> void:\nRET\n{operation}\nend function\n"
+                );
+                let mut workspace = validation_workspace::new();
+                assert_eq!(
+                    desktop::encode(changed.as_bytes(), &mut image, &mut workspace),
+                    Err(error::unsupported),
+                );
+            }
+            assert!(image.iter().all(|byte| *byte == 0));
         });
     }
 

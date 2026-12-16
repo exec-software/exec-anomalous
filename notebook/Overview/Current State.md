@@ -58,6 +58,14 @@ Native WebView hosting and writable appearance settings remain open.
 [ADR 0179](../../docs/adr/0179-qualify-native-antimatter-appearance-queries.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
 
+The complete scoped `desktop:get` program runs on the host under
+profile 58 and matches the pinned Linux replies for default, saved and
+malformed state. Guest admission still needs a smaller validation
+workspace or a new arena layout. Two larger requests also exposed
+limits on execution steps and reply size.
+[ADR 0180](../../docs/adr/0180-qualify-host-antimatter-desktop-preferences.md) ·
+[Qualification log](../Development/2026-12-16%20Antimatter%20Desktop%20Preferences%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

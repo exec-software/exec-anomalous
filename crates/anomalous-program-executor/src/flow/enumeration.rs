@@ -1,7 +1,7 @@
 //! Immutable nominal enum values in bounded operands, locals and record cells.
 //! A batch result retains the original nominal record-array handle.
 //! A nested option retains one extra tag and shares the same inline payload
-//! slot for its terminal record handle.
+//! slot for its terminal record handle or admitted desktop text.
 
 use super::{array_handle, error, kind, program, record_handle, text_span, value, value_kind};
 use anomalous_program_flow::enum_variant;
@@ -94,9 +94,15 @@ impl<'a> enum_value<'a> {
             enum_payload::record_array(handle) => value::array(handle),
         });
         let payload = if let Some(tag) = self.nested {
-            if !matches!(leaf, None | Some(value::record(_)))
-                || tag.payload_kind(program)? != leaf.map(value_kind)
-            {
+            // The inner and outer declarations must both match. Only the
+            // desktop schema admits a nested Option<text> on the host.
+            match leaf {
+                None | Some(value::record(_)) => {}
+                #[cfg(not(target_os = "none"))]
+                Some(value::text(_) | value::computed_text(_)) => {}
+                _ => return Err(error::invalid_state),
+            }
+            if tag.payload_kind(program)? != leaf.map(value_kind) {
                 return Err(error::invalid_state);
             }
             Some(value::enumeration(Self {
