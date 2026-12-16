@@ -31,6 +31,14 @@ native application startup, persistent state and platform bindings.
 [ADR 0174](../../docs/adr/0174-qualify-scoped-native-antimatter-setup-state.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20State%20Log.md)
 
+The renderer's `setup:complete` path passes the scoped profile-56 host
+proof. It matches the Linux response and committed setup bytes, reopens
+the saved state without another write, and distinguishes a refused
+commit from an uncertain publication. The interpreter builds for the
+freestanding target. The guest launch still needs a scoped durable provider.
+[ADR 0175](../../docs/adr/0175-qualify-scoped-antimatter-setup-completion.md) ·
+[Qualification log](../Development/2026-12-15%20Antimatter%20Setup%20Completion%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

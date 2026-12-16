@@ -16,6 +16,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Antimatter setup completion (2026-12-15)
+
+Profile 56 admits the shared Matrix `setup:complete` code used by the
+renderer. The host proof reads from a disposable setup object, injects the
+observed Linux clock sample and commits the complete replacement before
+emitting success. It compares both response and saved bytes with the Linux
+release. Repeated completion reopens the saved object without requesting a
+new timestamp or write. The interpreter builds for the freestanding target.
+The native guest still uses the read-only setup service.
+[ADR 0175](../adr/0175-qualify-scoped-antimatter-setup-completion.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Antimatter%20Setup%20Completion%20Log.md)
+
 ## Native Antimatter setup state (2026-12-15)
 
 The default-off profile-55 guest gives the shared Matrix `setup:get` code

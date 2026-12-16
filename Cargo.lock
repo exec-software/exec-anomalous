@@ -367,6 +367,7 @@ dependencies = [
  "anomalous-editor-contract",
  "anomalous-elf-adapter",
  "anomalous-native-runtime",
+ "anomalous-program-executor",
  "anomalous-program-flow",
  "anomalous-program-manifest",
  "anomalous-veil-protocol",

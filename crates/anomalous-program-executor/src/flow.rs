@@ -58,7 +58,7 @@ pub const maximum_record_fields: usize = 1024;
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 pub const maximum_setup_state_bytes: usize = 4096;
 
-/// A single authorized snapshot read for this running edition.
+/// A single authorized setup service request for this running edition.
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 pub struct setup_state_request {
     edition_identity: [u8; 32],
@@ -84,6 +84,32 @@ pub trait setup_state_provider {
         request: setup_state_request,
         destination: &mut [u8],
     ) -> Result<Option<usize>, super::service_error>;
+}
+
+/// The provider distinguishes rejected work from possible publication.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum setup_commit_error {
+    refused,
+    outcome_unknown,
+}
+
+/// Effects for one scoped setup completion. The caller provisions the object.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub trait setup_completion_provider: setup_state_provider {
+    /// Return signed milliseconds since the Unix epoch.
+    fn read_wall_clock(
+        &mut self,
+        request: setup_state_request,
+    ) -> Result<i64, super::service_error>;
+
+    /// Acknowledge after the full replacement is durable. Report an uncertain
+    /// outcome when publication may have happened without durable confirmation.
+    fn commit(
+        &mut self,
+        request: setup_state_request,
+        bytes: &[u8],
+    ) -> Result<(), setup_commit_error>;
 }
 
 /// Program-owned scalar allocation descriptors are charged for a full run.
@@ -151,6 +177,8 @@ pub(crate) struct services<'a, S> {
     file: Option<file::scoped_provider<'a>>,
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     setup_state: Option<&'a mut dyn setup_state_provider>,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    setup_completion: Option<&'a mut dyn setup_completion_provider>,
 }
 
 impl<'a, S> services<'a, S> {
@@ -167,6 +195,8 @@ impl<'a, S> services<'a, S> {
             file: None,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
             setup_state: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            setup_completion: None,
         }
     }
 
@@ -619,6 +649,8 @@ impl<'a> execution_workspace<'a> {
             file,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
             mut setup_state,
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            mut setup_completion,
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
@@ -628,6 +660,9 @@ impl<'a> execution_workspace<'a> {
         let mut entropy = entropy::draws::new(entropy, identity);
         #[cfg(not(target_os = "none"))]
         let mut file = file::requests::new(file, identity);
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+        let (mut setup_read_attempted, mut setup_clock_attempted, mut setup_commit_attempted) =
+            (false, false, false);
         loop {
             let current = self.current()?;
             let function = program
@@ -658,8 +693,8 @@ impl<'a> execution_workspace<'a> {
             let next = self.pc + 1;
             match instruction.operation {
                 operation::integer(number) => self.push(value::integer(number))?,
-                #[cfg(not(target_os = "none"))]
-                operation::fault_bool_argument(flag) => self.push(value::boolean(flag))?,
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                operation::boolean_literal(flag) => self.push(value::boolean(flag))?,
                 operation::float(bits) => self.push(value::float(bits))?,
                 operation::scalar_cast(target) => {
                     let item = self.pop()?;
@@ -988,7 +1023,11 @@ impl<'a> execution_workspace<'a> {
                         continue;
                     }
                 }
-                operation::nildata_request { boolean } => {
+                operation::nildata_request {
+                    boolean,
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    completion,
+                } => {
                     #[cfg(all(target_os = "none", not(feature = "native_setup")))]
                     {
                         let _ = boolean;
@@ -1007,9 +1046,16 @@ impl<'a> execution_workspace<'a> {
                             index,
                             boolean,
                         };
-                        let handle =
-                            self.nildata
-                                .request(arguments, &mut self.text, &mut self.arrays)?;
+                        let handle = self.nildata.request(
+                            arguments,
+                            &mut self.text,
+                            &mut self.arrays,
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_setup_completion"
+                            ))]
+                            completion,
+                        )?;
                         self.push(value::array(handle))?;
                     }
                 }
@@ -1023,18 +1069,68 @@ impl<'a> execution_workspace<'a> {
                     }
                     // Consume the configured provider before dispatch so a
                     // second call cannot produce another effect in this task.
-                    let provider = setup_state.take().ok_or(error::service)?;
-                    let payload = read_setup_state(provider, identity, &mut self.text)?
-                        .map(value::computed_text);
+                    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+                    let snapshot = {
+                        let provider = setup_state.take().ok_or(error::service)?;
+                        read_setup_state(provider, identity, &mut self.text)?
+                    };
+                    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                    let snapshot = if let Some(provider) = setup_state.take() {
+                        read_setup_state(provider, identity, &mut self.text)
+                    } else {
+                        let provider = setup_completion
+                            .as_deref_mut()
+                            .filter(|_| !setup_read_attempted)
+                            .ok_or(error::service)?;
+                        setup_read_attempted = true;
+                        read_setup_state(provider, identity, &mut self.text)
+                    }?;
+                    let payload = snapshot.map(value::computed_text);
                     let name = if payload.is_some() { "Some" } else { "None" };
-                    let variant = program
-                        .enum_layouts()
-                        .get(usize::from(layout))
-                        .and_then(|item| item.variants().iter().position(|item| item.name == name))
-                        .ok_or(error::invalid_state)? as u8;
-                    self.push(value::enumeration(enum_value::new(
-                        program, layout, variant, payload,
-                    )?))?;
+                    self.push(setup_variant(program, layout, name, payload)?)?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                operation::setup_clock_read => {
+                    if granted & authority::wall_clock_read == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = setup_completion
+                        .as_deref_mut()
+                        .filter(|_| !setup_clock_attempted)
+                        .ok_or(error::service)?;
+                    setup_clock_attempted = true;
+                    let sample = provider
+                        .read_wall_clock(setup_state_request {
+                            edition_identity: identity,
+                        })
+                        .map_err(|_| error::service)?;
+                    self.push(value::integer(sample))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+                operation::setup_state_write { layout } => {
+                    if granted & authority::setup_state_write == 0 {
+                        return Err(error::authority);
+                    }
+                    let provider = setup_completion
+                        .as_deref_mut()
+                        .filter(|_| !setup_commit_attempted)
+                        .ok_or(error::service)?;
+                    let contents = self.pop()?;
+                    setup_commit_attempted = true;
+                    let (name, payload) =
+                        match commit_setup_state(provider, identity, contents, &self.text)? {
+                            Ok(()) => ("Ok", value::boolean(true)),
+                            Err(setup_commit_error::refused) => {
+                                ("Error", value::text("setup state write refused"))
+                            }
+                            Err(setup_commit_error::outcome_unknown) => {
+                                return Err(error::setup_commit_unknown);
+                            }
+                        };
+                    self.push(setup_variant(program, layout, name, Some(payload))?)?;
                 }
                 operation::array_len => {
                     let value::array(handle) = self.pop()? else {
@@ -1677,6 +1773,78 @@ pub fn execute_with_setup_state<'a>(
             ..services::console(sink)
         },
     )
+}
+
+/// Execute a validated completion edition with its scoped providers.
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+pub fn execute_with_setup_completion<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl setup_completion_provider,
+) -> execution {
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            setup_completion: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
+fn setup_variant<'a>(
+    program: &program<'a>,
+    layout: u8,
+    name: &str,
+    payload: Option<value<'a>>,
+) -> Result<value<'a>, error> {
+    let variant = program
+        .enum_layouts()
+        .get(usize::from(layout))
+        .and_then(|item| item.variants().iter().position(|item| item.name == name))
+        .ok_or(error::invalid_state)? as u8;
+    enum_value::new(program, layout, variant, payload).map(value::enumeration)
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+fn commit_setup_state(
+    provider: &mut dyn setup_completion_provider,
+    edition_identity: [u8; 32],
+    contents: value<'_>,
+    text: &text_arena,
+) -> Result<Result<(), setup_commit_error>, error> {
+    let length = text.length(contents)?;
+    if length > maximum_setup_state_bytes {
+        return Ok(Err(setup_commit_error::refused));
+    }
+    let mut scratch = [0; maximum_setup_state_bytes];
+    let bytes = match contents {
+        value::computed_text(span) => text.bytes(span)?,
+        value::text(literal) => {
+            let mut cursor = 0;
+            super::decode_text(literal, |part| {
+                let end = cursor + part.len();
+                scratch
+                    .get_mut(cursor..end)
+                    .ok_or(error::invalid_state)?
+                    .copy_from_slice(part);
+                cursor = end;
+                Ok(())
+            })?;
+            if cursor != length {
+                return Err(error::invalid_state);
+            }
+            &scratch[..length]
+        }
+        _ => return Err(error::invalid_state),
+    };
+    Ok(provider.commit(setup_state_request { edition_identity }, bytes))
 }
 
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]

@@ -1,8 +1,8 @@
 //! Fixed validation metadata for the explicit typed-fault profile.
 
 use super::{
-    error, flow_state, kind, maximum_fault_regions, maximum_fault_slots, maximum_instructions,
-    operation, parse_profile, validation_workspace,
+    error, flow_state, maximum_fault_regions, maximum_fault_slots, maximum_instructions, operation,
+    parse_profile, validation_workspace,
 };
 
 impl operation {
@@ -298,30 +298,6 @@ impl validation_workspace<'_> {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn normalize_fault_bool_argument(&mut self, start: usize, pc: usize, target: usize) {
-        if pc == start {
-            return;
-        }
-        let operation::integer(literal @ (0 | 1)) = self.plan.instructions[pc - 1].operation else {
-            return;
-        };
-        let callee = &self.plan.functions[target];
-        if callee.parameter_kinds() != [kind::boolean] || callee.end - callee.start < 4 {
-            return;
-        }
-        let prologue = &self.plan.instructions[callee.start..callee.start + 4];
-        if let operation::store(index) = prologue[0].operation
-            && callee.local_names[index] == callee.parameter_names[0]
-            && prologue[1].operation == operation::load(index)
-            && prologue[2].operation == operation::scalar_cast(super::scalar_cast::boolean)
-            && prologue[3].operation == operation::store(index)
-        {
-            // A direct jump must land on a label. This immediate literal
-            // therefore feeds this exact boolean-normalizing call on every path.
-            self.plan.instructions[pc - 1].operation = operation::fault_bool_argument(literal != 0);
-        }
     }
 
     pub(super) fn fault_edge(

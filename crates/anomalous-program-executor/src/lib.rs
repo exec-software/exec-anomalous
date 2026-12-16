@@ -35,6 +35,8 @@ pub enum error {
     division_overflow,
     shift_count,
     service,
+    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    setup_commit_unknown,
     authority,
     invalid_state,
     frame_limit,
@@ -74,6 +76,8 @@ impl error {
             Self::division_overflow => "division_overflow",
             Self::shift_count => "shift_count",
             Self::service => "service",
+            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            Self::setup_commit_unknown => "setup_commit_unknown",
             Self::authority => "authority",
             Self::invalid_state => "invalid_state",
             Self::frame_limit => "frame_limit",
