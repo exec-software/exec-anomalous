@@ -25,6 +25,7 @@ pub use edition::{
     edition_error, edition_reader, edition_receipt, edition_transport, maximum_read_bytes,
 };
 pub use program_startup::{
+    appearance_bridge_launch, appearance_bridge_startup_size, appearance_state_grant,
     granted_handle, maximum_arena_bytes, maximum_edition_bytes, minimum_arena_bytes,
     program_descriptor, program_startup_error, program_startup_size, service, setup_bridge_launch,
     setup_bridge_startup_size, setup_completion_launch, setup_completion_startup_size,
@@ -44,8 +45,11 @@ pub const program_setup_sector_read_operation: u64 = 12;
 pub const program_setup_sector_write_operation: u64 = 13;
 pub const program_setup_sector_flush_operation: u64 = 14;
 pub const program_setup_clock_read_operation: u64 = 15;
-/// Publish the one complete reply in the opt-in ANPG v4 bridge scope.
+/// Publish the one complete reply in the opt-in ANPG v4 or v5 bridge scope.
 pub const program_renderer_reply_write_operation: u64 = 16;
+/// Read the single immutable appearance snapshot in the ANPG v5 scope.
+pub const program_appearance_state_read_operation: u64 = 17;
+pub const appearance_state_read_bytes: usize = 4096;
 
 /// Experimental ANPG register-gate results. These preserve the native packet
 /// gate's numeric conventions; they are not the separate `rite_status` wire

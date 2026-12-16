@@ -5,6 +5,9 @@ pub const report_bytes: usize = 128;
 pub const magic: &[u8; 8] = b"ANXRPT01";
 pub const version: u16 = 1;
 pub const output_budget: u64 = 256;
+pub const appearance_fuel: u64 = 4096;
+pub const appearance_output_budget: u64 = crate::renderer_bridge::maximum_wide_body_bytes as u64;
+const appearance_authority: u64 = (1 << 9) | 1;
 pub const setup_fuel: u64 = 2048;
 pub const setup_completion_fuel: u64 = 4096;
 const setup_state_authority: u64 = 1 << 7;
@@ -139,6 +142,7 @@ enum profile {
     setup,
     setup_state,
     setup_completion,
+    appearance,
 }
 
 impl<'a> report<'a> {
@@ -161,6 +165,11 @@ impl<'a> report<'a> {
         Self::decode_for(bytes, profile::setup_completion)
     }
 
+    /// Check an appearance receipt with the independent read and reply ceiling.
+    pub fn decode_appearance(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, profile::appearance)
+    }
+
     fn decode_for(bytes: &'a [u8], selected: profile) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
@@ -173,12 +182,18 @@ impl<'a> report<'a> {
         let value = Self { bytes };
         let (valid_fuel, allowed_ceiling) = match selected {
             profile::scalar => (matches!(value.fuel(), 2 | 64), 1),
+            profile::appearance => (value.fuel() == appearance_fuel, appearance_authority),
             profile::setup => (value.fuel() == setup_fuel, 1),
             profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
             profile::setup_completion => (
                 value.fuel() == setup_completion_fuel,
                 1 | setup_completion_authority,
             ),
+        };
+        let maximum_output = if selected == profile::appearance {
+            appearance_output_budget
+        } else {
+            output_budget
         };
         if value.ceiling() & !allowed_ceiling != 0
             || !valid_fuel
@@ -210,6 +225,8 @@ impl<'a> report<'a> {
                     || value.edition_length() >= value.image_length()
                     || value.required_services() & !value.ceiling() != 0
                     || value.required_services() != value.granted_services()
+                    || (selected == profile::appearance
+                        && value.required_services() != appearance_authority)
                     || (selected == profile::setup_state
                         && value.required_services() & setup_state_authority == 0)
                     || (selected == profile::setup_completion
@@ -218,7 +235,7 @@ impl<'a> report<'a> {
                     || value.instructions() > value.fuel()
                     || value.line() > value.edition_length()
                     || value.console_calls() > value.instructions()
-                    || value.console_bytes() > output_budget
+                    || value.console_bytes() > maximum_output
                     || value.console_calls() > value.console_bytes()
                     || (value.console_calls() == 0 && value.console_bytes() != 0)
                     || (value.console_calls() != 0 && value.granted_services() & 1 == 0)
@@ -235,7 +252,7 @@ impl<'a> report<'a> {
                 } else {
                     let execution = match selected {
                         profile::scalar => reason::execution(value.reason()),
-                        profile::setup | profile::setup_state => {
+                        profile::setup | profile::setup_state | profile::appearance => {
                             reason::setup_execution(value.reason())
                         }
                         profile::setup_completion => {
@@ -408,6 +425,48 @@ mod tests {
         put32(&mut bytes, offset::fuel, setup_fuel as u32);
         assert!(report::decode_setup_state(&bytes).is_err());
         assert!(report::decode_setup_completion(&bytes).is_err());
+    }
+
+    #[test]
+    fn appearance_reports_check_their_own_output_and_authority_limits() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::returned),
+            (offset::image_length, 23459),
+            (offset::edition_length, 23255),
+            (offset::read_calls, 6),
+            (offset::read_bytes, 23459),
+            (offset::fuel, appearance_fuel as u32),
+            (offset::instructions, 28),
+            (offset::line, 19),
+            (offset::ceiling, 513),
+            (offset::required_services, 513),
+            (offset::granted_services, 513),
+            (offset::console_calls, 1),
+            (offset::console_bytes, 512),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        assert!(report::decode_appearance(&bytes).is_ok());
+        assert!(report::decode_setup_state(&bytes).is_err());
+        assert!(report::decode_setup_completion(&bytes).is_err());
+        for (at, value) in [
+            (offset::console_bytes, 513),
+            (offset::fuel, 2048),
+            (offset::ceiling, 641),
+        ] {
+            let mut altered = bytes;
+            put32(&mut altered, at, value);
+            assert!(report::decode_appearance(&altered).is_err());
+        }
+        for mask in [1, 129, 512] {
+            put32(&mut bytes, offset::required_services, mask);
+            put32(&mut bytes, offset::granted_services, mask);
+            assert!(report::decode_appearance(&bytes).is_err());
+        }
     }
 
     #[test]

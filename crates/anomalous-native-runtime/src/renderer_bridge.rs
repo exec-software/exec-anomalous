@@ -1,15 +1,18 @@
-//! One correlated renderer setup exchange over the opt-in guest bridge.
+//! Correlated setup and appearance requests over the opt-in guest bridge.
 //!
-//! The host adapter names a request; the resulting frame confers no task,
-//! storage or console authority. The guest can choose to launch the scoped
-//! setup service only for the recognized method.
+//! A request names a method and carries no task, storage or console grants.
+//! The guest chooses the scoped service after validating the session frame.
 
 pub const ready: [u8; 8] = *b"ANMRDY01";
 pub const request_bytes: usize = 24;
 pub const maximum_body_bytes: usize = 256;
 const reply_header: usize = 24;
 pub const reply_bytes: usize = reply_header + maximum_body_bytes;
+/// A version-2 session uses one fixed reply width for every method and status.
+pub const maximum_wide_body_bytes: usize = 512;
+pub const wide_reply_bytes: usize = reply_header + maximum_wide_body_bytes;
 pub const setup_get: u32 = 1;
+pub const appearance_get: u32 = 2;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -19,7 +22,8 @@ pub const session_frame_limit: usize = 8;
 
 const request_magic: &[u8; 8] = b"ANMRQ001";
 const reply_magic: &[u8; 8] = b"ANMRS001";
-const version: [u8; 2] = 1u16.to_le_bytes();
+const version: u16 = 1;
+const wide_version: u16 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum error {
@@ -48,7 +52,15 @@ impl request {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, error> {
-        if !valid_header(bytes, request_magic, request_bytes) {
+        Self::decode_for(bytes, version)
+    }
+
+    pub fn decode_v2(bytes: &[u8]) -> Result<Self, error> {
+        Self::decode_for(bytes, wide_version)
+    }
+
+    fn decode_for(bytes: &[u8], expected_version: u16) -> Result<Self, error> {
+        if !valid_header(bytes, request_magic, request_bytes, expected_version) {
             return Err(error::encoding);
         }
         let method = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
@@ -57,8 +69,16 @@ impl request {
     }
 
     pub fn encode(self) -> [u8; request_bytes] {
+        self.encode_for(version)
+    }
+
+    pub fn encode_v2(self) -> [u8; request_bytes] {
+        self.encode_for(wide_version)
+    }
+
+    fn encode_for(self, selected_version: u16) -> [u8; request_bytes] {
         let mut bytes = [0; request_bytes];
-        put_header(&mut bytes, request_magic);
+        put_header(&mut bytes, request_magic, selected_version);
         bytes[12..16].copy_from_slice(&self.method.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.id.to_le_bytes());
         bytes
@@ -107,6 +127,7 @@ impl status {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum session_action {
     setup_get { id: u64 },
+    appearance_get { id: u64 },
     reply { id: u64, status: status },
 }
 
@@ -116,16 +137,31 @@ pub enum session_action {
 pub struct session {
     last_id: u64,
     remaining: usize,
+    protocol: u16,
 }
 
 impl session {
     /// Only an explicit first-frame open opts into a session. The controller
     /// sends the empty `session_opened` reply with the opening ID.
     pub fn open(request: request) -> Option<Self> {
+        Self::open_for(request, version)
+    }
+
+    /// Enter v2 only after decoding an explicit v2 opening frame.
+    pub fn open_v2(request: request) -> Option<Self> {
+        Self::open_for(request, wide_version)
+    }
+
+    fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
+            protocol,
             last_id: request.id(),
             remaining: session_frame_limit,
         })
+    }
+
+    pub const fn is_v2(&self) -> bool {
+        self.protocol == wide_version
     }
 
     pub const fn is_closed(&self) -> bool {
@@ -140,7 +176,7 @@ impl session {
     /// reply. Once closed or exhausted, further frames have no action.
     pub fn accept(&mut self, bytes: &[u8]) -> Option<session_action> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let Ok(request) = request::decode(bytes) else {
+        let Ok(request) = request::decode_for(bytes, self.protocol) else {
             return Some(session_action::reply {
                 id: 0,
                 status: status::bad_request,
@@ -156,6 +192,7 @@ impl session {
         self.last_id = id;
         Some(match request.method() {
             setup_get => session_action::setup_get { id },
+            appearance_get if self.is_v2() => session_action::appearance_get { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -171,40 +208,57 @@ impl session {
     }
 }
 
+/// The two reply types keep the maximum body and the encoded width paired.
+pub type reply<'a> = reply_frame<'a, reply_bytes>;
+pub type wide_reply<'a> = reply_frame<'a, wide_reply_bytes>;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct reply<'a> {
+pub struct reply_frame<'a, const width: usize> {
     id: u64,
     status: status,
     body: &'a [u8],
 }
 
-impl<'a> reply<'a> {
+impl<'a, const width: usize> reply_frame<'a, width> {
+    const fn protocol() -> Result<u16, error> {
+        match width {
+            reply_bytes => Ok(version),
+            wide_reply_bytes => Ok(wide_version),
+            _ => Err(error::encoding),
+        }
+    }
+
     pub fn try_new(id: u64, status: status, body: &'a [u8]) -> Result<Self, error> {
+        Self::protocol()?;
         if (status == status::bad_request) != (id == 0) {
             return Err(error::identity);
         }
-        if body.len() > maximum_body_bytes || (status == status::ok) == body.is_empty() {
+        if body.len() > width - reply_header || (status == status::ok) == body.is_empty() {
             return Err(error::body);
         }
         Ok(Self { id, status, body })
     }
 
     pub fn decode(bytes: &'a [u8]) -> Result<Self, error> {
-        if !valid_header(bytes, reply_magic, reply_bytes) {
+        if !valid_header(bytes, reply_magic, width, Self::protocol()?) {
             return Err(error::encoding);
         }
         let status = status::decode(u16::from_le_bytes(bytes[12..14].try_into().unwrap()))?;
         let length = usize::from(u16::from_le_bytes(bytes[14..16].try_into().unwrap()));
         let id = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
-        if length > maximum_body_bytes || bytes[reply_header + length..].iter().any(|&b| b != 0) {
+        if length > width - reply_header || bytes[reply_header + length..].iter().any(|&b| b != 0) {
             return Err(error::encoding);
         }
         Self::try_new(id, status, &bytes[reply_header..reply_header + length])
     }
 
-    pub fn encode(self) -> [u8; reply_bytes] {
-        let mut bytes = [0; reply_bytes];
-        put_header(&mut bytes, reply_magic);
+    pub fn encode(self) -> [u8; width] {
+        let mut bytes = [0; width];
+        put_header(
+            &mut bytes,
+            reply_magic,
+            Self::protocol().expect("validated reply width"),
+        );
         bytes[12..14].copy_from_slice(&(self.status as u16).to_le_bytes());
         bytes[14..16].copy_from_slice(&(self.body.len() as u16).to_le_bytes());
         bytes[16..24].copy_from_slice(&self.id.to_le_bytes());
@@ -225,23 +279,90 @@ impl<'a> reply<'a> {
     }
 }
 
-fn valid_header(bytes: &[u8], magic: &[u8; 8], length: usize) -> bool {
+fn valid_header(bytes: &[u8], magic: &[u8; 8], length: usize, protocol: u16) -> bool {
     bytes.len() == length
         && &bytes[..8] == magic
-        && bytes[8..10] == version
+        && bytes[8..10] == protocol.to_le_bytes()
         && bytes[10..12] == (length as u16).to_le_bytes()
 }
 
-fn put_header(bytes: &mut [u8], magic: &[u8; 8]) {
+fn put_header(bytes: &mut [u8], magic: &[u8; 8], protocol: u16) {
     let length = bytes.len() as u16;
     bytes[..8].copy_from_slice(magic);
-    bytes[8..10].copy_from_slice(&version);
+    bytes[8..10].copy_from_slice(&protocol.to_le_bytes());
     bytes[10..12].copy_from_slice(&length.to_le_bytes());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_bind_the_version_before_dispatch_and_ordering() {
+        let opening = request::try_new(12, open_session).unwrap();
+        let encoded = opening.encode_v2();
+        assert_eq!(&encoded[..12], b"ANMRQ001\x02\x00\x18\x00");
+        assert!(request::decode(&encoded).is_err());
+        assert!(request::decode_v2(&opening.encode()).is_err());
+        let mut wide = session::open_v2(request::decode_v2(&encoded).unwrap()).unwrap();
+        let mut legacy = session::open(opening).unwrap();
+        let get = request::try_new(13, appearance_get).unwrap();
+        assert_eq!(
+            legacy.accept(&get.encode()),
+            Some(session_action::reply {
+                id: 13,
+                status: status::unsupported
+            })
+        );
+        assert_eq!(
+            wide.accept(&get.encode()),
+            Some(session_action::reply {
+                id: 0,
+                status: status::bad_request
+            })
+        );
+        assert_eq!(
+            wide.accept(&get.encode_v2()),
+            Some(session_action::appearance_get { id: 13 })
+        );
+        let setup = request::try_new(14, setup_get).unwrap();
+        assert_eq!(
+            wide.accept(&setup.encode_v2()),
+            Some(session_action::setup_get { id: 14 })
+        );
+        assert_eq!(
+            wide.accept(&get.encode_v2()),
+            Some(session_action::reply {
+                id: 13,
+                status: status::stale_request
+            })
+        );
+    }
+
+    #[test]
+    fn wide_replies_preserve_the_bound_and_refuse_cross_version_decoding() {
+        let body = [b'x'; maximum_wide_body_bytes];
+        let full = wide_reply::try_new(19, status::ok, &body).unwrap();
+        let encoded = full.encode();
+        assert_eq!(&encoded[..16], b"ANMRS001\x02\x00\x18\x02\x00\x00\x00\x02");
+        assert_eq!(wide_reply::decode(&encoded), Ok(full));
+        assert_eq!(reply::decode(&encoded), Err(error::encoding));
+        assert_eq!(reply::try_new(19, status::ok, &body), Err(error::body));
+        assert_eq!(
+            wide_reply::try_new(19, status::ok, &[0; 513]),
+            Err(error::body)
+        );
+        let mut malformed = wide_reply::try_new(19, status::ok, &body[..318])
+            .unwrap()
+            .encode();
+        malformed[535] = 1;
+        assert_eq!(wide_reply::decode(&malformed), Err(error::encoding));
+        malformed[535] = 0;
+        malformed[8] = 1;
+        assert_eq!(wide_reply::decode(&malformed), Err(error::encoding));
+        let legacy = reply::try_new(20, status::session_opened, &[]).unwrap();
+        assert_eq!(wide_reply::decode(&legacy.encode()), Err(error::encoding));
+    }
 
     fn frame(id: u64, method: u32) -> [u8; request_bytes] {
         request::try_new(id, method).unwrap().encode()

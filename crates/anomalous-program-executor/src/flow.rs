@@ -13,6 +13,8 @@ use super::{
 #[cfg(not(target_os = "none"))]
 use anomalous_program_flow::file_time_form;
 use anomalous_program_flow::{admitted_program, kind, maximum_global_slots, operation, program};
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+use anomalous_program_flow::{preference_kind, preference_response};
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 use anomalous_program_manifest::authority;
 
@@ -112,6 +114,43 @@ pub trait setup_completion_provider: setup_state_provider {
     ) -> Result<(), setup_commit_error>;
 }
 
+/// Preference reads and renderer replies use independent fixed size bounds.
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub const maximum_preference_state_bytes: usize = 4096;
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub const maximum_preference_output_bytes: usize = 512;
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub struct preference_state_request {
+    edition_identity: [u8; 32],
+    preference: preference_kind,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+impl preference_state_request {
+    pub const fn edition_identity(&self) -> [u8; 32] {
+        self.edition_identity
+    }
+
+    pub const fn preference(&self) -> preference_kind {
+        self.preference
+    }
+
+    pub const fn sequence(&self) -> usize {
+        1
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub trait preference_state_provider {
+    /// Return a complete present snapshot (including length zero) or absence.
+    fn read(
+        &mut self,
+        request: preference_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, super::service_error>;
+}
+
 /// Program-owned scalar allocation descriptors are charged for a full run.
 #[cfg(not(target_os = "none"))]
 pub const maximum_memory_allocations: usize = 128;
@@ -179,6 +218,8 @@ pub(crate) struct services<'a, S> {
     setup_state: Option<&'a mut dyn setup_state_provider>,
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     setup_completion: Option<&'a mut dyn setup_completion_provider>,
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    preference_state: Option<&'a mut dyn preference_state_provider>,
 }
 
 impl<'a, S> services<'a, S> {
@@ -197,6 +238,8 @@ impl<'a, S> services<'a, S> {
             setup_state: None,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             setup_completion: None,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            preference_state: None,
         }
     }
 
@@ -651,6 +694,8 @@ impl<'a> execution_workspace<'a> {
             mut setup_state,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             mut setup_completion,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            mut preference_state,
         } = services;
         #[cfg(not(target_os = "none"))]
         let (mut clock_reads, mut last_clock_sample) = (0, None);
@@ -663,6 +708,8 @@ impl<'a> execution_workspace<'a> {
         #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
         let (mut setup_read_attempted, mut setup_clock_attempted, mut setup_commit_attempted) =
             (false, false, false);
+        #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+        let mut appearance_default_initialized = false;
         loop {
             let current = self.current()?;
             let function = program
@@ -1088,6 +1135,46 @@ impl<'a> execution_workspace<'a> {
                     let payload = snapshot.map(value::computed_text);
                     let name = if payload.is_some() { "Some" } else { "None" };
                     self.push(setup_variant(program, layout, name, payload)?)?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::preference_read { layout, preference } => {
+                    if granted & preference.required_service() == 0 {
+                        return Err(error::authority);
+                    }
+                    if self.depth == maximum_values {
+                        return Err(error::stack_limit);
+                    }
+                    let provider = preference_state.take().ok_or(error::service)?;
+                    let snapshot = read_preference_state(
+                        provider,
+                        preference_state_request {
+                            edition_identity: identity,
+                            preference,
+                        },
+                        &mut self.text,
+                    )?;
+                    let payload = snapshot.map(value::computed_text);
+                    let name = if payload.is_some() { "Some" } else { "None" };
+                    self.push(setup_variant(program, layout, name, payload)?)?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::initialize_appearance_default => {
+                    if !matches!(self.pop()?, value::text(_)) {
+                        return Err(error::invalid_state);
+                    }
+                    appearance_default_initialized = true;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                operation::load_appearance_default(index) => {
+                    if !appearance_default_initialized {
+                        return Err(error::global_uninitialized);
+                    }
+                    let text = program
+                        .constants()
+                        .get(index)
+                        .ok_or(error::invalid_state)?
+                        .escaped;
+                    self.push(value::text(text))?;
                 }
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                 operation::setup_clock_read => {
@@ -1797,6 +1884,45 @@ pub fn execute_with_setup_completion<'a>(
     )
 }
 
+/// Execute an admitted read-only renderer preference query with its object
+/// provider and its own output bound.
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub fn execute_with_preference_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    if admitted.profile() != preference_response::appearance::derivation_profile {
+        return execution {
+            outcome: Err(error::authority),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    if budget.output_bytes > maximum_preference_output_bytes {
+        return execution {
+            outcome: Err(error::invalid_limits),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            ..services::console(sink)
+        },
+    )
+}
+
 #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
 fn setup_variant<'a>(
     program: &program<'a>,
@@ -1862,6 +1988,24 @@ fn read_setup_state(
             let raw = bytes.get(..length).ok_or(error::service)?;
             // NIL's file adapter preserves bytes. The consuming JSON parser
             // owns encoding validation and its typed malformed-state result.
+            text.copy_bytes(raw)
+        })
+        .transpose()
+}
+
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+fn read_preference_state(
+    provider: &mut dyn preference_state_provider,
+    request: preference_state_request,
+    text: &mut text_arena,
+) -> Result<Option<text_span>, error> {
+    let mut bytes = [0; maximum_preference_state_bytes];
+    let length = provider
+        .read(request, &mut bytes)
+        .map_err(|_| error::service)?;
+    length
+        .map(|length| {
+            let raw = bytes.get(..length).ok_or(error::service)?;
             text.copy_bytes(raw)
         })
         .transpose()

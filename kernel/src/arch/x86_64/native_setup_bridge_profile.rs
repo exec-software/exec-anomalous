@@ -16,6 +16,15 @@ use anomalous_native_runtime::{
     validate_console_text,
 };
 
+#[cfg(feature = "native_renderer_preferences_test")]
+#[path = "native_renderer_appearance.rs"]
+mod appearance;
+
+#[cfg(not(feature = "native_renderer_preferences_test"))]
+const reply_capacity: usize = maximum_body_bytes;
+#[cfg(feature = "native_renderer_preferences_test")]
+const reply_capacity: usize = renderer_bridge::maximum_wide_body_bytes;
+
 pub(super) const arena_bytes: u64 = 1_310_720;
 pub(super) const stack_bytes: u64 = 1_048_576;
 pub(super) const expected_data_frames: usize =
@@ -25,11 +34,10 @@ const extent_start: u64 = 8;
 const read_trace: u64 = 0x12345;
 const sector_read_mask: u64 = (1 << extent_sectors) - 1;
 const count: usize = 2;
-const fuel: u64 = 2048;
-const edition_length: u64 = 42_471;
-const edition_reads: u64 = edition_length.div_ceil(paging::page_size);
-const denied_ceiling: u64 = 0x80;
-const full_ceiling: u64 = 0x81;
+const setup_fuel: u64 = 2048;
+const setup_edition_length: u64 = 42_471;
+const setup_denied_ceiling: u64 = 0x80;
+const setup_full_ceiling: u64 = 0x81;
 
 pub(super) fn scenario(index: usize) -> scenario_profile {
     scenario_profile {
@@ -44,7 +52,7 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
                 setup_grants
             },
         edition_handle: 0x41 + index as u64,
-        edition_length,
+        edition_length: setup_edition_length,
         arguments: b"fuel=2048",
         source_fnv: 0xfe65c66cdac715b0,
         source_name: b"opt/anomalous-renderer-setup",
@@ -52,24 +60,36 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum route {
+    setup,
+    #[cfg(feature = "native_renderer_preferences_test")]
+    appearance,
+}
+
 pub(super) struct boot_context {
-    device: device,
+    device: Option<device>,
     first_launch: usize,
+    route: route,
 }
 
 impl boot_context {
     pub(super) fn scenario(&self, index: usize) -> scenario_profile {
-        launch_scenario(index, self.first_launch)
+        launch_scenario(index, self.first_launch, self.route)
     }
 }
 
-fn launch_scenario(index: usize, first_launch: usize) -> scenario_profile {
+fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_profile {
     // The handles are local to this boot's controller and never come from
     // renderer-supplied IDs. A bounded launch pair stays in disjoint ranges.
     if first_launch >= session_frame_limit * count || !first_launch.is_multiple_of(count) {
         fail("setup_bridge_launch_ordinal");
     }
-    let mut selected = scenario(index);
+    let mut selected = match route {
+        route::setup => scenario(index),
+        #[cfg(feature = "native_renderer_preferences_test")]
+        route::appearance => appearance::scenario(index),
+    };
     selected.edition_handle += first_launch as u64;
     selected.state_handle = selected
         .state_handle
@@ -86,7 +106,9 @@ pub(super) struct observation {
     reply_attempts: u64,
     rejected: u64,
     body_length: usize,
-    body: [u8; maximum_body_bytes],
+    body: [u8; reply_capacity],
+    #[cfg(feature = "native_renderer_preferences_test")]
+    appearance: appearance::observation,
 }
 
 impl Default for observation {
@@ -99,7 +121,9 @@ impl Default for observation {
             reply_attempts: 0,
             rejected: 0,
             body_length: 0,
-            body: [0; maximum_body_bytes],
+            body: [0; reply_capacity],
+            #[cfg(feature = "native_renderer_preferences_test")]
+            appearance: appearance::observation::default(),
         }
     }
 }
@@ -124,6 +148,10 @@ pub(super) struct binding {
     sector_page: u64,
     reply_address: u64,
     device: *mut device,
+    #[cfg(feature = "native_renderer_preferences_test")]
+    route: route,
+    #[cfg(feature = "native_renderer_preferences_test")]
+    appearance: Option<appearance::snapshot>,
     seen: observation,
 }
 
@@ -136,10 +164,22 @@ impl binding {
         Self {
             owner,
             handle: selected.state_handle,
-            grants: selected.granted_services & setup_grants,
+            grants: selected.granted_services & !service::file_read,
             sector_page: selected.base + arena_bytes - paging::page_size,
             reply_address: selected.base + console_scratch_offset as u64,
-            device: ptr::addr_of_mut!(context.device),
+            device: if context.route == route::setup {
+                context
+                    .device
+                    .as_mut()
+                    .map_or(ptr::null_mut(), ptr::from_mut)
+            } else {
+                ptr::null_mut()
+            },
+            #[cfg(feature = "native_renderer_preferences_test")]
+            route: context.route,
+            #[cfg(feature = "native_renderer_preferences_test")]
+            appearance: (selected.granted_services & service::appearance_state_read != 0)
+                .then(appearance::snapshot::capture),
             seen: observation::default(),
         }
     }
@@ -148,6 +188,13 @@ impl binding {
         self.handle = None;
         self.grants = 0;
         self.device = ptr::null_mut();
+        #[cfg(feature = "native_renderer_preferences_test")]
+        {
+            if let Some(snapshot) = &mut self.appearance {
+                snapshot.clear();
+            }
+            self.appearance = None;
+        }
     }
 
     pub(super) fn observation(&mut self) -> observation {
@@ -165,9 +212,22 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
             state.completion.seen.reply_attempts += 1;
             stage_reply(state, frame)
         }
+        #[cfg(feature = "native_renderer_preferences_test")]
+        anomalous_native_runtime::program_appearance_state_read_operation => {
+            state.completion.seen.appearance.attempts += 1;
+            appearance::read(state, frame)
+        }
         _ => Err(program_status::invalid),
     };
     match result {
+        #[cfg(feature = "native_renderer_preferences_test")]
+        Ok((sequence, 0))
+            if frame.accumulator
+                == anomalous_native_runtime::program_appearance_state_read_operation
+                && appearance::absent(state) =>
+        {
+            (program_status::absent, sequence, 0)
+        }
         Ok((sequence, length)) => (program_status::ok, sequence, length),
         Err(status) => {
             state.completion.seen.rejected += 1;
@@ -178,7 +238,7 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
 
 fn authorize(state: &program, frame: scheduler_frame, required: u64) -> Result<(), u64> {
     let scope = &state.completion;
-    if scope.device.is_null() {
+    if scope.handle.is_none() {
         return Err(program_status::closed);
     }
     if scope.owner != state.identity
@@ -222,7 +282,9 @@ fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64
     // SAFETY: Only this authenticated live scope can borrow the controller's
     // unique device. The sole BSP suspends its controller with IF clear and
     // NMI masked while the gate and retained current-task copy run.
-    let io = unsafe { &mut *scope.device }.read_sector(relative, &mut scratch);
+    let io = unsafe { scope.device.as_mut() }
+        .ok_or(program_status::closed)?
+        .read_sector(relative, &mut scratch);
     if io.is_ok() {
         state
             .execution
@@ -247,10 +309,17 @@ fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64
 fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
     authorize(state, frame, service::renderer_reply_write)?;
     let scope = &mut state.completion;
+    let (capacity, read_complete) = (maximum_body_bytes, scope.seen.read_complete());
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let (capacity, read_complete) = if scope.route == route::appearance {
+        (reply_capacity, scope.seen.appearance.complete())
+    } else {
+        (capacity, read_complete)
+    };
     if frame.counter != 1
-        || !(1..=maximum_body_bytes as u64).contains(&frame.data)
+        || !(1..=capacity as u64).contains(&frame.data)
         || scope.seen.reply_attempts != 1
-        || !scope.seen.read_complete()
+        || !read_complete
     {
         return Err(program_status::invalid);
     }
@@ -287,7 +356,16 @@ fn scrub(bytes: &mut [u8]) {
     }
 }
 
-pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
+fn decode_report(bytes: &[u8; report_bytes], route: route) -> report<'_> {
+    match route {
+        route::setup => report::decode_setup_state(bytes),
+        #[cfg(feature = "native_renderer_preferences_test")]
+        route::appearance => report::decode_appearance(bytes),
+    }
+    .unwrap_or_else(|_| fail("setup_bridge_report_encoding"))
+}
+
+pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) {
     let mut bytes = [0; report_bytes];
     for (word, chunk) in bytes.chunks_exact_mut(8).enumerate() {
         chunk.copy_from_slice(
@@ -298,10 +376,44 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
                 .to_le_bytes(),
         );
     }
-    let value =
-        report::decode_setup_state(&bytes).unwrap_or_else(|_| fail("setup_bridge_report_encoding"));
-    let selected = scenario(state.scenario);
     let scope = &state.completion;
+    #[cfg(not(feature = "native_renderer_preferences_test"))]
+    let route = route::setup;
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let route = scope.route;
+    let value = decode_report(&bytes, route);
+    let selected = launch_scenario(state.scenario, 0, route);
+    let edition_length = selected.edition_length;
+    let edition_reads = edition_length.div_ceil(paging::page_size);
+    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) = (
+        setup_full_ceiling,
+        setup_denied_ceiling,
+        setup_fuel,
+        scope.seen.read_complete(),
+        scope.seen.sector_attempts,
+    );
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) =
+        if route == route::appearance {
+            if scope.appearance.is_some() || scope.seen.sector_attempts != 0 {
+                fail("appearance_scope_evidence");
+            }
+            (
+                appearance::full_ceiling,
+                appearance::denied_ceiling,
+                anomalous_native_runtime::execution_report::appearance_fuel,
+                scope.seen.appearance.complete(),
+                scope.seen.appearance.attempts,
+            )
+        } else {
+            (
+                full_ceiling,
+                denied_ceiling,
+                fuel,
+                read_complete,
+                state_attempts,
+            )
+        };
     let seen = &scope.seen;
     let ceiling = if state.scenario == 0 {
         if *seen != observation::default()
@@ -317,7 +429,7 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
         }
         match value.status() {
             status::returned if value.result() == Some(0) => {
-                if !seen.read_complete()
+                if !read_complete
                     || seen.reply_attempts != 1
                     || seen.staged() != 1
                     || seen.rejected != 0
@@ -326,7 +438,17 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
                     fail("setup_bridge_success_report");
                 }
             }
-            status::returned | status::execution_refused if seen.staged() == 0 => {}
+            status::returned | status::execution_refused if seen.staged() == 0 => {
+                #[cfg(feature = "native_renderer_preferences_test")]
+                if route == route::appearance
+                    && (!matches!(value.result(), Some(42 | 43))
+                        || !read_complete
+                        || seen.reply_attempts != 0
+                        || seen.rejected != 0)
+                {
+                    fail("appearance_failure_report");
+                }
+            }
             _ => fail("setup_bridge_admitted_report"),
         }
         full_ceiling
@@ -337,7 +459,7 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
         || value.image_length() != edition_length
         || value.read_calls() != edition_reads
         || value.read_bytes() != edition_length
-        || state.calls != edition_reads + seen.sector_attempts + seen.reply_attempts + 2
+        || state.calls != edition_reads + state_attempts + seen.reply_attempts + 2
         || state.exits != 1
         || state.invalid != 0
         || value.console_calls() != seen.staged()
@@ -364,17 +486,26 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
     {
         fail("setup_bridge_transport_evidence");
     }
-    let first_nonzero = (0..stack_bytes)
-        .step_by(8)
-        .find(|&offset| {
-            state
-                .execution
-                .read_stack(0, offset)
-                .unwrap_or_else(|| fail("setup_bridge_stack_readback"))
-                != 0
-        })
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let touched = state
+        .execution
+        .bridge_stack_touched()
         .unwrap_or_else(|| fail("setup_bridge_stack_evidence"));
-    (bytes, stack_bytes - first_nonzero)
+    #[cfg(not(feature = "native_renderer_preferences_test"))]
+    let touched = {
+        let first_nonzero = (0..stack_bytes)
+            .step_by(8)
+            .find(|&offset| {
+                state
+                    .execution
+                    .read_stack(0, offset)
+                    .unwrap_or_else(|| fail("setup_bridge_stack_readback"))
+                    != 0
+            })
+            .unwrap_or_else(|| fail("setup_bridge_stack_evidence"));
+        stack_bytes - first_nonzero
+    };
+    (bytes, touched)
 }
 
 struct controller {
@@ -382,8 +513,9 @@ struct controller {
     kernel_cr3: u64,
     bootstrap_stack: u64,
     initial: frame_accounting,
-    context: Option<boot_context>,
+    context: boot_context,
     launches: usize,
+    wide: bool,
 }
 
 struct exchange {
@@ -402,22 +534,43 @@ impl controller {
     ) -> wire_status {
         let exchange { method, id, status } = request;
         let first_launch = self.launches;
+        let route = match method {
+            #[cfg(feature = "native_renderer_preferences_test")]
+            renderer_bridge::appearance_get => route::appearance,
+            _ => route::setup,
+        };
+        #[cfg(feature = "native_renderer_preferences_test")]
+        let status =
+            if status == wire_status::ok && route == route::appearance && !appearance::supplied() {
+                wire_status::unsupported
+            } else {
+                status
+            };
         let can_run = status == wire_status::ok
-            && self
-                .context
-                .as_ref()
-                .is_none_or(|context| !context.device.is_poisoned());
+            && match route {
+                route::setup => self
+                    .context
+                    .device
+                    .as_ref()
+                    .is_none_or(|device| !device.is_poisoned()),
+                #[cfg(feature = "native_renderer_preferences_test")]
+                route::appearance => true,
+            };
         emit_ready(serial, self.initial, method, id, status, can_run);
-        let mut records = can_run.then(|| self.run_setup());
+        let mut records = can_run.then(|| self.run_query(route));
         if !in_session {
             mask_final_interrupts();
         }
         if let Some(records) = &records {
             for (index, record) in records.iter().enumerate() {
-                emit_scenario(serial, method, id, index, record);
+                emit_scenario(serial, method, id, index, record, route);
+                #[cfg(feature = "native_renderer_preferences_test")]
+                if route == route::appearance {
+                    appearance::emit(serial, id, index, record.completion.appearance);
+                }
             }
             if in_session {
-                emit_session_grants(serial, id, first_launch);
+                emit_session_grants(serial, id, first_launch, route);
             }
         }
         let accepted = records.as_ref().map(|records| &records[1].completion);
@@ -429,7 +582,7 @@ impl controller {
         };
         // run_program has verified the terminal report, withdrawn mappings,
         // restored bootstrap ownership and revoked all task authority.
-        send_reply(bridge, id, status, body);
+        send_reply(bridge, id, status, body, self.wide);
         emit_passed(serial, method, id, status, records.as_ref());
         if let Some(records) = &mut records {
             scrub(&mut records[1].completion.body);
@@ -437,12 +590,20 @@ impl controller {
         status
     }
 
-    fn run_setup(&mut self) -> [program_record; count] {
-        let context = self.context.get_or_insert_with(acquire_device);
+    fn run_query(&mut self, route: route) -> [program_record; count] {
+        let context = &mut self.context;
+        context.route = route;
+        if route == route::setup {
+            context.device.get_or_insert_with(acquire_device);
+        }
         context.first_launch = self.launches;
         let mut vendor = None;
         let records = core::array::from_fn(|index| {
-            let before = context.device.counters();
+            let before = context
+                .device
+                .as_ref()
+                .map(device::counters)
+                .unwrap_or_default();
             let (observed_vendor, record) = run_program(
                 self.image,
                 index,
@@ -451,13 +612,19 @@ impl controller {
                 self.initial,
                 context,
             );
-            let after = context.device.counters();
+            let after = context
+                .device
+                .as_ref()
+                .map(device::counters)
+                .unwrap_or_default();
             let seen = &record.completion;
             if (index == 0 && before != after)
                 || after.sectors_read.checked_sub(before.sectors_read) != Some(seen.sector_reads)
                 || after.sectors_written != before.sectors_written
                 || after.flushes != before.flushes
-                || (context.device.is_poisoned() && seen.staged() != 0)
+                || (route == route::setup
+                    && context.device.as_ref().is_some_and(device::is_poisoned)
+                    && seen.staged() != 0)
             {
                 fail("setup_bridge_device_evidence");
             }
@@ -489,10 +656,30 @@ pub(super) fn run(
         kernel_cr3,
         bootstrap_stack,
         initial,
-        context: None,
+        context: boot_context {
+            device: None,
+            first_launch: 0,
+            route: route::setup,
+        },
         launches: 0,
+        wide: false,
     };
-    let first = renderer_bridge::request::decode(&receive_request(&mut bridge));
+    let first_frame = receive_request(&mut bridge);
+    #[cfg(feature = "native_renderer_preferences_test")]
+    if let Ok(request) = renderer_bridge::request::decode_v2(&first_frame)
+        && let Some(session) = session::open_v2(request)
+    {
+        controller.wide = true;
+        run_session(
+            &mut controller,
+            &mut bridge,
+            &mut serial,
+            request.id(),
+            session,
+        );
+        finish_boot();
+    }
+    let first = renderer_bridge::request::decode(&first_frame);
     if let Ok(request) = first
         && let Some(session) = session::open(request)
     {
@@ -522,6 +709,10 @@ pub(super) fn run(
         );
         controller.exchange(&mut bridge, &mut serial, request, false);
     }
+    finish_boot()
+}
+
+fn finish_boot() -> ! {
     super::super::super::qemu_exit_success();
     super::super::super::halt_forever()
 }
@@ -538,9 +729,17 @@ fn run_session(
         r#"{{"schema":1,"event":"{event_prefix}.session_opened","level":"info","request_id":{open_id},"reply_status":{},"frame_limit":{session_frame_limit}}}"#,
         wire_status::session_opened as u16,
     );
-    send_reply(bridge, open_id, wire_status::session_opened, &[]);
+    send_reply(
+        bridge,
+        open_id,
+        wire_status::session_opened,
+        &[],
+        controller.wide,
+    );
     let mut frames = 0;
     let mut setup_requests = 0;
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let mut appearance_requests = 0;
     let mut reply_publications = 0;
     let (id, termination) = loop {
         let frame = receive_request(bridge);
@@ -557,16 +756,43 @@ fn run_session(
                     status: wire_status::ok,
                 }
             }
+            session_action::appearance_get { id } => {
+                #[cfg(feature = "native_renderer_preferences_test")]
+                {
+                    appearance_requests += 1;
+                    exchange {
+                        method: renderer_bridge::appearance_get,
+                        id,
+                        status: wire_status::ok,
+                    }
+                }
+                #[cfg(not(feature = "native_renderer_preferences_test"))]
+                exchange {
+                    method: renderer_bridge::appearance_get,
+                    id,
+                    status: wire_status::unsupported,
+                }
+            }
             session_action::reply {
                 id,
                 status: wire_status::session_closed,
             } => {
-                send_reply(bridge, id, wire_status::session_closed, &[]);
+                send_reply(
+                    bridge,
+                    id,
+                    wire_status::session_closed,
+                    &[],
+                    controller.wide,
+                );
                 break (id, "closed");
             }
             session_action::reply { id, status } => {
-                let method = renderer_bridge::request::decode(&frame)
-                    .map_or(0, renderer_bridge::request::method);
+                let decoded = if controller.wide {
+                    renderer_bridge::request::decode_v2(&frame)
+                } else {
+                    renderer_bridge::request::decode(&frame)
+                };
+                let method = decoded.map_or(0, renderer_bridge::request::method);
                 exchange { method, id, status }
             }
         };
@@ -578,23 +804,25 @@ fn run_session(
         }
     };
     mask_final_interrupts();
-    let device = controller
-        .context
-        .as_ref()
-        .map(|context| context.device.counters());
+    let device = controller.context.device.as_ref().map(device::counters);
     let device_identifications = usize::from(device.is_some());
     let counters = device.unwrap_or_default();
     if counters.sectors_written != 0 || counters.flushes != 0 {
         fail("setup_bridge_session_device_evidence");
     }
-    let _ = writeln!(
+    let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"{event_prefix}.session_end","level":"info","request_id":{id},"termination":"{termination}","frames":{frames},"setup_requests":{setup_requests},"program_tasks":{},"device_identifications":{device_identifications},"sector_reads":{},"sector_writes":{},"sector_flushes":{},"reply_publications":{reply_publications},"resources_restored":true,"authority_revoked":true}}"#,
+        r#"{{"schema":1,"event":"{event_prefix}.session_end","level":"info","request_id":{id},"termination":"{termination}","frames":{frames},"setup_requests":{setup_requests},"program_tasks":{},"device_identifications":{device_identifications},"sector_reads":{},"sector_writes":{},"sector_flushes":{},"reply_publications":{reply_publications},"resources_restored":true,"authority_revoked":true"#,
         controller.launches, counters.sectors_read, counters.sectors_written, counters.flushes,
     );
+    #[cfg(feature = "native_renderer_preferences_test")]
+    if controller.wide {
+        let _ = write!(serial, r#","appearance_requests":{appearance_requests}"#);
+    }
+    let _ = writeln!(serial, "}}");
 }
 
-fn acquire_device() -> boot_context {
+fn acquire_device() -> device {
     // SAFETY: The BSP is alone in the boot proof. The runner attaches a
     // disposable extent on the dedicated secondary-master channel.
     let mut device = unsafe { device::acquire(extent_start) }
@@ -605,10 +833,7 @@ fn acquire_device() -> boot_context {
     if geometry.logical_sector_bytes != sector_bytes as u64 || device.geometry() != Some(geometry) {
         fail("setup_bridge_device_identity");
     }
-    boot_context {
-        device,
-        first_launch: 0,
-    }
+    device
 }
 
 fn receive_request(bridge: &mut serial_port) -> [u8; renderer_bridge::request_bytes] {
@@ -619,7 +844,15 @@ fn receive_request(bridge: &mut serial_port) -> [u8; renderer_bridge::request_by
     frame
 }
 
-fn send_reply(bridge: &mut serial_port, id: u64, status: wire_status, body: &[u8]) {
+fn send_reply(bridge: &mut serial_port, id: u64, status: wire_status, body: &[u8], wide: bool) {
+    if wide {
+        let mut reply = renderer_bridge::wide_reply::try_new(id, status, body)
+            .unwrap_or_else(|_| fail("appearance_bridge_reply_encoding"))
+            .encode();
+        bridge.send_raw(&reply).unwrap_or_else(|error| fail(error));
+        scrub(&mut reply);
+        return;
+    }
     let mut reply = renderer_bridge::reply::try_new(id, status, body)
         .unwrap_or_else(|_| fail("setup_bridge_reply_encoding"))
         .encode();
@@ -634,9 +867,9 @@ fn mask_final_interrupts() {
     }
 }
 
-fn emit_session_grants(serial: &mut serial_port, id: u64, first_launch: usize) {
-    let denied = launch_scenario(0, first_launch);
-    let accepted = launch_scenario(1, first_launch);
+fn emit_session_grants(serial: &mut serial_port, id: u64, first_launch: usize, route: route) {
+    let denied = launch_scenario(0, first_launch, route);
+    let accepted = launch_scenario(1, first_launch, route);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"{event_prefix}.session_grants","level":"info","request_id":{id},"first_launch":{first_launch},"denied_edition_handle":{},"denied_state_handle":{},"accepted_edition_handle":{},"accepted_state_handle":{}}}"#,
@@ -685,7 +918,10 @@ fn emit_passed(
         r#"{{"schema":1,"event":"{event_prefix}.passed","level":"info","method":{method},"request_id":{id},"reply_status":{},"reply_bytes":{},"program_tasks":{tasks},"editions_executed":{admission_refused},"admission_refused":{admission_refused},"edition_reads":{},"sector_reads":{},"sector_writes":0,"sector_flushes":0,"reply_attempts":{},"replies_staged":{},"reply_publications":{},"resources_restored":true,"authority_revoked":true}}"#,
         status as u16,
         seen.map_or(0, |seen| seen.body_length),
-        tasks as u64 * edition_reads,
+        records.map_or(0, |records| records
+            .iter()
+            .map(|record| record.edition_reads)
+            .sum()),
         seen.map_or(0, |seen| seen.sector_reads),
         seen.map_or(0, |seen| seen.reply_attempts),
         seen.map_or(0, observation::staged),
@@ -699,12 +935,13 @@ fn emit_scenario(
     id: u64,
     index: usize,
     record: &program_record,
+    route: route,
 ) {
-    if record.granted != record.stated || record.granted[2] != scenario(index).granted_services {
+    let selected = launch_scenario(index, 0, route);
+    if record.granted != record.stated || record.granted[2] != selected.granted_services {
         fail("setup_bridge_grants_evidence");
     }
-    let value = report::decode_setup_state(&record.report)
-        .unwrap_or_else(|_| fail("setup_bridge_record_encoding"));
+    let value = decode_report(&record.report, route);
     let (status, reason) = match value.status() {
         status::admission_refused => ("admission_refused", "manifest_ceiling"),
         status::returned => ("returned", "none"),
@@ -717,7 +954,7 @@ fn emit_scenario(
     let _ = write!(
         serial,
         r#"{{"schema":1,"event":"{event_prefix}.scenario","level":"info","method":{method},"request_id":{id},"scenario":{index},"arena_base":{},"zeroed_bytes":{},"stack_touched_bytes":{},"calls":{},"timer_ticks":{},"invalid":{},"exits":{},"bootstrap_services":{},"console_attempts":{},"console_writes":{},"console_rejected":{},"console_bytes":{},"edition_attempts":{},"edition_reads":{},"edition_rejected":{},"edition_read_bytes":{},"edition_source_reads":{},"allocator_service_borrows":{},"allocator_nested_denials":{},"sector_attempts":{},"sector_read_mask":{},"sector_reads":{},"sector_writes":0,"sector_flushes":0,"sector_trace":{},"reply_attempts":{},"replies_staged":{},"reply_bytes":{},"rejected":{},"status":"{status}","reason":"{reason}","reason_code":{},"instructions":{},"line":{},"resources_restored":true,"authority_revoked":true,"source_released":true,"result":"#,
-        scenario(index).base,
+        selected.base,
         record.zeroed_bytes,
         record.stack_touched_bytes,
         record.calls,

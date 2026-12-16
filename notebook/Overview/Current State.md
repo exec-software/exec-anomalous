@@ -49,6 +49,15 @@ the remaining startup routes are open.
 [ADR 0178](../../docs/adr/0178-qualify-native-antimatter-renderer-sessions.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Renderer%20Session%20Log.md)
 
+The Linux WebView now gets both `appearance:get` and `setup:get` from
+one Anomalous guest session. The guest runs the profile-57 appearance
+handler with its own read-only snapshot and returns the default or saved
+settings byte for byte. The next startup route, `desktop:get`, has a
+verified compiler witness larger than the current 64 KiB edition limit.
+Native WebView hosting and writable appearance settings remain open.
+[ADR 0179](../../docs/adr/0179-qualify-native-antimatter-appearance-queries.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

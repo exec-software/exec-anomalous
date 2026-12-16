@@ -274,8 +274,32 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
     // SAFETY: Startup admits this exact private, initialized ANPG span. Copy
     // it once; subsequent service and policy decisions use only the snapshot.
     unsafe { ptr::copy_nonoverlapping(pointer, descriptor_bytes.as_mut_ptr(), length) };
-    #[cfg(feature = "native_setup_bridge")]
+    #[cfg(all(
+        feature = "native_setup_bridge",
+        not(feature = "native_renderer_preferences")
+    ))]
     let state_launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
+    #[cfg(feature = "native_renderer_preferences")]
+    let (startup, grants, setup_scope, appearance_scope, is_appearance) = if let Ok(launch) =
+        anomalous_native_runtime::appearance_bridge_launch::decode(&descriptor_bytes)
+    {
+        (
+            *launch.program(),
+            launch.granted_services(),
+            None,
+            launch.state(),
+            true,
+        )
+    } else {
+        let launch = setup_bridge_launch::decode(&descriptor_bytes).unwrap();
+        (
+            *launch.program(),
+            launch.granted_services(),
+            launch.state(),
+            None,
+            false,
+        )
+    };
     #[cfg(all(
         feature = "native_setup_completion",
         not(feature = "native_setup_bridge")
@@ -286,7 +310,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
     ))]
     let state_launch = setup_state_launch::decode(&descriptor_bytes).unwrap();
-    #[cfg(feature = "native_setup_state")]
+    #[cfg(all(
+        feature = "native_setup_state",
+        not(feature = "native_renderer_preferences")
+    ))]
     let startup = *state_launch.program();
     #[cfg(not(feature = "native_setup_state"))]
     let startup = program_descriptor::decode(&descriptor_bytes).unwrap();
@@ -301,7 +328,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         b"ceiling=1" => authority::console_write,
         _ => panic!("manifest ceiling argument"),
     };
-    #[cfg(feature = "native_execution")]
+    #[cfg(all(
+        feature = "native_execution",
+        not(feature = "native_renderer_preferences")
+    ))]
     let policy = native_execution::policy::from_startup(
         &startup,
         #[cfg(all(
@@ -312,6 +342,12 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         #[cfg(any(feature = "native_setup_completion", feature = "native_setup_bridge"))]
         state_launch.granted_services(),
     );
+    #[cfg(feature = "native_renderer_preferences")]
+    let policy = if is_appearance {
+        native_execution::policy::appearance(&startup, grants)
+    } else {
+        native_execution::policy::from_startup(&startup, grants)
+    };
     let image_length = usize::try_from(startup.edition_length()).unwrap();
     assert!((1..=maximum_image_bytes).contains(&image_length));
     let arena_length = usize::try_from(startup.arena_length()).unwrap();
@@ -379,10 +415,20 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         #[cfg(feature = "native_setup")]
         setup_storage::arenas {
             workspaces: workspace_storage,
-            #[cfg(feature = "native_setup_bridge")]
+            #[cfg(all(
+                feature = "native_setup_bridge",
+                not(feature = "native_renderer_preferences")
+            ))]
             state: native_setup_bridge::transport {
                 scope: state_launch.state(),
                 grants: state_launch.granted_services(),
+                scratch: state_scratch,
+            },
+            #[cfg(feature = "native_renderer_preferences")]
+            state: native_setup_bridge::transport {
+                scope: setup_scope,
+                appearance: appearance_scope,
+                grants,
                 scratch: state_scratch,
             },
             #[cfg(all(

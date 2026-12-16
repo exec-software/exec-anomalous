@@ -50,6 +50,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                     | native_setup_state_smoke::feature
                     | native_setup_completion_smoke::feature
                     | native_setup_bridge_smoke::feature
+                    | native_setup_bridge_smoke::preferences::feature
                     | "fault_test"
                     | "circle_test"
                     | "control_test"

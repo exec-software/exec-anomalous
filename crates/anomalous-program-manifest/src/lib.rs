@@ -40,6 +40,8 @@ pub mod authority {
     pub const setup_state_read: u64 = 1 << 7;
     /// Commit the setup object attached to a profile-56 execution.
     pub const setup_state_write: u64 = 1 << 8;
+    /// Read the scoped appearance object attached to a profile-57 execution.
+    pub const appearance_state_read: u64 = 1 << 9;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;

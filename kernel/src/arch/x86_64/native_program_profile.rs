@@ -85,8 +85,13 @@ const _: () = assert!(
     not(feature = "native_execution_test")
 ))]
 use manifest::{arena_bytes, expected_data_frames, program_code_pages, scenario};
+#[cfg(all(
+    feature = "native_execution_test",
+    not(feature = "native_renderer_preferences_test")
+))]
+use native_execution::scenario;
 #[cfg(feature = "native_execution_test")]
-use native_execution::{arena_bytes, expected_data_frames, program_code_pages, scenario};
+use native_execution::{arena_bytes, expected_data_frames, program_code_pages};
 
 /// Where the descriptor sits in the task's private RW data. The vessel's
 /// linker script pins the same address, and startup admission compares the
@@ -301,13 +306,25 @@ unsafe extern "C" {
     #[link_name = "x86_64_native_setup_completion_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
-#[cfg(feature = "native_setup_bridge_test")]
+#[cfg(all(
+    feature = "native_setup_bridge_test",
+    not(feature = "native_renderer_preferences_test")
+))]
 unsafe extern "C" {
     #[link_name = "x86_64_native_setup_bridge_payload_start"]
     static x86_64_native_program_payload_start: u8;
     #[link_name = "x86_64_native_setup_bridge_payload_end"]
     static x86_64_native_program_payload_end: u8;
     #[link_name = "x86_64_native_setup_bridge_user_fault_instruction"]
+    static x86_64_native_program_user_fault_instruction: u8;
+}
+#[cfg(feature = "native_renderer_preferences_test")]
+unsafe extern "C" {
+    #[link_name = "x86_64_native_renderer_preferences_payload_start"]
+    static x86_64_native_program_payload_start: u8;
+    #[link_name = "x86_64_native_renderer_preferences_payload_end"]
+    static x86_64_native_program_payload_end: u8;
+    #[link_name = "x86_64_native_renderer_preferences_user_fault_instruction"]
     static x86_64_native_program_user_fault_instruction: u8;
 }
 
@@ -725,11 +742,16 @@ fn initialize(
         ))
     ))]
     let legacy_grants = selected.granted_services & !service::setup_state_read;
-    #[cfg(any(
-        feature = "native_setup_completion_test",
-        feature = "native_setup_bridge_test"
+    #[cfg(all(
+        any(
+            feature = "native_setup_completion_test",
+            feature = "native_setup_bridge_test"
+        ),
+        not(feature = "native_renderer_preferences_test")
     ))]
     let legacy_grants = selected.granted_services & !native_execution::setup_grants;
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let legacy_grants = selected.granted_services & !completion.route_grants();
     let descriptor = program_descriptor::try_new(
         selected.base,
         arena_bytes,
@@ -759,13 +781,18 @@ fn initialize(
         selected.granted_services & native_execution::setup_grants,
     )
     .unwrap_or_else(|_| fail("setup_completion_descriptor"));
-    #[cfg(feature = "native_setup_bridge_test")]
+    #[cfg(all(
+        feature = "native_setup_bridge_test",
+        not(feature = "native_renderer_preferences_test")
+    ))]
     let setup_launch = anomalous_native_runtime::setup_bridge_launch::try_new(
         descriptor,
         selected.state_handle,
         selected.granted_services & native_execution::setup_grants,
     )
     .unwrap_or_else(|_| fail("setup_bridge_descriptor"));
+    #[cfg(feature = "native_renderer_preferences_test")]
+    let setup_launch = completion.launch(descriptor, selected);
     #[cfg(not(feature = "native_setup_state_test"))]
     let granted_services = descriptor.granted_services();
     #[cfg(feature = "native_setup_state_test")]
@@ -910,32 +937,40 @@ fn initialize(
         if execution.arena_extent(0) != Some((selected.base, arena_bytes)) {
             fail("program_arena_extent");
         }
-        for offset in (0..8192).step_by(8) {
-            if execution.read_data(0, offset) != Some(0) {
-                fail("program_initial_storage");
+        #[cfg(feature = "native_renderer_preferences_test")]
+        let zeroed_bytes = execution
+            .verify_bridge_storage()
+            .unwrap_or_else(|e| fail(e));
+        #[cfg(not(feature = "native_renderer_preferences_test"))]
+        let zeroed_bytes = {
+            for offset in (0..8192).step_by(8) {
+                if execution.read_data(0, offset) != Some(0) {
+                    fail("program_initial_storage");
+                }
             }
-        }
-        #[cfg(feature = "native_execution_test")]
-        let stack_bytes = native_execution::stack_bytes;
-        #[cfg(all(
-            feature = "native_manifest_test",
-            not(feature = "native_execution_test")
-        ))]
-        let stack_bytes = 32_768;
-        #[cfg(not(feature = "native_manifest_test"))]
-        let stack_bytes = 8192;
-        for offset in (0..stack_bytes).step_by(8) {
-            if execution.read_stack(0, offset) != Some(0) {
-                fail("program_initial_stack");
+            #[cfg(feature = "native_execution_test")]
+            let stack_bytes = native_execution::stack_bytes;
+            #[cfg(all(
+                feature = "native_manifest_test",
+                not(feature = "native_execution_test")
+            ))]
+            let stack_bytes = 32_768;
+            #[cfg(not(feature = "native_manifest_test"))]
+            let stack_bytes = 8192;
+            for offset in (0..stack_bytes).step_by(8) {
+                if execution.read_stack(0, offset) != Some(0) {
+                    fail("program_initial_stack");
+                }
             }
-        }
-        let mut zeroed_bytes = 0;
-        for offset in (0..arena_bytes).step_by(8) {
-            if execution.read_arena(0, offset) != Some(0) {
-                fail("program_initial_arena");
+            let mut zeroed_bytes = 0;
+            for offset in (0..arena_bytes).step_by(8) {
+                if execution.read_arena(0, offset) != Some(0) {
+                    fail("program_initial_arena");
+                }
+                zeroed_bytes += 8;
             }
-            zeroed_bytes += 8;
-        }
+            zeroed_bytes
+        };
         ptr::addr_of_mut!((*pointer).zeroed_bytes).write(zeroed_bytes);
         #[cfg(not(feature = "native_setup_state_test"))]
         let bytes = descriptor.encode();
@@ -974,9 +1009,14 @@ fn initialize(
         let descriptor_matches =
             anomalous_native_runtime::setup_completion_launch::decode(&readback)
                 .is_ok_and(|launch| launch.encode() == bytes);
-        #[cfg(feature = "native_setup_bridge_test")]
+        #[cfg(all(
+            feature = "native_setup_bridge_test",
+            not(feature = "native_renderer_preferences_test")
+        ))]
         let descriptor_matches = anomalous_native_runtime::setup_bridge_launch::decode(&readback)
             .is_ok_and(|launch| launch.encode() == bytes);
+        #[cfg(feature = "native_renderer_preferences_test")]
+        let descriptor_matches = completion.matches_launch(&readback, &bytes);
         if !descriptor_matches {
             fail("program_descriptor_readback");
         }
@@ -1093,6 +1133,9 @@ fn run_program(
         // SAFETY: The mapping owner remains at its final retained BSS location.
         unsafe { state.execution.activate(allocator) }.unwrap_or_else(|e| fail(e));
         let accounting = allocator.accounting();
+        #[cfg(feature = "native_renderer_preferences_test")]
+        let selected = completion.scenario(scenario);
+        #[cfg(not(feature = "native_renderer_preferences_test"))]
         let selected = self::scenario(scenario);
         let edition_leases = usize::from(selected.granted_services & service::file_read != 0);
         let edition_frames = if edition_leases != 0 {
@@ -1778,6 +1821,14 @@ pub(super) fn gate(frame: *mut scheduler_frame) -> *mut scheduler_frame {
             // SAFETY: The authenticated frame remains exclusively retained.
             if !saved_frame_matches(unsafe { &*frame }, &value) {
                 fail("setup_bridge_frame_changed");
+            }
+        }
+        #[cfg(feature = "native_renderer_preferences_test")]
+        anomalous_native_runtime::program_appearance_state_read_operation => {
+            reply = native_execution::gate(state, value);
+            // SAFETY: The authenticated frame remains exclusively retained.
+            if !saved_frame_matches(unsafe { &*frame }, &value) {
+                fail("appearance_state_frame_changed");
             }
         }
         // Operations outside the selected profile carry no implicit grant.

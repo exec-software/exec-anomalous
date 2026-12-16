@@ -620,6 +620,11 @@ impl<const task_count: usize> owned_execution_group<task_count> {
             // owned code lease through the independent checked physical alias.
             unsafe {
                 launch.prepare(allocator, &mut self.access, circles, |mapping, access| {
+                    #[cfg(feature = "native_renderer_preferences_test")]
+                    if matches!(arena, Some((_, arena_profile::setup_bridge))) {
+                        return populate_bridge_code(mapping, access, source, length)
+                            && populate(mapping, access, 1, data_source, data_length);
+                    }
                     populate(mapping, access, 0, source, length)
                         && populate(mapping, access, 1, data_source, data_length)
                 })
@@ -827,6 +832,88 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         // SAFETY: The whole aligned word belongs to this retained arena lease;
         // physical access independently verifies the live supervisor alias.
         unsafe { self.access.read_word(address) }
+    }
+
+    /// Inspect every byte of the new bridge task before the descriptor is
+    /// installed. The live alias is validated for each complete page.
+    /// No physical address or contents leave this uncommitted launch.
+    #[cfg(feature = "native_renderer_preferences_test")]
+    #[inline(never)]
+    pub(super) fn verify_bridge_storage(&mut self) -> Result<u64, &'static str> {
+        if task_count != 1 || !self.prepared || self.selecting || self.finishing || self.released {
+            return Err("program_initial_storage");
+        }
+        let launch = self.launches[0].as_ref().ok_or("program_initial_storage")?;
+        if launch.is_committed() || launch.stack_region() != 3 {
+            return Err("program_initial_storage");
+        }
+        let profile = arena_profile::setup_bridge;
+        for (region, length, reason) in [
+            (1, 2 * page_size, "program_initial_storage"),
+            (
+                3,
+                profile.stack_pages() * page_size,
+                "program_initial_stack",
+            ),
+            (2, profile.arena_bytes(), "program_initial_arena"),
+        ] {
+            if self.bridge_zero_prefix(region, length) != Some(length) {
+                return Err(reason);
+            }
+        }
+        Ok(profile.arena_bytes())
+    }
+
+    /// Called after bootstrap restoration, while the exited task still owns
+    /// its stack. Round the first changed byte down to the original word.
+    #[cfg(feature = "native_renderer_preferences_test")]
+    pub(super) fn bridge_stack_touched(&mut self) -> Option<u64> {
+        let launch = self.launches.first()?.as_ref()?;
+        if !launch.is_committed() || launch.stack_region() != 3 {
+            return None;
+        }
+        let length = arena_profile::setup_bridge.stack_pages() * page_size;
+        let offset = self.bridge_zero_prefix(3, length)? & !7;
+        (offset < length && self.read_stack(0, offset)? != 0).then_some(length - offset)
+    }
+
+    #[cfg(feature = "native_renderer_preferences_test")]
+    #[inline(never)]
+    fn bridge_zero_prefix(&mut self, region: usize, length: u64) -> Option<u64> {
+        if task_count != 1
+            || !self.prepared
+            || self.finishing
+            || self.released
+            || paging::read_cr3() != self.access.bootstrap_root()
+        {
+            return None;
+        }
+        let range = self.launches[0].as_ref()?.mapping().data_range(region)?;
+        if range.length != length
+            || !range.base.is_multiple_of(page_size)
+            || !length.is_multiple_of(page_size)
+            || range.end().is_none()
+        {
+            return None;
+        }
+        let mut prefix = length;
+        for offset in (0..length).step_by(page_size as usize) {
+            let page = physical_range::new(range.base + offset, page_size);
+            // SAFETY: This page lies inside a retained private lease. The
+            // sole BSP holds IF clear with NMI masked. No task, mapping or
+            // root can change during the nonescaping volatile observation.
+            let observation = unsafe {
+                self.access
+                    .prepare_byte_spans(&[page], copy_direction::from_user)
+            }
+            .ok()?;
+            let zeros = observation.zero_prefix() as u64;
+            if zeros != page_size {
+                prefix = offset + zeros;
+                break;
+            }
+        }
+        self.access.is_current().then_some(prefix)
     }
 
     /// Whole-region observation for the shared-service isolation proof. This is
@@ -2758,6 +2845,51 @@ fn make_resident_stage<const task_count: usize>(
     )
     .map_err(|_| "owned_resident_plan")?;
     staged_mapping::new_resident(plan, residency).map_err(|_| "owned_resident_stage")
+}
+
+/// Copy and independently read back a bridge code lease, including page slack.
+/// The caller has validated the immutable linked source and inactive launch.
+#[cfg(feature = "native_renderer_preferences_test")]
+#[inline(never)]
+fn populate_bridge_code<const task_count: usize>(
+    mapping: &staged_mapping,
+    access: &mut bootstrap_physical_access_group<task_count>,
+    source: u64,
+    length: u64,
+) -> bool {
+    let Some(code) = mapping.data_range(0) else {
+        return false;
+    };
+    if task_count != 1
+        || code.length != arena_profile::setup_bridge.code_pages() * page_size
+        || length > code.length
+        || !code.base.is_multiple_of(page_size)
+        || code.end().is_none()
+    {
+        return false;
+    }
+    let mut observed = [0u8; 512];
+    for offset in (0..code.length).step_by(observed.len()) {
+        let mut expected = [0u8; 512];
+        let count = length.saturating_sub(offset).min(expected.len() as u64) as usize;
+        for (index, byte) in expected[..count].iter_mut().enumerate() {
+            // SAFETY: This prefix is inside the checked, immutable linked payload.
+            *byte = unsafe { ptr::read_volatile((source + offset + index as u64) as *const u8) };
+        }
+        let chunk = physical_range::new(code.base + offset, expected.len() as u64);
+        // SAFETY: The inactive mapping owns the entire exclusive code lease.
+        // Both kernel buffers are disjoint. IF is clear and NMI masked while
+        // the sole BSP holds the live alias across write and volatile readback.
+        let Ok(copy) = (unsafe { access.prepare_byte_spans(&[chunk], copy_direction::to_user) })
+        else {
+            return false;
+        };
+        copy.write_from_observed(&expected, &mut observed);
+        if observed != expected {
+            return false;
+        }
+    }
+    access.is_current()
 }
 
 #[cfg_attr(feature = "owned_multi_region_test", allow(dead_code))]
