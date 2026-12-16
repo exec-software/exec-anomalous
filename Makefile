@@ -1,6 +1,7 @@
 .PHONY: native-setup-inspect native-setup-image native-setup-smoke
 .PHONY: native-setup-state-inspect native-setup-state-image native-setup-state-smoke
 .PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
+.PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
 .PHONY: setup-completion-proof
 .PHONY: native-execution-inspect native-execution-image native-execution-smoke
@@ -189,6 +190,15 @@ native-setup-completion-image:
 
 native-setup-completion-smoke:
 	cargo xtask smoke-native-setup-completion
+
+native-renderer-preferences-inspect:
+	cargo xtask native-renderer-preferences-inspect
+
+native-renderer-preferences-image:
+	cargo xtask build-native-renderer-preferences
+
+native-renderer-preferences-smoke:
+	cargo xtask smoke-native-renderer-preferences
 
 native-setup-bridge-inspect:
 	cargo xtask native-setup-bridge-inspect
@@ -639,6 +649,8 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_completion_test -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_setup_bridge -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_setup_bridge_test -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_preferences -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

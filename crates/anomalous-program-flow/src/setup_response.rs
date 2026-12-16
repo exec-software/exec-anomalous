@@ -92,15 +92,25 @@ fn position(marker: line_marker) -> usize {
 }
 
 #[derive(Clone, Copy)]
-enum mode {
+pub(super) enum mode {
     response,
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     state,
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     completion,
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    preference(super::preference_kind),
 }
 
 impl mode {
+    const fn accepts_setup_state(self) -> bool {
+        match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            Self::preference(_) => false,
+            _ => true,
+        }
+    }
+
     const fn wrappers(self) -> usize {
         match self {
             Self::response => 2,
@@ -108,6 +118,8 @@ impl mode {
             Self::state => 3,
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             Self::completion => 4,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            Self::preference(_) => 3,
         }
     }
 }
@@ -171,7 +183,19 @@ impl metadata {
             let (slot, header, body) = match line {
                 data_annotation => (0, data_header, data_body),
                 console_annotation => (1, console_header, console_body),
-                state_annotation if wrappers >= 3 => (2, state_header, state_body),
+                state_annotation if wrappers >= 3 && mode.accepts_setup_state() => {
+                    (2, state_header, state_body)
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                super::preference_response::appearance_annotation
+                    if matches!(mode, mode::preference(super::preference_kind::appearance)) =>
+                {
+                    (
+                        2,
+                        super::preference_response::appearance_header,
+                        super::preference_response::appearance_body,
+                    )
+                }
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                 write_annotation if wrappers == 4 => (3, write_header, write_body),
                 _ => return Err(error::unsupported),
@@ -275,7 +299,7 @@ pub(super) fn parse<'a>(
     parse_response(edition, workspace, purpose, mode::response)
 }
 
-fn parse_response<'a>(
+pub(super) fn parse_response<'a>(
     edition: &'a [u8],
     workspace: &mut validation_workspace<'a>,
     purpose: validation_purpose,
@@ -284,12 +308,15 @@ fn parse_response<'a>(
     if edition.is_empty() || edition.len() > maximum_edition_bytes {
         return Err(error::edition);
     }
-    workspace.parse_with_syntax(
-        edition,
-        parse_profile::choice_records,
-        purpose,
-        edition_syntax::text_setup_response(metadata::scan(edition, mode)?),
-    )
+    let metadata = metadata::scan(edition, mode)?;
+    let syntax = match mode {
+        #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+        mode::preference(preference) => {
+            edition_syntax::text_preference_response(metadata, preference)
+        }
+        _ => edition_syntax::text_setup_response(metadata),
+    };
+    workspace.parse_with_syntax(edition, parse_profile::choice_records, purpose, syntax)
 }
 
 /// The setup edition with a distinct task-scoped snapshot import.
@@ -514,6 +541,50 @@ mod tests {
                 state::encode(duplicate.as_bytes(), &mut image, &mut workspace),
                 Err(error::unsupported)
             );
+        });
+    }
+
+    #[test]
+    fn appearance_requires_its_own_grant_wrapper_and_literal_initializer() {
+        use crate::preference_response::{
+            appearance, appearance_annotation, appearance_body, appearance_header,
+        };
+        super::super::tests::checked(|| {
+            let scoped = edition(&format!(
+                "{appearance_annotation}\n# declaration_line 1\n{appearance_header}\n{}\nend function\n",
+                appearance_body.join("\n"),
+            )).replacen("module root\n", concat!(
+                "module root\n# String constants\nconst S1 = \"sample\"\n",
+                "# Enum definitions\nenum nil::std::core::Option<text>\nSome: text\nNone\nend enum\n",
+                "# declaration_line 1\nfunction __globals_init__ -> void:\nPUSH_CONST_STR S1\n",
+                "STORE_GLOBAL antimatter::preferences::default_appearance text\nRET\nend function\n",
+            ), 1);
+            let mut image = vec![0; maximum_image_bytes];
+            let mut workspace = validation_workspace::new();
+            let length = appearance::encode(scoped.as_bytes(), &mut image, &mut workspace).unwrap();
+            let rights = authority::console_write | authority::appearance_state_read;
+            let program = appearance::admit(&image[..length], rights, &mut workspace).unwrap();
+            assert_eq!(program.required_services(), rights);
+            assert_eq!(program.profile(), 57);
+            for missing in [authority::console_write, authority::appearance_state_read] {
+                assert_eq!(
+                    appearance::admit(&image[..length], missing, &mut workspace).err(),
+                    Some(error::ceiling)
+                );
+            }
+            assert!(state::admit(&image[..length], rights, &mut workspace).is_err());
+            let mut workspace = validation_workspace::new();
+            assert!(state::encode(scoped.as_bytes(), &mut image, &mut workspace).is_err());
+            for changed in [
+                scoped.replace("appearance_state", "setup_state"),
+                scoped.replace(appearance_annotation, ""),
+                scoped.replace("PUSH_CONST_STR S1", "PUSH_CONST 1"),
+                scoped.replace("default_appearance", "other"),
+                scoped.replace("PUSH_CONST_STR S1", "PUSH_CONST_STR S1\nPUSH_CONST_STR S1"),
+            ] {
+                let mut isolated = validation_workspace::new();
+                assert!(appearance::encode(changed.as_bytes(), &mut image, &mut isolated).is_err());
+            }
         });
     }
 

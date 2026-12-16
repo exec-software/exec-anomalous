@@ -456,6 +456,11 @@ unsafe fn transfer(
 trait firmware_ports {
     fn select(&mut self, selector: u16);
     fn read_byte(&mut self) -> u8;
+    fn read_bytes(&mut self, output: &mut [u8]) {
+        for byte in output {
+            *byte = self.read_byte();
+        }
+    }
 }
 
 struct hardware_ports;
@@ -476,6 +481,22 @@ impl firmware_ports for hardware_ports {
             options(nomem, nostack, preserves_flags));
         }
         byte
+    }
+    #[cfg(feature = "native_renderer_preferences_test")]
+    fn read_bytes(&mut self, output: &mut [u8]) {
+        // SAFETY: The exclusive firmware stream has already checked the full
+        // transfer length. Read exactly that many consecutive bytes from the
+        // data port into this writable kernel buffer. DF is clear on return.
+        unsafe {
+            asm!(
+                "cld",
+                "rep insb",
+                in("dx") 0x511u16,
+                inout("rdi") output.as_mut_ptr() => _,
+                inout("rcx") output.len() => _,
+                options(nostack),
+            );
+        }
     }
 }
 
@@ -571,6 +592,57 @@ pub(super) unsafe fn setup_completion_clock() -> Result<Option<i64>, source_load
     Ok(Some(i64::from_le_bytes(sample)))
 }
 
+/// Check provisioning before assigning a task the optional appearance edition.
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) fn appearance_edition_supplied(
+    length: u64,
+    name: &'static [u8],
+) -> Result<bool, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    match firmware_stream::open(&mut hardware_ports, length, name, length) {
+        Ok(_) => Ok(true),
+        Err(source_load_error::missing_entry) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The two independently captured appearance inputs accepted by this proof.
+/// The missing firmware item represents an absent state file.
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) const appearance_snapshot_bytes: usize = 263;
+
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) fn appearance_snapshot(
+    output: &mut [u8; appearance_snapshot_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    let mut ports = hardware_ports;
+    let name = b"opt/anomalous-renderer-appearance-state";
+    let limit = appearance_snapshot_bytes as u64;
+    let (mut stream, length, expected) = match firmware_stream::open(&mut ports, limit, name, limit)
+    {
+        Ok(stream) => (stream, appearance_snapshot_bytes, 0xe8e20a23c4c04bdb),
+        Err(source_load_error::missing_entry) => return Ok(None),
+        Err(source_load_error::size) => (
+            firmware_stream::open(&mut ports, 1, name, limit)?,
+            1,
+            0xaf63f64c860218ba,
+        ),
+        Err(error) => return Err(error),
+    };
+    let bytes = &mut output[..length];
+    stream.read(&mut ports, bytes)?;
+    if hash_bytes(fnv_offset, bytes) != expected {
+        bytes.fill(0);
+        return Err(source_load_error::hash);
+    }
+    Ok(Some(length))
+}
+
 struct firmware_stream {
     remaining: u64,
 }
@@ -613,9 +685,7 @@ impl firmware_stream {
         {
             return Err(source_load_error::chunk);
         }
-        for byte in output.iter_mut() {
-            *byte = ports.read_byte();
-        }
+        ports.read_bytes(output);
         self.remaining -= output.len() as u64;
         Ok(())
     }

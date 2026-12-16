@@ -16,6 +16,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter appearance queries (2026-12-15)
+
+The version-2 renderer session serves `appearance:get` and `setup:get`
+from separate guest tasks. The profile-57 Matrix code reads one immutable
+snapshot or supplies its own default. The setup task alone can read the
+durable setup disk. The Linux WebView receives both responses over one
+connection. Its assets, `desktop:get` and other routes remain Linux-hosted.
+[ADR 0179](../adr/0179-qualify-native-antimatter-appearance-queries.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Appearance%20Log.md)
+
 ## Native Antimatter renderer sessions (2026-12-15)
 
 The renderer bridge accepts a bounded session of repeated setup queries

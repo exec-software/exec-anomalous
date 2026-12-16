@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded profile-2 and explicitly selected profile-3 through profile-56 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-57 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -100,6 +100,8 @@ enum edition_syntax {
     text,
     #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
     text_setup_response(setup_response::metadata),
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    text_preference_response(setup_response::metadata, preference_kind),
     #[cfg(not(target_os = "none"))]
     binary,
     #[cfg(not(target_os = "none"))]
@@ -516,6 +518,8 @@ impl edition_syntax {
         match self {
             #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
             Self::text_setup_response(_) => true,
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            Self::text_preference_response(_, _) => true,
             _ => false,
         }
     }
@@ -524,6 +528,8 @@ impl edition_syntax {
     const fn setup_metadata(self) -> Option<setup_response::metadata> {
         match self {
             Self::text_setup_response(metadata) => Some(metadata),
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            Self::text_preference_response(metadata, _) => Some(metadata),
             _ => None,
         }
     }
@@ -532,6 +538,14 @@ impl edition_syntax {
     fn setup_completion(self) -> bool {
         self.setup_metadata()
             .is_some_and(setup_response::metadata::completion)
+    }
+
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    const fn appearance_preference(self) -> bool {
+        matches!(
+            self,
+            Self::text_preference_response(_, preference_kind::appearance)
+        )
     }
 
     const fn nildata_request(self) -> bool {
@@ -1083,6 +1097,12 @@ pub mod choice_records;
 #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
 pub mod setup_response;
 
+/// Explicit read-only Antimatter renderer preference profiles.
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub mod preference_response;
+#[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+pub use preference_response::preference_kind;
+
 /// Explicit profile-21 bounded binary NIL v5 admission.
 #[cfg(not(target_os = "none"))]
 pub mod binary_v5;
@@ -1274,6 +1294,15 @@ pub enum operation {
     setup_state_read {
         layout: u8,
     },
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    preference_read {
+        layout: u8,
+        preference: preference_kind,
+    },
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    initialize_appearance_default,
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    load_appearance_default(usize),
     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
     setup_state_write {
         layout: u8,
@@ -2517,6 +2546,10 @@ impl<'a> validation_workspace<'a> {
         {
             return Err(error::intent);
         }
+        #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+        if syntax.appearance_preference() {
+            self.appearance_default_constant()?;
+        }
         if profile.class_dispatch_forms() {
             #[cfg(not(target_os = "none"))]
             if syntax.context_interop()
@@ -2580,6 +2613,34 @@ impl<'a> validation_workspace<'a> {
         Ok(index)
     }
 
+    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+    fn appearance_default_constant(&self) -> Result<usize, error> {
+        let initializer = self
+            .plan
+            .functions()
+            .iter()
+            .find(|function| function.name == "__globals_init__")
+            .ok_or(error::unsupported)?;
+        let Some([constant, store, terminal]) = self
+            .plan
+            .instructions
+            .get(initializer.start..initializer.end)
+        else {
+            return Err(error::unsupported);
+        };
+        if initializer.return_kind.is_some()
+            || initializer.parameter_count != 0
+            || store.operation != operation::initialize_appearance_default
+            || terminal.operation != operation::ret
+        {
+            return Err(error::unsupported);
+        }
+        match constant.operation {
+            operation::text(index) => Ok(index),
+            _ => Err(error::unsupported),
+        }
+    }
+
     fn parse_instruction(
         &mut self,
         owner: usize,
@@ -2637,6 +2698,24 @@ impl<'a> validation_workspace<'a> {
             }
             ["LOAD_LOCAL", name] => operation::load(self.local(owner, name, false, profile)?),
             ["STORE_LOCAL", name] => operation::store(self.local(owner, name, true, profile)?),
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            [
+                "STORE_GLOBAL",
+                "antimatter::preferences::default_appearance",
+                "text",
+            ] if syntax.appearance_preference()
+                && self.plan.functions[owner].name == "__globals_init__" =>
+            {
+                operation::initialize_appearance_default
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            [
+                "LOAD_GLOBAL",
+                "antimatter::preferences::default_appearance",
+                "text",
+            ] if syntax.appearance_preference() => {
+                operation::load_appearance_default(self.appearance_default_constant()?)
+            }
             [
                 opcode @ ("LOAD_GLOBAL" | "STORE_GLOBAL"),
                 name,
@@ -2835,6 +2914,24 @@ impl<'a> validation_workspace<'a> {
             {
                 operation::setup_state_read {
                     layout: self.enum_reference(result, profile, syntax)?,
+                }
+            }
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            [
+                "INTEROP_CALL",
+                "intrinsic",
+                "antimatter.appearance_state.read",
+                "0",
+                result @ "nil::std::core::Option<text>",
+            ] if matches!(
+                syntax,
+                edition_syntax::text_preference_response(metadata, preference_kind::appearance)
+                    if metadata.state_at(physical_line - 1)
+            ) =>
+            {
+                operation::preference_read {
+                    layout: self.enum_reference(result, profile, syntax)?,
+                    preference: preference_kind::appearance,
                 }
             }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
@@ -3208,6 +3305,10 @@ impl<'a> validation_workspace<'a> {
             operation::setup_state_read { .. } => {
                 self.plan.authority |= authority::setup_state_read;
             }
+            #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+            operation::preference_read { preference, .. } => {
+                self.plan.authority |= preference.required_service();
+            }
             #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
             operation::setup_state_write { .. } => {
                 self.plan.authority |= authority::setup_state_write;
@@ -3236,6 +3337,8 @@ impl<'a> validation_workspace<'a> {
                 (edition_syntax::text, _) => physical_line,
                 #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
                 (edition_syntax::text_setup_response(_), line) => line,
+                #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                (edition_syntax::text_preference_response(_, _), line) => line,
                 #[cfg(not(target_os = "none"))]
                 (
                     edition_syntax::binary
@@ -4123,6 +4226,18 @@ impl<'a> validation_workspace<'a> {
                     operation::setup_state_read { layout } => {
                         state.push(kind::enumeration(layout))?;
                     }
+                    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                    operation::preference_read { layout, .. } => {
+                        state.push(kind::enumeration(layout))?;
+                    }
+                    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                    operation::initialize_appearance_default => {
+                        if state.pop()? != kind::text {
+                            return Err(error::syntax);
+                        }
+                    }
+                    #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+                    operation::load_appearance_default(_) => state.push(kind::text)?,
                     #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                     operation::setup_state_write { layout } => {
                         if state.pop()? != kind::text {
@@ -4697,6 +4812,10 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
+        #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
+        preference_response::appearance::derivation_profile => {
+            authority::known | authority::appearance_state_read
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
         setup_response::completion::derivation_profile => {
             authority::known

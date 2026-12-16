@@ -20,26 +20,26 @@ const console_authority: u64 = 1;
 const state_authority: u64 = 1 << 7;
 const scoped_authority: u64 = console_authority | state_authority;
 
-struct pinned_input {
-    file: &'static str,
-    bytes: usize,
-    sha256: &'static str,
+pub(super) struct pinned_input {
+    pub(super) file: &'static str,
+    pub(super) bytes: usize,
+    pub(super) sha256: &'static str,
 }
 
 impl pinned_input {
-    fn verify(&self, contents: &[u8]) -> Result<(), String> {
+    pub(super) fn verify(&self, contents: &[u8]) -> Result<(), String> {
         if contents.len() != self.bytes
             || hex(&anomalous_program_manifest::sha256(contents)) != self.sha256
         {
             return Err(format!(
-                "native setup state input differs from its independent pin: {}",
+                "native fixture input differs from its independent pin: {}",
                 self.file
             ));
         }
         Ok(())
     }
 
-    fn read(&self, directory: &Path) -> Result<Vec<u8>, String> {
+    pub(super) fn read(&self, directory: &Path) -> Result<Vec<u8>, String> {
         let contents = native_manifest_smoke::read_bounded(&directory.join(self.file), self.bytes)?;
         self.verify(&contents)?;
         Ok(contents)

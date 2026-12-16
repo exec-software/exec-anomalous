@@ -63,8 +63,13 @@ pub(super) const setup_code_pages: u64 = 36;
 pub(super) const setup_state_code_pages: u64 = 36;
 #[cfg(feature = "native_setup_completion_test")]
 pub(super) const setup_completion_code_pages: u64 = 39;
-#[cfg(feature = "native_setup_bridge_test")]
+#[cfg(all(
+    feature = "native_setup_bridge_test",
+    not(feature = "native_renderer_preferences_test")
+))]
 pub(super) const setup_bridge_code_pages: u64 = 37;
+#[cfg(feature = "native_renderer_preferences_test")]
+pub(super) const setup_bridge_code_pages: u64 = 38;
 
 #[cfg(any(
     test,

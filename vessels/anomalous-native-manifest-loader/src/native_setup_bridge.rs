@@ -5,10 +5,11 @@ use anomalous_document_protocol::durable::{
     io_error, sector_io, sector_size,
     setup::{recover, setup_identity},
 };
+#[cfg(not(feature = "native_renderer_preferences"))]
+use anomalous_native_runtime::execution_report::output_budget;
 use anomalous_native_runtime::{
-    execution_report::output_budget, program_renderer_reply_write_operation,
-    program_setup_sector_read_operation, program_status, service, setup_state_grant,
-    setup_state_read_bytes, validate_console_text,
+    program_renderer_reply_write_operation, program_setup_sector_read_operation, program_status,
+    service, setup_state_grant, setup_state_read_bytes, validate_console_text,
 };
 use anomalous_program_executor::{
     console_request, console_sink, error,
@@ -16,16 +17,41 @@ use anomalous_program_executor::{
     service_error,
 };
 
+#[cfg(feature = "native_renderer_preferences")]
+use anomalous_native_runtime::{
+    appearance_state_grant, appearance_state_read_bytes, program_appearance_state_read_operation,
+};
+#[cfg(feature = "native_renderer_preferences")]
+use anomalous_program_executor::flow::{preference_state_provider, preference_state_request};
+#[cfg(feature = "native_renderer_preferences")]
+use anomalous_program_flow::preference_response::preference_kind;
+
 pub(super) struct transport<'a> {
     pub(super) scope: Option<setup_state_grant>,
+    #[cfg(feature = "native_renderer_preferences")]
+    pub(super) appearance: Option<appearance_state_grant>,
     pub(super) grants: u64,
     pub(super) scratch: &'a mut [u8],
 }
 
 impl<'a> transport<'a> {
-    pub(super) fn reply_grant(&self) -> Option<setup_state_grant> {
-        self.scope
-            .filter(|_| self.grants & service::renderer_reply_write != 0)
+    pub(super) fn reply_grant(&self) -> Option<u64> {
+        let scope = self.scope.map(setup_state_grant::value);
+        #[cfg(feature = "native_renderer_preferences")]
+        let scope = scope.or_else(|| self.appearance.map(appearance_state_grant::value));
+        scope.filter(|_| self.grants & service::renderer_reply_write != 0)
+    }
+
+    #[cfg(feature = "native_renderer_preferences")]
+    pub(super) fn bind_appearance(self, edition_identity: [u8; 32]) -> appearance_reader<'a> {
+        assert_eq!(self.scratch.len(), appearance_state_read_bytes);
+        appearance_reader {
+            edition_identity,
+            grant: self
+                .appearance
+                .filter(|_| self.grants & service::appearance_state_read != 0),
+            scratch: self.scratch,
+        }
     }
 
     pub(super) fn bind(self, edition_identity: [u8; 32]) -> scoped_reader<'a> {
@@ -110,7 +136,7 @@ impl sector_io for sector_reader<'_> {
 
 pub(super) struct staged_reply<'a> {
     edition_identity: [u8; 32],
-    grant: Option<setup_state_grant>,
+    grant: Option<u64>,
     scratch: &'a mut [u8],
     bytes: usize,
 }
@@ -118,13 +144,16 @@ pub(super) struct staged_reply<'a> {
 impl<'a> staged_reply<'a> {
     pub(super) fn new(
         edition_identity: [u8; 32],
-        grant: Option<setup_state_grant>,
+        grant: Option<u64>,
         scratch: &'a mut [u8],
+        #[cfg(feature = "native_renderer_preferences")] output_bytes: usize,
     ) -> Self {
+        #[cfg(not(feature = "native_renderer_preferences"))]
+        let output_bytes = output_budget as usize;
         Self {
             edition_identity,
             grant,
-            scratch: &mut scratch[..output_budget as usize],
+            scratch: &mut scratch[..output_bytes],
             bytes: 0,
         }
     }
@@ -138,7 +167,7 @@ impl<'a> staged_reply<'a> {
             (Ok(0), Some(grant), bytes) if bytes != 0 => {
                 let reply = call(
                     program_renderer_reply_write_operation,
-                    grant.value(),
+                    grant,
                     self.scratch.as_ptr() as u64,
                     bytes,
                     1,
@@ -180,5 +209,52 @@ impl console_sink for staged_reply<'_> {
         out.copy_from_slice(bytes);
         self.bytes = bytes.len();
         Ok(())
+    }
+}
+
+#[cfg(feature = "native_renderer_preferences")]
+pub(super) struct appearance_reader<'a> {
+    edition_identity: [u8; 32],
+    grant: Option<appearance_state_grant>,
+    scratch: &'a mut [u8],
+}
+
+#[cfg(feature = "native_renderer_preferences")]
+impl preference_state_provider for appearance_reader<'_> {
+    fn read(
+        &mut self,
+        request: preference_state_request,
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, service_error> {
+        if request.edition_identity() != self.edition_identity
+            || request.sequence() != 1
+            || request.preference() != preference_kind::appearance
+        {
+            return Err(service_error::refused);
+        }
+        let grant = self.grant.take().ok_or(service_error::refused)?;
+        let reply = call(
+            program_appearance_state_read_operation,
+            grant.value(),
+            self.scratch.as_mut_ptr() as u64,
+            appearance_state_read_bytes,
+            1,
+            0,
+        );
+        let result = match (reply.status, reply.returned_sequence, reply.returned_length) {
+            (program_status::absent, 1, 0) => Ok(None),
+            (program_status::ok, 1, length) if length <= appearance_state_read_bytes as u64 => {
+                let length = length as usize;
+                destination
+                    .get_mut(..length)
+                    .map_or(Err(service_error::refused), |bytes| {
+                        bytes.copy_from_slice(&self.scratch[..length]);
+                        Ok(Some(length))
+                    })
+            }
+            _ => Err(service_error::refused),
+        };
+        self.scratch.fill(0);
+        result
     }
 }

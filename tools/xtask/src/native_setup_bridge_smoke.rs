@@ -1,4 +1,4 @@
-//! Exact renderer setup bridge exchange over COM2 on a disposable guest disk.
+//! Exact renderer setup and appearance exchanges over COM2 on a disposable guest disk.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use super::*;
 use anomalous_native_runtime::renderer_bridge::{self as wire, reply, request, status};
@@ -8,6 +8,9 @@ use std::io::{BufRead, BufReader};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "native_renderer_preferences_smoke.rs"]
+pub(super) mod preferences;
 
 pub(super) const feature: &str = "native_setup_bridge_test";
 const edition_fwcfg: &str = "opt/anomalous-renderer-setup";
@@ -19,11 +22,25 @@ const opened_event: &str = "kernel.native_setup_bridge_test.session_opened";
 const grants_event: &str = "kernel.native_setup_bridge_test.session_grants";
 const end_event: &str = "kernel.native_setup_bridge_test.session_end";
 
-const image_bytes: u32 = 42471;
-const edition_bytes: u32 = 42272;
-const edition_reads: u64 = 11;
-const edition_sha: &str = "d616de941b2a8e519c0f9fd54830230c7590d5c3f6cd5da0be13b89206d35621";
-const fuel: u32 = 2048;
+struct task_profile {
+    image_bytes: u32,
+    edition_bytes: u32,
+    reads: u64,
+    edition_sha: &'static str,
+    fuel: u32,
+    bootstrap: [u64; 2],
+    ceiling: [u64; 2],
+}
+
+const setup: task_profile = task_profile {
+    image_bytes: 42471,
+    edition_bytes: 42272,
+    reads: 11,
+    edition_sha: "d616de941b2a8e519c0f9fd54830230c7590d5c3f6cd5da0be13b89206d35621",
+    fuel: 2048,
+    bootstrap: [10, 74],
+    ceiling: [128, 129],
+};
 const media_bytes: usize = 1024 * 1024;
 
 fn ensure(condition: bool, detail: impl Into<String>) -> Result<(), String> {
@@ -79,6 +96,10 @@ pub(super) fn build() -> Result<built_image, String> {
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
+        preferences::feature,
+        preferences::edition_fwcfg,
+        preferences::state_fwcfg,
+        "x86_64_native_renderer_preferences",
         "native_setup_bridge_profile",
         "x86_64_native_setup_bridge",
         edition_fwcfg,
@@ -107,6 +128,36 @@ struct exchange<'a> {
     body: &'a [u8],
     snapshot: Option<&'a [u8]>,
     instructions: u32,
+}
+
+impl exchange<'_> {
+    fn runs(self) -> bool {
+        matches!(self.status, status::ok | status::service_failure)
+    }
+
+    fn profile(self) -> &'static task_profile {
+        if self.method == wire::appearance_get {
+            &preferences::profile
+        } else {
+            &setup
+        }
+    }
+
+    fn line(self) -> u32 {
+        if self.status == status::service_failure {
+            14
+        } else {
+            12
+        }
+    }
+
+    fn result(self) -> u64 {
+        if self.status == status::service_failure {
+            42
+        } else {
+            0
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -354,6 +405,16 @@ impl bridge_boot<'_> {
         snapshot: Option<&[u8]>,
         exchanges: &[exchange<'_>],
     ) -> Result<String, String> {
+        self.run_configured(label, snapshot, exchanges, None)
+    }
+
+    fn run_configured(
+        &self,
+        label: &str,
+        snapshot: Option<&[u8]>,
+        exchanges: &[exchange<'_>],
+        preferences: Option<preferences::firmware<'_>>,
+    ) -> Result<String, String> {
         let stem = format!("{label}-{}", self.memory);
         let bridge_path = self.sockets.join(format!("{stem}.sock"));
         let qmp_path = self.sockets.join(format!("{stem}.qmp"));
@@ -364,6 +425,9 @@ impl bridge_boot<'_> {
 
         let mut command = durable::command_with_disks(self.boot, &disk, self.memory)?;
         durable::firmware_file(&mut command, edition_fwcfg, self.package)?;
+        if let Some(firmware) = preferences {
+            firmware.configure(&mut command)?;
+        }
         command
             .args(["-S", "-nic", "none", "-qmp"])
             .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
@@ -392,7 +456,7 @@ impl bridge_boot<'_> {
                     } else {
                         format!("{stem}-{index:02}-{}", expected.label)
                     };
-                    self.transfer(&mut bridge, &exchange_stem, expected)?;
+                    self.transfer(&mut bridge, &exchange_stem, expected, preferences.is_some())?;
                 }
                 ensure(
                     Instant::now() < deadline,
@@ -429,6 +493,7 @@ impl bridge_boot<'_> {
         bridge: &mut bridge_socket,
         stem: &str,
         expected: exchange<'_>,
+        wide: bool,
     ) -> Result<(), String> {
         write_artifact(
             &self.evidence.join(format!("{stem}.request.bin")),
@@ -437,7 +502,14 @@ impl bridge_boot<'_> {
         bridge
             .write_all(&expected.outgoing)
             .map_err(|error| format!("send COM2 setup request: {error}"))?;
-        let mut raw = [0; wire::reply_bytes];
+        let mut raw = vec![
+            0;
+            if wide {
+                wire::wide_reply_bytes
+            } else {
+                wire::reply_bytes
+            }
+        ];
         bridge
             .read_exact(&mut raw)
             .map_err(|error| format!("read COM2 setup reply: {error}"))?;
@@ -531,17 +603,23 @@ fn control(
 }
 
 fn verify_reply(raw: &[u8], expected: exchange<'_>) -> Result<(), String> {
-    let decoded = reply::decode(raw).map_err(|error| format!("decode COM2 reply: {error:?}"))?;
+    let (id, outcome, body, version, length) = if raw.len() == wire::wide_reply_bytes {
+        let decoded = wire::wide_reply::decode(raw)
+            .map_err(|error| format!("decode COM2 v2 reply: {error:?}"))?;
+        (decoded.id(), decoded.status(), decoded.body(), 2u16, 536u16)
+    } else {
+        let decoded =
+            reply::decode(raw).map_err(|error| format!("decode COM2 reply: {error:?}"))?;
+        (decoded.id(), decoded.status(), decoded.body(), 1u16, 280u16)
+    };
     ensure(
-        decoded.id() == expected.id
-            && decoded.status() == expected.status
-            && decoded.body() == expected.body,
+        id == expected.id && outcome == expected.status && body == expected.body,
         "COM2 reply differs from the independently pinned request, status, or Linux bytes",
     )?;
-    let mut independent = [0; wire::reply_bytes];
+    let mut independent = vec![0; usize::from(length)];
     independent[..8].copy_from_slice(b"ANMRS001");
-    independent[8..10].copy_from_slice(&1u16.to_le_bytes());
-    independent[10..12].copy_from_slice(&280u16.to_le_bytes());
+    independent[8..10].copy_from_slice(&version.to_le_bytes());
+    independent[10..12].copy_from_slice(&length.to_le_bytes());
     independent[12..14].copy_from_slice(&(expected.status as u16).to_le_bytes());
     independent[14..16].copy_from_slice(&(expected.body.len() as u16).to_le_bytes());
     independent[16..24].copy_from_slice(&expected.id.to_le_bytes());
@@ -603,6 +681,7 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
         &records[9..9 + scenarios],
         &records[9 + scenarios],
         memory,
+        37,
         expected,
     )?;
     Ok(memory)
@@ -613,11 +692,14 @@ fn verify_transaction(
     scenarios: &[structured_record],
     passed: &structured_record,
     memory: boot_memory,
+    pages: u64,
     expected: exchange<'_>,
 ) -> Result<(), String> {
-    let accepted = expected.status == status::ok;
+    let accepted = expected.runs();
+    let appearance = accepted && expected.method == wire::appearance_get;
+    let count = if accepted { 2 } else { 0 };
     ensure(
-        scenarios.len() == if accepted { 2 } else { 0 },
+        scenarios.len() == if appearance { 4 } else { count },
         "unexpected setup task count",
     )?;
     native_document_smoke::verify_numbers(
@@ -626,17 +708,20 @@ fn verify_transaction(
         &[
             ("method", u64::from(expected.method)),
             ("request_id", expected.id),
-            ("request_status", expected.status as u64),
-            ("scenarios", scenarios.len() as u64),
-            ("code_pages", 37),
-            ("program_pages", 37),
+            (
+                "request_status",
+                if accepted { 0 } else { expected.status as u64 },
+            ),
+            ("scenarios", count as u64),
+            ("code_pages", pages),
+            ("program_pages", pages),
             ("descriptor_bytes", 256),
             ("arena_bytes", 1_310_720),
             ("stack_bytes", 1_048_576),
             ("mappings", 4),
             ("arena_pages", 320),
             ("stack_pages", 256),
-            ("data_frames", 619),
+            ("data_frames", pages + 582),
             ("table_frames", 10),
             ("leases", 6),
             ("free_frames", memory.free),
@@ -644,10 +729,17 @@ fn verify_transaction(
         &["edition_mapped"],
     )?;
     require_bool(ready, ready_event, "edition_mapped", false)?;
-    for (index, task) in scenarios.iter().enumerate() {
-        verify_task(task, index, expected)?;
+    for (index, task) in scenarios
+        .chunks_exact(if appearance { 2 } else { 1 })
+        .enumerate()
+    {
+        verify_task(&task[0], index, expected)?;
+        if appearance {
+            preferences::verify_state(&task[1], index, expected)?;
+        }
     }
     let passes = u64::from(accepted);
+    let publications = u64::from(expected.status == status::ok);
     native_document_smoke::verify_numbers(
         passed,
         passed_event,
@@ -656,16 +748,16 @@ fn verify_transaction(
             ("request_id", expected.id),
             ("reply_status", expected.status as u64),
             ("reply_bytes", expected.body.len() as u64),
-            ("program_tasks", scenarios.len() as u64),
+            ("program_tasks", count as u64),
             ("editions_executed", passes),
             ("admission_refused", passes),
-            ("edition_reads", passes * 2 * edition_reads),
-            ("sector_reads", passes * 5),
+            ("edition_reads", passes * 2 * expected.profile().reads),
+            ("sector_reads", if appearance { 0 } else { passes * 5 }),
             ("sector_writes", 0),
             ("sector_flushes", 0),
-            ("reply_attempts", passes),
-            ("replies_staged", passes),
-            ("reply_publications", passes),
+            ("reply_attempts", publications),
+            ("replies_staged", publications),
+            ("reply_publications", publications),
         ],
         &["resources_restored", "authority_revoked"],
     )?;
@@ -700,7 +792,11 @@ fn verify_session(
         &[],
     )?;
 
+    let wide = request::decode_v2(&open.outgoing).is_ok();
+    let pages = if wide { preferences::code_pages } else { 37 };
     let mut setup_requests = 0u64;
+    let mut appearance_requests = 0u64;
+    let mut publications = 0u64;
     let mut ordinary = transactions;
     for (index, &expected) in frames.iter().enumerate() {
         if expected.status == status::session_closed {
@@ -710,23 +806,29 @@ fn verify_session(
             )?;
             continue;
         }
-        let accepted = expected.status == status::ok;
+        let accepted = expected.runs();
+        let appearance = accepted && expected.method == wire::appearance_get;
+        let task_records = if appearance {
+            4
+        } else {
+            usize::from(accepted) * 2
+        };
         let (block, remaining) = ordinary
-            .split_at_checked(if accepted { 5 } else { 2 })
-            .ok_or("setup session has incomplete transaction receipts")?;
+            .split_at_checked(task_records + usize::from(accepted) + 2)
+            .ok_or("renderer session has incomplete transaction receipts")?;
         ordinary = remaining;
-        let scenarios = if accepted { &block[1..3] } else { &block[1..1] };
         verify_transaction(
             &block[0],
-            scenarios,
+            &block[1..1 + task_records],
             &block[block.len() - 1],
             memory,
+            pages,
             expected,
         )?;
         if accepted {
-            let launch = setup_requests * 2;
+            let launch = (setup_requests + appearance_requests) * 2;
             native_document_smoke::verify_numbers(
-                &block[3],
+                &block[1 + task_records],
                 grants_event,
                 &[
                     ("request_id", expected.id),
@@ -738,7 +840,12 @@ fn verify_session(
                 ],
                 &[],
             )?;
-            setup_requests += 1;
+            if appearance {
+                appearance_requests += 1;
+            } else {
+                setup_requests += 1;
+            }
+            publications += u64::from(expected.status == status::ok);
         }
     }
     ensure(
@@ -747,20 +854,24 @@ fn verify_session(
     )?;
     let last = frames.last().ok_or("setup session has no terminal frame")?;
     let closed = last.status == status::session_closed;
+    let mut totals = vec![
+        ("request_id", last.id),
+        ("frames", frames.len() as u64),
+        ("setup_requests", setup_requests),
+        ("program_tasks", (setup_requests + appearance_requests) * 2),
+        ("device_identifications", u64::from(setup_requests != 0)),
+        ("sector_reads", setup_requests * 5),
+        ("sector_writes", 0),
+        ("sector_flushes", 0),
+        ("reply_publications", publications),
+    ];
+    if wide {
+        totals.push(("appearance_requests", appearance_requests));
+    }
     native_document_smoke::verify_numbers(
         end,
         end_event,
-        &[
-            ("request_id", last.id),
-            ("frames", frames.len() as u64),
-            ("setup_requests", setup_requests),
-            ("program_tasks", setup_requests * 2),
-            ("device_identifications", u64::from(setup_requests != 0)),
-            ("sector_reads", setup_requests * 5),
-            ("sector_writes", 0),
-            ("sector_flushes", 0),
-            ("reply_publications", setup_requests),
-        ],
+        &totals,
         &["termination", "resources_restored", "authority_revoked"],
     )?;
     require_string(
@@ -779,15 +890,19 @@ fn verify_task(
     expected: exchange<'_>,
 ) -> Result<(), String> {
     let admitted = index == 1;
-    let staged = u64::from(admitted);
-    let reads = staged * 5;
+    let profile = expected.profile();
+    let appearance = expected.method == wire::appearance_get;
+    let edition_reads = profile.reads;
+    let staged = u64::from(admitted && expected.status == status::ok);
+    let reads = if appearance { 0 } else { staged * 5 };
+    let snapshot_reads = u64::from(admitted && appearance);
     let length = staged * expected.body.len() as u64;
     let instructions = if admitted {
         u64::from(expected.instructions)
     } else {
         0
     };
-    let (read_mask, trace) = if admitted { (31, 0x12345) } else { (0, 0) };
+    let (read_mask, trace) = if reads != 0 { (31, 0x12345) } else { (0, 0) };
     native_document_smoke::verify_numbers(
         record,
         scenario_event,
@@ -797,10 +912,10 @@ fn verify_task(
             ("scenario", index as u64),
             ("arena_base", [0xa04000, 0xc04000][index]),
             ("zeroed_bytes", 1_310_720),
-            ("calls", edition_reads + reads + staged + 2),
+            ("calls", edition_reads + reads + snapshot_reads + staged + 2),
             ("invalid", 0),
             ("exits", 1),
-            ("bootstrap_services", if admitted { 74 } else { 10 }),
+            ("bootstrap_services", profile.bootstrap[index]),
             ("console_attempts", 0),
             ("console_writes", 0),
             ("console_rejected", 0),
@@ -808,7 +923,7 @@ fn verify_task(
             ("edition_attempts", edition_reads),
             ("edition_reads", edition_reads),
             ("edition_rejected", 0),
-            ("edition_read_bytes", u64::from(image_bytes)),
+            ("edition_read_bytes", u64::from(profile.image_bytes)),
             ("edition_source_reads", edition_reads),
             ("allocator_service_borrows", 2),
             ("allocator_nested_denials", 1),
@@ -824,7 +939,7 @@ fn verify_task(
             ("rejected", 0),
             ("reason_code", if admitted { 0 } else { 13 }),
             ("instructions", instructions),
-            ("line", 12 * staged),
+            ("line", u64::from(expected.line()) * u64::from(admitted)),
         ],
         &[
             "timer_ticks",
@@ -847,7 +962,7 @@ fn verify_task(
     if admitted {
         require_string(record, scenario_event, "status", "returned")?;
         require_string(record, scenario_event, "reason", "none")?;
-        require_number(record, scenario_event, "result", 0)?;
+        require_number(record, scenario_event, "result", expected.result())?;
     } else {
         require_string(record, scenario_event, "status", "admission_refused")?;
         require_string(record, scenario_event, "reason", "manifest_ceiling")?;
@@ -868,6 +983,7 @@ fn verify_task(
 }
 
 fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
+    let profile = expected.profile();
     let mut report = [0; 128];
     report[..8].copy_from_slice(b"ANXRPT01");
     report[8..10].copy_from_slice(&1u16.to_le_bytes());
@@ -876,11 +992,11 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
         (
             1u32,
             0u32,
-            edition_bytes,
+            profile.edition_bytes,
             expected.instructions,
             expected.body.len() as u32,
-            1,
-            12,
+            u32::from(expected.status == status::ok),
+            expected.line(),
         )
     } else {
         (3, 13, 0, 0, 0, 0, 0)
@@ -889,26 +1005,27 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
         (12, status),
         (16, reason),
         (20, instructions),
-        (48, image_bytes),
+        (48, profile.image_bytes),
         (52, edition),
-        (56, edition_reads as u32),
-        (60, image_bytes),
+        (56, profile.reads as u32),
+        (60, profile.image_bytes),
         (72, writes),
         (76, size),
         (80, line),
-        (84, fuel),
+        (84, profile.fuel),
     ] {
         report[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
-    let ceiling = if admitted { 129u64 } else { 128 };
+    let ceiling = profile.ceiling[usize::from(admitted)];
     let granted = if admitted { ceiling } else { 0 };
     for (offset, value) in [(24, ceiling), (32, granted), (40, granted)] {
         report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     if admitted {
+        report[64..72].copy_from_slice(&expected.result().to_le_bytes());
         for (octet, pair) in report[96..]
             .iter_mut()
-            .zip(edition_sha.as_bytes().chunks_exact(2))
+            .zip(profile.edition_sha.as_bytes().chunks_exact(2))
         {
             *octet = u8::from_str_radix(str::from_utf8(pair).expect("ASCII identity"), 16)
                 .expect("hex identity");
