@@ -596,17 +596,31 @@ pub(super) fn run_configured_boot(
     command: Command,
     log: &Path,
 ) -> Result<(ExitStatus, String), String> {
+    let (status, transcript, ()) = run_configured_boot_with(image, command, log, |_, _| Ok(()))?;
+    Ok((status, transcript))
+}
+
+pub(super) fn run_configured_boot_with<T>(
+    image: &Path,
+    command: Command,
+    log: &Path,
+    interact: impl FnOnce(&mut Child, Instant) -> Result<T, String>,
+) -> Result<(ExitStatus, String, T), String> {
     let before = sha256(image)?;
     // The inner child guard reaps on every path before this postcondition,
     // including timeouts and failed diagnostic reads.
-    let result = run_boot_inner(command, log);
+    let result = run_boot_inner(command, log, interact);
     if sha256(image)? != before {
         return Err("durable VM changed its disposable boot-image copy".into());
     }
     result
 }
 
-fn run_boot_inner(mut command: Command, log: &Path) -> Result<(ExitStatus, String), String> {
+fn run_boot_inner<T>(
+    mut command: Command,
+    log: &Path,
+    interact: impl FnOnce(&mut Child, Instant) -> Result<T, String>,
+) -> Result<(ExitStatus, String, T), String> {
     let err = log.with_extension("stderr.log");
     command
         .args([
@@ -625,9 +639,11 @@ fn run_boot_inner(mut command: Command, log: &Path) -> Result<(ExitStatus, Strin
             .spawn()
             .map_err(|e| format!("start disposable durable QEMU: {e}"))?,
     );
-    let status = wait_exit(&mut child.0, Instant::now() + timeout, &[log, &err])?;
+    let deadline = Instant::now() + timeout;
+    let observed = interact(&mut child.0, deadline)?;
+    let status = wait_exit(&mut child.0, deadline, &[log, &err])?;
     let transcript = read_bounded_optional_utf8_file(log, transcript_limit)?;
-    Ok((status, transcript))
+    Ok((status, transcript, observed))
 }
 
 fn verify_failed_media_boot(status: ExitStatus, transcript: &str) -> Result<(), String> {

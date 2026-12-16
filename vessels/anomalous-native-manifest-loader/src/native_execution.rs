@@ -1,32 +1,48 @@
 //! Admitted execution for the separate opt-in native vessel.
 
-use super::{native_console, put_u32, put_u64};
-use anomalous_native_runtime::{
-    console_writer, execution_report as wire, program_descriptor, service,
-};
+#[cfg(not(feature = "native_setup_bridge"))]
+use super::native_console;
+use super::{put_u32, put_u64};
+#[cfg(not(feature = "native_setup_bridge"))]
+use anomalous_native_runtime::console_writer;
+use anomalous_native_runtime::{execution_report as wire, program_descriptor, service};
+use anomalous_program_executor::error;
 #[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_executor::flow::execute;
-#[cfg(feature = "native_setup_completion")]
-use anomalous_program_executor::flow::execute_with_setup_completion as execute;
 #[cfg(all(
-    feature = "native_setup_state",
-    not(feature = "native_setup_completion")
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
+use anomalous_program_executor::flow::execute_with_setup_completion as execute;
+#[cfg(any(
+    feature = "native_setup_bridge",
+    all(
+        feature = "native_setup_state",
+        not(feature = "native_setup_completion")
+    )
 ))]
 use anomalous_program_executor::flow::execute_with_setup_state as execute;
 #[cfg(feature = "native_setup")]
 use anomalous_program_executor::flow::{execution_workspace, limits};
-use anomalous_program_executor::{console_request, console_sink, error, service_error};
+#[cfg(not(feature = "native_setup_bridge"))]
+use anomalous_program_executor::{console_request, console_sink, service_error};
 #[cfg(not(feature = "native_setup"))]
 use anomalous_program_executor::{execute, limits};
 #[cfg(feature = "native_setup")]
 use anomalous_program_flow::admitted_program;
 #[cfg(all(feature = "native_setup", not(feature = "native_setup_state")))]
 use anomalous_program_flow::setup_response;
-#[cfg(feature = "native_setup_completion")]
-use anomalous_program_flow::setup_response::completion as setup_response;
 #[cfg(all(
-    feature = "native_setup_state",
-    not(feature = "native_setup_completion")
+    feature = "native_setup_completion",
+    not(feature = "native_setup_bridge")
+))]
+use anomalous_program_flow::setup_response::completion as setup_response;
+#[cfg(any(
+    feature = "native_setup_bridge",
+    all(
+        feature = "native_setup_state",
+        not(feature = "native_setup_completion")
+    )
 ))]
 use anomalous_program_flow::setup_response::state as setup_response;
 #[cfg(not(feature = "native_setup"))]
@@ -45,16 +61,21 @@ impl policy {
         startup: &program_descriptor,
         #[cfg(all(
             feature = "native_setup_state",
-            not(feature = "native_setup_completion")
+            not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
         ))]
         state_granted: bool,
-        #[cfg(feature = "native_setup_completion")] setup_grants: u64,
+        #[cfg(any(feature = "native_setup_completion", feature = "native_setup_bridge"))]
+        setup_grants: u64,
     ) -> Self {
         let grants = startup.granted_services();
+        #[cfg(not(feature = "native_setup_bridge"))]
         assert_eq!(
             grants,
             service::file_read | (grants & service::console_write)
         );
+        #[cfg(feature = "native_setup_bridge")]
+        assert_eq!(grants, service::file_read);
+        #[cfg(not(feature = "native_setup_bridge"))]
         let ceiling = if grants & service::console_write != 0 {
             authority::console_write
         } else {
@@ -62,7 +83,7 @@ impl policy {
         };
         #[cfg(all(
             feature = "native_setup_state",
-            not(feature = "native_setup_completion")
+            not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
         ))]
         let ceiling = ceiling
             | if state_granted {
@@ -70,7 +91,20 @@ impl policy {
             } else {
                 0
             };
-        #[cfg(feature = "native_setup_completion")]
+        #[cfg(feature = "native_setup_bridge")]
+        let ceiling = if setup_grants & service::renderer_reply_write != 0 {
+            authority::console_write
+        } else {
+            0
+        } | if setup_grants & service::setup_state_read != 0 {
+            authority::setup_state_read
+        } else {
+            0
+        };
+        #[cfg(all(
+            feature = "native_setup_completion",
+            not(feature = "native_setup_bridge")
+        ))]
         let ceiling = ceiling
             | if setup_grants & service::setup_state_read != 0 {
                 authority::setup_state_read
@@ -92,9 +126,15 @@ impl policy {
             b"fuel=64" => 64,
             #[cfg(not(feature = "native_setup"))]
             b"fuel=2" => 2,
-            #[cfg(all(feature = "native_setup", not(feature = "native_setup_completion")))]
+            #[cfg(any(
+                feature = "native_setup_bridge",
+                all(feature = "native_setup", not(feature = "native_setup_completion"))
+            ))]
             b"fuel=2048" => wire::setup_fuel as usize,
-            #[cfg(feature = "native_setup_completion")]
+            #[cfg(all(
+                feature = "native_setup_completion",
+                not(feature = "native_setup_bridge")
+            ))]
             b"fuel=4096" => wire::setup_completion_fuel as usize,
             _ => panic!("native execution fuel argument"),
         };
@@ -102,12 +142,14 @@ impl policy {
     }
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 struct scoped_console<'a> {
     identity: [u8; 32],
     writer: Option<console_writer<native_console<'a>>>,
     bytes: usize,
 }
 
+#[cfg(not(feature = "native_setup_bridge"))]
 impl console_sink for scoped_console<'_> {
     fn write(&mut self, request: console_request<'_>) -> Result<(), service_error> {
         let writer = self.writer.as_mut().ok_or(service_error::refused)?;
@@ -126,7 +168,7 @@ impl console_sink for scoped_console<'_> {
 
 pub(super) fn run(
     image: &[u8],
-    startup: &program_descriptor,
+    #[cfg(not(feature = "native_setup_bridge"))] startup: &program_descriptor,
     policy: policy,
     report: &mut [u8],
     scratch: &mut [u8],
@@ -172,6 +214,7 @@ pub(super) fn run(
     };
     execute_admitted(
         &witness,
+        #[cfg(not(feature = "native_setup_bridge"))]
         startup,
         policy.fuel,
         report,
@@ -189,20 +232,30 @@ pub(super) fn run(
 fn execute_admitted<'a>(
     #[cfg(not(feature = "native_setup"))] witness: &admitted_edition<'a>,
     #[cfg(feature = "native_setup")] witness: &admitted_program<'a, '_>,
-    startup: &program_descriptor,
+    #[cfg(not(feature = "native_setup_bridge"))] startup: &program_descriptor,
     fuel: usize,
     report: &mut [u8],
     scratch: &mut [u8],
     #[cfg(feature = "native_setup")] workspace: &mut execution_workspace<'a>,
-    #[cfg(feature = "native_setup_completion")] state: super::native_setup_completion::transport<
-        '_,
-    >,
+    #[cfg(feature = "native_setup_bridge")] state: super::native_setup_bridge::transport<'_>,
+    #[cfg(all(
+        feature = "native_setup_completion",
+        not(feature = "native_setup_bridge")
+    ))]
+    state: super::native_setup_completion::transport<'_>,
     #[cfg(all(
         feature = "native_setup_state",
-        not(feature = "native_setup_completion")
+        not(any(feature = "native_setup_completion", feature = "native_setup_bridge"))
     ))]
     state: super::native_setup_state::transport<'_>,
 ) {
+    #[cfg(feature = "native_setup_bridge")]
+    let mut sink = super::native_setup_bridge::staged_reply::new(
+        witness.identity(),
+        state.reply_grant(),
+        scratch,
+    );
+    #[cfg(not(feature = "native_setup_bridge"))]
     let mut sink = scoped_console {
         identity: witness.identity(),
         writer: if witness.granted_services() & authority::console_write != 0 {
@@ -230,10 +283,22 @@ fn execute_admitted<'a>(
         &mut state.bind(witness.identity()),
     );
     assert_eq!(execution.edition_identity, witness.identity());
-    assert_eq!(execution.statistics.output_bytes, sink.bytes);
-    let calls = sink.writer.as_ref().map_or(0, console_writer::written);
+    #[cfg(feature = "native_setup_bridge")]
+    let (outcome, calls, bytes) = {
+        assert_eq!(execution.statistics.output_bytes, sink.bytes());
+        sink.finish(execution.outcome)
+    };
+    #[cfg(not(feature = "native_setup_bridge"))]
+    let (outcome, calls, bytes) = {
+        assert_eq!(execution.statistics.output_bytes, sink.bytes);
+        (
+            execution.outcome,
+            sink.writer.as_ref().map_or(0, console_writer::written),
+            sink.bytes,
+        )
+    };
     assert!(calls <= execution.statistics.console_calls as u64);
-    let (status, reason) = match execution.outcome {
+    let (status, reason) = match outcome {
         Ok(result) => {
             put_u64(report, wire::offset::result, result as u64);
             (wire::status::returned, wire::reason::none)
@@ -263,7 +328,7 @@ fn execute_admitted<'a>(
         witness.edition().len() as u32,
     );
     put_u32(report, wire::offset::console_calls, calls as u32);
-    put_u32(report, wire::offset::console_bytes, sink.bytes as u32);
+    put_u32(report, wire::offset::console_bytes, bytes as u32);
     put_u32(report, wire::offset::line, execution.line as u32);
     report[wire::offset::identity..].copy_from_slice(&execution.edition_identity);
 }

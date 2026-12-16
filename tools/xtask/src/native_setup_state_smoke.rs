@@ -196,6 +196,20 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The same sealed profile-55 edition and absent Linux reply used by the
+/// native setup state proof. No snapshot file is sent to the bridge guest.
+pub(super) fn read_bridge_fixtures() -> Result<(Vec<u8>, Vec<u8>), String> {
+    let directory = fixture_directory()?;
+    let source = edition.read(&directory)?;
+    let mut workspace = validation_workspace::new();
+    let mut image = vec![0; state::maximum_image_bytes];
+    let length = state::encode(&source, &mut image, &mut workspace)
+        .map_err(|error| format!("pack local setup state edition: {}", error.as_str()))?;
+    image.truncate(length);
+    package.verify(&image)?;
+    Ok((image, responses[0].read(&directory)?))
+}
+
 fn prepare_fixtures(directory: &Path, output: &Path) -> Result<(), String> {
     let source = edition.read(directory)?;
     let payloads = snapshots

@@ -456,11 +456,19 @@ impl<const task_count: usize> owned_execution_group<task_count> {
         let profile = arena_profile::setup;
         #[cfg(all(
             feature = "native_setup_state_test",
-            not(feature = "native_setup_completion_test")
+            not(any(
+                feature = "native_setup_completion_test",
+                feature = "native_setup_bridge_test"
+            ))
         ))]
         let profile = arena_profile::setup_state;
-        #[cfg(feature = "native_setup_completion_test")]
+        #[cfg(all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ))]
         let profile = arena_profile::setup_completion;
+        #[cfg(feature = "native_setup_bridge_test")]
+        let profile = arena_profile::setup_bridge;
         if task_count != 1 || !profile.admits_base(arena_base) {
             return Err("owned_execution_profile");
         }

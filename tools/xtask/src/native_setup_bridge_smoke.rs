@@ -1,0 +1,714 @@
+//! Exact renderer setup bridge exchange over COM2 on a disposable guest disk.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+use super::*;
+use anomalous_native_runtime::renderer_bridge::{self as wire, reply, request, status};
+use native_durable_smoke as durable;
+use native_setup_completion_smoke::{provision_readonly_fixture, write_artifact};
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) const feature: &str = "native_setup_bridge_test";
+const edition_fwcfg: &str = "opt/anomalous-renderer-setup";
+const setup_envelope: &[u8] = br#"{"channel":"setup:get","args":[]}"#;
+const ready_event: &str = "kernel.native_setup_bridge_test.ready";
+const scenario_event: &str = "kernel.native_setup_bridge_test.scenario";
+const passed_event: &str = "kernel.native_setup_bridge_test.passed";
+const image_bytes: u32 = 42471;
+const edition_bytes: u32 = 42272;
+const edition_reads: u64 = 11;
+const edition_sha: &str = "d616de941b2a8e519c0f9fd54830230c7590d5c3f6cd5da0be13b89206d35621";
+const fuel: u32 = 2048;
+const media_bytes: usize = 1024 * 1024;
+
+fn ensure(condition: bool, detail: impl Into<String>) -> Result<(), String> {
+    if condition {
+        Ok(())
+    } else {
+        Err(detail.into())
+    }
+}
+
+fn setup_request(envelope: &[u8], id: u64) -> Result<request, String> {
+    ensure(
+        envelope == setup_envelope,
+        "expected the canonical renderer setup:get envelope",
+    )?;
+    request::try_new(id, wire::setup_get)
+        .map_err(|error| format!("create setup request: {error:?}"))
+}
+
+#[cfg(unix)]
+fn new_directory(base: &Path, prefix: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("name setup bridge evidence: {error}"))?
+        .as_nanos();
+    let path = base.join(format!("{prefix}-{nonce}-{}", std::process::id()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .map_err(|error| format!("create private setup bridge directory: {error}"))?;
+    Ok(path)
+}
+
+#[cfg(unix)]
+struct socket_directory(PathBuf);
+#[cfg(unix)]
+impl Drop for socket_directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) fn build() -> Result<built_image, String> {
+    let image = build_image_with_context(&[feature], None)?;
+    println!(
+        "native renderer setup bridge image inspected: {}",
+        image.path.display()
+    );
+    Ok(image)
+}
+
+pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
+    for marker in [
+        feature,
+        "native_setup_bridge_profile",
+        "x86_64_native_setup_bridge",
+        edition_fwcfg,
+        "ANMRDY01",
+        "ANMRQ001",
+        "ANMRS001",
+    ] {
+        ensure(
+            !symbols.contains(marker)
+                && !bytes
+                    .windows(marker.len())
+                    .any(|part| part == marker.as_bytes()),
+            format!("normal image contains renderer setup bridge marker {marker:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct exchange<'a> {
+    label: &'static str,
+    outgoing: [u8; wire::request_bytes],
+    id: u64,
+    method: u32,
+    status: status,
+    body: &'a [u8],
+    snapshot: Option<&'a [u8]>,
+    instructions: u32,
+}
+
+#[cfg(unix)]
+pub(super) fn smoke() -> Result<(), String> {
+    build_and_inspect_normal_image()?;
+    let image = build()?;
+    let (package, absent) = native_setup_state_smoke::read_bridge_fixtures()?;
+    let completed = setup_completion_proof::fixtures::read()?.first_run;
+    let base = repository_root()?.join("build/native-setup-bridge");
+    fs::create_dir_all(&base)
+        .map_err(|error| format!("create setup bridge evidence parent: {error}"))?;
+    let evidence = new_directory(&base, "bridge-proof")?;
+    let sockets = socket_directory(new_directory(Path::new("/tmp"), "anomalous-bridge")?);
+    let package_path = evidence.join("edition.re");
+    write_artifact(&package_path, &package)?;
+    write_artifact(
+        &evidence.join("renderer-setup.request.json"),
+        setup_envelope,
+    )?;
+    let boot_hash = durable::sha256(&image.path)?;
+    let boot = evidence.join("boot.img");
+    write_artifact(
+        &boot,
+        &fs::read(&image.path)
+            .map_err(|error| format!("copy renderer setup boot image: {error}"))?,
+    )?;
+    ensure(
+        durable::sha256(&boot)? == boot_hash,
+        "private setup bridge boot copy changed bytes",
+    )?;
+
+    let unknown = request::try_new(0x1438, 2)
+        .map_err(|error| format!("create unknown method fixture: {error:?}"))?;
+    let mut malformed = setup_request(setup_envelope, 0x1359)?.encode();
+    malformed[0] ^= 1;
+    let exchanges = [
+        exchange {
+            label: "absent",
+            outgoing: setup_request(setup_envelope, 0x2673)?.encode(),
+            id: 0x2673,
+            method: wire::setup_get,
+            status: status::ok,
+            body: &absent,
+            snapshot: None,
+            instructions: 1686,
+        },
+        exchange {
+            label: "completed",
+            outgoing: setup_request(setup_envelope, 0x2875)?.encode(),
+            id: 0x2875,
+            method: wire::setup_get,
+            status: status::ok,
+            body: &completed.response,
+            snapshot: Some(&completed.committed),
+            instructions: 1690,
+        },
+        exchange {
+            label: "unsupported",
+            outgoing: unknown.encode(),
+            id: unknown.id(),
+            method: unknown.method(),
+            status: status::unsupported,
+            body: b"",
+            snapshot: None,
+            instructions: 0,
+        },
+        exchange {
+            label: "malformed",
+            outgoing: malformed,
+            id: 0,
+            method: 0,
+            status: status::bad_request,
+            body: b"",
+            snapshot: None,
+            instructions: 0,
+        },
+    ];
+    let mut ram = Vec::new();
+    for memory in ["96M", "320M"] {
+        let mut current = None;
+        for exchange in exchanges {
+            let result = run_exchange(
+                &boot,
+                &package_path,
+                &evidence,
+                &sockets.0,
+                memory,
+                exchange,
+            )?;
+            ensure(
+                current.is_none_or(|previous| previous == result),
+                "same-size setup bridge boots changed memory evidence",
+            )?;
+            current = Some(result);
+        }
+        ram.push(current.expect("four setup bridge cases"));
+    }
+    ensure(
+        ram[0].total == memory_total_frames
+            && ram[1].total == memory_total_frames
+            && ram[1].free.checked_sub(ram[0].free) == Some(57344)
+            && ram[0].unavailable.checked_sub(ram[1].unavailable) == Some(57344),
+        "setup bridge RAM receipts differ from the 224-MiB frame delta",
+    )?;
+    ensure(
+        durable::sha256(&image.path)? == boot_hash,
+        "setup bridge altered the inspected boot image",
+    )?;
+    println!(
+        "native renderer setup bridge matched absent and completed Linux replies and refused unknown and malformed requests; private evidence retained at {}",
+        evidence.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(super) fn smoke() -> Result<(), String> {
+    Err("native renderer setup bridge smoke requires a host with Unix sockets".into())
+}
+
+#[cfg(unix)]
+fn connect(path: &Path, child: &mut Child, deadline: Instant) -> Result<UnixStream, String> {
+    loop {
+        match UnixStream::connect(path) {
+            Ok(stream) => return Ok(stream),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                    return Err(format!(
+                        "setup bridge QEMU exited before socket connection: {status}"
+                    ));
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "setup bridge socket did not become ready: {}",
+                        path.display()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(format!("connect setup bridge socket: {error}")),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn limit_io(stream: &UnixStream, deadline: Instant) -> Result<(), String> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or("setup bridge QEMU exceeded its deadline")?;
+    stream
+        .set_read_timeout(Some(remaining))
+        .and_then(|()| stream.set_write_timeout(Some(remaining)))
+        .map_err(|error| format!("set setup bridge socket timeout: {error}"))
+}
+
+#[cfg(unix)]
+fn resume(qmp: UnixStream, deadline: Instant) -> Result<(), String> {
+    let mut qmp = BufReader::new(qmp);
+    read_qmp(&mut qmp, deadline, "\"QMP\"")?;
+    for command in [
+        b"{\"execute\":\"qmp_capabilities\"}\n".as_slice(),
+        b"{\"execute\":\"cont\"}\n",
+    ] {
+        limit_io(qmp.get_ref(), deadline)?;
+        qmp.get_mut()
+            .write_all(command)
+            .map_err(|error| format!("resume setup bridge QEMU: {error}"))?;
+        read_qmp(&mut qmp, deadline, "\"return\"")?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_qmp(qmp: &mut BufReader<UnixStream>, deadline: Instant, key: &str) -> Result<(), String> {
+    for _ in 0..16 {
+        limit_io(qmp.get_ref(), deadline)?;
+        let mut line = String::new();
+        let count = qmp
+            .by_ref()
+            .take(4097)
+            .read_line(&mut line)
+            .map_err(|error| format!("read setup bridge QMP: {error}"))?;
+        ensure(
+            count != 0 && count <= 4096 && line.ends_with('\n'),
+            "invalid QMP reply boundary",
+        )?;
+        ensure(
+            !line.contains("\"error\""),
+            "QMP rejected setup bridge resume",
+        )?;
+        if line.contains(key) {
+            return Ok(());
+        }
+    }
+    Err("did not receive the expected setup bridge QMP reply".into())
+}
+
+#[cfg(unix)]
+fn run_exchange(
+    boot: &Path,
+    package: &Path,
+    evidence: &Path,
+    sockets: &Path,
+    memory: &str,
+    expected: exchange<'_>,
+) -> Result<boot_memory, String> {
+    let stem = format!("{}-{memory}", expected.label);
+    let bridge_path = sockets.join(format!("{stem}.sock"));
+    let qmp_path = sockets.join(format!("{stem}.qmp"));
+    let log = evidence.join(format!("{stem}.log"));
+    let disk = evidence.join(format!("{stem}.raw"));
+    let initial = provision_readonly_fixture(expected.snapshot)?;
+    write_artifact(&disk, &initial)?;
+    write_artifact(
+        &evidence.join(format!("{stem}.request.bin")),
+        &expected.outgoing,
+    )?;
+
+    let mut command = durable::command_with_disks(boot, &disk, memory)?;
+    durable::firmware_file(&mut command, edition_fwcfg, package)?;
+    command
+        .args(["-S", "-nic", "none", "-qmp"])
+        .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
+        .arg("-chardev")
+        .arg(format!(
+            "socket,id=setup_bridge,path={},server=on,wait=off",
+            bridge_path.display()
+        ))
+        .args(["-device", "isa-serial,chardev=setup_bridge,index=1"]);
+    let (exit, transcript, (mut bridge, raw)) =
+        durable::run_configured_boot_with(boot, command, &log, |child, deadline| {
+            let mut bridge = connect(&bridge_path, child, deadline)?;
+            let monitor = connect(&qmp_path, child, deadline)?;
+            resume(monitor, deadline)?;
+            let mut ready = [0; wire::ready.len()];
+            limit_io(&bridge, deadline)?;
+            bridge
+                .read_exact(&mut ready)
+                .map_err(|error| format!("read COM2 setup readiness: {error}"))?;
+            ensure(
+                ready == wire::ready && ready == *b"ANMRDY01",
+                "unexpected COM2 setup readiness marker",
+            )?;
+            limit_io(&bridge, deadline)?;
+            bridge
+                .write_all(&expected.outgoing)
+                .map_err(|error| format!("send COM2 setup request: {error}"))?;
+            let mut raw = [0; wire::reply_bytes];
+            limit_io(&bridge, deadline)?;
+            bridge
+                .read_exact(&mut raw)
+                .map_err(|error| format!("read COM2 setup reply: {error}"))?;
+            write_artifact(&evidence.join(format!("{stem}.reply.bin")), &raw)?;
+            Ok((bridge, raw))
+        })
+        .map_err(|error| format!("setup bridge {stem}: {error}; see {}", log.display()))?;
+    ensure(
+        exit.code() == Some(qemu_success_status),
+        format!(
+            "setup bridge {stem} QEMU failed: {exit}; see {}",
+            log.display()
+        ),
+    )?;
+    limit_io(&bridge, Instant::now() + Duration::from_secs(1))?;
+    let mut byte = [0; 1];
+    ensure(
+        bridge
+            .read(&mut byte)
+            .map_err(|error| format!("retire COM2 setup socket: {error}"))?
+            == 0,
+        "setup bridge published extra bytes after the single reply",
+    )?;
+    verify_reply(&raw, expected)?;
+    ensure(
+        durable::bounded_file(&disk, media_bytes)? == initial,
+        format!("read-only renderer setup bridge modified the dedicated disk in {stem}"),
+    )?;
+    verify_transcript(&transcript, expected)
+}
+
+fn verify_reply(raw: &[u8], expected: exchange<'_>) -> Result<(), String> {
+    let decoded = reply::decode(raw).map_err(|error| format!("decode COM2 reply: {error:?}"))?;
+    ensure(
+        decoded.id() == expected.id
+            && decoded.status() == expected.status
+            && decoded.body() == expected.body,
+        "COM2 reply differs from the independently pinned request, status, or Linux bytes",
+    )?;
+    let mut independent = [0; wire::reply_bytes];
+    independent[..8].copy_from_slice(b"ANMRS001");
+    independent[8..10].copy_from_slice(&1u16.to_le_bytes());
+    independent[10..12].copy_from_slice(&280u16.to_le_bytes());
+    independent[12..14].copy_from_slice(&(expected.status as u16).to_le_bytes());
+    independent[14..16].copy_from_slice(&(expected.body.len() as u16).to_le_bytes());
+    independent[16..24].copy_from_slice(&expected.id.to_le_bytes());
+    independent[24..24 + expected.body.len()].copy_from_slice(expected.body);
+    ensure(
+        raw == independent,
+        "COM2 reply header or reserved padding differs from the independent wire",
+    )
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct boot_memory {
+    free: u64,
+    unavailable: u64,
+    total: u64,
+}
+
+fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_memory, String> {
+    let first = transcript
+        .split_once('\n')
+        .ok_or("renderer bridge transcript has no records")?
+        .0;
+    let delimiter = if first.ends_with('\r') { "\r\n" } else { "\n" };
+    let accepted = expected.status == status::ok;
+    let boot_records = 8;
+    let scenarios = if accepted { 2 } else { 0 };
+    let records = transcript
+        .strip_suffix(delimiter)
+        .ok_or("renderer bridge transcript ended before its final record")?
+        .split(delimiter)
+        .map(|line| {
+            ensure(
+                line.trim() == line && !line.contains(['\r', '\n']),
+                "renderer bridge COM1 has unexpected framing or payload",
+            )?;
+            json_parser::new(line).parse_record()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ensure(
+        records.len() == boot_records + scenarios + 2,
+        "renderer bridge has unexpected COM1 lifecycle count",
+    )?;
+    native_manifest_smoke::verify_boot(&records[..boot_records])?;
+    let memory = &records[4];
+    let memory = boot_memory {
+        free: required_number(memory, "kernel.memory.ready", "free_frames")?,
+        unavailable: required_number(memory, "kernel.memory.ready", "unavailable_frames")?,
+        total: required_number(memory, "kernel.memory.ready", "total_frames")?,
+    };
+    native_document_smoke::verify_numbers(
+        &records[boot_records],
+        ready_event,
+        &[
+            ("method", u64::from(expected.method)),
+            ("request_id", expected.id),
+            ("request_status", expected.status as u64),
+            ("scenarios", scenarios as u64),
+            ("code_pages", 37),
+            ("program_pages", 37),
+            ("descriptor_bytes", 256),
+            ("arena_bytes", 1_310_720),
+            ("stack_bytes", 1_048_576),
+            ("mappings", 4),
+            ("arena_pages", 320),
+            ("stack_pages", 256),
+            ("data_frames", 619),
+            ("table_frames", 10),
+            ("leases", 6),
+            ("free_frames", memory.free),
+        ],
+        &["edition_mapped"],
+    )?;
+    require_bool(&records[boot_records], ready_event, "edition_mapped", false)?;
+    if accepted {
+        verify_task(&records[boot_records + 1], 0, expected)?;
+        verify_task(&records[boot_records + 2], 1, expected)?;
+    }
+    let passes = u64::from(accepted);
+    let passed = &records[boot_records + scenarios + 1];
+    native_document_smoke::verify_numbers(
+        passed,
+        passed_event,
+        &[
+            ("method", u64::from(expected.method)),
+            ("request_id", expected.id),
+            ("reply_status", expected.status as u64),
+            ("reply_bytes", expected.body.len() as u64),
+            ("program_tasks", scenarios as u64),
+            ("editions_executed", passes),
+            ("admission_refused", passes),
+            ("edition_reads", passes * 2 * edition_reads),
+            ("sector_reads", passes * 5),
+            ("sector_writes", 0),
+            ("sector_flushes", 0),
+            ("reply_attempts", passes),
+            ("replies_staged", passes),
+            ("reply_publications", passes),
+        ],
+        &["resources_restored", "authority_revoked"],
+    )?;
+    require_bool(passed, passed_event, "resources_restored", true)?;
+    require_bool(passed, passed_event, "authority_revoked", true)?;
+    Ok(memory)
+}
+
+fn verify_task(
+    record: &structured_record,
+    index: usize,
+    expected: exchange<'_>,
+) -> Result<(), String> {
+    let admitted = index == 1;
+    let staged = u64::from(admitted);
+    let reads = staged * 5;
+    let length = staged * expected.body.len() as u64;
+    let instructions = if admitted {
+        u64::from(expected.instructions)
+    } else {
+        0
+    };
+    let (read_mask, trace) = if admitted { (31, 0x12345) } else { (0, 0) };
+    native_document_smoke::verify_numbers(
+        record,
+        scenario_event,
+        &[
+            ("method", u64::from(expected.method)),
+            ("request_id", expected.id),
+            ("scenario", index as u64),
+            ("arena_base", [0xa04000, 0xc04000][index]),
+            ("zeroed_bytes", 1_310_720),
+            ("calls", edition_reads + reads + staged + 2),
+            ("invalid", 0),
+            ("exits", 1),
+            ("bootstrap_services", if admitted { 74 } else { 10 }),
+            ("console_attempts", 0),
+            ("console_writes", 0),
+            ("console_rejected", 0),
+            ("console_bytes", 0),
+            ("edition_attempts", edition_reads),
+            ("edition_reads", edition_reads),
+            ("edition_rejected", 0),
+            ("edition_read_bytes", u64::from(image_bytes)),
+            ("edition_source_reads", edition_reads),
+            ("allocator_service_borrows", 2),
+            ("allocator_nested_denials", 1),
+            ("sector_attempts", reads),
+            ("sector_read_mask", read_mask),
+            ("sector_reads", reads),
+            ("sector_writes", 0),
+            ("sector_flushes", 0),
+            ("sector_trace", trace),
+            ("reply_attempts", staged),
+            ("replies_staged", staged),
+            ("reply_bytes", length),
+            ("rejected", 0),
+            ("reason_code", if admitted { 0 } else { 13 }),
+            ("instructions", instructions),
+            ("line", 12 * staged),
+        ],
+        &[
+            "timer_ticks",
+            "stack_touched_bytes",
+            "status",
+            "reason",
+            "result",
+            "report_hex",
+            "resources_restored",
+            "authority_revoked",
+            "source_released",
+        ],
+    )?;
+    required_number(record, scenario_event, "timer_ticks")?;
+    let touched = required_number(record, scenario_event, "stack_touched_bytes")?;
+    ensure(
+        touched != 0 && touched <= 1_048_576 && touched.is_multiple_of(8),
+        "renderer bridge stack receipt lies outside the guarded stack",
+    )?;
+    if admitted {
+        require_string(record, scenario_event, "status", "returned")?;
+        require_string(record, scenario_event, "reason", "none")?;
+        require_number(record, scenario_event, "result", 0)?;
+    } else {
+        require_string(record, scenario_event, "status", "admission_refused")?;
+        require_string(record, scenario_event, "reason", "manifest_ceiling")?;
+        ensure(
+            matches!(record.get("result"), Some(json_scalar::null)),
+            "denied renderer bridge task reported a result",
+        )?;
+    }
+    for field in ["resources_restored", "authority_revoked", "source_released"] {
+        require_bool(record, scenario_event, field, true)?;
+    }
+    require_string(
+        record,
+        scenario_event,
+        "report_hex",
+        &expected_report(expected, admitted),
+    )
+}
+
+fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
+    let mut report = [0; 128];
+    report[..8].copy_from_slice(b"ANXRPT01");
+    report[8..10].copy_from_slice(&1u16.to_le_bytes());
+    report[10..12].copy_from_slice(&128u16.to_le_bytes());
+    let (status, reason, edition, instructions, size, writes, line) = if admitted {
+        (
+            1u32,
+            0u32,
+            edition_bytes,
+            expected.instructions,
+            expected.body.len() as u32,
+            1,
+            12,
+        )
+    } else {
+        (3, 13, 0, 0, 0, 0, 0)
+    };
+    for (offset, value) in [
+        (12, status),
+        (16, reason),
+        (20, instructions),
+        (48, image_bytes),
+        (52, edition),
+        (56, edition_reads as u32),
+        (60, image_bytes),
+        (72, writes),
+        (76, size),
+        (80, line),
+        (84, fuel),
+    ] {
+        report[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let ceiling = if admitted { 129u64 } else { 128 };
+    let granted = if admitted { ceiling } else { 0 };
+    for (offset, value) in [(24, ceiling), (32, granted), (40, granted)] {
+        report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    if admitted {
+        for (octet, pair) in report[96..]
+            .iter_mut()
+            .zip(edition_sha.as_bytes().chunks_exact(2))
+        {
+            *octet = u8::from_str_radix(str::from_utf8(pair).expect("ASCII identity"), 16)
+                .expect("hex identity");
+        }
+    }
+    report.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_observed_setup_envelope_maps_to_method_one() {
+        assert_eq!(
+            anomalous_program_manifest::sha256(setup_envelope),
+            [
+                0xf7, 0x92, 0x7c, 0xb3, 0x8d, 0xaf, 0x63, 0x2e, 0x24, 0x14, 0x1b, 0x43, 0xe1, 0x8b,
+                0x43, 0xdf, 0xce, 0x08, 0x99, 0xe5, 0xd1, 0xe7, 0xd0, 0x72, 0x34, 0xe5, 0x44, 0x08,
+                0x02, 0x9d, 0xdb, 0x0b
+            ]
+        );
+        let request = setup_request(setup_envelope, 0x1234).unwrap();
+        assert_eq!(
+            &request.encode()[..],
+            b"ANMRQ001\x01\0\x18\0\x01\0\0\0\x34\x12\0\0\0\0\0\0"
+        );
+        for different in [
+            br#"{"channel":"setup:get","args":[1]}"#.as_slice(),
+            br#"{"channel":"setup:complete","args":[]}"#.as_slice(),
+            br#"{"channel":"setup:get","args":null}"#.as_slice(),
+        ] {
+            assert!(setup_request(different, 0x1234).is_err());
+        }
+        assert!(setup_request(setup_envelope, 0).is_err());
+    }
+
+    #[test]
+    fn reply_requires_exact_correlation_payload_and_padding() {
+        let expected = exchange {
+            label: "test",
+            outgoing: setup_request(setup_envelope, 17).unwrap().encode(),
+            id: 17,
+            method: wire::setup_get,
+            status: status::ok,
+            body: b"result",
+            snapshot: None,
+            instructions: 1686,
+        };
+        let good = reply::try_new(expected.id, expected.status, expected.body)
+            .unwrap()
+            .encode();
+        verify_reply(&good, expected).unwrap();
+        for index in [0, 8, 10, 12, 14, 16, 24, 279] {
+            let mut changed = good;
+            changed[index] ^= 1;
+            assert!(verify_reply(&changed, expected).is_err());
+        }
+        let denied = exchange {
+            status: status::unsupported,
+            body: b"",
+            ..expected
+        };
+        let denied_wire = reply::try_new(17, status::unsupported, b"")
+            .unwrap()
+            .encode();
+        verify_reply(&denied_wire, denied).unwrap();
+        assert!(verify_reply(&denied_wire, expected).is_err());
+    }
+}

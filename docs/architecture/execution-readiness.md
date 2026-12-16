@@ -16,6 +16,19 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter renderer setup query (2026-12-15)
+
+An external client submits the renderer's `setup:get` query through the
+default-off guest bridge. The native profile-55 loader reads the durable
+setup object and stages the original application response. The controller
+returns its bytes with the request ID after the task retires. The proof
+matches the pinned Linux release for first-run and resumed setup. The real
+Linux WebView startup trace confirms the request and the first-run response.
+Malformed frames and unknown methods start no task. A launch without reply
+authority reaches no storage. The guest bridge leaves the setup disk unchanged.
+[ADR 0177](../adr/0177-qualify-native-antimatter-renderer-setup-query.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Renderer%20Setup%20Query%20Log.md)
+
 ## Durable native Antimatter setup (2026-12-15)
 
 The default-off setup-completion vessel runs the same profile-56 Matrix

@@ -52,6 +52,7 @@ mod native_relaunch_smoke;
 mod native_repeated_smoke;
 mod native_runtime_artifact;
 mod native_runtime_smoke;
+mod native_setup_bridge_smoke;
 mod native_setup_completion_smoke;
 mod native_setup_smoke;
 mod native_setup_state_smoke;
@@ -842,6 +843,7 @@ const all_kernel_features: &[&str] = &[
     native_setup_smoke::feature,
     native_setup_state_smoke::feature,
     native_setup_completion_smoke::feature,
+    native_setup_bridge_smoke::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -2595,6 +2597,20 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             setup_completion_proof::run()
         }
+        Some("native-setup-bridge-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_setup_bridge_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-setup-bridge") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::build().map(|_| ())
+        }
+        Some("smoke-native-setup-bridge") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::smoke()
+        }
         Some("native-setup-completion-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3553,7 +3569,8 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
-    if expanded.contains(&native_setup_completion_smoke::feature)
+    if (expanded.contains(&native_setup_completion_smoke::feature)
+        || expanded.contains(&native_setup_bridge_smoke::feature))
         && !expanded.contains(&native_setup_state_smoke::feature)
     {
         expanded.push(native_setup_state_smoke::feature);
@@ -3744,7 +3761,13 @@ fn build_image_with_context(
         native_setup_selected && kernel_features.contains(&native_setup_state_smoke::feature);
     let native_setup_completion_selected = native_setup_state_selected
         && kernel_features.contains(&native_setup_completion_smoke::feature);
-    let native_manifest_payload = if native_setup_completion_selected {
+    let native_setup_bridge_selected = native_setup_state_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::feature);
+    let native_manifest_payload = if native_setup_bridge_selected {
+        Some(native_manifest_artifact::package_setup_bridge_image(
+            &root, &build,
+        )?)
+    } else if native_setup_completion_selected {
         Some(native_manifest_artifact::package_setup_completion_image(
             &root, &build,
         )?)
@@ -4114,6 +4137,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_setup_bridge_selected {
+        "native-setup-bridge-test.img"
     } else if native_setup_completion_selected {
         "native-setup-completion-test.img"
     } else if native_setup_state_selected {
@@ -7003,6 +7028,7 @@ fn inspect_normal_feature_exclusion(
     native_setup_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_setup_state_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_setup_completion_smoke::verify_absent(&symbol_listing, &bytes)?;
+    native_setup_bridge_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_program_artifact::verify_absent(&symbol_listing, &bytes)?;
     native_program_smoke::verify_absent(&symbol_listing, &bytes)?;
     native_durable_artifact::verify_absent(&symbol_listing, &bytes)?;
@@ -16575,6 +16601,9 @@ Usage:\n\
   cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
   cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-setup-bridge-inspect inspect the measured renderer setup vessel\n\
+  cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
+  cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
   cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
   cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\
@@ -20633,6 +20662,7 @@ mod tests {
             native_setup_smoke::feature,
             native_setup_state_smoke::feature,
             native_setup_completion_smoke::feature,
+            native_setup_bridge_smoke::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,

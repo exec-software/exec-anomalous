@@ -40,6 +40,15 @@ remain integration work.
 [ADR 0176](../../docs/adr/0176-qualify-durable-native-antimatter-setup.md) ·
 [Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Setup%20Durable%20Log.md)
 
+The default-off renderer bridge answers one externally initiated
+`setup:get` request using the native profile-55 task and the durable
+setup object. Its binary reply carries the exact Linux application body
+and original request ID. The pinned Linux WebView reference confirms that
+the real renderer issues this query on startup. The bridge leaves the
+setup disk unchanged, and native WebView hosting remains open.
+[ADR 0177](../../docs/adr/0177-qualify-native-antimatter-renderer-setup-query.md) ·
+[Qualification log](../Development/2026-12-15%20Native%20Antimatter%20Renderer%20Setup%20Query%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

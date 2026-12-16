@@ -175,7 +175,17 @@ fn verify_media(
     )
 }
 
-fn write_artifact(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Provision the same canonical profile-56 disk for the read-only bridge.
+pub(super) fn provision_readonly_fixture(initial: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let blank = durable::fresh_media();
+    let mut disk = media(blank.clone());
+    setup::format_disposable(&mut disk, setup::setup_identity(), initial)
+        .map_err(|error| format!("format isolated setup bridge media: {error:?}"))?;
+    verify_media(&disk, &blank, initial, None)?;
+    Ok(disk.0)
+}
+
+pub(super) fn write_artifact(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
