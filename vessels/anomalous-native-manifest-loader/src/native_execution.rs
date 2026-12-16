@@ -78,6 +78,13 @@ impl policy {
                 wire::desktop_fuel,
                 b"fuel=65536",
             ),
+            #[cfg(feature = "native_renderer_sidebar")]
+            route::sidebar => (
+                service::sidebar_state_read,
+                authority::sidebar_state_read,
+                wire::sidebar_fuel,
+                b"fuel=65536",
+            ),
         };
         assert_eq!(startup.granted_services(), service::file_read);
         assert_eq!(startup.arguments(), argument);
@@ -252,6 +259,12 @@ pub(super) fn run(
             policy.ceiling,
             validation,
         ),
+        #[cfg(feature = "native_renderer_sidebar")]
+        route::sidebar => anomalous_program_flow::preference_response::sidebar::admit(
+            image,
+            policy.ceiling,
+            validation,
+        ),
     };
     #[cfg(not(feature = "native_setup"))]
     let admission = admit(image, policy.ceiling);
@@ -315,6 +328,8 @@ fn execute_admitted<'a>(
         route::appearance => wire::appearance_output_budget,
         #[cfg(feature = "native_renderer_desktop")]
         route::desktop => wire::desktop_output_budget,
+        #[cfg(feature = "native_renderer_sidebar")]
+        route::sidebar => wire::sidebar_output_budget,
     } as usize;
     #[cfg(feature = "native_setup_bridge")]
     let mut sink = super::native_setup_bridge::staged_reply::new(
@@ -376,6 +391,14 @@ fn execute_admitted<'a>(
             workspace,
             &mut sink,
             &mut state.bind_desktop(witness.identity()),
+        ),
+        #[cfg(feature = "native_renderer_sidebar")]
+        route::sidebar => anomalous_program_executor::flow::execute_with_preference_state(
+            witness,
+            limits,
+            workspace,
+            &mut sink,
+            &mut state.bind_sidebar(witness.identity()),
         ),
     };
     assert_eq!(execution.edition_identity, witness.identity());

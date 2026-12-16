@@ -34,6 +34,8 @@ pub(in super::super) enum startup_launch {
     appearance(appearance_bridge_launch),
     #[cfg(feature = "native_renderer_desktop_test")]
     desktop(anomalous_native_runtime::desktop_bridge_launch),
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    sidebar(anomalous_native_runtime::sidebar_bridge_launch),
 }
 
 impl startup_launch {
@@ -43,6 +45,8 @@ impl startup_launch {
             Self::appearance(launch) => launch.granted_services(),
             #[cfg(feature = "native_renderer_desktop_test")]
             Self::desktop(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            Self::sidebar(launch) => launch.granted_services(),
         }
     }
 
@@ -52,6 +56,8 @@ impl startup_launch {
             Self::appearance(launch) => launch.encode(),
             #[cfg(feature = "native_renderer_desktop_test")]
             Self::desktop(launch) => launch.encode(),
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            Self::sidebar(launch) => launch.encode(),
         }
     }
 }
@@ -64,6 +70,8 @@ impl boot_context {
             route::appearance => service::appearance_bridge,
             #[cfg(feature = "native_renderer_desktop_test")]
             route::desktop => service::desktop_bridge,
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            route::sidebar => service::sidebar_bridge,
         }
     }
 
@@ -98,6 +106,15 @@ impl boot_context {
                 )
                 .unwrap_or_else(|_| fail("desktop_bridge_descriptor")),
             ),
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            route::sidebar => startup_launch::sidebar(
+                anomalous_native_runtime::sidebar_bridge_launch::try_new(
+                    descriptor,
+                    selected.state_handle,
+                    selected.granted_services & service::sidebar_bridge,
+                )
+                .unwrap_or_else(|_| fail("sidebar_bridge_descriptor")),
+            ),
         }
     }
 
@@ -114,6 +131,9 @@ impl boot_context {
                 .is_ok_and(|value| value.encode() == *expected),
             #[cfg(feature = "native_renderer_desktop_test")]
             route::desktop => anomalous_native_runtime::desktop_bridge_launch::decode(readback)
+                .is_ok_and(|value| value.encode() == *expected),
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            route::sidebar => anomalous_native_runtime::sidebar_bridge_launch::decode(readback)
                 .is_ok_and(|value| value.encode() == *expected),
         }
     }

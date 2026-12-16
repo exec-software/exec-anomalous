@@ -335,10 +335,15 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         renderer_launch.route(),
     );
     #[cfg(feature = "native_renderer_desktop")]
-    let image_limit = if renderer_launch.route() == native_setup_bridge::route::desktop {
-        anomalous_program_flow::preference_response::desktop::maximum_image_bytes
-    } else {
-        maximum_image_bytes
+    let image_limit = match renderer_launch.route() {
+        native_setup_bridge::route::desktop => {
+            anomalous_program_flow::preference_response::desktop::maximum_image_bytes
+        }
+        #[cfg(feature = "native_renderer_sidebar")]
+        native_setup_bridge::route::sidebar => {
+            anomalous_program_flow::preference_response::sidebar::maximum_image_bytes
+        }
+        _ => maximum_image_bytes,
     };
     #[cfg(not(feature = "native_renderer_desktop"))]
     let image_limit = maximum_image_bytes;

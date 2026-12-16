@@ -9,6 +9,10 @@ pub const appearance_fuel: u64 = 4096;
 pub const desktop_fuel: u64 = 65_536;
 pub const desktop_output_budget: u64 = crate::renderer_bridge::maximum_wide_body_bytes as u64;
 const desktop_authority: u64 = (1 << 10) | 1;
+pub const sidebar_fuel: u64 = 65_536;
+pub const sidebar_output_budget: u64 = crate::renderer_bridge::maximum_wide_body_bytes as u64;
+const sidebar_authority: u64 = (1 << 11) | 1;
+const sidebar_edition_limit: u64 = 112 * 1024;
 const legacy_edition_limit: u64 = 65_536;
 const desktop_edition_limit: u64 = 192 * 1024;
 const image_overhead_limit: u64 = 64 + 96 + 512;
@@ -150,6 +154,7 @@ enum profile {
     setup_completion,
     appearance,
     desktop,
+    sidebar,
 }
 
 impl<'a> report<'a> {
@@ -182,6 +187,11 @@ impl<'a> report<'a> {
         Self::decode_for(bytes, profile::desktop)
     }
 
+    /// Check a sidebar receipt under its own edition and read grant.
+    pub fn decode_sidebar(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, profile::sidebar)
+    }
+
     fn decode_for(bytes: &'a [u8], selected: profile) -> Result<Self, report_error> {
         if bytes.len() != report_bytes
             || &bytes[..8] != magic
@@ -196,6 +206,7 @@ impl<'a> report<'a> {
             profile::scalar => (matches!(value.fuel(), 2 | 64), 1),
             profile::appearance => (value.fuel() == appearance_fuel, appearance_authority),
             profile::desktop => (value.fuel() == desktop_fuel, desktop_authority),
+            profile::sidebar => (value.fuel() == sidebar_fuel, sidebar_authority),
             profile::setup => (value.fuel() == setup_fuel, 1),
             profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
             profile::setup_completion => (
@@ -206,6 +217,7 @@ impl<'a> report<'a> {
         let (edition_limit, maximum_output) = match selected {
             profile::appearance => (legacy_edition_limit, appearance_output_budget),
             profile::desktop => (desktop_edition_limit, desktop_output_budget),
+            profile::sidebar => (sidebar_edition_limit, sidebar_output_budget),
             _ => (legacy_edition_limit, output_budget),
         };
         if value.ceiling() & !allowed_ceiling != 0
@@ -240,9 +252,11 @@ impl<'a> report<'a> {
                     || value.required_services() != value.granted_services()
                     || (selected == profile::appearance
                         && value.required_services() != appearance_authority)
-                    || (selected == profile::desktop
-                        && (value.required_services() != desktop_authority
+                    || (matches!(selected, profile::desktop | profile::sidebar)
+                        && (value.required_services() != allowed_ceiling
                             || value.console_calls() != u64::from(value.result() == Some(0))))
+                    || (selected == profile::sidebar
+                        && !matches!(value.result(), None | Some(0 | 42..=44)))
                     || (selected == profile::setup_state
                         && value.required_services() & setup_state_authority == 0)
                     || (selected == profile::setup_completion
@@ -271,7 +285,8 @@ impl<'a> report<'a> {
                         profile::setup
                         | profile::setup_state
                         | profile::appearance
-                        | profile::desktop => reason::setup_execution(value.reason()),
+                        | profile::desktop
+                        | profile::sidebar => reason::setup_execution(value.reason()),
                         profile::setup_completion => {
                             reason::setup_completion_execution(value.reason())
                         }
@@ -533,6 +548,77 @@ mod tests {
         put32(&mut bytes, offset::console_calls, 0);
         put32(&mut bytes, offset::console_bytes, 0);
         assert_eq!(report::decode_desktop(&bytes).unwrap().result(), None);
+    }
+
+    #[test]
+    fn sidebar_receipts_bind_one_reply_to_success_and_preserve_rejections() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::returned),
+            (offset::image_length, 111_616),
+            (offset::edition_length, 111_415),
+            (offset::read_calls, 28),
+            (offset::read_bytes, 111_616),
+            (offset::fuel, 65_536),
+            (offset::instructions, 24_311),
+            (offset::line, 12),
+            (offset::ceiling, 2049),
+            (offset::required_services, 2049),
+            (offset::granted_services, 2049),
+            (offset::console_calls, 1),
+            (offset::console_bytes, 512),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        assert_eq!(report::decode_sidebar(&bytes).unwrap().result(), Some(0));
+        assert!(report::decode_desktop(&bytes).is_err());
+        assert!(report::decode_appearance(&bytes).is_err());
+        for (at, value) in [
+            (offset::read_calls, 27),
+            (offset::fuel, 65_535),
+            (offset::ceiling, 2049 | 1024),
+            (offset::console_calls, 2),
+            (offset::console_bytes, 513),
+            (offset::result, 42),
+        ] {
+            let mut altered = bytes;
+            put32(&mut altered, at, value);
+            assert!(report::decode_sidebar(&altered).is_err());
+        }
+        let mut large = bytes;
+        for (at, value) in [
+            (offset::image_length, 115_360),
+            (offset::edition_length, 114_688),
+            (offset::read_bytes, 115_360),
+            (offset::read_calls, 29),
+        ] {
+            put32(&mut large, at, value);
+        }
+        assert!(report::decode_sidebar(&large).is_ok());
+        put32(&mut large, offset::edition_length, 114_689);
+        assert!(report::decode_sidebar(&large).is_err());
+        put32(&mut bytes, offset::console_calls, 0);
+        put32(&mut bytes, offset::console_bytes, 0);
+        assert!(report::decode_sidebar(&bytes).is_err());
+        for code in 42..=44 {
+            put32(&mut bytes, offset::result, code);
+            assert_eq!(
+                report::decode_sidebar(&bytes).unwrap().result(),
+                Some(code as i64)
+            );
+        }
+        put32(&mut bytes, offset::result, 45);
+        assert!(report::decode_sidebar(&bytes).is_err());
+        put32(&mut bytes, offset::result, 0);
+        put32(&mut bytes, offset::status, status::execution_refused);
+        put32(&mut bytes, offset::reason, reason::output_limit);
+        assert_eq!(report::decode_sidebar(&bytes).unwrap().result(), None);
+        put32(&mut bytes, offset::console_calls, 1);
+        put32(&mut bytes, offset::console_bytes, 1);
+        assert!(report::decode_sidebar(&bytes).is_err());
     }
 
     #[test]

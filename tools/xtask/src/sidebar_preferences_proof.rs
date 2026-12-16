@@ -16,77 +16,77 @@ use preference_proof::{case, check_console_only, ensure, expected, probe, run_pr
 
 const fixture_variable: &str = "ANOMALOUS_SIDEBAR_PREFERENCES_FIXTURES";
 const required: u64 = authority::console_write | authority::sidebar_state_read;
-const edition: pinned_input = pinned_input {
+pub(super) const edition: pinned_input = pinned_input {
     file: "sidebar-text.nil",
     bytes: 111415,
     sha256: "93c35b6970074c94e6fd7b4919e72b3aabf9307e5ddfa09acac3431220a8a3c4",
 };
-const package: pinned_input = pinned_input {
+pub(super) const package: pinned_input = pinned_input {
     file: "sidebar.re",
     bytes: 111616,
     sha256: "6073868b8ad697ca73c22d12beb02f44f36488a9cd87af038a4e9d801d5814d7",
 };
-const absent_reply: pinned_input = pinned_input {
+pub(super) const absent_reply: pinned_input = pinned_input {
     file: "absent.response.body",
     bytes: 352,
     sha256: "fc98f1181ff48b9cc60787a69add2b90e9b7e18b044debde90f60878918c958c",
 };
-const saved_snapshot: pinned_input = pinned_input {
+pub(super) const saved_snapshot: pinned_input = pinned_input {
     file: "stored.snapshot.json",
     bytes: 454,
     sha256: "b46087e063037adb1a6e57f7616755ee9395f672b7b85911d6017d370e1a0247",
 };
-const saved_reply: pinned_input = pinned_input {
+pub(super) const saved_reply: pinned_input = pinned_input {
     file: "stored.response.body",
     bytes: 474,
     sha256: "08d1783dceb9aa454d8204c798e746dd7869169d5713af9f2f22b481675127c1",
 };
-const nested_snapshot: pinned_input = pinned_input {
+pub(super) const nested_snapshot: pinned_input = pinned_input {
     file: "nested-unicode-trim.snapshot.json",
     bytes: 369,
     sha256: "ecb85dc488614b460789d9b26e6c59d24349413ec6310f0cb067fbf71f7df6cd",
 };
-const nested_reply: pinned_input = pinned_input {
+pub(super) const nested_reply: pinned_input = pinned_input {
     file: "nested-unicode-trim.response.body",
     bytes: 409,
     sha256: "0c377528cdd47372792429b56aa216e867b11a1c07c97c7678ecf0c6ac8649b4",
 };
-const six_projects_snapshot: pinned_input = pinned_input {
+pub(super) const six_projects_snapshot: pinned_input = pinned_input {
     file: "reversed-6.snapshot.json",
     bytes: 455,
     sha256: "20f78dd37096d7e91effcb21de87487c2ccdf4174a8439d9788780c4072bebf2",
 };
-const six_projects_reply: pinned_input = pinned_input {
+pub(super) const six_projects_reply: pinned_input = pinned_input {
     file: "reversed-6.response.body",
     bytes: 476,
     sha256: "d9c16af6441d50216172051f48837e79190d451aae180820d95168b9ef31a69f",
 };
-const malformed_snapshot: pinned_input = pinned_input {
+pub(super) const malformed_snapshot: pinned_input = pinned_input {
     file: "malformed.snapshot.json",
     bytes: 1,
     sha256: "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96",
 };
-const unsupported_snapshot: pinned_input = pinned_input {
+pub(super) const unsupported_snapshot: pinned_input = pinned_input {
     file: "invalid.snapshot.json",
     bytes: 454,
     sha256: "99c332698f9bbc573bcf88ae40858439e82cbd30c5b9796a0b1020cd9d1534e1",
 };
-const cyclic_snapshot: pinned_input = pinned_input {
+pub(super) const cyclic_snapshot: pinned_input = pinned_input {
     file: "invalid-project.snapshot.json",
     bytes: 460,
     sha256: "ab756bc15b4060647ed69fe28d613cf6ae1805198fb1410f26e47b7653b9223a",
 };
-const boundary_snapshot: pinned_input = pinned_input {
+pub(super) const boundary_snapshot: pinned_input = pinned_input {
     file: "boundary-512.snapshot.json",
     bytes: 492,
     sha256: "189a890da8a459c17a02078bfda40196e9f2dc9c3a7e3bd93c92bff0d0b21772",
 };
-const boundary_reply: pinned_input = pinned_input {
+pub(super) const boundary_reply: pinned_input = pinned_input {
     file: "boundary-512.response.body",
     bytes: 512,
     sha256: "a7e871fd55a34be033d14f03dfc6fbd4c5d572007b8a616b200dcad89865b92f",
 };
-const oversized_reply_snapshot: pinned_input = pinned_input {
+pub(super) const oversized_reply_snapshot: pinned_input = pinned_input {
     file: "output-limit.snapshot.json",
     bytes: 493,
     sha256: "df32b7c5a596fc1f56285e81abdb7bfafc873aaed88943d0bde51bd53bd76a5c",
@@ -138,6 +138,18 @@ fn check_admission(image: &[u8], standalone: Option<&probe>) -> Result<(), Strin
     Ok(())
 }
 
+pub(super) fn prepare_program<'a>(
+    source: &'a [u8],
+    validation: &mut validation_workspace<'a>,
+) -> Result<Vec<u8>, String> {
+    let mut image = vec![0; sidebar::maximum_image_bytes];
+    let size = sidebar::encode(source, &mut image, validation)
+        .map_err(|error| format!("derive sidebar package: {error:?}"))?;
+    image.truncate(size);
+    package.verify(&image)?;
+    Ok(image)
+}
+
 fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let source = edition.read(directory)?;
     let default = absent_reply.read(directory)?;
@@ -154,11 +166,7 @@ fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
     let full = boundary_reply.read(directory)?;
     let too_large = oversized_reply_snapshot.read(directory)?;
     let mut validation = validation_workspace::new();
-    let mut image = vec![0; sidebar::maximum_image_bytes];
-    let size = sidebar::encode(&source, &mut image, &mut validation)
-        .map_err(|error| format!("derive sidebar package: {error:?}"))?;
-    image.truncate(size);
-    package.verify(&image)?;
+    let image = prepare_program(&source, &mut validation)?;
     let probe = standalone
         .then(|| probe::build(preference_kind::sidebar))
         .transpose()?;

@@ -14,6 +14,7 @@ pub const wide_reply_bytes: usize = reply_header + maximum_wide_body_bytes;
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
 pub const desktop_get: u32 = 3;
+pub const sidebar_load: u32 = 4;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -137,6 +138,10 @@ pub enum session_action {
     desktop_get {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_sidebar")]
+    sidebar_load {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -152,6 +157,8 @@ pub struct session {
     protocol: u16,
     #[cfg(feature = "native_renderer_desktop")]
     desktop: bool,
+    #[cfg(feature = "native_renderer_sidebar")]
+    sidebar: bool,
 }
 
 impl session {
@@ -175,6 +182,14 @@ impl session {
         Some(session)
     }
 
+    /// Only the four-method controller may dispatch a sidebar query.
+    #[cfg(feature = "native_renderer_sidebar")]
+    pub fn open_sidebar(request: request) -> Option<Self> {
+        let mut session = Self::open_desktop(request)?;
+        session.sidebar = true;
+        Some(session)
+    }
+
     fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
             protocol,
@@ -182,6 +197,8 @@ impl session {
             remaining: session_frame_limit,
             #[cfg(feature = "native_renderer_desktop")]
             desktop: false,
+            #[cfg(feature = "native_renderer_sidebar")]
+            sidebar: false,
         })
     }
 
@@ -220,6 +237,8 @@ impl session {
             appearance_get if self.is_v2() => session_action::appearance_get { id },
             #[cfg(feature = "native_renderer_desktop")]
             desktop_get if self.desktop => session_action::desktop_get { id },
+            #[cfg(feature = "native_renderer_sidebar")]
+            sidebar_load if self.sidebar => session_action::sidebar_load { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -415,6 +434,70 @@ mod tests {
             selected.accept(&request::try_new(53, appearance_get).unwrap().encode_v2()),
             Some(session_action::appearance_get { id: 53 })
         );
+    }
+
+    #[test]
+    fn sidebar_requires_an_explicit_four_method_session() {
+        let opening = request::try_new(50, open_session).unwrap();
+        let query = request::try_new(51, sidebar_load).unwrap();
+        for mut session in [
+            session::open(opening).unwrap(),
+            session::open_v2(opening).unwrap(),
+            #[cfg(feature = "native_renderer_desktop")]
+            session::open_desktop(opening).unwrap(),
+        ] {
+            let frame = if session.is_v2() {
+                query.encode_v2()
+            } else {
+                query.encode()
+            };
+            assert_eq!(
+                session.accept(&frame),
+                Some(session_action::reply {
+                    id: 51,
+                    status: status::unsupported
+                })
+            );
+        }
+    }
+
+    #[cfg(feature = "native_renderer_sidebar")]
+    #[test]
+    fn sidebar_shares_the_wide_session_order_and_frame_budget() {
+        let query = request::try_new(2, sidebar_load).unwrap();
+        assert!(session::open_sidebar(query).is_none());
+        let mut session =
+            session::open_sidebar(request::try_new(1, open_session).unwrap()).unwrap();
+        assert_eq!(
+            session.accept(&query.encode()),
+            Some(session_action::reply {
+                id: 0,
+                status: status::bad_request
+            })
+        );
+        assert_eq!(
+            session.accept(&query.encode_v2()),
+            Some(session_action::sidebar_load { id: 2 })
+        );
+        assert_eq!(
+            session.accept(&query.encode_v2()),
+            Some(session_action::reply {
+                id: 2,
+                status: status::stale_request
+            })
+        );
+        for (id, method, action) in [
+            (3, desktop_get, session_action::desktop_get { id: 3 }),
+            (4, setup_get, session_action::setup_get { id: 4 }),
+            (5, appearance_get, session_action::appearance_get { id: 5 }),
+            (6, sidebar_load, session_action::sidebar_load { id: 6 }),
+            (7, sidebar_load, session_action::sidebar_load { id: 7 }),
+        ] {
+            let frame = request::try_new(id, method).unwrap().encode_v2();
+            assert_eq!(session.accept(&frame), Some(action));
+        }
+        assert!(session.is_closed());
+        assert_eq!(session.accept(&query.encode_v2()), None);
     }
 
     #[test]

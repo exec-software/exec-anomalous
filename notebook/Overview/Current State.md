@@ -88,11 +88,19 @@ replies exceeded 512 bytes and the bounded runtime refused both.
 The freestanding sidebar program now fits the guest arena with 108,384
 bytes to spare. The original Linux WebView displayed a three-level
 project tree from a 512-byte reply and accepted project selection.
-Sidebar execution still uses a separate Linux test process. The next
-step is to link and measure the four-method guest, bind a read-only
-sidebar snapshot and verify task cleanup before returning its reply.
+This qualification used a separate Linux process for sidebar execution.
 [ADR 0184](../../docs/adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
 [Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
+
+The four-method guest now handles `sidebar:load` with its own read-only
+snapshot. The unmodified WebView received all four methods on TCG and
+KVM with both default and saved state. The guest returns no body for
+malformed documents, invalid trees or replies above 512 bytes. Linux
+still hosts the UI and the remaining application services. The timed
+WebView smoke exits after setup, so use a normal window to check sidebar
+delivery.
+[ADR 0185](../../docs/adr/0185-qualify-native-antimatter-sidebar-loading.md) ·
+[Qualification log](../Development/2026-12-16%20Native%20Antimatter%20Sidebar%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

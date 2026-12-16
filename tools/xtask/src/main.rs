@@ -849,6 +849,7 @@ const all_kernel_features: &[&str] = &[
     native_setup_bridge_smoke::feature,
     native_setup_bridge_smoke::preferences::feature,
     native_setup_bridge_smoke::desktop::feature,
+    native_setup_bridge_smoke::sidebar::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -2618,6 +2619,20 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             setup_completion_proof::run()
         }
+        Some("native-renderer-sidebar-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_sidebar_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-sidebar") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-sidebar") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::sidebar::smoke()
+        }
         Some("native-renderer-desktop-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3618,6 +3633,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_bridge_smoke::sidebar::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::desktop::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::desktop::feature);
+    }
     if expanded.contains(&native_setup_bridge_smoke::desktop::feature)
         && !expanded.contains(&native_setup_bridge_smoke::preferences::feature)
     {
@@ -3826,7 +3846,13 @@ fn build_image_with_context(
         && kernel_features.contains(&native_setup_bridge_smoke::preferences::feature);
     let native_desktop_selected = native_preferences_selected
         && kernel_features.contains(&native_setup_bridge_smoke::desktop::feature);
-    let native_manifest_payload = if native_desktop_selected {
+    let native_sidebar_selected = native_desktop_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::sidebar::feature);
+    let native_manifest_payload = if native_sidebar_selected {
+        Some(native_manifest_artifact::package_renderer_sidebar_image(
+            &root, &build,
+        )?)
+    } else if native_desktop_selected {
         Some(native_manifest_artifact::package_renderer_desktop_image(
             &root, &build,
         )?)
@@ -4206,6 +4232,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_sidebar_selected {
+        "native-renderer-sidebar-test.img"
     } else if native_desktop_selected {
         "native-renderer-desktop-test.img"
     } else if native_preferences_selected {
@@ -16674,6 +16702,9 @@ Usage:\n\
   cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
   cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-renderer-sidebar-inspect inspect the four-method renderer vessel\n\
+  cargo xtask build-native-renderer-sidebar build the opt-in renderer sidebar image\n\
+  cargo xtask smoke-native-renderer-sidebar verify sidebar loading alongside desktop, appearance and setup\n\
   cargo xtask native-renderer-desktop-inspect inspect the setup, appearance and desktop vessel\n\
   cargo xtask build-native-renderer-desktop build the opt-in renderer desktop image\n\
   cargo xtask smoke-native-renderer-desktop verify interleaved setup, appearance and desktop requests\n\
@@ -20748,6 +20779,7 @@ mod tests {
             native_setup_bridge_smoke::feature,
             native_setup_bridge_smoke::preferences::feature,
             native_setup_bridge_smoke::desktop::feature,
+            native_setup_bridge_smoke::sidebar::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,

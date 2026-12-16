@@ -30,7 +30,8 @@ pub use program_startup::{
     maximum_arena_bytes, maximum_edition_bytes, minimum_arena_bytes, program_descriptor,
     program_startup_error, program_startup_size, service, setup_bridge_launch,
     setup_bridge_startup_size, setup_completion_launch, setup_completion_startup_size,
-    setup_state_grant, setup_state_launch, setup_state_startup_size,
+    setup_state_grant, setup_state_launch, setup_state_startup_size, sidebar_bridge_launch,
+    sidebar_bridge_startup_size, sidebar_state_grant,
 };
 pub use startup::{arena_byte_count, startup_descriptor, startup_error, startup_size};
 
@@ -46,7 +47,7 @@ pub const program_setup_sector_read_operation: u64 = 12;
 pub const program_setup_sector_write_operation: u64 = 13;
 pub const program_setup_sector_flush_operation: u64 = 14;
 pub const program_setup_clock_read_operation: u64 = 15;
-/// Publish the one complete reply in the opt-in ANPG v4, v5 or v6 bridge scope.
+/// Stage one complete reply in an opt-in ANPG v4 through v7 bridge scope.
 pub const program_renderer_reply_write_operation: u64 = 16;
 /// Read the single immutable appearance snapshot in the ANPG v5 scope.
 pub const program_appearance_state_read_operation: u64 = 17;
@@ -54,6 +55,9 @@ pub const appearance_state_read_bytes: usize = 4096;
 /// Read the single immutable desktop snapshot in the ANPG v6 scope.
 pub const program_desktop_state_read_operation: u64 = 18;
 pub const desktop_state_read_bytes: usize = 4096;
+/// Read the single immutable sidebar snapshot in the ANPG v7 scope.
+pub const program_sidebar_state_read_operation: u64 = 19;
+pub const sidebar_state_read_bytes: usize = 4096;
 
 /// Experimental ANPG register-gate results. These preserve the native packet
 /// gate's numeric conventions; they are not the separate `rite_status` wire

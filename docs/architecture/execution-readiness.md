@@ -16,6 +16,18 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter sidebar loading (2026-12-16)
+
+The four-method proof image serves `sidebar:load`, `desktop:get`,
+`appearance:get` and `setup:get` in one guest session. The sidebar
+task validates an immutable project tree and returns up to 512 bytes.
+Document errors and oversized replies leave the body empty. The next
+method can still run. The original Linux WebView displayed and selected
+a nested project from a response at the limit. Linux still hosts the
+window, relay and other application routes. Sidebar writes remain open.
+[ADR 0185](../adr/0185-qualify-native-antimatter-sidebar-loading.md) ·
+[Qualification log](../../notebook/Development/2026-12-16%20Native%20Antimatter%20Sidebar%20Log.md)
+
 ## Freestanding Antimatter sidebar loading (2026-12-16)
 
 The profile-59 `sidebar:load` program runs as a freestanding executable
@@ -23,8 +35,8 @@ in a Linux test process. Its workspaces, maximum package and transfer
 pages use 294 of 320 arena pages. Six-project replies fit after the
 sidebar gained access to the existing desktop array capacity. Exhausting
 the instruction budget after a write publishes no bytes. The Linux
-WebView consumed the result alongside three guest queries. Integrating
-sidebar loading into that guest remains open.
+WebView consumed the result alongside three guest queries. ADR 0185
+records the subsequent guest integration.
 [ADR 0184](../adr/0184-qualify-freestanding-antimatter-sidebar-loading.md) ·
 [Qualification log](../../notebook/Development/2026-12-16%20Freestanding%20Antimatter%20Sidebar%20Log.md)
 
@@ -34,8 +46,8 @@ Profile 59 executes the release-derived `sidebar:load` query with one
 scoped read. Default, saved and nested project replies match Linux.
 Malformed documents and invalid projects produce distinct application
 results. Valid replies can exceed the 512-byte session limit. The host
-proof refuses them without a partial write. Sidebar dispatch in the
-guest remains open.
+proof refuses them without a partial write. ADRs 0184 and 0185
+cover standalone and guest execution.
 [ADR 0183](../adr/0183-qualify-host-antimatter-sidebar-loading.md) ·
 [Qualification log](../../notebook/Development/2026-12-16%20Antimatter%20Sidebar%20Log.md)
 

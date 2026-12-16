@@ -34,49 +34,6 @@ const fuel_snapshot: pinned_input = pinned_input {
     sha256: "f8fd12b1ea56e81f904eac870318ec0d8502650b703eff7958b016c5b439b421",
 };
 
-#[derive(Clone, Copy)]
-pub(super) enum execution_limit {
-    output,
-    fuel,
-}
-
-impl execution_limit {
-    pub(super) fn line(self) -> u32 {
-        match self {
-            Self::output => 15,
-            Self::fuel => 47,
-        }
-    }
-    pub(super) fn code(self) -> u32 {
-        match self {
-            Self::output => 0x102,
-            Self::fuel => 0x101,
-        }
-    }
-    pub(super) fn reason(self) -> &'static str {
-        match self {
-            Self::output => "output_limit",
-            Self::fuel => "instruction_limit",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct firmware<'a> {
-    pub(super) program: &'a Path,
-    pub(super) state: Option<&'a Path>,
-}
-
-impl firmware<'_> {
-    pub(super) fn configure(self, command: &mut Command) -> Result<(), String> {
-        durable::firmware_file(command, edition_fwcfg, self.program)?;
-        if let Some(state) = self.state {
-            durable::firmware_file(command, state_fwcfg, state)?;
-        }
-        Ok(())
-    }
-}
-
 pub(crate) fn build() -> Result<built_image, String> {
     let image = build_image_with_context(&[feature], None)?;
     println!(
@@ -85,7 +42,7 @@ pub(crate) fn build() -> Result<built_image, String> {
     );
     Ok(image)
 }
-fn desktop_request(bytes: &[u8], id: u64) -> Result<request, String> {
+pub(super) fn desktop_request(bytes: &[u8], id: u64) -> Result<request, String> {
     ensure(
         bytes == envelope,
         "expected the canonical renderer desktop:get envelope",
@@ -94,12 +51,12 @@ fn desktop_request(bytes: &[u8], id: u64) -> Result<request, String> {
         .map_err(|error| format!("construct desktop request: {error:?}"))
 }
 
-fn query_desktop<'a>(
+pub(super) fn query_desktop<'a>(
     id: u64,
     snapshot: Option<&'a [u8]>,
     body: &'a [u8],
     instructions: u32,
-    limit: Option<execution_limit>,
+    limit: Option<failure>,
 ) -> Result<exchange<'a>, String> {
     ensure(
         body.is_empty() == limit.is_some(),
@@ -118,7 +75,7 @@ fn query_desktop<'a>(
         body,
         snapshot,
         instructions,
-        limit,
+        failure: limit,
     })
 }
 
@@ -202,6 +159,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             program: &appearance_program,
             state: Some(&appearance_path),
             desktop: None,
+            sidebar: None,
         };
         for (label, state, body, instructions, limit) in [
             ("absent", None, default.as_slice(), 844, None),
@@ -224,14 +182,14 @@ pub(crate) fn smoke() -> Result<(), String> {
                 Some(oversized.as_slice()),
                 &[][..],
                 17_513,
-                Some(execution_limit::output),
+                Some(failure::output),
             ),
             (
                 "fuel-limit",
                 Some(costly.as_slice()),
                 &[][..],
                 65_536,
-                Some(execution_limit::fuel),
+                Some(failure::fuel),
             ),
             (
                 "desktop-only",
@@ -246,7 +204,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                 write_artifact(&staged, bytes)?;
             }
             let options = preferences::firmware {
-                desktop: Some(firmware {
+                desktop: Some(preferences::files {
                     program: &program,
                     state: state.map(|_| staged.as_path()),
                 }),
@@ -277,7 +235,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     body: &appearance_body,
                     snapshot: Some(&appearance_state),
                     instructions: 323,
-                    limit: None,
+                    failure: None,
                 });
                 frames.push(exchange {
                     label: "setup",
@@ -292,7 +250,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     },
                     snapshot: setup_snapshot,
                     instructions: if completed_setup { 1690 } else { 1686 },
-                    limit: None,
+                    failure: None,
                 });
             }
             if limit.is_none() {
@@ -325,7 +283,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                 "legacy",
                 [open, unsupported, close],
                 preferences::firmware {
-                    desktop: Some(firmware {
+                    desktop: Some(preferences::files {
                         program: &program,
                         state: None,
                     }),
@@ -351,7 +309,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             ),
         ] {
             let options = preferences::firmware {
-                desktop: Some(firmware {
+                desktop: Some(preferences::files {
                     program: source,
                     state,
                 }),
@@ -364,7 +322,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                 Some(options),
                 Some(desktop_request(envelope, 101)?),
             )?;
-            verify_rejection(&log, memory, reason)?;
+            verify_rejection(&log, memory, code_pages, wire::desktop_get, reason)?;
         }
         ram.push(memory);
     }
@@ -391,58 +349,6 @@ pub(crate) fn smoke() -> Result<(), String> {
     Ok(())
 }
 
-fn verify_rejection(log: &str, baseline: boot_memory, reason: &str) -> Result<(), String> {
-    let (records, memory) = parse_transcript(log)?;
-    ensure(
-        memory == baseline,
-        "provisioning control changed boot memory",
-    )?;
-    let [opened, ready, tail @ .., failed] = &records[8..] else {
-        return Err("missing renderer provisioning failure".into());
-    };
-    native_document_smoke::verify_numbers(
-        opened,
-        opened_event,
-        &[
-            ("request_id", 100),
-            ("reply_status", status::session_opened as u64),
-            ("frame_limit", wire::session_frame_limit as u64),
-        ],
-        &[],
-    )?;
-    verify_ready(
-        ready,
-        memory,
-        code_pages,
-        control("desktop", 101, wire::desktop_get, status::ok)?,
-    )?;
-    if reason == "program_source_hash" {
-        let [released] = tail else {
-            return Err("missing edition rejection cleanup".into());
-        };
-        let event = "kernel.native_setup_bridge_test.source_rejected";
-        require_control_header(
-            released,
-            event,
-            &["reason", "source_released", "resources_restored"],
-        )?;
-        require_string(released, event, "reason", reason)?;
-        require_bool(released, event, "source_released", true)?;
-        require_bool(released, event, "resources_restored", true)?;
-    } else {
-        ensure(
-            tail.is_empty(),
-            "unexpected transaction after invalid state",
-        )?;
-    }
-    let event = "kernel.native_application_test.failed";
-    ensure(failed.len() == 4, "unexpected provisioning failure fields")?;
-    require_number(failed, event, "schema", 1)?;
-    require_string(failed, event, "event", event)?;
-    require_string(failed, event, "level", "fatal")?;
-    require_string(failed, event, "reason", reason)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,8 +371,8 @@ mod tests {
             (310, 844, None),
             (333, 49_181, None),
             (310, 427, None),
-            (0, 17_513, Some(execution_limit::output)),
-            (0, 65_536, Some(execution_limit::fuel)),
+            (0, 17_513, Some(failure::output)),
+            (0, 65_536, Some(failure::fuel)),
         ] {
             let body = vec![b'x'; length];
             let expected = query_desktop(17, None, &body, steps, limit).unwrap();
@@ -487,8 +393,6 @@ mod tests {
                 assert!(report::decode_setup_state(&bytes).is_err());
             }
         }
-        assert!(
-            query_desktop(17, None, b"partial", 17_513, Some(execution_limit::output)).is_err()
-        );
+        assert!(query_desktop(17, None, b"partial", 17_513, Some(failure::output)).is_err());
     }
 }

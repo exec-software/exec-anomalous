@@ -54,10 +54,17 @@ const invalid_snapshot: pinned_input = pinned_input {
 };
 
 #[derive(Clone, Copy)]
+pub(super) struct files<'a> {
+    pub(super) program: &'a Path,
+    pub(super) state: Option<&'a Path>,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct firmware<'a> {
     pub(super) program: &'a Path,
     pub(super) state: Option<&'a Path>,
-    pub(super) desktop: Option<desktop::firmware<'a>>,
+    pub(super) desktop: Option<files<'a>>,
+    pub(super) sidebar: Option<files<'a>>,
 }
 
 impl firmware<'_> {
@@ -66,8 +73,16 @@ impl firmware<'_> {
         if let Some(state) = self.state {
             durable::firmware_file(command, state_fwcfg, state)?;
         }
-        if let Some(desktop) = self.desktop {
-            desktop.configure(command)?;
+        for (input, edition_key, state_key) in [
+            (self.desktop, desktop::edition_fwcfg, desktop::state_fwcfg),
+            (self.sidebar, sidebar::edition_fwcfg, sidebar::state_fwcfg),
+        ] {
+            if let Some(files) = input {
+                durable::firmware_file(command, edition_key, files.program)?;
+                if let Some(snapshot) = files.state {
+                    durable::firmware_file(command, state_key, snapshot)?;
+                }
+            }
         }
         Ok(())
     }
@@ -99,10 +114,11 @@ pub(super) fn verify_state(
     index: usize,
     expected: exchange<'_>,
 ) -> Result<(), String> {
-    let state_event = if expected.method == wire::desktop_get {
-        desktop::state_event
-    } else {
-        appearance_event
+    let state_event = match expected.method {
+        wire::sidebar_load => sidebar::state_event,
+        wire::desktop_get => desktop::state_event,
+        wire::appearance_get => appearance_event,
+        _ => return Err("unexpected preference method".into()),
     };
     let admitted = index == 1;
     let state = expected.snapshot.filter(|_| admitted);
@@ -216,6 +232,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             let firmware = firmware {
                 program: &program,
                 desktop: None,
+                sidebar: None,
                 state: state.map(|_| staged.as_path()),
             };
             let appearance_query = |id| -> Result<exchange<'_>, String> {
@@ -232,7 +249,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     body,
                     snapshot: state,
                     instructions,
-                    limit: None,
+                    failure: body.is_empty().then_some(failure::malformed),
                 })
             };
             let completed_setup = label == "stored";
@@ -249,7 +266,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                     &first
                 },
                 snapshot: setup_snapshot,
-                limit: None,
+                failure: None,
                 instructions: if completed_setup { 1690 } else { 1686 },
             };
             let mut frames = vec![
@@ -346,6 +363,7 @@ mod tests {
             let mut expected =
                 wide(control("appearance", 2, wire::appearance_get, outcome).unwrap()).unwrap();
             expected.instructions = instructions;
+            expected.failure = (outcome == status::service_failure).then_some(failure::malformed);
             expected.body = &body;
             for admitted in [false, true] {
                 let hex = expected_report(expected, admitted);
