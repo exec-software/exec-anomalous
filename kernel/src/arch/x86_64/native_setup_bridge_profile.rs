@@ -1,4 +1,4 @@
-//! One renderer request and one private setup reply on the opt-in COM2 path.
+//! Renderer requests and private setup replies on the opt-in COM2 path.
 
 use super::super::super::arena_profile::setup_arena_bases as arena_bases;
 pub(super) use super::super::super::arena_profile::setup_bridge_code_pages as program_code_pages;
@@ -9,7 +9,10 @@ use anomalous_native_runtime::{
     manifest_report::console_scratch_offset,
     program_renderer_reply_write_operation as reply_write,
     program_setup_sector_read_operation as sector_read,
-    renderer_bridge::{self, maximum_body_bytes, status as wire_status},
+    renderer_bridge::{
+        self, maximum_body_bytes, session, session_action, session_frame_limit,
+        status as wire_status,
+    },
     validate_console_text,
 };
 
@@ -51,6 +54,27 @@ pub(super) fn scenario(index: usize) -> scenario_profile {
 
 pub(super) struct boot_context {
     device: device,
+    first_launch: usize,
+}
+
+impl boot_context {
+    pub(super) fn scenario(&self, index: usize) -> scenario_profile {
+        launch_scenario(index, self.first_launch)
+    }
+}
+
+fn launch_scenario(index: usize, first_launch: usize) -> scenario_profile {
+    // The handles are local to this boot's controller and never come from
+    // renderer-supplied IDs. A bounded launch pair stays in disjoint ranges.
+    if first_launch >= session_frame_limit * count || !first_launch.is_multiple_of(count) {
+        fail("setup_bridge_launch_ordinal");
+    }
+    let mut selected = scenario(index);
+    selected.edition_handle += first_launch as u64;
+    selected.state_handle = selected
+        .state_handle
+        .map(|handle| handle + first_launch as u64);
+    selected
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -353,6 +377,101 @@ pub(super) fn validate_report(state: &program) -> ([u8; report_bytes], u64) {
     (bytes, stack_bytes - first_nonzero)
 }
 
+struct controller {
+    image: program_image,
+    kernel_cr3: u64,
+    bootstrap_stack: u64,
+    initial: frame_accounting,
+    context: Option<boot_context>,
+    launches: usize,
+}
+
+struct exchange {
+    method: u32,
+    id: u64,
+    status: wire_status,
+}
+
+impl controller {
+    fn exchange(
+        &mut self,
+        bridge: &mut serial_port,
+        serial: &mut serial_port,
+        request: exchange,
+        in_session: bool,
+    ) -> wire_status {
+        let exchange { method, id, status } = request;
+        let first_launch = self.launches;
+        let can_run = status == wire_status::ok
+            && self
+                .context
+                .as_ref()
+                .is_none_or(|context| !context.device.is_poisoned());
+        emit_ready(serial, self.initial, method, id, status, can_run);
+        let mut records = can_run.then(|| self.run_setup());
+        if !in_session {
+            mask_final_interrupts();
+        }
+        if let Some(records) = &records {
+            for (index, record) in records.iter().enumerate() {
+                emit_scenario(serial, method, id, index, record);
+            }
+            if in_session {
+                emit_session_grants(serial, id, first_launch);
+            }
+        }
+        let accepted = records.as_ref().map(|records| &records[1].completion);
+        let body = accepted.map_or(&[][..], |seen| &seen.body[..seen.body_length]);
+        let status = if status == wire_status::ok && body.is_empty() {
+            wire_status::service_failure
+        } else {
+            status
+        };
+        // run_program has verified the terminal report, withdrawn mappings,
+        // restored bootstrap ownership and revoked all task authority.
+        send_reply(bridge, id, status, body);
+        emit_passed(serial, method, id, status, records.as_ref());
+        if let Some(records) = &mut records {
+            scrub(&mut records[1].completion.body);
+        }
+        status
+    }
+
+    fn run_setup(&mut self) -> [program_record; count] {
+        let context = self.context.get_or_insert_with(acquire_device);
+        context.first_launch = self.launches;
+        let mut vendor = None;
+        let records = core::array::from_fn(|index| {
+            let before = context.device.counters();
+            let (observed_vendor, record) = run_program(
+                self.image,
+                index,
+                self.kernel_cr3,
+                self.bootstrap_stack,
+                self.initial,
+                context,
+            );
+            let after = context.device.counters();
+            let seen = &record.completion;
+            if (index == 0 && before != after)
+                || after.sectors_read.checked_sub(before.sectors_read) != Some(seen.sector_reads)
+                || after.sectors_written != before.sectors_written
+                || after.flushes != before.flushes
+                || (context.device.is_poisoned() && seen.staged() != 0)
+            {
+                fail("setup_bridge_device_evidence");
+            }
+            if vendor.is_some_and(|vendor| vendor != observed_vendor) {
+                fail("setup_bridge_cpu_evidence");
+            }
+            vendor = Some(observed_vendor);
+            record
+        });
+        self.launches += count;
+        records
+    }
+}
+
 pub(super) fn run(
     image: program_image,
     kernel_cr3: u64,
@@ -364,62 +483,118 @@ pub(super) fn run(
     bridge
         .send_raw(&renderer_bridge::ready)
         .unwrap_or_else(|error| fail(error));
-    let mut request = [0; renderer_bridge::request_bytes];
-    bridge
-        .receive_raw(&mut request)
-        .unwrap_or_else(|error| fail(error));
-    let (method, id, request_status) = match renderer_bridge::request::decode(&request) {
-        Ok(request) if request.method() == renderer_bridge::setup_get => {
-            (request.method(), request.id(), wire_status::ok)
-        }
-        Ok(request) => (request.method(), request.id(), wire_status::unsupported),
-        Err(_) => (0, 0, wire_status::bad_request),
-    };
     let mut serial = serial_port::com1();
-    emit_ready(&mut serial, initial, method, id, request_status);
-    let mut records = if request_status == wire_status::ok {
-        Some(run_setup(image, kernel_cr3, bootstrap_stack, initial))
-    } else {
-        None
+    let mut controller = controller {
+        image,
+        kernel_cr3,
+        bootstrap_stack,
+        initial,
+        context: None,
+        launches: 0,
     };
-    interrupts::disable_external_interrupts();
-    if !interrupts::scheduler_interrupts_are_masked() {
-        fail("setup_bridge_final_interrupts");
-    }
-    if let Some(records) = &records {
-        for (index, record) in records.iter().enumerate() {
-            emit_scenario(&mut serial, method, id, index, record);
-        }
-    }
-    let accepted = records.as_ref().map(|records| &records[1].completion);
-    let body = accepted.map_or(&[][..], |seen| &seen.body[..seen.body_length]);
-    let status = if request_status == wire_status::ok && body.is_empty() {
-        wire_status::service_failure
+    let first = renderer_bridge::request::decode(&receive_request(&mut bridge));
+    if let Ok(request) = first
+        && let Some(session) = session::open(request)
+    {
+        run_session(
+            &mut controller,
+            &mut bridge,
+            &mut serial,
+            request.id(),
+            session,
+        );
     } else {
-        request_status
-    };
-    // A successful body can reach this UART only after run_program verifies
-    // the terminal report, restores bootstrap ownership and revokes all task
-    // authority. Unknown and malformed frames never acquire the device.
-    let mut reply = renderer_bridge::reply::try_new(id, status, body)
-        .unwrap_or_else(|_| fail("setup_bridge_reply_encoding"))
-        .encode();
-    bridge.send_raw(&reply).unwrap_or_else(|error| fail(error));
-    scrub(&mut reply);
-    emit_passed(&mut serial, method, id, status, records.as_ref());
-    if let Some(records) = &mut records {
-        scrub(&mut records[1].completion.body);
+        let request = first.map_or(
+            exchange {
+                method: 0,
+                id: 0,
+                status: wire_status::bad_request,
+            },
+            |request| exchange {
+                method: request.method(),
+                id: request.id(),
+                status: if request.method() == renderer_bridge::setup_get {
+                    wire_status::ok
+                } else {
+                    wire_status::unsupported
+                },
+            },
+        );
+        controller.exchange(&mut bridge, &mut serial, request, false);
     }
     super::super::super::qemu_exit_success();
     super::super::super::halt_forever()
 }
 
-fn run_setup(
-    image: program_image,
-    kernel_cr3: u64,
-    bootstrap_stack: u64,
-    initial: frame_accounting,
-) -> [program_record; count] {
+fn run_session(
+    controller: &mut controller,
+    bridge: &mut serial_port,
+    serial: &mut serial_port,
+    open_id: u64,
+    mut session: session,
+) {
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.session_opened","level":"info","request_id":{open_id},"reply_status":{},"frame_limit":{session_frame_limit}}}"#,
+        wire_status::session_opened as u16,
+    );
+    send_reply(bridge, open_id, wire_status::session_opened, &[]);
+    let mut frames = 0;
+    let mut setup_requests = 0;
+    let mut reply_publications = 0;
+    let (id, termination) = loop {
+        let frame = receive_request(bridge);
+        frames += 1;
+        let action = session
+            .accept(&frame)
+            .unwrap_or_else(|| fail("setup_bridge_session_state"));
+        let request = match action {
+            session_action::setup_get { id } => {
+                setup_requests += 1;
+                exchange {
+                    method: renderer_bridge::setup_get,
+                    id,
+                    status: wire_status::ok,
+                }
+            }
+            session_action::reply {
+                id,
+                status: wire_status::session_closed,
+            } => {
+                send_reply(bridge, id, wire_status::session_closed, &[]);
+                break (id, "closed");
+            }
+            session_action::reply { id, status } => {
+                let method = renderer_bridge::request::decode(&frame)
+                    .map_or(0, renderer_bridge::request::method);
+                exchange { method, id, status }
+            }
+        };
+        let id = request.id;
+        let status = controller.exchange(bridge, serial, request, true);
+        reply_publications += usize::from(status == wire_status::ok);
+        if session.is_closed() {
+            break (id, "frame_limit");
+        }
+    };
+    mask_final_interrupts();
+    let device = controller
+        .context
+        .as_ref()
+        .map(|context| context.device.counters());
+    let device_identifications = usize::from(device.is_some());
+    let counters = device.unwrap_or_default();
+    if counters.sectors_written != 0 || counters.flushes != 0 {
+        fail("setup_bridge_session_device_evidence");
+    }
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.session_end","level":"info","request_id":{id},"termination":"{termination}","frames":{frames},"setup_requests":{setup_requests},"program_tasks":{},"device_identifications":{device_identifications},"sector_reads":{},"sector_writes":{},"sector_flushes":{},"reply_publications":{reply_publications},"resources_restored":true,"authority_revoked":true}}"#,
+        controller.launches, counters.sectors_read, counters.sectors_written, counters.flushes,
+    );
+}
+
+fn acquire_device() -> boot_context {
     // SAFETY: The BSP is alone in the boot proof. The runner attaches a
     // disposable extent on the dedicated secondary-master channel.
     let mut device = unsafe { device::acquire(extent_start) }
@@ -430,34 +605,50 @@ fn run_setup(
     if geometry.logical_sector_bytes != sector_bytes as u64 || device.geometry() != Some(geometry) {
         fail("setup_bridge_device_identity");
     }
-    let mut context = boot_context { device };
-    let mut vendor = None;
-    core::array::from_fn(|index| {
-        let before = context.device.counters();
-        let (observed_vendor, record) = run_program(
-            image,
-            index,
-            kernel_cr3,
-            bootstrap_stack,
-            initial,
-            &mut context,
-        );
-        let after = context.device.counters();
-        let seen = &record.completion;
-        if (index == 0 && before != after)
-            || after.sectors_read.checked_sub(before.sectors_read) != Some(seen.sector_reads)
-            || after.sectors_written != before.sectors_written
-            || after.flushes != before.flushes
-            || (context.device.is_poisoned() && seen.staged() != 0)
-        {
-            fail("setup_bridge_device_evidence");
-        }
-        if vendor.is_some_and(|vendor| vendor != observed_vendor) {
-            fail("setup_bridge_cpu_evidence");
-        }
-        vendor = Some(observed_vendor);
-        record
-    })
+    boot_context {
+        device,
+        first_launch: 0,
+    }
+}
+
+fn receive_request(bridge: &mut serial_port) -> [u8; renderer_bridge::request_bytes] {
+    let mut frame = [0; renderer_bridge::request_bytes];
+    bridge
+        .receive_raw(&mut frame)
+        .unwrap_or_else(|error| fail(error));
+    frame
+}
+
+fn send_reply(bridge: &mut serial_port, id: u64, status: wire_status, body: &[u8]) {
+    let mut reply = renderer_bridge::reply::try_new(id, status, body)
+        .unwrap_or_else(|_| fail("setup_bridge_reply_encoding"))
+        .encode();
+    bridge.send_raw(&reply).unwrap_or_else(|error| fail(error));
+    scrub(&mut reply);
+}
+
+fn mask_final_interrupts() {
+    interrupts::disable_external_interrupts();
+    if !interrupts::scheduler_interrupts_are_masked() {
+        fail("setup_bridge_final_interrupts");
+    }
+}
+
+fn emit_session_grants(serial: &mut serial_port, id: u64, first_launch: usize) {
+    let denied = launch_scenario(0, first_launch);
+    let accepted = launch_scenario(1, first_launch);
+    let _ = writeln!(
+        serial,
+        r#"{{"schema":1,"event":"{event_prefix}.session_grants","level":"info","request_id":{id},"first_launch":{first_launch},"denied_edition_handle":{},"denied_state_handle":{},"accepted_edition_handle":{},"accepted_state_handle":{}}}"#,
+        denied.edition_handle,
+        denied
+            .state_handle
+            .unwrap_or_else(|| fail("setup_bridge_denied_handle")),
+        accepted.edition_handle,
+        accepted
+            .state_handle
+            .unwrap_or_else(|| fail("setup_bridge_accepted_handle")),
+    );
 }
 
 fn emit_ready(
@@ -466,8 +657,9 @@ fn emit_ready(
     method: u32,
     id: u64,
     status: wire_status,
+    launches: bool,
 ) {
-    let scenarios = if status == wire_status::ok { count } else { 0 };
+    let scenarios = if launches { count } else { 0 };
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"{event_prefix}.ready","level":"info","method":{method},"request_id":{id},"request_status":{},"scenarios":{scenarios},"code_pages":{program_code_pages},"program_pages":{program_code_pages},"descriptor_bytes":{program_startup_size},"arena_pages":{},"arena_bytes":{arena_bytes},"stack_pages":{},"stack_bytes":{stack_bytes},"mappings":4,"data_frames":{expected_data_frames},"table_frames":{expected_table_frames},"leases":{expected_leases},"free_frames":{},"edition_mapped":false}}"#,

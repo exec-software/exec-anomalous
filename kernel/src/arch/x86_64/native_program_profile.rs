@@ -704,7 +704,10 @@ fn initialize(
     ))]
     completion: &mut native_execution::boot_context,
 ) -> &'static mut program {
+    #[cfg(not(feature = "native_setup_bridge_test"))]
     let selected = self::scenario(scenario);
+    #[cfg(feature = "native_setup_bridge_test")]
+    let selected = completion.scenario(scenario);
     if storage_busy.swap(true, Ordering::AcqRel) {
         fail("program_storage_busy");
     }
