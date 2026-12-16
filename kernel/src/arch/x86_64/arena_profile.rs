@@ -73,8 +73,13 @@ pub(super) const setup_bridge_code_pages: u64 = 37;
     not(feature = "native_renderer_desktop_test")
 ))]
 pub(super) const setup_bridge_code_pages: u64 = 38;
-#[cfg(feature = "native_renderer_desktop_test")]
+#[cfg(all(
+    feature = "native_renderer_desktop_test",
+    not(feature = "native_renderer_sidebar_test")
+))]
 pub(super) const setup_bridge_code_pages: u64 = 43;
+#[cfg(feature = "native_renderer_sidebar_test")]
+pub(super) const setup_bridge_code_pages: u64 = 45;
 
 #[cfg(any(
     test,

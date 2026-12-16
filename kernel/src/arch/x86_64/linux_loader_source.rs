@@ -668,18 +668,66 @@ fn read_desktop_snapshot(
         (4072, 0x1e35a278a64223c9),
         (0, fnv_offset),
     ];
-    for (length, expected) in snapshots {
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_sidebar_test")]
+pub(super) fn sidebar_snapshot(
+    output: &mut [u8; anomalous_native_runtime::sidebar_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_sidebar_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_sidebar_test")]
+fn read_sidebar_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::sidebar_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-sidebar-state";
+    // Distinct documents can share a length, including the two 512-byte
+    // response examples and the saved and unsupported-version inputs.
+    const snapshots: [(usize, u64); 10] = [
+        (454, 0x9c6298855bad96cc),
+        (454, 0xbcc8bf019e24085d),
+        (492, 0xf2b61be42f8b945c),
+        (492, 0xff739176e03e902f),
+        (1, 0xaf63f64c860218ba),
+        (460, 0xf1f84e77c1b7f864),
+        (369, 0x9d7ab7dd83e2ea40),
+        (455, 0x195c7d2edcaa26f4),
+        (493, 0x0f2f830bd12017e4),
+        (0, fnv_offset),
+    ];
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_desktop_test")]
+fn read_pinned_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8],
+    name: &'static [u8],
+    snapshots: &[(usize, u64)],
+) -> Result<Option<usize>, source_load_error> {
+    let mut previous = None;
+    for &(length, _) in snapshots {
+        if previous == Some(length) {
+            continue;
+        }
+        previous = Some(length);
         let mut stream = match firmware_stream::open_exact(ports, length as u64, name) {
             Ok(stream) => stream,
             Err(source_load_error::missing_entry) => return Ok(None),
             Err(source_load_error::size) => continue,
             Err(error) => return Err(error),
         };
-        let bytes = &mut output[..length];
+        let bytes = output.get_mut(..length).ok_or(source_load_error::size)?;
         if length != 0 {
             stream.read(ports, bytes)?;
         }
-        if hash_bytes(fnv_offset, bytes) != expected {
+        if !snapshots.contains(&(length, hash_bytes(fnv_offset, bytes))) {
             bytes.fill(0);
             return Err(source_load_error::hash);
         }
@@ -702,7 +750,7 @@ impl firmware_stream {
         Self::open_exact(ports, expected_length, name)
     }
 
-    // Desktop's compile-time snapshot roster can provision an exact empty
+    // Renderer snapshot rosters can provision an exact empty
     // item. General sources still validate their nonempty extent first.
     fn open_exact(
         ports: &mut impl firmware_ports,
@@ -850,6 +898,72 @@ mod tests {
             Err(source_load_error::size)
         );
         assert!(!wrong_extent.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    #[test]
+    fn sidebar_reads_only_its_own_pinned_snapshot() {
+        let sidebar = b"opt/anomalous-sidebar-state";
+        let desktop = b"opt/anomalous-desktop-state";
+        let mut output = [0; anomalous_native_runtime::sidebar_state_read_bytes];
+        let mut missing = ports::new(&[entry(desktop, 0x31, 1)], b"{");
+        assert_eq!(read_sidebar_snapshot(&mut missing, &mut output), Ok(None));
+        assert!(!missing.selections.contains(&0x31));
+
+        let mut empty = ports::new(&[entry(sidebar, 0x31, 0)], b"");
+        assert_eq!(read_sidebar_snapshot(&mut empty, &mut output), Ok(Some(0)));
+        let mut malformed = ports::new(&[entry(sidebar, 0x31, 1)], b"{");
+        assert_eq!(read_desktop_snapshot(&mut malformed, &mut output), Ok(None));
+        assert!(!malformed.selections.contains(&0x31));
+        assert_eq!(
+            read_sidebar_snapshot(&mut malformed, &mut output),
+            Ok(Some(1))
+        );
+        assert_eq!(output[0], b'{');
+
+        let mut tampered = ports::new(&[entry(sidebar, 0x31, 454)], &[1; 454]);
+        assert_eq!(
+            read_sidebar_snapshot(&mut tampered, &mut output),
+            Err(source_load_error::hash)
+        );
+        assert!(output.iter().all(|byte| *byte == 0));
+        for length in [2, 4097] {
+            let mut wrong_extent = ports::new(&[entry(sidebar, 0x31, length)], b"");
+            assert_eq!(
+                read_sidebar_snapshot(&mut wrong_extent, &mut output),
+                Err(source_load_error::size)
+            );
+            assert!(!wrong_extent.selections.contains(&0x31));
+        }
+        let mut repeated = ports::new(&[entry(sidebar, 0x31, 1), entry(sidebar, 0x32, 1)], b"{");
+        assert_eq!(
+            read_sidebar_snapshot(&mut repeated, &mut output),
+            Err(source_load_error::duplicate_entry)
+        );
+        assert!(!repeated.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    #[test]
+    fn same_length_snapshots_allow_each_pinned_digest_and_read_once() {
+        let name = b"opt/anomalous-sidebar-state";
+        let roster = [
+            (1, hash_bytes(fnv_offset, b"a")),
+            (1, hash_bytes(fnv_offset, b"b")),
+        ];
+        for byte in [b'a', b'b', b'c'] {
+            let mut input = ports::new(&[entry(name, 0x31, 1)], &[byte]);
+            let mut output = [0];
+            let result = read_pinned_snapshot(&mut input, &mut output, name, &roster);
+            if byte == b'c' {
+                assert_eq!(result, Err(source_load_error::hash));
+                assert_eq!(output, [0]);
+            } else {
+                assert_eq!(result, Ok(Some(1)));
+                assert_eq!(output, [byte]);
+            }
+            assert_eq!(input.selections, [0, 1, 0x19, 0x31]);
+        }
     }
 
     struct ram {

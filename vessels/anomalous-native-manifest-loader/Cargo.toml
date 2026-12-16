@@ -27,3 +27,9 @@ native_setup_bridge = ["native_setup_state", "dep:anomalous-document-protocol"]
 native_setup_completion = ["native_setup_state", "dep:anomalous-document-protocol", "anomalous-program-executor/native_setup_completion", "anomalous-program-flow/native_setup_completion"]
 native_renderer_preferences = ["native_setup_bridge", "anomalous-program-executor/native_renderer_preferences", "anomalous-program-flow/native_renderer_preferences"]
 native_renderer_desktop = ["native_renderer_preferences", "anomalous-program-executor/native_desktop_preferences", "anomalous-program-flow/native_desktop_preferences"]
+native_renderer_sidebar = [
+    "native_renderer_desktop",
+    "anomalous-native-runtime/native_renderer_sidebar",
+    "anomalous-program-executor/native_sidebar_preferences",
+    "anomalous-program-flow/native_sidebar_preferences",
+]

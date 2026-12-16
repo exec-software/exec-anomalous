@@ -30,11 +30,19 @@ mod tests {
 
     #[test]
     fn desktop_snapshot_grant_is_disjoint_and_revocable() {
+        check_snapshot_grant(service::desktop_bridge, service::desktop_state_read);
+    }
+
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    #[test]
+    fn sidebar_snapshot_grant_is_disjoint_and_revocable() {
+        check_snapshot_grant(service::sidebar_bridge, service::sidebar_state_read);
+    }
+
+    fn check_snapshot_grant(grant: u64, read: u64) {
         let circle = circle_id::try_from_parts(0, 1).unwrap();
         let owner = task_identity::new(task_id::try_from_parts(0, 1).unwrap(), circle);
         let later = task_identity::new(task_id::try_from_parts(0, 2).unwrap(), circle);
-        let grant = service::desktop_bridge;
-        let read = service::desktop_state_read;
         let handle = Some(0x83);
         let check = |active, requested, granted, required, reserved| {
             authorize(
@@ -42,7 +50,16 @@ mod tests {
             )
         };
         assert_eq!(check(owner, 0x83, grant, read, 0), Ok(()));
-        for other_read in [service::appearance_state_read, service::setup_state_read] {
+        for other_read in [
+            service::appearance_state_read,
+            service::setup_state_read,
+            service::desktop_state_read,
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            service::sidebar_state_read,
+        ] {
+            if other_read == read {
+                continue;
+            }
             assert_eq!(
                 check(owner, 0x83, grant, other_read, 0),
                 Err(program_status::denied)
@@ -52,7 +69,13 @@ mod tests {
             service::setup_bridge,
             service::appearance_bridge,
             service::renderer_reply_write,
+            service::desktop_bridge,
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            service::sidebar_bridge,
         ] {
+            if other_grant == grant {
+                continue;
+            }
             assert_eq!(
                 check(owner, 0x83, other_grant, read, 0),
                 Err(program_status::denied)

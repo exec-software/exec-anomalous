@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) mod desktop;
 #[path = "native_renderer_preferences_smoke.rs"]
 pub(super) mod preferences;
+#[path = "native_renderer_sidebar_smoke.rs"]
+pub(super) mod sidebar;
 
 pub(super) const feature: &str = "native_setup_bridge_test";
 const edition_fwcfg: &str = "opt/anomalous-renderer-setup";
@@ -98,6 +100,10 @@ pub(super) fn build() -> Result<built_image, String> {
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
+        sidebar::feature,
+        sidebar::edition_fwcfg,
+        sidebar::state_fwcfg,
+        "x86_64_native_renderer_sidebar",
         desktop::feature,
         desktop::edition_fwcfg,
         desktop::state_fwcfg,
@@ -124,6 +130,53 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+// A service failure may be a normal NIL return with an application
+// error or a refused execution. Their reports have different encodings.
+#[derive(Clone, Copy)]
+enum failure {
+    malformed,
+    unsupported_version,
+    invalid_project,
+    output,
+    fuel,
+}
+
+impl failure {
+    fn line(self) -> u32 {
+        match self {
+            Self::malformed => 14,
+            Self::unsupported_version | Self::output => 15,
+            Self::invalid_project => 17,
+            Self::fuel => 47,
+        }
+    }
+
+    fn result(self) -> Option<u64> {
+        match self {
+            Self::malformed => Some(42),
+            Self::unsupported_version => Some(43),
+            Self::invalid_project => Some(44),
+            Self::output | Self::fuel => None,
+        }
+    }
+
+    fn code(self) -> u32 {
+        match self {
+            Self::output => 0x102,
+            Self::fuel => 0x101,
+            _ => 0,
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::output => "output_limit",
+            Self::fuel => "instruction_limit",
+            _ => "none",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct exchange<'a> {
     label: &'static str,
@@ -134,7 +187,7 @@ struct exchange<'a> {
     body: &'a [u8],
     snapshot: Option<&'a [u8]>,
     instructions: u32,
-    limit: Option<desktop::execution_limit>,
+    failure: Option<failure>,
 }
 
 impl exchange<'_> {
@@ -144,6 +197,7 @@ impl exchange<'_> {
 
     fn profile(self) -> &'static task_profile {
         match self.method {
+            wire::sidebar_load => &sidebar::profile,
             wire::desktop_get => &desktop::profile,
             wire::appearance_get => &preferences::profile,
             _ => &setup,
@@ -151,21 +205,11 @@ impl exchange<'_> {
     }
 
     fn line(self) -> u32 {
-        if let Some(limit) = self.limit {
-            limit.line()
-        } else if self.status == status::service_failure {
-            14
-        } else {
-            12
-        }
+        self.failure.map_or(12, failure::line)
     }
 
-    fn result(self) -> u64 {
-        if self.status == status::service_failure {
-            42
-        } else {
-            0
-        }
+    fn result(self) -> Option<u64> {
+        self.failure.map_or(Some(0), failure::result)
     }
 }
 
@@ -212,7 +256,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: &absent,
             snapshot: None,
             instructions: 1686,
-            limit: None,
+            failure: None,
         },
         exchange {
             label: "completed",
@@ -223,7 +267,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: &completed.response,
             snapshot: Some(&completed.committed),
             instructions: 1690,
-            limit: None,
+            failure: None,
         },
         exchange {
             label: "unsupported",
@@ -234,7 +278,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: b"",
             snapshot: None,
             instructions: 0,
-            limit: None,
+            failure: None,
         },
         exchange {
             label: "malformed",
@@ -245,7 +289,7 @@ pub(super) fn smoke() -> Result<(), String> {
             body: b"",
             snapshot: None,
             instructions: 0,
-            limit: None,
+            failure: None,
         },
     ];
     let mut ram = Vec::new();
@@ -643,7 +687,7 @@ fn control(
         body: b"",
         snapshot: None,
         instructions: 0,
-        limit: None,
+        failure: None,
     })
 }
 
@@ -769,6 +813,64 @@ fn verify_ready(
     require_bool(ready, ready_event, "edition_mapped", false)
 }
 
+fn verify_rejection(
+    log: &str,
+    baseline: boot_memory,
+    pages: u64,
+    method: u32,
+    reason: &str,
+) -> Result<(), String> {
+    let (records, memory) = parse_transcript(log)?;
+    ensure(
+        memory == baseline,
+        "provisioning control changed boot memory",
+    )?;
+    let [opened, ready, tail @ .., failed] = &records[8..] else {
+        return Err("missing renderer provisioning failure".into());
+    };
+    native_document_smoke::verify_numbers(
+        opened,
+        opened_event,
+        &[
+            ("request_id", 100),
+            ("reply_status", status::session_opened as u64),
+            ("frame_limit", wire::session_frame_limit as u64),
+        ],
+        &[],
+    )?;
+    verify_ready(
+        ready,
+        memory,
+        pages,
+        control("rejected", 101, method, status::ok)?,
+    )?;
+    if reason == "program_source_hash" {
+        let [released] = tail else {
+            return Err("missing edition rejection cleanup".into());
+        };
+        let event = "kernel.native_setup_bridge_test.source_rejected";
+        require_control_header(
+            released,
+            event,
+            &["reason", "source_released", "resources_restored"],
+        )?;
+        require_string(released, event, "reason", reason)?;
+        require_bool(released, event, "source_released", true)?;
+        require_bool(released, event, "resources_restored", true)?;
+    } else {
+        ensure(
+            tail.is_empty(),
+            "unexpected transaction after invalid state",
+        )?;
+    }
+    let event = "kernel.native_application_test.failed";
+    ensure(failed.len() == 4, "unexpected provisioning failure fields")?;
+    require_number(failed, event, "schema", 1)?;
+    require_string(failed, event, "event", event)?;
+    require_string(failed, event, "level", "fatal")?;
+    require_string(failed, event, "reason", reason)
+}
+
 fn verify_transaction(
     ready: &structured_record,
     scenarios: &[structured_record],
@@ -826,6 +928,7 @@ enum session_image {
     setup,
     preferences,
     desktop,
+    sidebar,
 }
 
 fn verify_session(
@@ -861,8 +964,12 @@ fn verify_session(
         session_image::setup => 37,
         session_image::preferences => preferences::code_pages,
         session_image::desktop => desktop::code_pages,
+        session_image::sidebar => sidebar::code_pages,
     };
     let mut launches = 0u64;
+    let has_desktop = matches!(image, session_image::desktop | session_image::sidebar);
+    let has_sidebar = image == session_image::sidebar;
+    let mut sidebar_requests = 0u64;
     let mut desktop_requests = 0u64;
     let mut setup_requests = 0u64;
     let mut appearance_requests = 0u64;
@@ -914,19 +1021,18 @@ fn verify_session(
             match expected.method {
                 wire::setup_get => setup_requests += 1,
                 wire::appearance_get if wide => appearance_requests += 1,
-                wire::desktop_get if wide && image == session_image::desktop => {
-                    desktop_requests += 1
-                }
+                wire::desktop_get if wide && has_desktop => desktop_requests += 1,
+                wire::sidebar_load if wide && has_sidebar => sidebar_requests += 1,
                 _ => return Err("unexpected renderer task for session".into()),
             }
             publications += u64::from(expected.status == status::ok);
-        } else if image == session_image::desktop
-            && wide
-            && expected.method == wire::desktop_get
-            && expected.status == status::unsupported
-        {
+        } else if wide && expected.status == status::unsupported {
             // A recognized request with no provisioned edition consumes no task.
-            desktop_requests += 1;
+            match expected.method {
+                wire::desktop_get if has_desktop => desktop_requests += 1,
+                wire::sidebar_load if has_sidebar => sidebar_requests += 1,
+                _ => {}
+            }
         }
     }
     ensure(
@@ -948,8 +1054,11 @@ fn verify_session(
     ];
     if wide {
         totals.push(("appearance_requests", appearance_requests));
-        if image == session_image::desktop {
+        if has_desktop {
             totals.push(("desktop_requests", desktop_requests));
+        }
+        if has_sidebar {
+            totals.push(("sidebar_requests", sidebar_requests));
         }
     }
     native_document_smoke::verify_numbers(
@@ -1024,7 +1133,7 @@ fn verify_task(
             (
                 "reason_code",
                 if admitted {
-                    expected.limit.map_or(0, |limit| u64::from(limit.code()))
+                    u64::from(expected.failure.map_or(0, failure::code))
                 } else {
                     13
                 },
@@ -1050,17 +1159,20 @@ fn verify_task(
         touched != 0 && touched <= 1_048_576 && touched.is_multiple_of(8),
         "renderer bridge stack receipt lies outside the guarded stack",
     )?;
-    if let Some(limit) = expected.limit.filter(|_| admitted) {
+    if let Some(limit) = expected
+        .failure
+        .filter(|f| admitted && f.result().is_none())
+    {
         require_string(record, scenario_event, "status", "execution_refused")?;
         require_string(record, scenario_event, "reason", limit.reason())?;
         ensure(
             matches!(record.get("result"), Some(json_scalar::null)),
-            "refused desktop execution reported a result",
+            "refused renderer execution reported a result",
         )?;
-    } else if admitted {
+    } else if let Some(result) = expected.result().filter(|_| admitted) {
         require_string(record, scenario_event, "status", "returned")?;
         require_string(record, scenario_event, "reason", "none")?;
-        require_number(record, scenario_event, "result", expected.result())?;
+        require_number(record, scenario_event, "result", result)?;
     } else {
         require_string(record, scenario_event, "status", "admission_refused")?;
         require_string(record, scenario_event, "reason", "manifest_ceiling")?;
@@ -1088,8 +1200,12 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
     report[10..12].copy_from_slice(&128u16.to_le_bytes());
     let (status, reason, edition, instructions, size, writes, line) = if admitted {
         (
-            if expected.limit.is_some() { 2u32 } else { 1u32 },
-            expected.limit.map_or(0, desktop::execution_limit::code),
+            if expected.result().is_none() {
+                2u32
+            } else {
+                1u32
+            },
+            expected.failure.map_or(0, failure::code),
             profile.edition_bytes,
             expected.instructions,
             expected.body.len() as u32,
@@ -1120,8 +1236,8 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
         report[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     if admitted {
-        if expected.limit.is_none() {
-            report[64..72].copy_from_slice(&expected.result().to_le_bytes());
+        if let Some(result) = expected.result() {
+            report[64..72].copy_from_slice(&result.to_le_bytes());
         }
         for (octet, pair) in report[96..]
             .iter_mut()
@@ -1197,7 +1313,7 @@ mod tests {
             body: b"result",
             snapshot: None,
             instructions: 1686,
-            limit: None,
+            failure: None,
         };
         let good = reply::try_new(expected.id, expected.status, expected.body)
             .unwrap()

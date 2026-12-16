@@ -52,6 +52,10 @@ native_renderer_desktop_test = [
     "native_renderer_preferences_test",
     "anomalous-native-runtime/native_renderer_desktop",
 ]
+native_renderer_sidebar_test = [
+    "native_renderer_desktop_test",
+    "anomalous-native-runtime/native_renderer_sidebar",
+]
 native_durable_test = ["native_document_test"]
 native_repeated_editor_test = ["native_durable_test"]
 native_durable_failure_test = ["native_durable_test"]

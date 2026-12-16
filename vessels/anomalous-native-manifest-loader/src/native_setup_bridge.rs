@@ -27,6 +27,11 @@ use anomalous_native_runtime::{
     desktop_bridge_launch, desktop_state_grant, desktop_state_read_bytes,
     program_desktop_state_read_operation,
 };
+#[cfg(feature = "native_renderer_sidebar")]
+use anomalous_native_runtime::{
+    program_sidebar_state_read_operation, sidebar_bridge_launch, sidebar_state_grant,
+    sidebar_state_read_bytes,
+};
 #[cfg(feature = "native_renderer_preferences")]
 use anomalous_program_executor::flow::{preference_state_provider, preference_state_request};
 #[cfg(feature = "native_renderer_preferences")]
@@ -39,6 +44,8 @@ pub(super) enum route {
     appearance,
     #[cfg(feature = "native_renderer_desktop")]
     desktop,
+    #[cfg(feature = "native_renderer_sidebar")]
+    sidebar,
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -47,6 +54,8 @@ pub(super) enum launch {
     appearance(appearance_bridge_launch),
     #[cfg(feature = "native_renderer_desktop")]
     desktop(desktop_bridge_launch),
+    #[cfg(feature = "native_renderer_sidebar")]
+    sidebar(sidebar_bridge_launch),
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -55,6 +64,10 @@ impl launch {
         #[cfg(feature = "native_renderer_desktop")]
         if let Ok(desktop) = desktop_bridge_launch::decode(bytes) {
             return Self::desktop(desktop);
+        }
+        #[cfg(feature = "native_renderer_sidebar")]
+        if let Ok(sidebar) = sidebar_bridge_launch::decode(bytes) {
+            return Self::sidebar(sidebar);
         }
         if let Ok(appearance) = appearance_bridge_launch::decode(bytes) {
             Self::appearance(appearance)
@@ -69,6 +82,8 @@ impl launch {
             Self::appearance(_) => route::appearance,
             #[cfg(feature = "native_renderer_desktop")]
             Self::desktop(_) => route::desktop,
+            #[cfg(feature = "native_renderer_sidebar")]
+            Self::sidebar(_) => route::sidebar,
         }
     }
 
@@ -78,6 +93,8 @@ impl launch {
             Self::appearance(launch) => launch.program(),
             #[cfg(feature = "native_renderer_desktop")]
             Self::desktop(launch) => launch.program(),
+            #[cfg(feature = "native_renderer_sidebar")]
+            Self::sidebar(launch) => launch.program(),
         }
     }
 
@@ -87,6 +104,8 @@ impl launch {
             appearance: None,
             #[cfg(feature = "native_renderer_desktop")]
             desktop: None,
+            #[cfg(feature = "native_renderer_sidebar")]
+            sidebar: None,
             grants: 0,
             scratch,
         };
@@ -104,6 +123,11 @@ impl launch {
                 state.desktop = launch.state();
                 state.grants = launch.granted_services();
             }
+            #[cfg(feature = "native_renderer_sidebar")]
+            Self::sidebar(launch) => {
+                state.sidebar = launch.state();
+                state.grants = launch.granted_services();
+            }
         }
         state
     }
@@ -114,6 +138,8 @@ impl launch {
             Self::appearance(launch) => launch.granted_services(),
             #[cfg(feature = "native_renderer_desktop")]
             Self::desktop(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_sidebar")]
+            Self::sidebar(launch) => launch.granted_services(),
         }
     }
 }
@@ -124,6 +150,8 @@ pub(super) struct transport<'a> {
     appearance: Option<appearance_state_grant>,
     #[cfg(feature = "native_renderer_desktop")]
     desktop: Option<desktop_state_grant>,
+    #[cfg(feature = "native_renderer_sidebar")]
+    sidebar: Option<sidebar_state_grant>,
     pub(super) grants: u64,
     pub(super) scratch: &'a mut [u8],
 }
@@ -135,6 +163,8 @@ impl<'a> transport<'a> {
         let scope = scope.or_else(|| self.appearance.map(appearance_state_grant::value));
         #[cfg(feature = "native_renderer_desktop")]
         let scope = scope.or_else(|| self.desktop.map(desktop_state_grant::value));
+        #[cfg(feature = "native_renderer_sidebar")]
+        let scope = scope.or_else(|| self.sidebar.map(sidebar_state_grant::value));
         scope.filter(|_| self.grants & service::renderer_reply_write != 0)
     }
 
@@ -166,6 +196,21 @@ impl<'a> transport<'a> {
                 .map(desktop_state_grant::value),
             preference: preference_kind::desktop,
             operation: program_desktop_state_read_operation,
+            scratch: self.scratch,
+        }
+    }
+
+    #[cfg(feature = "native_renderer_sidebar")]
+    pub(super) fn bind_sidebar(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
+        assert_eq!(self.scratch.len(), sidebar_state_read_bytes);
+        preference_reader {
+            edition_identity,
+            grant: self
+                .sidebar
+                .filter(|_| self.grants & service::sidebar_state_read != 0)
+                .map(sidebar_state_grant::value),
+            preference: preference_kind::sidebar,
+            operation: program_sidebar_state_read_operation,
             scratch: self.scratch,
         }
     }

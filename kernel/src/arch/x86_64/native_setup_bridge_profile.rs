@@ -22,6 +22,12 @@ mod appearance;
 #[cfg(feature = "native_renderer_desktop_test")]
 #[path = "native_renderer_desktop.rs"]
 mod desktop;
+#[cfg(feature = "native_renderer_sidebar_test")]
+#[path = "native_renderer_sidebar.rs"]
+mod sidebar;
+#[cfg(feature = "native_renderer_desktop_test")]
+#[path = "native_renderer_snapshot.rs"]
+mod snapshot;
 
 #[cfg(not(feature = "native_renderer_preferences_test"))]
 const reply_capacity: usize = maximum_body_bytes;
@@ -70,6 +76,8 @@ enum route {
     appearance,
     #[cfg(feature = "native_renderer_desktop_test")]
     desktop,
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    sidebar,
 }
 
 pub(super) struct boot_context {
@@ -96,6 +104,8 @@ fn launch_scenario(index: usize, first_launch: usize, route: route) -> scenario_
         route::appearance => appearance::scenario(index),
         #[cfg(feature = "native_renderer_desktop_test")]
         route::desktop => desktop::scenario(index),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        route::sidebar => sidebar::scenario(index),
     };
     selected.edition_handle += first_launch as u64;
     selected.state_handle = selected
@@ -117,7 +127,9 @@ pub(super) struct observation {
     #[cfg(feature = "native_renderer_preferences_test")]
     appearance: appearance::observation,
     #[cfg(feature = "native_renderer_desktop_test")]
-    desktop: desktop::observation,
+    desktop: snapshot::observation,
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    sidebar: snapshot::observation,
 }
 
 impl Default for observation {
@@ -134,7 +146,9 @@ impl Default for observation {
             #[cfg(feature = "native_renderer_preferences_test")]
             appearance: appearance::observation::default(),
             #[cfg(feature = "native_renderer_desktop_test")]
-            desktop: desktop::observation::default(),
+            desktop: snapshot::observation::default(),
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            sidebar: snapshot::observation::default(),
         }
     }
 }
@@ -231,7 +245,12 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
         #[cfg(feature = "native_renderer_desktop_test")]
         anomalous_native_runtime::program_desktop_state_read_operation => {
             state.completion.seen.desktop.attempts += 1;
-            desktop::read(state, frame)
+            snapshot::read(state, frame, route::desktop)
+        }
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        anomalous_native_runtime::program_sidebar_state_read_operation => {
+            state.completion.seen.sidebar.attempts += 1;
+            snapshot::read(state, frame, route::sidebar)
         }
         _ => Err(program_status::invalid),
     };
@@ -249,6 +268,14 @@ pub(super) fn gate(state: &mut program, frame: scheduler_frame) -> (u64, u64, u6
             if frame.accumulator
                 == anomalous_native_runtime::program_desktop_state_read_operation
                 && state.completion.seen.desktop.absent() =>
+        {
+            (program_status::absent, sequence, 0)
+        }
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        Ok((sequence, 0))
+            if frame.accumulator
+                == anomalous_native_runtime::program_sidebar_state_read_operation
+                && state.completion.seen.sidebar.absent() =>
         {
             (program_status::absent, sequence, 0)
         }
@@ -329,18 +356,16 @@ fn read_state_sector(state: &mut program, frame: scheduler_frame) -> Result<(u64
 fn stage_reply(state: &mut program, frame: scheduler_frame) -> Result<(u64, u64), u64> {
     authorize(state, frame, service::renderer_reply_write)?;
     let scope = &mut state.completion;
+    #[cfg(not(feature = "native_renderer_preferences_test"))]
     let (capacity, read_complete) = (maximum_body_bytes, scope.seen.read_complete());
     #[cfg(feature = "native_renderer_preferences_test")]
-    let (capacity, read_complete) = if scope.route == route::appearance {
-        (reply_capacity, scope.seen.appearance.complete())
-    } else {
-        (capacity, read_complete)
-    };
-    #[cfg(feature = "native_renderer_desktop_test")]
-    let (capacity, read_complete) = if scope.route == route::desktop {
-        (reply_capacity, scope.seen.desktop.complete())
-    } else {
-        (capacity, read_complete)
+    let (capacity, read_complete) = match scope.route {
+        route::setup => (maximum_body_bytes, scope.seen.read_complete()),
+        route::appearance => (reply_capacity, scope.seen.appearance.complete()),
+        #[cfg(feature = "native_renderer_desktop_test")]
+        route::desktop => (reply_capacity, scope.seen.desktop.complete()),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        route::sidebar => (reply_capacity, scope.seen.sidebar.complete()),
     };
     if frame.counter != 1
         || !(1..=capacity as u64).contains(&frame.data)
@@ -389,6 +414,8 @@ fn decode_report(bytes: &[u8; report_bytes], route: route) -> report<'_> {
         route::appearance => report::decode_appearance(bytes),
         #[cfg(feature = "native_renderer_desktop_test")]
         route::desktop => report::decode_desktop(bytes),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        route::sidebar => report::decode_sidebar(bytes),
     }
     .unwrap_or_else(|_| fail("setup_bridge_report_encoding"))
 }
@@ -413,64 +440,57 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
     let selected = launch_scenario(state.scenario, 0, route);
     let edition_length = selected.edition_length;
     let edition_reads = edition_length.div_ceil(paging::page_size);
-    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) = (
-        setup_full_ceiling,
-        setup_denied_ceiling,
-        setup_fuel,
-        scope.seen.read_complete(),
-        scope.seen.sector_attempts,
-    );
-    #[cfg(feature = "native_renderer_preferences_test")]
-    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) =
-        if route == route::appearance {
-            if scope.appearance.is_some() || scope.seen.sector_attempts != 0 {
-                fail("appearance_scope_evidence");
-            }
-            (
-                appearance::full_ceiling,
-                appearance::denied_ceiling,
-                anomalous_native_runtime::execution_report::appearance_fuel,
-                scope.seen.appearance.complete(),
-                scope.seen.appearance.attempts,
-            )
-        } else {
-            (
-                full_ceiling,
-                denied_ceiling,
-                fuel,
-                read_complete,
-                state_attempts,
-            )
-        };
-    #[cfg(feature = "native_renderer_desktop_test")]
-    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) =
-        if route == route::desktop {
-            if scope.appearance.is_some()
-                || scope.seen.appearance != appearance::observation::default()
-                || scope.seen.sector_attempts != 0
-            {
-                fail("desktop_scope_evidence");
-            }
-            (
-                desktop::full_ceiling,
-                desktop::denied_ceiling,
-                anomalous_native_runtime::execution_report::desktop_fuel,
-                scope.seen.desktop.complete(),
-                scope.seen.desktop.attempts,
-            )
-        } else {
-            if scope.seen.desktop != desktop::observation::default() {
-                fail("desktop_cross_scope_evidence");
-            }
-            (
-                full_ceiling,
-                denied_ceiling,
-                fuel,
-                read_complete,
-                state_attempts,
-            )
-        };
     let seen = &scope.seen;
+    // Each task can observe exactly one source. A denied cross-route
+    // attempt is evidence of a bad launch even if a later read succeeds.
+    #[cfg(feature = "native_renderer_preferences_test")]
+    if scope.appearance.is_some()
+        || (route != route::setup && seen.sector_attempts != 0)
+        || (route != route::appearance && seen.appearance != appearance::observation::default())
+    {
+        fail("appearance_scope_evidence");
+    }
+    #[cfg(feature = "native_renderer_desktop_test")]
+    if route != route::desktop && seen.desktop != snapshot::observation::default() {
+        fail("desktop_cross_scope_evidence");
+    }
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    if route != route::sidebar && seen.sidebar != snapshot::observation::default() {
+        fail("sidebar_cross_scope_evidence");
+    }
+    let (full_ceiling, denied_ceiling, fuel, read_complete, state_attempts) = match route {
+        route::setup => (
+            setup_full_ceiling,
+            setup_denied_ceiling,
+            setup_fuel,
+            seen.read_complete(),
+            seen.sector_attempts,
+        ),
+        #[cfg(feature = "native_renderer_preferences_test")]
+        route::appearance => (
+            appearance::full_ceiling,
+            appearance::denied_ceiling,
+            anomalous_native_runtime::execution_report::appearance_fuel,
+            seen.appearance.complete(),
+            seen.appearance.attempts,
+        ),
+        #[cfg(feature = "native_renderer_desktop_test")]
+        route::desktop => (
+            desktop::full_ceiling,
+            desktop::denied_ceiling,
+            anomalous_native_runtime::execution_report::desktop_fuel,
+            seen.desktop.complete(),
+            seen.desktop.attempts,
+        ),
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        route::sidebar => (
+            sidebar::full_ceiling,
+            sidebar::denied_ceiling,
+            anomalous_native_runtime::execution_report::sidebar_fuel,
+            seen.sidebar.complete(),
+            seen.sidebar.attempts,
+        ),
+    };
     let ceiling = if state.scenario == 0 {
         if *seen != observation::default()
             || value.status() != status::admission_refused
@@ -502,6 +522,14 @@ pub(super) fn validate_report(state: &mut program) -> ([u8; report_bytes], u64) 
                         || seen.rejected != 0)
                 {
                     fail("desktop_failure_report");
+                }
+                #[cfg(feature = "native_renderer_sidebar_test")]
+                if route == route::sidebar
+                    && (!sidebar::validate_failure(&value, &seen.sidebar)
+                        || seen.reply_attempts != 0
+                        || seen.rejected != 0)
+                {
+                    fail("sidebar_failure_report");
                 }
                 #[cfg(feature = "native_renderer_preferences_test")]
                 if route == route::appearance
@@ -603,18 +631,20 @@ impl controller {
             renderer_bridge::appearance_get => route::appearance,
             #[cfg(feature = "native_renderer_desktop_test")]
             renderer_bridge::desktop_get => route::desktop,
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            renderer_bridge::sidebar_load => route::sidebar,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
-        let status =
-            if status == wire_status::ok && route == route::appearance && !appearance::supplied() {
-                wire_status::unsupported
-            } else {
-                status
-            };
-        #[cfg(feature = "native_renderer_desktop_test")]
-        let status = if status == wire_status::ok && route == route::desktop && !desktop::supplied()
-        {
+        let status = if status == wire_status::ok
+            && !match route {
+                route::setup => true,
+                route::appearance => appearance::supplied(),
+                #[cfg(feature = "native_renderer_desktop_test")]
+                route::desktop => desktop::supplied(),
+                #[cfg(feature = "native_renderer_sidebar_test")]
+                route::sidebar => sidebar::supplied(),
+            } {
             wire_status::unsupported
         } else {
             status
@@ -630,6 +660,8 @@ impl controller {
                 route::appearance => true,
                 #[cfg(feature = "native_renderer_desktop_test")]
                 route::desktop => true,
+                #[cfg(feature = "native_renderer_sidebar_test")]
+                route::sidebar => true,
             };
         emit_ready(serial, self.initial, method, id, status, can_run);
         let mut records = can_run.then(|| self.run_query(route));
@@ -645,7 +677,11 @@ impl controller {
                 }
                 #[cfg(feature = "native_renderer_desktop_test")]
                 if route == route::desktop {
-                    desktop::emit(serial, id, index, record.completion.desktop);
+                    snapshot::emit(serial, id, index, "desktop", record.completion.desktop);
+                }
+                #[cfg(feature = "native_renderer_sidebar_test")]
+                if route == route::sidebar {
+                    snapshot::emit(serial, id, index, "sidebar", record.completion.sidebar);
                 }
             }
             if in_session {
@@ -793,7 +829,12 @@ pub(super) fn run(
 
 #[cfg(feature = "native_renderer_preferences_test")]
 fn open_wide_session(request: renderer_bridge::request) -> Option<session> {
-    #[cfg(feature = "native_renderer_desktop_test")]
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    return session::open_sidebar(request);
+    #[cfg(all(
+        feature = "native_renderer_desktop_test",
+        not(feature = "native_renderer_sidebar_test")
+    ))]
     return session::open_desktop(request);
     #[cfg(not(feature = "native_renderer_desktop_test"))]
     session::open_v2(request)
@@ -829,6 +870,8 @@ fn run_session(
     let mut appearance_requests = 0;
     #[cfg(feature = "native_renderer_desktop_test")]
     let mut desktop_requests = 0;
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    let mut sidebar_requests = 0;
     let mut reply_publications = 0;
     let (id, termination) = loop {
         let frame = receive_request(bridge);
@@ -867,6 +910,15 @@ fn run_session(
                 desktop_requests += 1;
                 exchange {
                     method: renderer_bridge::desktop_get,
+                    id,
+                    status: wire_status::ok,
+                }
+            }
+            #[cfg(feature = "native_renderer_sidebar_test")]
+            session_action::sidebar_load { id } => {
+                sidebar_requests += 1;
+                exchange {
+                    method: renderer_bridge::sidebar_load,
                     id,
                     status: wire_status::ok,
                 }
@@ -918,6 +970,8 @@ fn run_session(
         let _ = write!(serial, r#","appearance_requests":{appearance_requests}"#);
         #[cfg(feature = "native_renderer_desktop_test")]
         let _ = write!(serial, r#","desktop_requests":{desktop_requests}"#);
+        #[cfg(feature = "native_renderer_sidebar_test")]
+        let _ = write!(serial, r#","sidebar_requests":{sidebar_requests}"#);
     }
     let _ = writeln!(serial, "}}");
 }
@@ -1051,9 +1105,13 @@ fn emit_scenario(
         _ => ("execution_refused", "executor"),
     };
     #[cfg(feature = "native_renderer_desktop_test")]
-    let reason = if route == route::desktop && value.status() == status::execution_refused {
+    let report_limit = matches!(route, route::desktop);
+    #[cfg(feature = "native_renderer_sidebar_test")]
+    let report_limit = report_limit || route == route::sidebar;
+    #[cfg(feature = "native_renderer_desktop_test")]
+    let reason = if report_limit && value.status() == status::execution_refused {
         anomalous_native_runtime::execution_report::reason::as_str(value.reason())
-            .unwrap_or_else(|| fail("desktop_report_reason"))
+            .unwrap_or_else(|| fail("renderer_report_reason"))
     } else {
         reason
     };
