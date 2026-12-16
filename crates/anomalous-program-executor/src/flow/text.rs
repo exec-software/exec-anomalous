@@ -3,7 +3,7 @@
 
 use super::{error, maximum_text_bytes, value};
 use crate::{decode_text, escaped_text};
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 use core::cmp::Ordering;
 
 #[derive(Clone, Copy)]
@@ -77,7 +77,7 @@ impl text_arena {
 
     /// The VM compares byte strings including embedded NUL and incomplete
     /// UTF-8. Decode borrowed literals lazily without charging the text arena.
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn desktop_order(
         &self,
         left: value<'_>,
@@ -116,7 +116,7 @@ impl text_arena {
         }
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn try_to_i64(&self, item: value<'_>) -> Result<Result<i64, &'static str>, error> {
         match item {
             value::text(literal) => parse_decimal(
@@ -213,12 +213,12 @@ impl text_arena {
 
     // The desktop SDK's runtime helpers consume and return a single raw
     // byte. An empty input returns zero, and conversion keeps the low byte.
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn desktop_char_code(&self, item: value<'_>) -> Result<i64, error> {
         Ok(self.byte_at(item, 0)?.max(0))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn desktop_char_from_code(&mut self, number: i64) -> Result<text_span, error> {
         self.byte(number & 0xff)
     }
@@ -373,7 +373,7 @@ impl text_arena {
     }
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 fn compare_literal_bytes(literal: &str, bytes: &[u8]) -> Result<Ordering, error> {
     let mut remaining = bytes.iter();
     for ch in escaped_text::new(literal) {
@@ -398,7 +398,7 @@ fn literal_matches_bytes(literal: &str, mut bytes: &[u8]) -> Result<bool, error>
     Ok(bytes.is_empty())
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 fn parse_decimal(
     mut bytes: impl Iterator<Item = Result<u8, error>>,
 ) -> Result<Result<i64, &'static str>, error> {

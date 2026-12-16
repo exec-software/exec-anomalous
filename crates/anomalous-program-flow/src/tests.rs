@@ -69,6 +69,19 @@ fn complete_compiler_outputs_admit_without_rewriting() {
 }
 
 #[test]
+fn legacy_validation_preserves_the_full_block_limit() {
+    checked(|| {
+        for (blocks, expected) in [
+            (maximum_basic_blocks, Ok(())),
+            (maximum_basic_blocks + 1, Err(error::limit)),
+        ] {
+            let body = "PUSH_CONST 0\nRET\n".repeat(blocks);
+            assert_eq!(validate(&edition("", &body)), expected);
+        }
+    });
+}
+
+#[test]
 fn function_signatures_keep_parameter_order_and_resolved_targets() {
     checked(|| {
         let functions = helper(

@@ -116,7 +116,11 @@ enum reply {
     literal(&'static [u8]),
     canonical(u16),
     decoded(span),
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     quoted(span),
     size(usize),
 }
@@ -127,7 +131,7 @@ pub(super) struct arguments<'a> {
     pub(super) argument: value<'a>,
     pub(super) index: i64,
     pub(super) boolean: bool,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) desktop: bool,
 }
 
@@ -225,17 +229,27 @@ impl workspace {
             )
             .into());
         }
-        #[cfg(all(target_os = "none", feature = "native_setup_completion"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
         let structured_content = completion;
-        #[cfg(not(target_os = "none"))]
-        let structured_content = completion || arguments.desktop;
+        #[cfg(all(
+            target_os = "none",
+            not(feature = "native_setup_completion"),
+            feature = "native_desktop_preferences"
+        ))]
+        let structured_content = false;
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
+        let structured_content = structured_content || arguments.desktop;
         match operation.bytes(&self.input) {
             b"null" => return Ok(reply::literal(b"null")),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             b"object" if arguments.desktop => return Ok(reply::literal(b"{}")),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             b"array" if arguments.desktop => return Ok(reply::literal(b"[]")),
-            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
             b"string" if structured_content => {
                 require(
                     core::str::from_utf8(argument.bytes(&self.input)).is_ok(),
@@ -247,9 +261,13 @@ impl workspace {
             b"integer" | b"flag" if completion => {
                 return self.construct(argument, operation.bytes(&self.input) == b"flag");
             }
-            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
             b"set" if structured_content => return self.set_member(source, argument),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             b"append" if arguments.desktop => return self.append_element(source, argument),
             b"load"
             | b"legacy"
@@ -273,9 +291,13 @@ impl workspace {
         let root = self.nodes[0];
         match operation.bytes(&self.input) {
             b"from_json" => Ok(reply::canonical(0)),
-            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
             b"to_json" if structured_content => Ok(reply::canonical(0)),
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             b"number" if arguments.desktop => {
                 require(
                     matches!(root.kind, json_kind::integer | json_kind::decimal),
@@ -283,7 +305,7 @@ impl workspace {
                 )?;
                 Ok(reply::decoded(root.text))
             }
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             b"key" if arguments.desktop => self.object_key(root, arguments.index),
             b"kind" => Ok(reply::literal(root.kind.name())),
             b"boolean" if arguments.boolean => {
@@ -370,7 +392,11 @@ impl workspace {
         Ok(reply::canonical(0))
     }
 
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     fn set_member(&mut self, source: span, argument: span) -> Result<reply, failure> {
         let node_count = json::parser::parse_at(
             &mut self.input[..source.end],
@@ -427,7 +453,7 @@ impl workspace {
         Ok(reply::canonical(0))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     fn object_key(&mut self, root: node, index: i64) -> Result<reply, failure> {
         require(root.kind == json_kind::object, "expected object")?;
         let index = usize::try_from(index).unwrap_or(usize::MAX);
@@ -445,7 +471,7 @@ impl workspace {
         Ok(reply::decoded(key))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     fn append_element(&mut self, source: span, argument: span) -> Result<reply, failure> {
         let node_count = json::parser::parse_at(
             &mut self.input[..source.end],
@@ -485,7 +511,7 @@ impl workspace {
 
     /// The argument was parsed as a complete document. Attaching it to the
     /// array adds one level, so reject that extra level before serialization.
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     fn check_append_depth(&mut self, mut next: u16) -> Result<(), failure> {
         let mut siblings = [none; json::maximum_depth];
         let mut depth = 0;
@@ -602,7 +628,11 @@ impl writer<'_> {
         match reply {
             reply::literal(bytes) => self.append(bytes),
             reply::decoded(span) => self.append(span.bytes(input)),
-            #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+            #[cfg(any(
+                not(target_os = "none"),
+                feature = "native_setup_completion",
+                feature = "native_desktop_preferences"
+            ))]
             reply::quoted(span) => self.quote(span.bytes(input)),
             reply::size(number) => self.append(decimal(number, &mut [0; 20])),
             reply::canonical(index) => self.canonical(index, input, nodes),

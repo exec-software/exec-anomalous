@@ -59,14 +59,14 @@ impl descriptor {
     }
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 const descriptor_slots: usize = super::maximum_desktop_arrays;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(feature = "native_desktop_preferences")))]
 const descriptor_slots: usize = maximum_arrays;
 
 pub(super) struct array_arena<'a> {
     descriptors: [Option<descriptor>; descriptor_slots],
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     descriptor_limit: usize,
     elements: [value<'a>; maximum_array_elements],
     used: usize,
@@ -77,7 +77,7 @@ impl<'a> array_arena<'a> {
     pub(super) const fn new() -> Self {
         Self {
             descriptors: [None; descriptor_slots],
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             descriptor_limit: maximum_arrays,
             elements: [value::integer(0); maximum_array_elements],
             used: 0,
@@ -90,13 +90,13 @@ impl<'a> array_arena<'a> {
         self.elements.fill(value::integer(0));
         self.used = 0;
         self.count = 0;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         {
             self.descriptor_limit = maximum_arrays;
         }
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn use_desktop_capacity(&mut self) {
         self.descriptor_limit = super::maximum_desktop_arrays;
     }
@@ -170,9 +170,9 @@ impl<'a> array_arena<'a> {
 
     fn reserve(&mut self, length: usize, storage: storage_kind) -> Result<array_handle, error> {
         let end = self.end_after(length)?;
-        #[cfg(not(target_os = "none"))]
+        #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         let limit = self.descriptor_limit;
-        #[cfg(target_os = "none")]
+        #[cfg(all(target_os = "none", not(feature = "native_desktop_preferences")))]
         let limit = maximum_arrays;
         if self.count >= limit {
             return Err(error::array_limit);

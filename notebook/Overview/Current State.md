@@ -60,11 +60,18 @@ Native WebView hosting and writable appearance settings remain open.
 
 The complete scoped `desktop:get` program runs on the host under
 profile 58 and matches the pinned Linux replies for default, saved and
-malformed state. Guest admission still needs a smaller validation
-workspace or a new arena layout. Two larger requests also exposed
-limits on execution steps and reply size.
+malformed state. Two larger requests exposed limits on execution
+steps and reply size.
 [ADR 0180](../../docs/adr/0180-qualify-host-antimatter-desktop-preferences.md) ·
 [Qualification log](../Development/2026-12-16%20Antimatter%20Desktop%20Preferences%20Log.md)
+
+The freestanding profile-58 libraries reproduce all 25 host outcomes in
+an isolated Linux process. The maximum edition, transfer pages and
+workspaces fit the 320-page guest arena. The live guest still needs
+desktop edition delivery, a scoped native read, renderer dispatch and
+a measured code and stack budget.
+[ADR 0181](../../docs/adr/0181-qualify-freestanding-antimatter-desktop-preferences.md) ·
+[Qualification log](../Development/2026-12-16%20Freestanding%20Antimatter%20Desktop%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

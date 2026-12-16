@@ -14,7 +14,7 @@ pub(super) const appearance_body: &[&str] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum preference_kind {
     appearance,
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     desktop,
 }
 
@@ -22,7 +22,7 @@ impl preference_kind {
     pub const fn required_service(self) -> u64 {
         match self {
             Self::appearance => authority::appearance_state_read,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::desktop => authority::desktop_state_read,
         }
     }
@@ -79,8 +79,8 @@ pub mod appearance {
     }
 }
 
-/// Host admission for the complete textual renderer desktop preferences query.
-#[cfg(not(target_os = "none"))]
+/// Admission for the complete textual renderer desktop preferences query.
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 pub mod desktop {
     use super::preference_kind;
     use crate::{

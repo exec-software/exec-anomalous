@@ -95,10 +95,10 @@ impl<'a> enum_value<'a> {
         });
         let payload = if let Some(tag) = self.nested {
             // The inner and outer declarations must both match. Only the
-            // desktop schema admits a nested Option<text> on the host.
+            // desktop schema admits a nested Option<text>.
             match leaf {
                 None | Some(value::record(_)) => {}
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                 Some(value::text(_) | value::computed_text(_)) => {}
                 _ => return Err(error::invalid_state),
             }

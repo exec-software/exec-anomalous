@@ -252,10 +252,12 @@ impl validation_workspace<'_> {
                     }) {
                         return Err(error::syntax);
                     }
-                    let (landing, _) = self.references[pc];
-                    let label = self.labels[..self.label_count]
+                    let (landing, _) = self.references()?[pc];
+                    let label = self
+                        .labels()?
                         .iter()
                         .find(|label| label.name == landing && label.owner == owner)
+                        .copied()
                         .ok_or(error::syntax)?;
                     if label.target == function.start
                         || label.target + 1 >= function.end

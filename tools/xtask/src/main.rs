@@ -2597,7 +2597,11 @@ fn run() -> Result<(), String> {
         }
         Some("desktop-preferences-proof") => {
             reject_extra_arguments(arguments)?;
-            desktop_preferences_proof::run()
+            desktop_preferences_proof::run(false)
+        }
+        Some("desktop-preferences-freestanding-proof") => {
+            reject_extra_arguments(arguments)?;
+            desktop_preferences_proof::run(true)
         }
         Some("setup-completion-proof") => {
             reject_extra_arguments(arguments)?;
@@ -16639,6 +16643,7 @@ Usage:\n\
   cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
   cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
   cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\
+  cargo xtask desktop-preferences-freestanding-proof run the no-OS desktop query on Linux x86-64\n\
   cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
   cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\

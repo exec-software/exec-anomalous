@@ -68,28 +68,68 @@ const clock_wrapper: &[&str] = &[
     "end function",
 ];
 
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
 const wrapper_slots: usize = super::preference_response::desktop::wrapper_slots;
-#[cfg(all(target_os = "none", feature = "native_setup_completion"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "native_setup_completion",
+    not(feature = "native_desktop_preferences")
+))]
 const wrapper_slots: usize = 4;
-#[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+#[cfg(all(
+    target_os = "none",
+    not(any(
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))
+))]
 const wrapper_slots: usize = 3;
-#[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+#[cfg(any(
+    not(target_os = "none"),
+    feature = "native_setup_completion",
+    feature = "native_desktop_preferences"
+))]
 type line_marker = core::num::NonZeroUsize;
-#[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+#[cfg(all(
+    target_os = "none",
+    not(any(
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))
+))]
 type line_marker = usize;
 
 fn mark(index: usize) -> line_marker {
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     return line_marker::new(index + 1).expect("edition length bounds the line index");
-    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+    #[cfg(all(
+        target_os = "none",
+        not(any(
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))
+    ))]
     index
 }
 
 fn position(marker: line_marker) -> usize {
-    #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_setup_completion",
+        feature = "native_desktop_preferences"
+    ))]
     return marker.get() - 1;
-    #[cfg(all(target_os = "none", not(feature = "native_setup_completion")))]
+    #[cfg(all(
+        target_os = "none",
+        not(any(
+            feature = "native_setup_completion",
+            feature = "native_desktop_preferences"
+        ))
+    ))]
     marker
 }
 
@@ -113,7 +153,7 @@ impl mode {
         }
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     const fn desktop(self) -> bool {
         matches!(self, Self::preference(super::preference_kind::desktop))
     }
@@ -127,7 +167,7 @@ impl mode {
             Self::completion => 4,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             Self::preference(super::preference_kind::appearance) => 3,
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::preference(super::preference_kind::desktop) => wrapper_slots,
         }
     }
@@ -168,7 +208,7 @@ impl metadata {
                 continue;
             }
             let annotated = line.starts_with("@intrinsic(");
-            #[cfg(not(target_os = "none"))]
+            #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             let annotated = annotated || (mode.desktop() && line.starts_with("@interop("));
             if !annotated {
                 continue;
@@ -210,7 +250,7 @@ impl metadata {
                 }
                 #[cfg(any(not(target_os = "none"), feature = "native_setup_completion"))]
                 write_annotation if wrappers == 4 => (3, write_header, write_body),
-                #[cfg(not(target_os = "none"))]
+                #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
                 _ if mode.desktop() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
                     super::preference_response::desktop::wrapper(line, header)
@@ -293,7 +333,7 @@ impl metadata {
         self.intrinsics[1] == Some(mark(line))
     }
 
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     pub(super) fn wrapper_at(self, slot: usize, line: usize) -> bool {
         self.intrinsics[slot] == Some(mark(line))
     }
@@ -329,7 +369,7 @@ pub(super) fn parse_response<'a>(
     mode: mode,
 ) -> Result<(), error> {
     let limit = maximum_edition_bytes;
-    #[cfg(not(target_os = "none"))]
+    #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
     let limit = if mode.desktop() {
         super::preference_response::desktop::maximum_edition_bytes
     } else {
@@ -656,6 +696,51 @@ mod tests {
             "PUSH_CONST 1\nRET\nLABEL branch_else\nPUSH_CONST 0\nRET\nend function\n",
         ));
         source
+    }
+
+    #[test]
+    fn desktop_validation_reuses_a_bounded_block_table_per_function() {
+        use std::fmt::Write;
+
+        super::super::tests::checked(|| {
+            let program = |block_counts: &[usize]| {
+                let mut source = desktop_edition();
+                for (index, &blocks) in block_counts.iter().enumerate() {
+                    writeln!(
+                        source,
+                        "# declaration_line 1\nfunction block_test_{index} -> i64:\n{}end function",
+                        "PUSH_CONST 0\nRET\n".repeat(blocks),
+                    )
+                    .unwrap();
+                }
+                source
+            };
+
+            // Total blocks exceed the active table, but both functions fit.
+            let split = program(&[256, 256]);
+            let oversized = program(&[257]);
+            let mode = mode::preference(crate::preference_kind::desktop);
+            let mut workspace = validation_workspace::new();
+            for (source, expected) in [(&split, Ok(())), (&oversized, Err(error::limit))] {
+                let metadata = metadata::scan(source.as_bytes(), mode).unwrap();
+                let syntax = edition_syntax::text_preference_response(
+                    metadata,
+                    crate::preference_kind::desktop,
+                );
+                workspace
+                    .parse_with_syntax(
+                        source.as_bytes(),
+                        parse_profile::choice_records,
+                        validation_purpose::production,
+                        syntax,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    workspace.validate_by_function(parse_profile::choice_records, syntax, &mut 0),
+                    expected,
+                );
+            }
+        });
     }
 
     #[test]
