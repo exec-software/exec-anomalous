@@ -181,3 +181,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0175: Qualify scoped Antimatter setup completion](0175-qualify-scoped-antimatter-setup-completion.md) — Accepted host profile 56 for the unchanged setup completion, with scoped time and durable commit effects.
 - [0176: Qualify durable native Antimatter setup](0176-qualify-durable-native-antimatter-setup.md) — Accepted default-off guest proof for one durable setup object and cold recovery.
 - [0177: Qualify the native Antimatter renderer setup query](0177-qualify-native-antimatter-renderer-setup-query.md) — Accepted default-off proof for one correlated external setup request and native application reply.
+- [0178: Qualify native Antimatter renderer sessions](0178-qualify-native-antimatter-renderer-sessions.md) — Accepted default-off proof for repeated renderer queries and task retirement in one session.

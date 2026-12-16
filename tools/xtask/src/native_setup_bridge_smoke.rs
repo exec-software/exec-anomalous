@@ -15,6 +15,10 @@ const setup_envelope: &[u8] = br#"{"channel":"setup:get","args":[]}"#;
 const ready_event: &str = "kernel.native_setup_bridge_test.ready";
 const scenario_event: &str = "kernel.native_setup_bridge_test.scenario";
 const passed_event: &str = "kernel.native_setup_bridge_test.passed";
+const opened_event: &str = "kernel.native_setup_bridge_test.session_opened";
+const grants_event: &str = "kernel.native_setup_bridge_test.session_grants";
+const end_event: &str = "kernel.native_setup_bridge_test.session_end";
+
 const image_bytes: u32 = 42471;
 const edition_bytes: u32 = 42272;
 const edition_reads: u64 = 11;
@@ -183,21 +187,24 @@ pub(super) fn smoke() -> Result<(), String> {
     let mut ram = Vec::new();
     for memory in ["96M", "320M"] {
         let mut current = None;
+        let guest = bridge_boot {
+            boot: &boot,
+            package: &package_path,
+            evidence: &evidence,
+            sockets: &sockets.0,
+            memory,
+        };
         for exchange in exchanges {
-            let result = run_exchange(
-                &boot,
-                &package_path,
-                &evidence,
-                &sockets.0,
-                memory,
-                exchange,
-            )?;
+            let transcript = guest.run(exchange.label, exchange.snapshot, &[exchange])?;
+            let result = verify_transcript(&transcript, exchange)?;
             ensure(
                 current.is_none_or(|previous| previous == result),
                 "same-size setup bridge boots changed memory evidence",
             )?;
             current = Some(result);
         }
+        let expected_memory = current.expect("four setup bridge cases");
+        run_sessions(&guest, &exchanges[..2], expected_memory)?;
         ram.push(current.expect("four setup bridge cases"));
     }
     ensure(
@@ -224,10 +231,10 @@ pub(super) fn smoke() -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn connect(path: &Path, child: &mut Child, deadline: Instant) -> Result<UnixStream, String> {
+fn connect(path: &Path, child: &mut Child, deadline: Instant) -> Result<bridge_socket, String> {
     loop {
         match UnixStream::connect(path) {
-            Ok(stream) => return Ok(stream),
+            Ok(stream) => return Ok(bridge_socket { stream, deadline }),
             Err(error)
                 if matches!(
                     error.kind(),
@@ -253,38 +260,62 @@ fn connect(path: &Path, child: &mut Child, deadline: Instant) -> Result<UnixStre
 }
 
 #[cfg(unix)]
-fn limit_io(stream: &UnixStream, deadline: Instant) -> Result<(), String> {
-    let remaining = deadline
-        .checked_duration_since(Instant::now())
-        .filter(|remaining| !remaining.is_zero())
-        .ok_or("setup bridge QEMU exceeded its deadline")?;
-    stream
-        .set_read_timeout(Some(remaining))
-        .and_then(|()| stream.set_write_timeout(Some(remaining)))
-        .map_err(|error| format!("set setup bridge socket timeout: {error}"))
+struct bridge_socket {
+    stream: UnixStream,
+    deadline: Instant,
 }
 
 #[cfg(unix)]
-fn resume(qmp: UnixStream, deadline: Instant) -> Result<(), String> {
+impl bridge_socket {
+    // read_exact, write_all and BufReader may each perform multiple system
+    // calls. A short transfer must never restart the boot timeout.
+    fn remaining(&self) -> std::io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))
+    }
+}
+
+#[cfg(unix)]
+impl Read for bridge_socket {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        self.stream.read(bytes)
+    }
+}
+
+#[cfg(unix)]
+impl Write for bridge_socket {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(unix)]
+fn resume(qmp: bridge_socket) -> Result<(), String> {
     let mut qmp = BufReader::new(qmp);
-    read_qmp(&mut qmp, deadline, "\"QMP\"")?;
+    read_qmp(&mut qmp, "\"QMP\"")?;
     for command in [
         b"{\"execute\":\"qmp_capabilities\"}\n".as_slice(),
         b"{\"execute\":\"cont\"}\n",
     ] {
-        limit_io(qmp.get_ref(), deadline)?;
         qmp.get_mut()
             .write_all(command)
             .map_err(|error| format!("resume setup bridge QEMU: {error}"))?;
-        read_qmp(&mut qmp, deadline, "\"return\"")?;
+        read_qmp(&mut qmp, "\"return\"")?;
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn read_qmp(qmp: &mut BufReader<UnixStream>, deadline: Instant, key: &str) -> Result<(), String> {
+fn read_qmp(qmp: &mut BufReader<bridge_socket>, key: &str) -> Result<(), String> {
     for _ in 0..16 {
-        limit_io(qmp.get_ref(), deadline)?;
         let mut line = String::new();
         let count = qmp
             .by_ref()
@@ -307,86 +338,196 @@ fn read_qmp(qmp: &mut BufReader<UnixStream>, deadline: Instant, key: &str) -> Re
 }
 
 #[cfg(unix)]
-fn run_exchange(
-    boot: &Path,
-    package: &Path,
-    evidence: &Path,
-    sockets: &Path,
-    memory: &str,
-    expected: exchange<'_>,
-) -> Result<boot_memory, String> {
-    let stem = format!("{}-{memory}", expected.label);
-    let bridge_path = sockets.join(format!("{stem}.sock"));
-    let qmp_path = sockets.join(format!("{stem}.qmp"));
-    let log = evidence.join(format!("{stem}.log"));
-    let disk = evidence.join(format!("{stem}.raw"));
-    let initial = provision_readonly_fixture(expected.snapshot)?;
-    write_artifact(&disk, &initial)?;
-    write_artifact(
-        &evidence.join(format!("{stem}.request.bin")),
-        &expected.outgoing,
-    )?;
+struct bridge_boot<'a> {
+    boot: &'a Path,
+    package: &'a Path,
+    evidence: &'a Path,
+    sockets: &'a Path,
+    memory: &'a str,
+}
 
-    let mut command = durable::command_with_disks(boot, &disk, memory)?;
-    durable::firmware_file(&mut command, edition_fwcfg, package)?;
-    command
-        .args(["-S", "-nic", "none", "-qmp"])
-        .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
-        .arg("-chardev")
-        .arg(format!(
-            "socket,id=setup_bridge,path={},server=on,wait=off",
-            bridge_path.display()
-        ))
-        .args(["-device", "isa-serial,chardev=setup_bridge,index=1"]);
-    let (exit, transcript, (mut bridge, raw)) =
-        durable::run_configured_boot_with(boot, command, &log, |child, deadline| {
-            let mut bridge = connect(&bridge_path, child, deadline)?;
-            let monitor = connect(&qmp_path, child, deadline)?;
-            resume(monitor, deadline)?;
-            let mut ready = [0; wire::ready.len()];
-            limit_io(&bridge, deadline)?;
+#[cfg(unix)]
+impl bridge_boot<'_> {
+    fn run(
+        &self,
+        label: &str,
+        snapshot: Option<&[u8]>,
+        exchanges: &[exchange<'_>],
+    ) -> Result<String, String> {
+        let stem = format!("{label}-{}", self.memory);
+        let bridge_path = self.sockets.join(format!("{stem}.sock"));
+        let qmp_path = self.sockets.join(format!("{stem}.qmp"));
+        let log = self.evidence.join(format!("{stem}.log"));
+        let disk = self.evidence.join(format!("{stem}.raw"));
+        let initial = provision_readonly_fixture(snapshot)?;
+        write_artifact(&disk, &initial)?;
+
+        let mut command = durable::command_with_disks(self.boot, &disk, self.memory)?;
+        durable::firmware_file(&mut command, edition_fwcfg, self.package)?;
+        command
+            .args(["-S", "-nic", "none", "-qmp"])
+            .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
+            .arg("-chardev")
+            .arg(format!(
+                "socket,id=setup_bridge,path={},server=on,wait=off",
+                bridge_path.display()
+            ))
+            .args(["-device", "isa-serial,chardev=setup_bridge,index=1"]);
+        let (exit, transcript, mut bridge) =
+            durable::run_configured_boot_with(self.boot, command, &log, |child, deadline| {
+                let mut bridge = connect(&bridge_path, child, deadline)?;
+                let monitor = connect(&qmp_path, child, deadline)?;
+                resume(monitor)?;
+                let mut ready = [0; wire::ready.len()];
+                bridge
+                    .read_exact(&mut ready)
+                    .map_err(|error| format!("read COM2 setup readiness: {error}"))?;
+                ensure(
+                    ready == wire::ready && ready == *b"ANMRDY01",
+                    "unexpected COM2 setup readiness marker",
+                )?;
+                for (index, &expected) in exchanges.iter().enumerate() {
+                    let exchange_stem = if exchanges.len() == 1 {
+                        stem.clone()
+                    } else {
+                        format!("{stem}-{index:02}-{}", expected.label)
+                    };
+                    self.transfer(&mut bridge, &exchange_stem, expected)?;
+                }
+                ensure(
+                    Instant::now() < deadline,
+                    "setup bridge exchange exceeded the boot deadline",
+                )?;
+                Ok(bridge)
+            })
+            .map_err(|error| format!("setup bridge {stem}: {error}; see {}", log.display()))?;
+        ensure(
+            exit.code() == Some(qemu_success_status),
+            format!(
+                "setup bridge {stem} QEMU failed: {exit}; see {}",
+                log.display()
+            ),
+        )?;
+        bridge.deadline = Instant::now() + Duration::from_secs(1);
+        let mut byte = [0; 1];
+        ensure(
             bridge
-                .read_exact(&mut ready)
-                .map_err(|error| format!("read COM2 setup readiness: {error}"))?;
-            ensure(
-                ready == wire::ready && ready == *b"ANMRDY01",
-                "unexpected COM2 setup readiness marker",
-            )?;
-            limit_io(&bridge, deadline)?;
-            bridge
-                .write_all(&expected.outgoing)
-                .map_err(|error| format!("send COM2 setup request: {error}"))?;
-            let mut raw = [0; wire::reply_bytes];
-            limit_io(&bridge, deadline)?;
-            bridge
-                .read_exact(&mut raw)
-                .map_err(|error| format!("read COM2 setup reply: {error}"))?;
-            write_artifact(&evidence.join(format!("{stem}.reply.bin")), &raw)?;
-            Ok((bridge, raw))
-        })
-        .map_err(|error| format!("setup bridge {stem}: {error}; see {}", log.display()))?;
-    ensure(
-        exit.code() == Some(qemu_success_status),
-        format!(
-            "setup bridge {stem} QEMU failed: {exit}; see {}",
-            log.display()
-        ),
-    )?;
-    limit_io(&bridge, Instant::now() + Duration::from_secs(1))?;
-    let mut byte = [0; 1];
-    ensure(
+                .read(&mut byte)
+                .map_err(|error| format!("retire COM2 setup socket: {error}"))?
+                == 0,
+            "setup bridge published extra bytes after its final reply",
+        )?;
+        ensure(
+            durable::bounded_file(&disk, media_bytes)? == initial,
+            format!("read-only renderer setup bridge modified the dedicated disk in {stem}"),
+        )?;
+        Ok(transcript)
+    }
+
+    fn transfer(
+        &self,
+        bridge: &mut bridge_socket,
+        stem: &str,
+        expected: exchange<'_>,
+    ) -> Result<(), String> {
+        write_artifact(
+            &self.evidence.join(format!("{stem}.request.bin")),
+            &expected.outgoing,
+        )?;
         bridge
-            .read(&mut byte)
-            .map_err(|error| format!("retire COM2 setup socket: {error}"))?
-            == 0,
-        "setup bridge published extra bytes after the single reply",
-    )?;
-    verify_reply(&raw, expected)?;
-    ensure(
-        durable::bounded_file(&disk, media_bytes)? == initial,
-        format!("read-only renderer setup bridge modified the dedicated disk in {stem}"),
-    )?;
-    verify_transcript(&transcript, expected)
+            .write_all(&expected.outgoing)
+            .map_err(|error| format!("send COM2 setup request: {error}"))?;
+        let mut raw = [0; wire::reply_bytes];
+        bridge
+            .read_exact(&mut raw)
+            .map_err(|error| format!("read COM2 setup reply: {error}"))?;
+        write_artifact(&self.evidence.join(format!("{stem}.reply.bin")), &raw)?;
+        verify_reply(&raw, expected).map_err(|error| format!("{stem}: {error}"))
+    }
+}
+
+#[cfg(unix)]
+fn run_sessions(
+    guest: &bridge_boot<'_>,
+    fixtures: &[exchange<'_>],
+    expected_memory: boot_memory,
+) -> Result<(), String> {
+    for (label, fixture) in [
+        ("session-close-absent", fixtures[0]),
+        ("session-close-completed", fixtures[1]),
+    ] {
+        let frames = [
+            control("open", 100, wire::open_session, status::session_opened)?,
+            query(fixture, 101)?,
+            control("unsupported", 102, 2, status::unsupported)?,
+            control("malformed", 0x7f20, wire::setup_get, status::bad_request)?,
+            control("reused", 102, wire::setup_get, status::stale_request)?,
+            control(
+                "stale-close",
+                101,
+                wire::close_session,
+                status::stale_request,
+            )?,
+            query(fixture, 103)?,
+            control("close", 104, wire::close_session, status::session_closed)?,
+        ];
+        let transcript = guest.run(label, fixture.snapshot, &frames)?;
+        verify_session(&transcript, &frames, expected_memory)?;
+    }
+
+    let fixture = fixtures[0];
+    let budget = [
+        control("open", 200, wire::open_session, status::session_opened)?,
+        query(fixture, 201)?,
+        control("unsupported", 202, 2, status::unsupported)?,
+        control("malformed", 0x7f20, wire::setup_get, status::bad_request)?,
+        control("reused", 202, wire::setup_get, status::stale_request)?,
+        query(fixture, 203)?,
+        control("unsupported", 204, 2, status::unsupported)?,
+        control(
+            "stale-close",
+            203,
+            wire::close_session,
+            status::stale_request,
+        )?,
+        control("malformed", 0x7f21, wire::setup_get, status::bad_request)?,
+    ];
+    let transcript = guest.run("session-budget-absent", fixture.snapshot, &budget)?;
+    verify_session(&transcript, &budget, expected_memory)
+}
+
+fn query(mut fixture: exchange<'_>, id: u64) -> Result<exchange<'_>, String> {
+    fixture.outgoing = setup_request(setup_envelope, id)?.encode();
+    fixture.id = id;
+    fixture.label = "setup";
+    Ok(fixture)
+}
+
+fn control(
+    label: &'static str,
+    id: u64,
+    method: u32,
+    outcome: status,
+) -> Result<exchange<'static>, String> {
+    let mut outgoing = request::try_new(id, method)
+        .map_err(|error| format!("construct setup session control: {error:?}"))?
+        .encode();
+    let (id, method) = if outcome == status::bad_request {
+        outgoing[0] ^= 1;
+        (0, 0)
+    } else {
+        (id, method)
+    };
+    Ok(exchange {
+        label,
+        outgoing,
+        id,
+        method,
+        status: outcome,
+        body: b"",
+        snapshot: None,
+        instructions: 0,
+    })
 }
 
 fn verify_reply(raw: &[u8], expected: exchange<'_>) -> Result<(), String> {
@@ -418,15 +559,12 @@ struct boot_memory {
     total: u64,
 }
 
-fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_memory, String> {
+fn parse_transcript(transcript: &str) -> Result<(Vec<structured_record>, boot_memory), String> {
     let first = transcript
         .split_once('\n')
         .ok_or("renderer bridge transcript has no records")?
         .0;
     let delimiter = if first.ends_with('\r') { "\r\n" } else { "\n" };
-    let accepted = expected.status == status::ok;
-    let boot_records = 8;
-    let scenarios = if accepted { 2 } else { 0 };
     let records = transcript
         .strip_suffix(delimiter)
         .ok_or("renderer bridge transcript ended before its final record")?
@@ -440,24 +578,56 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
         })
         .collect::<Result<Vec<_>, _>>()?;
     ensure(
-        records.len() == boot_records + scenarios + 2,
-        "renderer bridge has unexpected COM1 lifecycle count",
+        records.len() >= 8,
+        "renderer bridge has incomplete boot receipts",
     )?;
-    native_manifest_smoke::verify_boot(&records[..boot_records])?;
+    native_manifest_smoke::verify_boot(&records[..8])?;
     let memory = &records[4];
     let memory = boot_memory {
         free: required_number(memory, "kernel.memory.ready", "free_frames")?,
         unavailable: required_number(memory, "kernel.memory.ready", "unavailable_frames")?,
         total: required_number(memory, "kernel.memory.ready", "total_frames")?,
     };
+    Ok((records, memory))
+}
+
+fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_memory, String> {
+    let (records, memory) = parse_transcript(transcript)?;
+    let scenarios = if expected.status == status::ok { 2 } else { 0 };
+    ensure(
+        records.len() == 8 + scenarios + 2,
+        "renderer bridge has unexpected COM1 lifecycle count",
+    )?;
+    verify_transaction(
+        &records[8],
+        &records[9..9 + scenarios],
+        &records[9 + scenarios],
+        memory,
+        expected,
+    )?;
+    Ok(memory)
+}
+
+fn verify_transaction(
+    ready: &structured_record,
+    scenarios: &[structured_record],
+    passed: &structured_record,
+    memory: boot_memory,
+    expected: exchange<'_>,
+) -> Result<(), String> {
+    let accepted = expected.status == status::ok;
+    ensure(
+        scenarios.len() == if accepted { 2 } else { 0 },
+        "unexpected setup task count",
+    )?;
     native_document_smoke::verify_numbers(
-        &records[boot_records],
+        ready,
         ready_event,
         &[
             ("method", u64::from(expected.method)),
             ("request_id", expected.id),
             ("request_status", expected.status as u64),
-            ("scenarios", scenarios as u64),
+            ("scenarios", scenarios.len() as u64),
             ("code_pages", 37),
             ("program_pages", 37),
             ("descriptor_bytes", 256),
@@ -473,13 +643,11 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
         ],
         &["edition_mapped"],
     )?;
-    require_bool(&records[boot_records], ready_event, "edition_mapped", false)?;
-    if accepted {
-        verify_task(&records[boot_records + 1], 0, expected)?;
-        verify_task(&records[boot_records + 2], 1, expected)?;
+    require_bool(ready, ready_event, "edition_mapped", false)?;
+    for (index, task) in scenarios.iter().enumerate() {
+        verify_task(task, index, expected)?;
     }
     let passes = u64::from(accepted);
-    let passed = &records[boot_records + scenarios + 1];
     native_document_smoke::verify_numbers(
         passed,
         passed_event,
@@ -488,7 +656,7 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
             ("request_id", expected.id),
             ("reply_status", expected.status as u64),
             ("reply_bytes", expected.body.len() as u64),
-            ("program_tasks", scenarios as u64),
+            ("program_tasks", scenarios.len() as u64),
             ("editions_executed", passes),
             ("admission_refused", passes),
             ("edition_reads", passes * 2 * edition_reads),
@@ -502,8 +670,107 @@ fn verify_transcript(transcript: &str, expected: exchange<'_>) -> Result<boot_me
         &["resources_restored", "authority_revoked"],
     )?;
     require_bool(passed, passed_event, "resources_restored", true)?;
-    require_bool(passed, passed_event, "authority_revoked", true)?;
-    Ok(memory)
+    require_bool(passed, passed_event, "authority_revoked", true)
+}
+
+fn verify_session(
+    transcript: &str,
+    frames: &[exchange<'_>],
+    expected_memory: boot_memory,
+) -> Result<(), String> {
+    let (records, memory) = parse_transcript(transcript)?;
+    ensure(
+        memory == expected_memory,
+        "setup session changed boot memory evidence",
+    )?;
+    let [opened, transactions @ .., end] = &records[8..] else {
+        return Err("setup session is missing its open or end receipt".into());
+    };
+    let (open, frames) = frames
+        .split_first()
+        .ok_or("setup session has no opening frame")?;
+    native_document_smoke::verify_numbers(
+        opened,
+        opened_event,
+        &[
+            ("request_id", open.id),
+            ("reply_status", u64::from(status::session_opened as u16)),
+            ("frame_limit", wire::session_frame_limit as u64),
+        ],
+        &[],
+    )?;
+
+    let mut setup_requests = 0u64;
+    let mut ordinary = transactions;
+    for (index, &expected) in frames.iter().enumerate() {
+        if expected.status == status::session_closed {
+            ensure(
+                index + 1 == frames.len(),
+                "setup session has a frame after close",
+            )?;
+            continue;
+        }
+        let accepted = expected.status == status::ok;
+        let (block, remaining) = ordinary
+            .split_at_checked(if accepted { 5 } else { 2 })
+            .ok_or("setup session has incomplete transaction receipts")?;
+        ordinary = remaining;
+        let scenarios = if accepted { &block[1..3] } else { &block[1..1] };
+        verify_transaction(
+            &block[0],
+            scenarios,
+            &block[block.len() - 1],
+            memory,
+            expected,
+        )?;
+        if accepted {
+            let launch = setup_requests * 2;
+            native_document_smoke::verify_numbers(
+                &block[3],
+                grants_event,
+                &[
+                    ("request_id", expected.id),
+                    ("first_launch", launch),
+                    ("denied_edition_handle", 0x41 + launch),
+                    ("denied_state_handle", 0x83 + launch),
+                    ("accepted_edition_handle", 0x42 + launch),
+                    ("accepted_state_handle", 0x84 + launch),
+                ],
+                &[],
+            )?;
+            setup_requests += 1;
+        }
+    }
+    ensure(
+        ordinary.is_empty(),
+        "setup session reported unexpected transactions",
+    )?;
+    let last = frames.last().ok_or("setup session has no terminal frame")?;
+    let closed = last.status == status::session_closed;
+    native_document_smoke::verify_numbers(
+        end,
+        end_event,
+        &[
+            ("request_id", last.id),
+            ("frames", frames.len() as u64),
+            ("setup_requests", setup_requests),
+            ("program_tasks", setup_requests * 2),
+            ("device_identifications", u64::from(setup_requests != 0)),
+            ("sector_reads", setup_requests * 5),
+            ("sector_writes", 0),
+            ("sector_flushes", 0),
+            ("reply_publications", setup_requests),
+        ],
+        &["termination", "resources_restored", "authority_revoked"],
+    )?;
+    require_string(
+        end,
+        end_event,
+        "termination",
+        if closed { "closed" } else { "frame_limit" },
+    )?;
+    require_bool(end, end_event, "resources_restored", true)?;
+    require_bool(end, end_event, "authority_revoked", true)
 }
 
 fn verify_task(
@@ -653,6 +920,29 @@ fn expected_report(expected: exchange<'_>, admitted: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_io_does_not_renew_the_boot_deadline() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut socket = bridge_socket {
+            stream,
+            deadline: Instant::now() + Duration::from_secs(5),
+        };
+        peer.write_all(b"ab").unwrap();
+        let mut first = [0; 1];
+        socket.read_exact(&mut first).unwrap();
+        assert_eq!(first, [b'a']);
+        socket.deadline = Instant::now();
+        assert_eq!(
+            socket.read_exact(&mut first).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert_eq!(
+            socket.write_all(b"x").unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
 
     #[test]
     fn only_the_observed_setup_envelope_maps_to_method_one() {

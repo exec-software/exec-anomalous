@@ -16,6 +16,17 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter renderer sessions (2026-12-15)
+
+The renderer bridge accepts a bounded session of repeated setup queries
+on one COM2 connection. Each accepted query uses fresh scoped handles,
+one retained read-only drive owner and complete retirement before reply.
+The proof connects two unmodified Linux WebView starts to each Anomalous
+guest and verifies the first-run and previously saved setup bodies. The
+Linux backend serves other startup routes.
+[ADR 0178](../adr/0178-qualify-native-antimatter-renderer-sessions.md) ·
+[Qualification log](../../notebook/Development/2026-12-15%20Native%20Antimatter%20Renderer%20Session%20Log.md)
+
 ## Native Antimatter renderer setup query (2026-12-15)
 
 An external client submits the renderer's `setup:get` query through the
