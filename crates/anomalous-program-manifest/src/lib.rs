@@ -42,6 +42,9 @@ pub mod authority {
     pub const setup_state_write: u64 = 1 << 8;
     /// Read the scoped appearance object attached to a profile-57 execution.
     pub const appearance_state_read: u64 = 1 << 9;
+    /// Read the scoped desktop object attached to a host profile-58 execution.
+    #[cfg(not(target_os = "none"))]
+    pub const desktop_state_read: u64 = 1 << 10;
 
     /// Workload services understood by manifest derivation profile 1.
     pub const known: u64 = console_write;

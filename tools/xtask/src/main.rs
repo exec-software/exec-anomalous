@@ -16,6 +16,7 @@ use anomalous_desktop_transport::{
 
 mod application_profile_smoke;
 mod desktop_dev;
+mod desktop_preferences_proof;
 mod dispatcher_smoke;
 mod elf_application_artifact;
 mod elf_application_smoke;
@@ -2593,6 +2594,10 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             let transcript = fs::read_to_string(path).map_err(|error| error.to_string())?;
             native_setup_smoke::verify_transcript(&transcript)
+        }
+        Some("desktop-preferences-proof") => {
+            reject_extra_arguments(arguments)?;
+            desktop_preferences_proof::run()
         }
         Some("setup-completion-proof") => {
             reject_extra_arguments(arguments)?;
@@ -16633,6 +16638,7 @@ Usage:\n\
   cargo xtask native-setup-bridge-inspect inspect the measured renderer setup vessel\n\
   cargo xtask build-native-setup-bridge build the opt-in renderer setup bridge\n\
   cargo xtask smoke-native-setup-bridge verify an external setup request and its correlated reply\n\
+  cargo xtask desktop-preferences-proof compare the host desktop query with Linux captures\n\
   cargo xtask setup-completion-proof compare the scoped setup save and reopen with Linux\n\
   cargo xtask native-execution-inspect inspect the bounded native interpreter vessel\n\
   cargo xtask build-native-execution build the opt-in native interpreter image\n\

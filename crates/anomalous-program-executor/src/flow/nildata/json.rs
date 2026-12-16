@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use super::{diagnostic, failure, json_kind, node, none, span, work};
 use crate::error;
 
-const maximum_depth: usize = 32;
+pub(super) const maximum_depth: usize = 32;
 
 #[derive(Clone, Copy)]
 struct frame {

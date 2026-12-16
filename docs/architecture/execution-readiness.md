@@ -16,6 +16,16 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Antimatter desktop preferences on the host (2026-12-16)
+
+Profile 58 admits the release-derived textual `desktop:get` edition
+with one scoped desktop read. Its default, saved and malformed-state
+responses match Linux. This is a host execution proof. The program
+exceeds the current guest arena and some legitimate replies exceed
+the version-2 session body limit.
+[ADR 0180](../adr/0180-qualify-host-antimatter-desktop-preferences.md) ·
+[Qualification log](../../notebook/Development/2026-12-16%20Antimatter%20Desktop%20Preferences%20Log.md)
+
 ## Native Antimatter appearance queries (2026-12-15)
 
 The version-2 renderer session serves `appearance:get` and `setup:get`

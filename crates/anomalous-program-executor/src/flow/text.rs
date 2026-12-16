@@ -3,6 +3,8 @@
 
 use super::{error, maximum_text_bytes, value};
 use crate::{decode_text, escaped_text};
+#[cfg(not(target_os = "none"))]
+use core::cmp::Ordering;
 
 #[derive(Clone, Copy)]
 pub(super) struct text_span {
@@ -68,6 +70,38 @@ impl text_arena {
             (value::text(literal), value::computed_text(span))
             | (value::computed_text(span), value::text(literal)) => {
                 literal_matches_bytes(literal, self.bytes(span)?)
+            }
+            _ => Err(error::invalid_state),
+        }
+    }
+
+    /// The VM compares byte strings including embedded NUL and incomplete
+    /// UTF-8. Decode borrowed literals lazily without charging the text arena.
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn desktop_order(
+        &self,
+        left: value<'_>,
+        right: value<'_>,
+    ) -> Result<Ordering, error> {
+        match (left, right) {
+            (value::computed_text(a), value::computed_text(b)) => {
+                Ok(self.bytes(a)?.cmp(self.bytes(b)?))
+            }
+            (value::text(a), value::computed_text(b)) => compare_literal_bytes(a, self.bytes(b)?),
+            (value::computed_text(a), value::text(b)) => {
+                Ok(compare_literal_bytes(b, self.bytes(a)?)?.reverse())
+            }
+            (value::text(a), value::text(b)) => {
+                // UTF-8 preserves scalar order for two decoded literals.
+                let mut a = escaped_text::new(a);
+                let mut b = escaped_text::new(b);
+                loop {
+                    let x = a.next().transpose()?;
+                    let y = b.next().transpose()?;
+                    if x != y || x.is_none() {
+                        return Ok(x.cmp(&y));
+                    }
+                }
             }
             _ => Err(error::invalid_state),
         }
@@ -175,6 +209,18 @@ impl text_arena {
         *self.storage.get_mut(start).ok_or(error::text_limit)? = byte;
         self.used += 1;
         Ok(text_span { start, length: 1 })
+    }
+
+    // The desktop SDK's runtime helpers consume and return a single raw
+    // byte. An empty input returns zero, and conversion keeps the low byte.
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn desktop_char_code(&self, item: value<'_>) -> Result<i64, error> {
+        Ok(self.byte_at(item, 0)?.max(0))
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn desktop_char_from_code(&mut self, number: i64) -> Result<text_span, error> {
+        self.byte(number & 0xff)
     }
 
     #[cfg(not(target_os = "none"))]
@@ -327,6 +373,20 @@ impl text_arena {
     }
 }
 
+#[cfg(not(target_os = "none"))]
+fn compare_literal_bytes(literal: &str, bytes: &[u8]) -> Result<Ordering, error> {
+    let mut remaining = bytes.iter();
+    for ch in escaped_text::new(literal) {
+        for byte in ch?.encode_utf8(&mut [0; 4]).as_bytes() {
+            let order = Some(byte).cmp(&remaining.next());
+            if order != Ordering::Equal {
+                return Ok(order);
+            }
+        }
+    }
+    Ok(0.cmp(&remaining.len()))
+}
+
 fn literal_matches_bytes(literal: &str, mut bytes: &[u8]) -> Result<bool, error> {
     for ch in escaped_text::new(literal) {
         let mut encoded = [0; 4];
@@ -432,6 +492,69 @@ mod tests {
         let letter = arena.scalar(0xe9).unwrap();
         assert_eq!(arena.bytes(letter), Ok(b"\xc3\xa9".as_slice()));
         assert_eq!(arena.used, maximum_text_bytes);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_order_decodes_literals_and_compares_raw_bytes_and_prefixes() {
+        let mut arena = text_arena::new();
+        let cases = [
+            (value::text(""), b"".as_slice()),
+            (value::text(r"\n"), b"\n"),
+            (value::text("é"), "é".as_bytes()),
+            (value::computed_text(arena.copy_bytes(b"a").unwrap()), b"a"),
+            (
+                value::computed_text(arena.copy_bytes(b"a\0x").unwrap()),
+                b"a\0x",
+            ),
+            (
+                value::computed_text(arena.copy_bytes(b"a\0y").unwrap()),
+                b"a\0y",
+            ),
+            (
+                value::computed_text(arena.copy_bytes(b"\xc3").unwrap()),
+                b"\xc3",
+            ),
+            (
+                value::computed_text(arena.copy_bytes(b"\xc3\xa9").unwrap()),
+                b"\xc3\xa9",
+            ),
+            (
+                value::computed_text(arena.copy_bytes(b"\xff").unwrap()),
+                b"\xff",
+            ),
+        ];
+        let before = arena.used;
+        for (left, a) in cases {
+            for (right, b) in cases {
+                assert_eq!(arena.desktop_order(left, right), Ok(a.cmp(b)));
+            }
+        }
+        assert_eq!(arena.used, before);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_char_helpers_follow_sdk_byte_semantics() {
+        let mut arena = text_arena::new();
+        assert_eq!(arena.desktop_char_code(value::text("")), Ok(0));
+        assert_eq!(arena.desktop_char_code(value::text("é")), Ok(0xc3));
+        assert_eq!(arena.desktop_char_code(value::text(r"\n")), Ok(10));
+        for number in -256..=511 {
+            let span = arena.desktop_char_from_code(number).unwrap();
+            let byte = number as u8;
+            assert_eq!(arena.bytes(span), Ok([byte].as_slice()));
+            assert_eq!(
+                arena.desktop_char_code(value::computed_text(span)),
+                Ok(i64::from(byte))
+            );
+        }
+        assert_eq!(arena.used, 768);
+        arena.used = maximum_text_bytes;
+        assert!(matches!(
+            arena.desktop_char_from_code(256),
+            Err(error::text_limit)
+        ));
     }
 
     #[test]

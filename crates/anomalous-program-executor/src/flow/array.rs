@@ -59,8 +59,15 @@ impl descriptor {
     }
 }
 
+#[cfg(not(target_os = "none"))]
+const descriptor_slots: usize = super::maximum_desktop_arrays;
+#[cfg(target_os = "none")]
+const descriptor_slots: usize = maximum_arrays;
+
 pub(super) struct array_arena<'a> {
-    descriptors: [Option<descriptor>; maximum_arrays],
+    descriptors: [Option<descriptor>; descriptor_slots],
+    #[cfg(not(target_os = "none"))]
+    descriptor_limit: usize,
     elements: [value<'a>; maximum_array_elements],
     used: usize,
     count: usize,
@@ -69,7 +76,9 @@ pub(super) struct array_arena<'a> {
 impl<'a> array_arena<'a> {
     pub(super) const fn new() -> Self {
         Self {
-            descriptors: [None; maximum_arrays],
+            descriptors: [None; descriptor_slots],
+            #[cfg(not(target_os = "none"))]
+            descriptor_limit: maximum_arrays,
             elements: [value::integer(0); maximum_array_elements],
             used: 0,
             count: 0,
@@ -81,6 +90,15 @@ impl<'a> array_arena<'a> {
         self.elements.fill(value::integer(0));
         self.used = 0;
         self.count = 0;
+        #[cfg(not(target_os = "none"))]
+        {
+            self.descriptor_limit = maximum_arrays;
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    pub(super) fn use_desktop_capacity(&mut self) {
+        self.descriptor_limit = super::maximum_desktop_arrays;
     }
 
     pub(super) fn allocate(
@@ -152,7 +170,11 @@ impl<'a> array_arena<'a> {
 
     fn reserve(&mut self, length: usize, storage: storage_kind) -> Result<array_handle, error> {
         let end = self.end_after(length)?;
-        if self.count == maximum_arrays {
+        #[cfg(not(target_os = "none"))]
+        let limit = self.descriptor_limit;
+        #[cfg(target_os = "none")]
+        let limit = maximum_arrays;
+        if self.count >= limit {
             return Err(error::array_limit);
         }
         self.descriptors[self.count] = Some(descriptor {
@@ -663,6 +685,27 @@ end function
         assert_eq!(number(&arena, fresh, 1), 0);
         arena.clear();
         assert!(arena.is_clear());
+    }
+
+    #[cfg(not(target_os = "none"))]
+    #[test]
+    fn desktop_descriptor_capacity_is_local_to_one_execution() {
+        let mut arrays = array_arena::new();
+        for limit in [maximum_arrays, descriptor_slots, maximum_arrays] {
+            if limit == descriptor_slots {
+                arrays.use_desktop_capacity();
+            }
+            for _ in 0..limit {
+                arrays.allocate(&[], kind::text).unwrap();
+            }
+            assert!(matches!(
+                arrays.allocate(&[], kind::text),
+                Err(error::array_limit)
+            ));
+            assert_eq!(arrays.used, 0);
+            arrays.clear();
+            assert!(arrays.is_clear());
+        }
     }
 
     #[test]
