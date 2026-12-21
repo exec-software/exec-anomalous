@@ -227,10 +227,7 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        matches!(
-            (flow.raw_calls(), flow.replies.len()),
-            (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
-        ),
+        flow.pending_after(15),
         "anonymous lifetime lacks the unanswered post-return request",
     )?;
     verify_return(&flow.boundaries[14], mapping_boundary(flow)?, file)?;

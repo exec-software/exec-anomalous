@@ -220,10 +220,7 @@ pub(super) fn verify(
         require_bool(record, event, field, true)?;
     }
     check(
-        matches!(
-            (flow.raw_calls(), flow.replies.len()),
-            (15, 14) | (16, 15) | (17, 16) | (18, 17) | (19, 18) | (20, 19)
-        ),
+        flow.pending_after(14),
         "writable lifetime lacks actual replies followed by an opaque unreplied boundary",
     )?;
     verify_mapping_return(mapping_boundary(flow)?)?;
