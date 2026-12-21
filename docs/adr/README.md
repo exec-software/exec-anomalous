@@ -204,3 +204,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0198 — Continue a native Antimatter conversation across pages](0198-continue-native-antimatter-threads.md) — Carry a selected chat's recent messages and draft onto a fresh higher page while preserving the source.
 - [0199 — Stream the Threshold kernel through a fixed BIOS buffer](0199-stream-threshold-kernel.md) — Check destination RAM, reuse one 32 KiB buffer and verify the assembled image before handoff.
 - [0200 — Expand native kernel residency up to the first user page](0200-expand-native-kernel-residency.md) — Use a second supervisor page table on demand and verify exact ownership against the linked image.
+- [0201 — Freeze the Antimatter conversation comparisons](0201-freeze-antimatter-conversation-comparisons.md) — Retain the reader and add a two-turn replay with distinct native, exact application and Linux service checks.

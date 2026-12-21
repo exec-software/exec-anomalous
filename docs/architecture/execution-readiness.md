@@ -1,6 +1,22 @@
 # Native execution and compatibility readiness
 
-## Active target — Antimatter Next on native Anomalous
+## Frozen conversation baseline for Linux ELF (2026-12-21)
+
+The original reader and the three-page keyboard replay are the native
+comparison targets. Run `make native-renderer-comparison-smoke` with the
+two provisioned Matrix packages. Exact comparison includes both refusal
+bodies. A separate Linux host check requires the observed HTTP 400 and
+422 responses. Twenty-five successful exchanges match the Linux service
+byte for byte. The host supplies fixed answers during replay and runs
+the model separately during live tests.
+
+Resume Linux loader work at the pending twentieth request in
+[ADR 0130](../adr/0130-return-the-pinned-linux-loader-tid.md).
+The stock guest WebView, full service and workspace remain open.
+[ADR 0201](../adr/0201-freeze-antimatter-conversation-comparisons.md) ·
+[Comparison log](../../notebook/Development/2026-12-21%20Antimatter%20Comparison%20Baseline%20Log.md)
+
+## Native application target — Antimatter Next on Anomalous
 
 [ADR 0131](../adr/0131-prioritize-native-antimatter-next.md) prioritizes the
 NIL application on the native ABI and preserves the current Linux ELF
@@ -60,7 +76,7 @@ asks for the next action.
 Use `--session` for streaming and conversation management. Ctrl+N adds a
 chat. F3 edits the selected title. Creating or renaming a chat saves the
 selection and preserves every draft. Only a Ctrl+Enter post can ask the
-host model for a reply. The original reader remains the ELF comparison.
+host model for a reply. The original reader remains available for ELF comparison.
 The pinned Linux renderer drops unpinned empty chats on autosave if they
 have no draft text. Anomalous keeps those chats.
 [ADR 0196](../adr/0196-renew-native-antimatter-sessions.md) ·

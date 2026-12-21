@@ -123,6 +123,12 @@ With the native renderer baseline fixtures provisioned,
 at the [3 MiB native resident limit](docs/adr/0200-expand-native-kernel-residency.md)
 and checks Matrix save and recovery across the second page table.
 
+With those same fixtures, `make native-renderer-comparison-smoke` checks
+the [Antimatter conversation baseline](docs/adr/0201-freeze-antimatter-conversation-comparisons.md).
+It runs the reader and a 27-step keyboard replay on fresh encrypted
+disks. The replay needs QEMU and `qemu-img` on Linux and uses two fixed
+answers without starting a model.
+
 The basic Rust boot path does not import the optional Ny SDK or an AI model.
 Language experiments and external-binary proofs need separately provisioned
 inputs; see [optional runtime requirements](docs/optional-runtime.md).
