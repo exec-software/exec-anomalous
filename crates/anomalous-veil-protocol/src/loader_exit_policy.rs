@@ -5,8 +5,17 @@ use crate::{completion, completion_action, invocation};
 /// Accept only the observed successful exit after the stack-limit copyout.
 /// The other five argument registers have no meaning for exit_group.
 pub fn exit_group(request: invocation, acknowledged: u64) -> Option<completion> {
-    (request.sequence() == 26
-        && acknowledged == 25
+    successful_exit(request, acknowledged, 26)
+}
+
+/// Echo finishes only after both output streams have closed.
+pub fn echo_exit_group(request: invocation, acknowledged: u64) -> Option<completion> {
+    successful_exit(request, acknowledged, 36)
+}
+
+fn successful_exit(request: invocation, acknowledged: u64, sequence: u64) -> Option<completion> {
+    (request.sequence() == sequence
+        && acknowledged == sequence - 1
         && request.number() == 231
         && request.arguments()[0] == 0)
         .then_some(completion {
@@ -61,6 +70,39 @@ mod tests {
         ] {
             let request = invocation::new(sequence, number, [status, 0, 0, 0, 0, 0]).unwrap();
             assert_eq!(exit_group(request, acknowledged), None);
+        }
+    }
+
+    #[test]
+    fn echo_exit_requires_its_last_stream_close_and_zero_status() {
+        for args in [[0; 6], [0, 1, u64::MAX, 2, 3, 4]] {
+            let request = invocation::new(36, 231, args).unwrap();
+            assert_eq!(
+                echo_exit_group(request, 35),
+                Some(completion {
+                    result_bits: 0,
+                    action: completion_action::retire_caller,
+                    stage_token: 0,
+                })
+            );
+            assert_eq!(exit_group(request, 35), None);
+        }
+        for (sequence, number, status, acknowledged) in [
+            (26, 231, 0, 25),
+            (35, 231, 0, 34),
+            (37, 231, 0, 36),
+            ((1 << 32) | 36, 231, 0, 35),
+            (36, 60, 0, 35),
+            (36, (1 << 32) | 231, 0, 35),
+            (36, 231, 1, 35),
+            (36, 231, 256, 35),
+            (36, 231, 1 << 32, 35),
+            (36, 231, 0, 34),
+            (36, 231, 0, 36),
+            (36, 231, 0, (1 << 32) | 35),
+        ] {
+            let request = invocation::new(sequence, number, [status, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(echo_exit_group(request, acknowledged), None);
         }
     }
 }

@@ -43,7 +43,7 @@ static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chu
 
 const stack_limit_scenario: u64 = 21;
 const last_scenario: u64 = if cfg!(feature = "loader-echo") {
-    29
+    31
 } else {
     stack_limit_scenario
 };
@@ -269,10 +269,10 @@ fn check_source_canaries(witness: u8) {
 }
 
 fn source_probe(arguments: [u64; 6], expected: native_status) {
-    let record = call(source_read::source_read_operation, arguments);
-    assert_eq!(
-        (record.status, record.value, record.auxiliary),
-        (expected as u64, 0, 0)
+    loader_entry_files::expect_native_reply(
+        source_read::source_read_operation,
+        arguments,
+        (expected as u64, 0, 0),
     );
     check_source_buffer(0, 0xa5);
     check_source_canaries(0xa5);

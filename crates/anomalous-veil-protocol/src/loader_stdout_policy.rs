@@ -70,6 +70,15 @@ pub fn capture_stdout(
     Ok(bytes)
 }
 
+/// Only the two standard streams, in order after a completed write.
+/// Linux close uses only the descriptor word.
+pub fn close_stream(request: invocation, acknowledged: u64) -> bool {
+    matches!(request.sequence(), 34 | 35)
+        && acknowledged == request.sequence() - 1
+        && request.number() == 3
+        && request.arguments()[0] == request.sequence() - 33
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +201,34 @@ mod tests {
                 });
                 assert_eq!(result, Err(error));
                 assert_eq!(calls, failure + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn closes_only_the_two_streams_in_order_after_the_captured_write() {
+        for (sequence, fd) in [(34, 1), (35, 2)] {
+            for args in [[fd, 0, 0, 0, 0, 0], [fd, u64::MAX, 5, 1, 2, 3]] {
+                let request = invocation::new(sequence, 3, args).unwrap();
+                assert!(close_stream(request, sequence - 1));
+                assert!(!close_stream(request, sequence));
+                assert!(!close_stream(request, sequence - 2));
+                assert!(!close_stream(request, (1 << 32) | (sequence - 1)));
+                assert_eq!(stdout_write(request, sequence - 1), None);
+            }
+            for other in [0, 3 - fd, 3, (1 << 32) | fd, u64::MAX] {
+                let request = invocation::new(sequence, 3, [other, 0, 0, 0, 0, 0]).unwrap();
+                assert!(!close_stream(request, sequence - 1));
+            }
+            for (call, number) in [
+                (33, 3),
+                (36, 3),
+                ((1 << 32) | sequence, 3),
+                (sequence, 1),
+                (sequence, (1 << 32) | 3),
+            ] {
+                let request = invocation::new(call, number, [fd, 0, 0, 0, 0, 0]).unwrap();
+                assert!(!close_stream(request, call - 1));
             }
         }
     }
