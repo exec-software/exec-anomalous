@@ -1,8 +1,7 @@
-//! Recognize the pinned loader's anonymous mapping with OS-selected placement.
+//! Recognize the pinned loader and echo anonymous mappings.
 //!
-//! The embedding authenticates caller identity, the close acknowledgement and
-//! the absence of a live descriptor. This intent carries no placement or
-//! authority to publish backing or complete a scheduler reply.
+//! The embedding authenticates caller identity and the last committed reply.
+//! Only the native owner can publish backing and complete a scheduler reply.
 
 use crate::invocation;
 
@@ -52,12 +51,66 @@ pub fn anonymous_mapping(
     })
 }
 
+/// After the refused brk growth, libc requests one MiB of private RW data.
+/// Propose the pinned address only for the observed fallback. The kernel
+/// must commit its zero-filled, non-executable backing before resumption.
+pub fn echo_heap_mapping(request: invocation, acknowledged_sequence: u64) -> Option<u64> {
+    (acknowledged_sequence == 30
+        && request.sequence() == 31
+        && request.number() == 9
+        && request.arguments() == [0, 1 << 20, 3, 0x22, u64::from(u32::MAX), 0])
+    .then_some(6 << 30)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn request() -> invocation {
         invocation::new(17, 9, [0, 8192, 3, 34, 4294967295, 0]).unwrap()
+    }
+
+    const echo_arguments: [u64; 6] = [0, 1_048_576, 3, 34, 0xffff_ffff, 0];
+
+    #[test]
+    fn only_the_exact_echo_fallback_proposes_the_heap_base() {
+        let packet = invocation::new(31, 9, echo_arguments).unwrap().encode();
+        let echo = invocation::decode(&packet).unwrap();
+        assert_eq!(echo_heap_mapping(echo, 30), Some(0x1_8000_0000));
+        assert_eq!(anonymous_mapping(echo, 30), None);
+        assert_eq!(echo_heap_mapping(request(), 16), None);
+        for acknowledged in [0, 16, 29, 31, (1 << 32) | 30, u64::MAX] {
+            assert_eq!(echo_heap_mapping(echo, acknowledged), None);
+        }
+        for (sequence, number) in [
+            (17, 9),
+            (30, 9),
+            (32, 9),
+            ((1 << 32) | 31, 9),
+            (31, 12),
+            (31, (1 << 32) | 9),
+        ] {
+            let changed = invocation::new(sequence, number, echo_arguments).unwrap();
+            assert_eq!(echo_heap_mapping(changed, 30), None);
+        }
+    }
+
+    #[test]
+    fn echo_fallback_checks_every_argument_at_full_width() {
+        for index in 0..echo_arguments.len() {
+            for bit in 0..64 {
+                let mut arguments = echo_arguments;
+                arguments[index] ^= 1 << bit;
+                let changed = invocation::new(31, 9, arguments).unwrap();
+                assert_eq!(echo_heap_mapping(changed, 30), None);
+            }
+        }
+        for (slot, value) in [(0, 0x1_8000_0000), (1, 8192), (3, 0x32), (4, u64::MAX)] {
+            let mut arguments = echo_arguments;
+            arguments[slot] = value;
+            let changed = invocation::new(31, 9, arguments).unwrap();
+            assert_eq!(echo_heap_mapping(changed, 30), None);
+        }
     }
 
     #[test]

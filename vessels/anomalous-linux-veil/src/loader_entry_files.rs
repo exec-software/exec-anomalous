@@ -963,6 +963,11 @@ fn complete_after_close(
             };
             return acknowledge_closed_reply(sequence, result.unwrap(), 0, 0, context);
         }
+        #[cfg(feature = "loader-echo")]
+        31 => {
+            let base = loader_anonymous_policy::echo_heap_mapping(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, base, 0, 0, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
