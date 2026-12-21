@@ -1927,11 +1927,13 @@ The kernel, page-table walker, allocator clearing/copy paths, interrupt/fault
 entry, and saved transition state must retain valid privileged access while
 user virtual mappings vary. The bounded resident proof now separates user
 geometry from privileged physical access and exercises two actual mixed roots.
-It retains only explicit 4 KiB supervisor sections and stacks below 2 MiB, plus
-a checked high alias of Threshold's reserved physical hierarchy. The permanent
-placement decision remains open. This bridge does not migrate the legacy live
-mapper, remove its PML4-slot-zero reservation, or provide global W^X: the
-supervisor RW+NX alias can still write executable physical storage.
+The original proof retains explicit 4 KiB supervisor sections and stacks
+below 2 MiB, plus a checked high alias of Threshold's physical hierarchy.
+The [native manifest extension](../adr/0200-expand-native-kernel-residency.md)
+can retain a second span up to the first user page at 4 MiB. The permanent
+placement decision remains open. The legacy live mapper still reserves
+PML4 slot zero. The supervisor RW+NX alias can still write executable
+physical storage.
 
 ## Modular implementation order
 
