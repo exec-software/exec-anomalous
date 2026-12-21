@@ -149,6 +149,43 @@ impl runtime {
             && self.stack_output_qualified()
     }
 
+    // An unavailable service may return a scalar error only to the same
+    // suspended caller. There is no staged output or mapping transaction.
+    pub(super) fn inspect_startup_scalar(&mut self, result: u64) -> bool {
+        let mut report = [0; 80];
+        self.read_service_report(&mut report);
+        echo_profile
+            && self.scenario == 22
+            && self.stack_output_successor()
+            && self.copy.is_clear()
+            && self.scratch_is_clear()
+            && self.waiting.is_none()
+            && result == (-38i64) as u64
+            && closed_report_valid(&report, self.scenario, self.sequence, self.last_committed)
+    }
+
+    pub(super) fn startup_scalar_successor(&self) -> bool {
+        let previous = index + 1;
+        echo_profile
+            && self.scenario == 22
+            && self.sequence == sequence + 2
+            && self.last_committed == sequence + 1
+            && self.raw_calls == self.sequence
+            && self.caller_returns == self.last_committed
+            && self.stack_output_qualified()
+            && self.boundaries[previous].result_bits == (-38i64) as u64
+            && self.boundaries[previous].fs_base == self.fs.after
+            && self.boundaries[previous + 1].fs_base == self.fs.after
+            && self.path_copies[previous].is_clear()
+            && self.pending.as_ref().is_some_and(|authority| {
+                authority.correlation_words() == self.reply_correlations[previous + 1]
+                    && follows(
+                        self.reply_correlations[previous],
+                        authority.correlation_words(),
+                    )
+            })
+    }
+
     pub(super) fn stack_output_qualified(&self) -> bool {
         let evidence = &self.stack_output;
         let delivery = &self.deliveries[file_deliveries];
