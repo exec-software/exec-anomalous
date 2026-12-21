@@ -8,15 +8,21 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — libc protection request
+## Current Linux ELF checkpoint — libc RELRO applied
 
-The pinned `/usr/bin/true` interpreter has received 21 replies. It handled
-the unavailable `rseq` service and issued x86-64 syscall 10 at
-`0x60025db9`, with FS at `0x140001180`. Continue at request 22,
-`mprotect(0x100200000, 16384, PROT_READ)`. This covers the first four
-of the six writable pages mapped at sequence 14. The supervisor retires
-the caller with the request pending. The interpreter has yet to transfer
-control to the executable.
+The pinned `/usr/bin/true` interpreter has received 22 replies. It made
+four relocated libc pages read-only and kept both adjacent pages writable.
+Continue at request 23, `mprotect(0x40005000, 4096, PROT_READ)`. This
+page belongs to the original executable mapping. The supervisor retires
+the caller with that request pending, before the executable's entry point.
+[ADR 0204](../../docs/adr/0204-protect-the-relocated-libc-pages.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Libc%20RELRO%20Log.md)
+
+## Previous Linux ELF checkpoint — libc protection request
+
+The interpreter handled the unavailable `rseq` service and requested
+`mprotect(0x100200000, 16384, PROT_READ)` with FS at `0x140001180`.
+Scenario 17 retains the pending request at sequence 22.
 [ADR 0203](../../docs/adr/0203-return-unavailable-for-the-loader-rseq-probe.md) ·
 [Guest log](../Development/2026-12-21%20Linux%20Loader%20Rseq%20Log.md)
 
