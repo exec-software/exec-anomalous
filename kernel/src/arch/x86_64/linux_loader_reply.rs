@@ -13,7 +13,7 @@ const max_consecutive_timer_entries: u64 = 10_000;
 
 /// Both the retained mapping and the observation array must cover the
 /// final held invocation, including transitions after the heap was granted.
-pub(super) const echo_last_call: u64 = 33;
+pub(super) const echo_last_call: u64 = 34;
 
 /// The scheduler advances one dispatch for each side of each sealed call.
 /// Account for intervening replies without relaxing identity or generation.
