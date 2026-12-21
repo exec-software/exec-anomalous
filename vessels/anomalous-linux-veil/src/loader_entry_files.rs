@@ -12,12 +12,13 @@ use anomalous_veil_protocol::file_service::{
     immutable_file_source, namespace, namespace_entry, publication, publication_result,
     source_error,
 };
+use anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation;
 use anomalous_veil_protocol::{caller_fs_stage_operation, stage_operation};
 use anomalous_veil_protocol::{
     linux_tls_policy, loader_anonymous_policy, loader_execute_policy, loader_mapping_policy,
-    loader_readonly_policy, loader_tid_policy, loader_writable_policy, loader_zero_policy,
-    source_mapping, source_mapping_execute, source_mapping_lifetime, source_mapping_write,
-    source_mapping_zero,
+    loader_readonly_policy, loader_robust_list_policy, loader_tid_policy, loader_writable_policy,
+    loader_zero_policy, source_mapping, source_mapping_execute, source_mapping_lifetime,
+    source_mapping_write, source_mapping_zero,
 };
 
 const context_operation: u64 = 24;
@@ -841,31 +842,31 @@ fn complete_address_stage(
 }
 
 #[inline(never)]
-fn complete_initial_fs(
+fn complete_initial_registration(
     current: invocation,
     context: &caller_context,
 ) -> (invocation, caller_context) {
     let sequence = current.sequence();
-    let base = 0x1_4000_1180;
-    assert!(
-        sequence == 18
-            && context.words[9] == 17
-            && linux_tls_policy::set_fs_base(current) == Some(base)
-    );
-    complete_address_stage(caller_fs_stage_operation, sequence, base, 0, context)
-}
-
-#[inline(never)]
-fn complete_initial_tid(current: invocation, context: &caller_context) -> invocation {
-    let address = loader_tid_policy::set_tid_address(current, context.words[9]).unwrap();
-    complete_address_stage(
-        caller_exit_word_stage_operation,
-        current.sequence(),
-        address,
-        loader_tid_policy::initial_task_id,
-        context,
-    )
-    .0
+    let acknowledged = context.words[9];
+    let (operation, address, result) = match sequence {
+        18 => {
+            let base = 0x1_4000_1180;
+            assert!(acknowledged == 17 && linux_tls_policy::set_fs_base(current) == Some(base));
+            (caller_fs_stage_operation, base, 0)
+        }
+        19 => (
+            caller_exit_word_stage_operation,
+            loader_tid_policy::set_tid_address(current, acknowledged).unwrap(),
+            loader_tid_policy::initial_task_id,
+        ),
+        20 => (
+            caller_robust_list_stage_operation,
+            loader_robust_list_policy::set_robust_list(current, acknowledged).unwrap(),
+            0,
+        ),
+        _ => unreachable!(),
+    };
+    complete_address_stage(operation, sequence, address, result, context)
 }
 
 #[inline(never)]
@@ -894,7 +895,7 @@ fn close_mapping_file(
     let fd = before.request.arguments()[0] as u32;
     let mode = before.report[1];
     assert!(
-        matches!(mode, 12..=15)
+        matches!(mode, 12..=16)
             && sequence == 16
             && before.request.number() == 3
             && fd == 3
@@ -937,20 +938,16 @@ fn close_mapping_file(
     ));
     let (mut next, mut context) = next_mapping_invocation(sequence, &before.context);
     publish_closed_report(service, owner, mode, next.sequence(), sequence);
-    if mode >= 13 {
-        let mapping_sequence = next.sequence();
-        (next, context) = complete_anonymous_mapping(next, &context);
-        publish_closed_report(service, owner, mode, next.sequence(), mapping_sequence);
-        if mode >= 14 {
-            let fs_sequence = next.sequence();
-            (next, context) = complete_initial_fs(next, &context);
-            publish_closed_report(service, owner, mode, next.sequence(), fs_sequence);
-            if mode == 15 {
-                let tid_sequence = next.sequence();
-                next = complete_initial_tid(next, &context);
-                publish_closed_report(service, owner, mode, next.sequence(), tid_sequence);
-            }
-        }
+    // Each later scenario acknowledges one more actual invocation after
+    // descriptor close. Preserve the closed report at every boundary.
+    for scenario in 13..=mode {
+        let acknowledged = next.sequence();
+        (next, context) = if scenario == 13 {
+            complete_anonymous_mapping(next, &context)
+        } else {
+            complete_initial_registration(next, &context)
+        };
+        publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
     }
     retire(next.sequence());
 }
@@ -1254,7 +1251,7 @@ pub(super) fn run(
             _ => {
                 let before = report(&service, owner, handle, mode, sequence, acknowledged);
                 write_report(before);
-                if matches!(mode, 0 | 7..=15)
+                if matches!(mode, 0 | 7..=16)
                     && let Some(mapping) = handle.and_then(|selected| {
                         loader_mapping_policy::first_file_mapping(
                             current,
@@ -1282,9 +1279,9 @@ pub(super) fn run(
                     (current, _) = next_mapping_invocation(acknowledged, &initial);
                     resumed_mapping_refusal_probes(mapping, mapping_handle, current.sequence());
                     // The original scenarios stop at this new boundary.
-                    // Scenarios 8 through 15 select the observed Linux RX request.
+                    // Scenarios 8 through 16 select the observed Linux RX request.
                     let after = file.next_report(current.sequence(), acknowledged, &before);
-                    if matches!(mode, 8..=15) {
+                    if matches!(mode, 8..=16) {
                         let retained =
                             source_mapping_execute::source_mapping_retained_context::new(
                                 mapping,
@@ -1321,7 +1318,7 @@ pub(super) fn run(
                         acknowledged = current.sequence();
                         (current, context) = next_mapping_invocation(acknowledged, &initial);
                         let next = file.next_report(current.sequence(), acknowledged, &before);
-                        if matches!(mode, 9..=15) {
+                        if matches!(mode, 9..=16) {
                             assert_eq!(acknowledged, execute.sequence());
                             // Retain the actual RO invocation across its delayed
                             // acknowledgement, before request() replaces current.
@@ -1360,7 +1357,7 @@ pub(super) fn run(
                             let terminal =
                                 file.next_report(current.sequence(), acknowledged, &before);
                             check_mapping_scratch();
-                            if matches!(mode, 10..=15) {
+                            if matches!(mode, 10..=16) {
                                 let writable_invocation = current;
                                 let writable_history =
                                     loader_writable_policy::writable_mapping_history::new(
@@ -1400,7 +1397,7 @@ pub(super) fn run(
                                         bytes: writable.byte_length(),
                                     },
                                 );
-                                if matches!(mode, 11..=15) {
+                                if matches!(mode, 11..=16) {
                                     let zero = loader_zero_policy::zero_backed_mapping(
                                         after_write.request,
                                         retained,
@@ -1438,7 +1435,7 @@ pub(super) fn run(
                                             bytes: zero.rounded_byte_length(),
                                         },
                                     );
-                                    if matches!(mode, 12..=15) {
+                                    if matches!(mode, 12..=16) {
                                         let selected = file.handle;
                                         close_mapping_file(
                                             &mut service,
