@@ -6,6 +6,7 @@ Matrix packages with --fixtures DIR or ANOMALOUS_NATIVE_RENDERER_BASELINE_FIXTUR
 The trusted local boot image is checked for Threshold integrity and the baseline
 profile, not authenticated. No network adapter or host renderer is used.
 With --edit, press F2 to edit the selected draft. Enter saves, Esc cancels.
+With --chat, Ctrl+Enter also posts a user message locally. No model is connected.
 """
 
 import argparse
@@ -34,7 +35,7 @@ packages = {
                 "6aad5a4bfc0ebd9e7253b95e199e55e360fc0c54221b0c27d6aea394e604e723"),
 }
 open_session, close_session = 0xfffffffe, 0xffffffff
-load, save, edit_draft = 5, 6, 7
+load, save, edit_draft, compose_message = 5, 6, 7, 8
 frame_limit = 8  # All frames after open, including the final close.
 empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
          "threads": [], "version": 1}
@@ -82,7 +83,7 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image, editing=False):
+def check_boot(image, editing=False, chat=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -109,6 +110,8 @@ def check_boot(image, editing=False):
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
     if editing:
         require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
+    if chat:
+        require(b"Ctrl+Enter  Post locally" in kernel, "Rebuild the baseline image to enable --chat.")
 
 
 def prepare(args, work):
@@ -119,7 +122,7 @@ def prepare(args, work):
         require(sha256(data).hexdigest() == digest, f"Unexpected {name} identity.")
         (work / name).write_bytes(data)
     image = checked_file(args.image, 16 * 1024 * 1024)
-    check_boot(image, getattr(args, "edit", False))
+    check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False))
     (work / "boot.img").write_bytes(image)
     print(f"Boot image SHA-256 {sha256(image).hexdigest()}", flush=True)
 
@@ -139,6 +142,7 @@ class session:
         self.monitor = monitor
         self.work = work
         self.request_id = 0
+        self.keyboard_method = edit_draft
         self.evidence = evidence
 
     def command(self, action, **arguments):
@@ -166,13 +170,13 @@ class session:
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, close_session: 5}.get(method, 0)
-        if method == edit_draft and status in (1, 3):
+        if method in (edit_draft, compose_message) and status in (1, 3):
             expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
                 and (length == 0 if expected else 0 < length <= 16_384),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
-        if method == edit_draft and status == 1:
+        if method in (edit_draft, compose_message) and status == 1:
             return None
         return exact(self.bridge, length)
 
@@ -205,7 +209,11 @@ class session:
             return reply
         require(state == empty, "Expected an empty guest volume.")
         proposal = sample()
-        if editing:
+        if self.keyboard_method == compose_message:
+            proposal["threads"][0]["messages"][-1]["content"] = (
+                "Press F2 to compose. Enter saves a draft. Ctrl+Enter posts it to this local chat. "
+                "No model is connected.")
+        elif editing:
             proposal["threads"][0]["messages"][-1]["content"] = (
                 "In edit mode, use F2 to change a draft. Enter saves it and Esc cancels. "
                 "Saving a draft does not send a message.")
@@ -260,17 +268,19 @@ class session:
     def edit_interactively(self, process, current):
         print("Up/Down select a chat. F2 edits its draft. Enter saves and Esc cancels. "
               "Wait for Saved before closing QEMU.", flush=True)
+        if self.keyboard_method == compose_message:
+            print("Ctrl+Enter posts to the local conversation. No model is connected.", flush=True)
         # Reserve a frame for correction after a refusal and one for close.
         correcting = False
         while self.request_id < frame_limit - 1 or correcting:
-            self.send(edit_draft)
+            self.send(self.keyboard_method)
             # There is no deadline for human input. Once the first byte arrives,
             # receive() still enforces the normal bounded serial read timeout.
             select.select([self.bridge], [], [])
             if not self.bridge.recv(1, socket.MSG_PEEK):
                 require(process.wait(timeout=20) == 0, "The editor exited unexpectedly.")
                 return None
-            reply = self.receive(edit_draft)
+            reply = self.receive(self.keyboard_method)
             if reply is None:
                 print("Editing unavailable. Close QEMU to exit. The previous save is intact.", flush=True)
                 require(process.wait() == 0, "The editor exited unexpectedly.")
@@ -281,22 +291,28 @@ class session:
                           "The previous save is intact.", flush=True)
                     require(process.wait() == 0, "The editor exited unexpectedly.")
                     return None
-                print("Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
+                print("Update refused. Edit and retry, or press Esc to discard." if
+                      self.keyboard_method == compose_message else
+                      "Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
                 correcting = True
                 continue
             correcting = False
-            revision = json.loads(current)["result"]["revision"] + 1
+            previous = json.loads(current)["result"]
+            revision = previous["revision"] + 1
             saved = json.loads(reply)
             require(saved["ok"] is True and saved["result"]["version"] == 1
                     and saved["result"]["revision"] == revision, "Unexpected draft save result.")
             current = reply
-            print(f"Saved revision {revision}.", flush=True)
+            posted = (self.keyboard_method == compose_message and
+                      previous["threads"] != saved["result"]["threads"])
+            verb = "Posted locally at" if posted else "Saved"
+            print(f"{verb} revision {revision}.", flush=True)
         print("Reopening QEMU on the same encrypted disk for a new editing session.", flush=True)
         return current
 
     def edit_test(self, reply):
-        # Only QMP keyboard input changes the draft. Method 7 is a header
-        # with no body, including after cancellation or an unchanged Enter.
+        # Keyboard methods carry no body. Only guest keystrokes choose
+        # whether to save a draft or append a local user message.
         def key(chord):
             self.command("send-key", keys=[{"type": "qcode", "data": code}
                                           for code in chord.split("+")], **{"hold-time": 35})
@@ -321,7 +337,7 @@ class session:
 
         def arm():
             before = self.frame()
-            self.send(edit_draft)
+            self.send(self.keyboard_method)
             requests.append(self.request_id)
             # The first arm enables F2. Later ones keep the Saved indicator
             # and local selection until the next key, with no extra repaint.
@@ -330,14 +346,22 @@ class session:
             time.sleep(0.20)
             return self.frame()
 
-        def commit(frame, keys, thread, text):
+        def commit(frame, keys, thread, text, post=False):
             for chord in keys.split():
                 frame = press(chord, frame)
-            key("ret")
-            saved = self.receive(edit_draft)
+            key("ctrl+ret" if post else "ret")
+            saved = self.receive(self.keyboard_method)
             state = expected["result"]
-            state["drafts"][thread] = {"attachments": [], "text": text}
             state["revision"] += 1
+            if post:
+                row = next(row for row in state["threads"] if row["id"] == thread)
+                row["messages"].append({"id": f"anomalous-local-{state['revision']}",
+                                        "role": "user", "content": text})
+                row["revision"] += 1
+                state["activeThreadId"] = thread
+                state["drafts"].pop(thread, None)
+            else:
+                state["drafts"][thread] = {"attachments": [], "text": text}
             require(saved and json.loads(saved) == expected, "The edited conversation differs.")
             return saved
 
@@ -348,14 +372,20 @@ class session:
         require(not select.select([self.bridge], [], [], 0)[0], "Cancellation completed the request.")
         commit(first, "f2 shift+s a v t left delete e shift+1 home shift+apostrophe end "
                "shift+apostrophe", "welcome", '"Save!"')
-        commit(arm(), "down f2 ctrl+a a 9 dot", "notes", "a9.")
-        # Local selection must survive a save without changing activeThreadId.
-        saved = commit(arm(), "f2 backspace home right delete b shift+slash", "notes", "ab?")
+        if self.keyboard_method == compose_message:
+            # Replace a draft, trim the post, then post an unchanged saved draft
+            # in the other chat. Nothing on the wire supplies a role or content.
+            commit(arm(), "down f2 ctrl+a spc h i shift+1 spc", "notes", "hi!", post=True)
+            saved = commit(arm(), "up f2", "welcome", '"Save!"', post=True)
+        else:
+            commit(arm(), "down f2 ctrl+a a 9 dot", "notes", "a9.")
+            # Local selection must survive a save without changing activeThreadId.
+            saved = commit(arm(), "f2 backspace home right delete b shift+slash", "notes", "ab?")
         require(self.exchange(load) == saved, "Reload changed the edited conversations.")
         return saved, requests
 
 
-def verify_shutdown(log, seeded, edits=()):
+def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
     rows = [json.loads(line) for line in log.read_bytes().splitlines()
             if line.startswith(b'{"schema":1,"event":"kernel.native_setup_bridge_test.')]
     end = rows[-1] if rows else {}
@@ -374,7 +404,7 @@ def verify_shutdown(log, seeded, edits=()):
         for row in candidates), "Expected verified guest candidate readback.")
     if edits:
         accepted = [row for row in rows if row["event"].endswith(".passed")
-                    and row["method"] == edit_draft and row["reply_status"] == 0
+                    and row["method"] == keyboard_method and row["reply_status"] == 0
                     and row["program_tasks"] == 4 and row["reply_publications"] == 1
                     and row["resources_restored"] and row["authority_revoked"]]
         committed = [row for row in rows if row["event"].endswith(".conversation_commit")
@@ -426,7 +456,9 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
         com2.close()
         qmp.close()
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
-        editing = getattr(args, "edit", False)
+        if getattr(args, "chat", False):
+            guest.keyboard_method = compose_message
+        editing = getattr(args, "edit", False) or guest.keyboard_method == compose_message
         reply = guest.open(pristine, editing)
         require(previous is None or reply == previous, "The editing session reopened different data.")
         if not args.self_test:
@@ -443,7 +475,7 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
             reply, edits = guest.edit_test(reply)
         frame = guest.navigate() if pristine else guest.frame()
         guest.close(process)
-        terminal = verify_shutdown(work / "boot.log", pristine, edits)
+        terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method)
         if evidence is not None:
             evidence["boots"].append(terminal)
             if not pristine:
@@ -482,12 +514,15 @@ def main():
     mode.add_argument("--self-test", action="store_true", help="test headless with a disposable disk")
     mode.add_argument("--profile", type=Path, metavar="DIR",
                       help="persist an encrypted disk in a private directory using Secret Service")
-    parser.add_argument("--edit", action="store_true", help="edit guest drafts with F2, Enter and Esc")
+    keyboard = parser.add_mutually_exclusive_group()
+    keyboard.add_argument("--edit", action="store_true", help="edit guest drafts with F2, Enter and Esc")
+    keyboard.add_argument("--chat", action="store_true",
+                          help="also post a local user message with Ctrl+Enter, without model dispatch")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
-    if args.receipt and args.edit:
-        parser.error("--edit and --receipt cannot be combined")
+    if args.receipt and (args.edit or args.chat):
+        parser.error("--receipt is for the read-only comparison only")
     if args.receipt and not args.self_test:
         parser.error("--receipt requires --self-test")
     evidence = ({"exchanges": [], "frames": {}, "boots": [], "elapsed_ns": []}
@@ -507,7 +542,7 @@ def main():
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile)) as volume:
             before = volume.initial
             first = run(args, work, volume, before == volume.seed, evidence)
-            if args.edit and not args.self_test:
+            if (args.edit or args.chat) and not args.self_test:
                 while first is not None:
                     volume.read()  # Validate all guards before reattaching the same volume.
                     first = run(args, work, volume, False, previous=first)
@@ -523,7 +558,9 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                if args.edit:
+                if args.chat:
+                    print("Passed guest draft save, local posts in both chats and encrypted cold reopen.")
+                elif args.edit:
                     print("Passed guest draft cancellation, editing both chats and cold reopen.")
                 else:
                     print("Passed guest save, keyboard selection, scrolling and cold reopen.")
