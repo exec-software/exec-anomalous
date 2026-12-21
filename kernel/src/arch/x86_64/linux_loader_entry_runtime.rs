@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 16;
+const last_scenario: u64 = 17;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
 const completion_status: u64 = 0x4c45;
@@ -1237,7 +1237,7 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario == 16 && self.sequence >= head_observation::sequence {
+        if self.scenario >= 16 && self.sequence >= head_observation::sequence {
             self.head.completion_rejections += 1;
         } else if self.scenario >= 15 && self.sequence >= tid_observation::sequence {
             self.tid.completion_rejections += 1;
@@ -1356,7 +1356,10 @@ impl runtime {
         let tid_reply =
             value.data == 0 && self.scenario >= 15 && self.sequence == tid_observation::sequence;
         let head_reply =
-            value.data == 0 && self.scenario == 16 && self.sequence == head_observation::sequence;
+            value.data == 0 && self.scenario >= 16 && self.sequence == head_observation::sequence;
+        let unavailable_reply = value.data == 0
+            && self.scenario == 17
+            && self.sequence == registration::unavailable_sequence;
         if matches!(self.scenario, 12..=last_scenario)
             && self.sequence >= 16
             && if close_reply {
@@ -1369,15 +1372,15 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if unavailable_reply {
+                staged || !self.inspect_unavailable_reply(value.source_index)
             } else if head_reply {
                 value.source_index != 0 || !head_observation::inspect(self)
             } else {
                 value.data != 2
                     || value.source_index != (-38i64) as u64
-                    || if self.scenario == 16 {
-                        !self.head.terminal_allowed(self.sequence)
-                    } else if self.scenario == 15 {
-                        !self.tid.terminal_allowed(self.sequence)
+                    || if self.scenario >= 15 {
+                        !self.registration_terminal_allowed()
                     } else if self.scenario == 14 {
                         !self.fs.terminal_allowed(self.sequence)
                     } else if self.scenario == 13 {
@@ -1437,6 +1440,7 @@ impl runtime {
             && !fs_reply
             && !tid_reply
             && !head_reply
+            && !unavailable_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1468,10 +1472,8 @@ impl runtime {
             if value.data == 2
                 && self.execution.has_loader_mapping()
                 && (!self.execution.loader_mapping_resumed()
-                    || if self.scenario == 16 {
-                        !self.head.terminal_allowed(self.sequence)
-                    } else if self.scenario == 15 {
-                        !self.tid.terminal_allowed(self.sequence)
+                    || if self.scenario >= 15 {
+                        !self.registration_terminal_allowed()
                     } else if self.scenario == 14 {
                         !self.fs.terminal_allowed(self.sequence)
                     } else if self.scenario == 13 {
@@ -1543,6 +1545,8 @@ impl runtime {
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
+            || (unavailable_reply
+                && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
             fail("loader_reply_task");
         }
@@ -2437,6 +2441,11 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.scenario == 17 && state.last_committed == registration::unavailable_sequence
+        {
+            if !state.registration_terminal_allowed() {
+                fail("loader_unavailable_next");
+            }
         } else if state.head.committed() {
             state.head.observe_next(
                 sequence,
@@ -2608,7 +2617,7 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         anomalous_veil_protocol::robust_list_stage::caller_robust_list_stage_operation
             if state.selected == 2 && state.started[2] =>
         {
-            reply = if state.scenario == 16 && state.tid.terminal_allowed(state.sequence) {
+            reply = if state.scenario >= 16 && state.tid.terminal_allowed(state.sequence) {
                 head_observation::stage(state, value)
             } else {
                 (native_status::invalid as u64, 0, 0)
@@ -3033,7 +3042,8 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
                 || (matches!(scenario, 14..=last_scenario)
                     && boundary.sequence == fs_reply::sequence)
                 || (scenario >= 15 && boundary.sequence == tid_observation::sequence)
-                || (scenario == 16 && boundary.sequence == head_observation::sequence)
+                || (scenario >= 16 && boundary.sequence == head_observation::sequence)
+                || (scenario == 17 && boundary.sequence == registration::unavailable_sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {

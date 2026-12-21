@@ -22,6 +22,9 @@ pub mod loader_tid_policy;
 #[cfg(feature = "linux-loader-policy")]
 pub mod loader_robust_list_policy;
 
+#[cfg(feature = "linux-loader-policy")]
+pub mod loader_rseq_policy;
+
 #[cfg(feature = "read-only-files")]
 pub mod file_service;
 

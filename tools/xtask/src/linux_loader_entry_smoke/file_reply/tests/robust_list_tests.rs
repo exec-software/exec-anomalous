@@ -13,7 +13,7 @@ fn extract(records: &[structured_record], name: &str) -> structured_record {
     row
 }
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -170,7 +170,7 @@ fn robust_list_reply_requires_the_full_lifetime_and_pending_successor() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 684);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 17)
     };
     verify(&records).unwrap();
     assert!(verify(&records[..position(&records, scenario, events[8], None)]).is_err());
@@ -282,7 +282,7 @@ fn robust_list_rejects_matching_but_wrong_requests() {
         let original = required_number(&flow.boundaries[20], events[9], field).unwrap();
         number(&mut flow.boundaries[20], field, original ^ 1);
         let error = robust_list::verify(&evidence, &tid, &owner, &flow, scenario).unwrap_err();
-        assert!(error.contains("pending rseq"), "{field}: {error}");
+        assert!(error.contains("rseq invocation"), "{field}: {error}");
         number(&mut flow.boundaries[20], field, original);
     }
 }

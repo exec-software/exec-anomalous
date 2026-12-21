@@ -1,4 +1,4 @@
-//! Independent physical oracle for seventeen bounded loader lifetimes.
+//! Independent physical oracle for eighteen bounded loader lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -11,13 +11,14 @@ mod owned_rw;
 mod registration;
 mod retained_reply;
 mod robust_list;
+mod rseq;
 mod tid;
 mod tls;
 mod write;
 mod zero;
 
 const boundary_limit: usize = 32;
-const last_scenario: u64 = 16;
+const last_scenario: u64 = 17;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -294,8 +295,7 @@ fn mapping_extensions(scenario: u64) -> u64 {
 impl flow {
     fn pending_after(&self, sequence: u64) -> bool {
         let raw = self.raw_calls();
-        (sequence + 1..=robust_list::next_sequence).contains(&raw)
-            && self.replies.len() as u64 == raw - 1
+        (sequence + 1..=rseq::next_sequence).contains(&raw) && self.replies.len() as u64 == raw - 1
     }
 
     fn raw_calls(&self) -> u64 {
@@ -323,12 +323,12 @@ fn verify_lifetimes(
 ) -> Result<run_evidence, String> {
     check(
         transcript.len() <= transcript_byte_limit,
-        "loader transcript exceeds 768 KiB proof budget",
+        "loader transcript exceeds 832 KiB proof budget",
     )?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 728,
+            line.len() <= line_limit && records.len() < 768,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -437,9 +437,13 @@ fn verify_mapping_extensions(
     }
     let tid = take(tid::event)?;
     tid::verify(&tid, &tls, &owned, flow, scenario)?;
-    if scenario >= 16 {
-        let robust_list = take(robust_list::event)?;
-        robust_list::verify(&robust_list, &tid, &owned, flow, scenario)?;
+    if scenario < 16 {
+        return Ok(());
+    }
+    let robust_list = take(robust_list::event)?;
+    robust_list::verify(&robust_list, &tid, &owned, flow, scenario)?;
+    if scenario >= 17 {
+        rseq::verify(&robust_list, flow)?;
     }
     Ok(())
 }
@@ -619,7 +623,7 @@ fn verify_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && matches!(sequence, 16..=robust_list::sequence) {
+            if scenario >= 12 && matches!(sequence, 16..=rseq::sequence) {
                 require_number(&reply, events[10], "copy_bytes", 0)?;
             }
             copied = pathname(&reply, &boundary, plan, source, sequence)?;
@@ -669,6 +673,8 @@ fn verify_flow(
                 require_number(&boundary, events[9], "result_bits", tid::value)?;
             } else if scenario >= 16 && sequence == robust_list::sequence {
                 require_number(&boundary, events[9], "result_bits", 0)?;
+            } else if scenario >= 17 && sequence == rseq::sequence {
+                require_number(&boundary, events[9], "result_bits", rseq::enosys)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -1347,7 +1353,8 @@ fn verify_passed(
         + u64::from(scenario >= 13)
         + u64::from(scenario >= 14)
         + u64::from(scenario >= 15)
-        + u64::from(scenario >= 16);
+        + u64::from(scenario >= 16)
+        + u64::from(scenario >= 17);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1377,6 +1384,8 @@ fn verify_passed(
     // Scenario 14 adds three FS stage calls, two refused completions and a
     // context recheck. Its reply and next request use the ordinary counts.
     // Scenarios 15 and 16 repeat those counts for the TID and robust list.
+    // Scenario 17 adds one context recheck to the ordinary request, completion
+    // and query counts. Its scalar rseq refusal has no staging or copy calls.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -3142,6 +3151,7 @@ mod tests {
     mod owned_rw_tests;
     mod retained_reply_tests;
     mod robust_list_tests;
+    mod rseq_tests;
     mod tid_tests;
     mod tls_tests;
     mod write_tests;

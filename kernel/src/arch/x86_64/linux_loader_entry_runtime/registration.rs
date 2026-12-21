@@ -358,16 +358,60 @@ where
     }
 }
 
+pub(super) const unavailable_sequence: u64 = head_observation::sequence + 1;
+
 impl runtime {
+    // The veil decides which service is unavailable. A scalar failure resumes
+    // this caller, unlike a terminal disposition carrying the same result bits.
+    pub(super) fn inspect_unavailable_reply(&mut self, result: u64) -> bool {
+        let mut report = [0; 80];
+        self.read_service_report(&mut report);
+        self.head.terminal_allowed(self.sequence)
+            && self.last_committed == head_observation::sequence
+            && self.raw_calls == unavailable_sequence
+            && self.head.next_correlation == self.pending.as_ref().unwrap().correlation_words()
+            && self.copy.is_clear()
+            && self.scratch_is_clear()
+            && self.waiting.is_none()
+            && result == (-38i64) as u64
+            && closed_report_valid(&report, self.scenario, self.sequence, self.last_committed)
+    }
+
+    pub(super) fn registration_terminal_allowed(&self) -> bool {
+        let Some(authority) = self.pending.as_ref() else {
+            return false;
+        };
+        let current = authority.correlation_words();
+        match self.scenario {
+            15 => self.tid.terminal_allowed(self.sequence) && current == self.tid.next_correlation,
+            16 => {
+                self.head.terminal_allowed(self.sequence) && current == self.head.next_correlation
+            }
+            17 => {
+                let index = unavailable_sequence as usize - 1;
+                self.sequence == unavailable_sequence + 1
+                    && self.last_committed == unavailable_sequence
+                    && self.head.terminal_allowed(unavailable_sequence)
+                    && self.reply_correlations[index] == self.head.next_correlation
+                    && follows(self.head.next_correlation, current)
+                    && self.boundaries[index].result_bits == (-38i64) as u64
+                    && self.boundaries[index + 1].fs_base == self.fs.after
+                    && self.path_copies[index].is_clear()
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn registrations_qualified(&self) -> bool {
         if !self.tid.qualified(self, self.scenario >= 15)
-            || !self.head.qualified(self, self.scenario == 16)
+            || !self.head.qualified(self, self.scenario >= 16)
         {
             return false;
         }
         let (last, calls, queries) = match self.scenario {
             15 => (tid_observation::sequence, 926, 29),
             16 => (head_observation::sequence, 935, 31),
+            17 => (unavailable_sequence, 939, 33),
             _ => return true,
         };
         self.raw_calls == last + 1
@@ -379,8 +423,8 @@ impl runtime {
     }
 
     pub(super) fn retire_registrations(&mut self) {
-        let correlation = self.pending.as_ref().unwrap().correlation_words();
-        if self.fs.retired_fs != self.fs.after
+        if !self.registration_terminal_allowed()
+            || self.fs.retired_fs != self.fs.after
             || !closed_report_valid(
                 &self.service_report,
                 self.scenario,
@@ -391,17 +435,8 @@ impl runtime {
         {
             fail("loader_registration_terminal_owner");
         }
-        if self.scenario == 16 {
-            if !self.head.terminal_allowed(self.sequence)
-                || correlation != self.head.next_correlation
-            {
-                fail("loader_head_terminal_owner");
-            }
+        if self.scenario >= 16 {
             head_observation::retire(self);
-        } else if !self.tid.terminal_allowed(self.sequence)
-            || correlation != self.tid.next_correlation
-        {
-            fail("loader_tid_terminal_owner");
         }
         tid_observation::retire(self);
     }
@@ -537,7 +572,7 @@ fn emit_field(serial: &mut serial_port, key: &str, bytes: &[u8]) {
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     if state.fault_vector == 0 && state.scenario >= 15 {
         state.tid.emit(state, serial, "tid", "fs_correlation_hex");
-        if state.scenario == 16 {
+        if state.scenario >= 16 {
             state
                 .head
                 .emit(state, serial, "robust_list", "tid_correlation_hex");
