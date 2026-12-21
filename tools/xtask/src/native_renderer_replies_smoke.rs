@@ -44,13 +44,6 @@ const oversized_reply: pinned_input = pinned_input {
     sha256: "7237ae4a5f68966a7ce6c59658bd4298f6379f5803f6bc5c34af7150cf39cce7",
 };
 
-fn extended(mut frame: exchange<'_>) -> Result<exchange<'_>, String> {
-    frame.outgoing = request::try_new(frame.id, frame.method)
-        .map_err(|error| format!("construct v3 frame: {error:?}"))?
-        .encode_v3();
-    Ok(frame)
-}
-
 fn wrong_version(outgoing: [u8; wire::request_bytes]) -> Result<exchange<'static>, String> {
     Ok(exchange {
         outgoing,

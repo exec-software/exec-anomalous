@@ -2,26 +2,26 @@
 //! release-derived query. The provider only receives the optional snapshot.
 use super::pinned_input;
 
-pub(super) const edition: pinned_input = pinned_input {
+pub(crate) const edition: pinned_input = pinned_input {
     file: "conversations-text.nil",
     bytes: 53_315,
     sha256: "0766d6e4bd5a10bd8cad454ec30543efdbee22fa48edb3610e21a6ac111a3ce2",
 };
-pub(super) const package: pinned_input = pinned_input {
+pub(crate) const package: pinned_input = pinned_input {
     file: "conversations.re",
     bytes: 53_521,
     sha256: "981b150b3d9a3f59fd77ef611c4413a146403fb56bab579f75f74dfacf591f89",
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum outcome {
+pub(crate) enum outcome {
     returned,
     malformed,
     invalid,
     oversized,
 }
 
-pub(super) struct capture {
+pub(crate) struct capture {
     pub name: &'static str,
     pub snapshot: Option<pinned_input>,
     pub response: pinned_input,
@@ -56,7 +56,7 @@ macro_rules! capture {
     };
 }
 
-pub(super) const cases: [capture; 24] = [
+pub(crate) const cases: [capture; 24] = [
     capture!("absent", returned, 2659,
         reply: 106, "f4c3403e97bfc331b0227f7ca01d0f163c6c5a6969ca6a48e7bbd7163b692201"),
     capture!("single", returned, 2656,

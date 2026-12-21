@@ -851,6 +851,7 @@ const all_kernel_features: &[&str] = &[
     native_setup_bridge_smoke::preferences::feature,
     native_setup_bridge_smoke::desktop::feature,
     native_setup_bridge_smoke::sidebar::feature,
+    native_setup_bridge_smoke::conversation::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
     native_durable_failure_smoke::feature,
@@ -2628,6 +2629,23 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             setup_completion_proof::run()
         }
+        Some("native-renderer-conversation-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_conversation_image(
+                &root,
+                &root.join("build"),
+            )
+            .map(|_| ())
+        }
+        Some("build-native-renderer-conversation") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::conversation::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-conversation") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::conversation::smoke()
+        }
         Some("native-renderer-sidebar-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3646,6 +3664,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_bridge_smoke::conversation::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::sidebar::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::sidebar::feature);
+    }
     if expanded.contains(&native_setup_bridge_smoke::sidebar::feature)
         && !expanded.contains(&native_setup_bridge_smoke::desktop::feature)
     {
@@ -3861,7 +3884,11 @@ fn build_image_with_context(
         && kernel_features.contains(&native_setup_bridge_smoke::desktop::feature);
     let native_sidebar_selected = native_desktop_selected
         && kernel_features.contains(&native_setup_bridge_smoke::sidebar::feature);
-    let native_manifest_payload = if native_sidebar_selected {
+    let native_conversation_selected = native_sidebar_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::conversation::feature);
+    let native_manifest_payload = if native_conversation_selected {
+        Some(native_manifest_artifact::package_renderer_conversation_image(&root, &build)?)
+    } else if native_sidebar_selected {
         Some(native_manifest_artifact::package_renderer_sidebar_image(
             &root, &build,
         )?)
@@ -4245,6 +4272,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_conversation_selected {
+        "native-renderer-conversation-test.img"
     } else if native_sidebar_selected {
         "native-renderer-sidebar-test.img"
     } else if native_desktop_selected {
@@ -16715,6 +16744,9 @@ Usage:\n\
   cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
   cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-renderer-conversation-inspect inspect the five-method renderer vessel\n\
+  cargo xtask build-native-renderer-conversation build the opt-in conversation reader image\n\
+  cargo xtask smoke-native-renderer-conversation verify scoped conversation loading in a native session\n\
   cargo xtask native-renderer-sidebar-inspect inspect the four-method renderer vessel\n\
   cargo xtask build-native-renderer-sidebar build the opt-in renderer sidebar image\n\
   cargo xtask smoke-native-renderer-replies verify bounded variable-width renderer replies\n\
@@ -20581,6 +20613,22 @@ mod tests {
     }
 
     #[test]
+    fn conversation_image_includes_earlier_routes_without_upgrading_their_images() {
+        let conversation = native_setup_bridge_smoke::conversation::feature;
+        let sidebar = native_setup_bridge_smoke::sidebar::feature;
+        let prior = build_feature_dependencies(&[sidebar]);
+        assert!(!prior.contains(&conversation));
+        for requested in [vec![conversation], vec![sidebar, conversation]] {
+            let features = build_feature_dependencies(&requested);
+            assert_eq!(features.len(), prior.len() + 1);
+            assert!(prior.iter().all(|feature| features.contains(feature)));
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert!(native_manifest_smoke::selected(&features));
+            assert!(!native_program_smoke::selected(&features));
+        }
+    }
+
+    #[test]
     fn source_execute_build_selection_matches_cargo_dependencies_and_proof_precedence() {
         let execute = source_execute_smoke::feature;
         let loader = linux_loader_entry_smoke::feature;
@@ -20796,6 +20844,7 @@ mod tests {
             native_setup_bridge_smoke::preferences::feature,
             native_setup_bridge_smoke::desktop::feature,
             native_setup_bridge_smoke::sidebar::feature,
+            native_setup_bridge_smoke::conversation::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,
             native_durable_failure_smoke::feature,

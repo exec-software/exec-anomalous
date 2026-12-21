@@ -11,6 +11,7 @@ publish = false
 [features]
 native_renderer_desktop = []
 native_renderer_sidebar = ["native_renderer_desktop"]
+native_renderer_conversation = ["native_renderer_sidebar"]
 
 [lib]
 path = "src/lib.rs"

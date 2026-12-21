@@ -160,6 +160,7 @@ pub(crate) fn smoke() -> Result<(), String> {
             state: Some(&appearance_path),
             desktop: None,
             sidebar: None,
+            conversation: None,
         };
         for (label, state, body, instructions, limit) in [
             ("absent", None, default.as_slice(), 844, None),

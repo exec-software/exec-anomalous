@@ -1,10 +1,12 @@
-//! Single-use snapshot transfers for the desktop and sidebar read operations.
+//! Single-use snapshot transfers for the renderer read operations.
 
 use super::*;
 use anomalous_native_runtime::desktop_state_read_bytes as transfer_bytes;
 
 #[cfg(feature = "native_renderer_sidebar_test")]
 const _: () = assert!(transfer_bytes == anomalous_native_runtime::sidebar_state_read_bytes);
+#[cfg(feature = "native_renderer_conversation_test")]
+const _: () = assert!(transfer_bytes == anomalous_native_runtime::conversation_state_read_bytes);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct observation {
@@ -32,6 +34,8 @@ pub(super) fn read(
         route::desktop => service::desktop_state_read,
         #[cfg(feature = "native_renderer_sidebar_test")]
         route::sidebar => service::sidebar_state_read,
+        #[cfg(feature = "native_renderer_conversation_test")]
+        route::conversation => service::conversation_state_read,
         _ => return Err(program_status::invalid),
     };
     authorize(state, frame, required)?;
@@ -40,6 +44,8 @@ pub(super) fn read(
         route::desktop => &mut scope.seen.desktop,
         #[cfg(feature = "native_renderer_sidebar_test")]
         route::sidebar => &mut scope.seen.sidebar,
+        #[cfg(feature = "native_renderer_conversation_test")]
+        route::conversation => &mut scope.seen.conversation,
         _ => return Err(program_status::invalid),
     };
     if scope.route != requested
@@ -75,6 +81,8 @@ pub(super) fn read(
         route::desktop => linux_loader_source::desktop_snapshot(scratch),
         #[cfg(feature = "native_renderer_sidebar_test")]
         route::sidebar => linux_loader_source::sidebar_snapshot(scratch),
+        #[cfg(feature = "native_renderer_conversation_test")]
+        route::conversation => linux_loader_source::conversation_snapshot(scratch),
         _ => return Err(program_status::invalid),
     };
     let copied = if let Ok(Some(length)) = snapshot

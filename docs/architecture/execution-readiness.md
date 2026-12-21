@@ -16,14 +16,25 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Native Antimatter conversation loading (2026-12-20)
+
+The opt-in five-method guest now supplies all five startup reads to the
+stock WebView. In a version-3 session, method 5 runs profile 60 against
+one immutable conversation snapshot. Replies up to 2,048 bytes matched
+the Linux release on TCG and KVM. Refused reads publish no data. Linux
+still hosts the window and saves to a temporary profile. A second chat
+can grow a valid document beyond the current response limit. Native
+saving needs a way to reopen every state it accepts.
+[ADR 0189](../adr/0189-qualify-native-antimatter-conversation-loading.md) ·
+[Qualification log](../../notebook/Development/2026-12-20%20Native%20Antimatter%20Conversation%20Loading%20Log.md)
+
 ## Freestanding Antimatter conversation loading (2026-12-20)
 
 Profile 60 runs in a standalone freestanding process on Linux. The
 compact layout leaves 157,536 bytes free in the 320-page arena. With
 sidebar support and space for the largest desktop package, 26,464 bytes
 remain. Both configurations delivered exact replies to the stock
-WebView alongside four guest methods on TCG and KVM. The next step is
-a guest launch policy and a separate conversation read operation.
+WebView alongside four guest methods on TCG and KVM.
 [ADR 0188](../adr/0188-qualify-freestanding-antimatter-conversation-loading.md) ·
 [Qualification log](../../notebook/Development/2026-12-20%20Freestanding%20Antimatter%20Conversation%20Loading%20Log.md)
 

@@ -78,6 +78,7 @@ pub(super) const setup_bridge_code_pages: u64 = 38;
     not(feature = "native_renderer_sidebar_test")
 ))]
 pub(super) const setup_bridge_code_pages: u64 = 43;
+// The five-method image inherits the same executable limit as the sidebar image.
 #[cfg(feature = "native_renderer_sidebar_test")]
 pub(super) const setup_bridge_code_pages: u64 = 45;
 

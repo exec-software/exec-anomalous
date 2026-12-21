@@ -87,6 +87,13 @@ impl policy {
                 wire::sidebar_fuel,
                 b"fuel=65536",
             ),
+            #[cfg(feature = "native_renderer_conversation")]
+            route::conversation => (
+                service::conversation_state_read,
+                authority::conversation_state_read,
+                wire::conversation_fuel,
+                anomalous_native_runtime::renderer_bridge::conversation_arguments,
+            ),
         };
         assert_eq!(startup.granted_services(), service::file_read);
         #[cfg(feature = "native_renderer_sidebar")]
@@ -278,6 +285,12 @@ pub(super) fn run(
             policy.ceiling,
             validation,
         ),
+        #[cfg(feature = "native_renderer_conversation")]
+        route::conversation => anomalous_program_flow::preference_response::conversation::admit(
+            image,
+            policy.ceiling,
+            validation,
+        ),
     };
     #[cfg(not(feature = "native_setup"))]
     let admission = admit(image, policy.ceiling);
@@ -344,6 +357,8 @@ fn execute_admitted<'a>(
         route::desktop => wire::desktop_output_budget,
         #[cfg(feature = "native_renderer_sidebar")]
         route::sidebar => wire::sidebar_output_budget,
+        #[cfg(feature = "native_renderer_conversation")]
+        route::conversation => wire::conversation_output_budget,
     } as usize;
     #[cfg(feature = "native_setup_bridge")]
     let mut sink = super::native_setup_bridge::staged_reply::new(
@@ -429,6 +444,16 @@ fn execute_admitted<'a>(
             &mut sink,
             &mut state.bind_sidebar(witness.identity()),
         ),
+        #[cfg(feature = "native_renderer_conversation")]
+        route::conversation => {
+            anomalous_program_executor::flow::execute_with_extended_preference_state(
+                witness,
+                limits,
+                workspace,
+                &mut sink,
+                &mut state.bind_conversation(witness.identity()),
+            )
+        }
     };
     assert_eq!(execution.edition_identity, witness.identity());
     #[cfg(feature = "native_setup_bridge")]

@@ -3,6 +3,7 @@
 .PHONY: native-setup-completion-inspect native-setup-completion-image native-setup-completion-smoke
 .PHONY: native-renderer-preferences-inspect native-renderer-preferences-image native-renderer-preferences-smoke
 .PHONY: native-renderer-desktop-inspect native-renderer-desktop-image native-renderer-desktop-smoke
+.PHONY: native-renderer-conversation-inspect native-renderer-conversation-image native-renderer-conversation-smoke
 .PHONY: native-renderer-sidebar-inspect native-renderer-sidebar-image native-renderer-sidebar-smoke native-renderer-replies-smoke
 .PHONY: native-setup-bridge-inspect native-setup-bridge-image native-setup-bridge-smoke
 .PHONY: conversation-preferences-proof conversation-preferences-freestanding-proof
@@ -194,6 +195,15 @@ native-setup-completion-image:
 
 native-setup-completion-smoke:
 	cargo xtask smoke-native-setup-completion
+
+native-renderer-conversation-inspect:
+	cargo xtask native-renderer-conversation-inspect
+
+native-renderer-conversation-image:
+	cargo xtask build-native-renderer-conversation
+
+native-renderer-conversation-smoke:
+	cargo xtask smoke-native-renderer-conversation
 
 native-renderer-sidebar-inspect:
 	cargo xtask native-renderer-sidebar-inspect
@@ -467,6 +477,7 @@ check:
 	cargo test --package anomalous-native-runtime
 	cargo test --package anomalous-native-runtime --features native_renderer_desktop
 	cargo test --package anomalous-native-runtime --features native_renderer_sidebar
+	cargo test --package anomalous-native-runtime --features native_renderer_conversation
 	cargo test --package anomalous-program-manifest --all-features
 	cargo test --package anomalous-program-executor
 	cargo test --package anomalous-program-flow
@@ -627,6 +638,7 @@ check:
 	cargo test --package kernel --lib --features native_setup_state_test program_setup_state::tests
 	cargo test --package kernel --lib --features native_renderer_desktop_test
 	cargo test --package kernel --lib --features native_renderer_sidebar_test
+	cargo test --package kernel --lib --features native_renderer_conversation_test
 	cargo test --package kernel --lib --all-features
 	cargo test --package xtask
 	cargo xtask supervised-renderer-inspect
@@ -668,6 +680,7 @@ check:
 	cargo clippy --package anomalous-native-runtime --all-targets -- -D warnings
 	cargo clippy --package anomalous-native-runtime --features native_renderer_desktop --all-targets -- -D warnings
 	cargo clippy --package anomalous-native-runtime --features native_renderer_sidebar --all-targets -- -D warnings
+	cargo clippy --package anomalous-native-runtime --features native_renderer_conversation --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-manifest --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets -- -D warnings
 	cargo clippy --package anomalous-program-flow --all-targets --features host_conformance -- -D warnings
@@ -701,6 +714,7 @@ check:
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_preferences -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_desktop -- -D warnings
 	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_sidebar -- -D warnings
+	cargo clippy --package anomalous-native-manifest-loader --target x86_64-unknown-none --features native_renderer_conversation -- -D warnings
 	cargo clippy --package anomalous-program-flow --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
 	cargo clippy --package anomalous-program-executor --target x86_64-unknown-none --features native_desktop_preferences -- -D warnings
 	cargo clippy --package desktop-preferences-probe --target x86_64-unknown-none --features probe -- -D warnings
@@ -714,6 +728,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_preferences_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_desktop_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_sidebar_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features native_renderer_conversation_test -- -D warnings
 	cargo clippy --package anomalous-native-document-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-relaunch-client --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-native-durable-client --target x86_64-unknown-none -- -D warnings

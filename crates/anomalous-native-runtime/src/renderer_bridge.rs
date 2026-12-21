@@ -16,10 +16,13 @@ pub const extended_reply_header_bytes: usize = reply_header;
 pub const maximum_extended_body_bytes: usize = 2048;
 /// Only the controller supplies this exact argument block to a selected task.
 pub const extended_arguments: &[u8] = b"fuel=65536\0reply=2048";
+/// Conversations have a smaller instruction budget and require version 3.
+pub const conversation_arguments: &[u8] = b"fuel=4096\0reply=2048";
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
 pub const desktop_get: u32 = 3;
 pub const sidebar_load: u32 = 4;
+pub const conversation_load: u32 = 5;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -156,6 +159,10 @@ pub enum session_action {
     sidebar_load {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_conversation")]
+    conversation_load {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -173,6 +180,8 @@ pub struct session {
     desktop: bool,
     #[cfg(feature = "native_renderer_sidebar")]
     sidebar: bool,
+    #[cfg(feature = "native_renderer_conversation")]
+    conversation: bool,
 }
 
 impl session {
@@ -196,7 +205,7 @@ impl session {
         Some(session)
     }
 
-    /// Only the four-method controller may dispatch a sidebar query.
+    /// Extend the version-2 method set with a scoped sidebar query.
     #[cfg(feature = "native_renderer_sidebar")]
     pub fn open_sidebar(request: request) -> Option<Self> {
         let mut session = Self::open_desktop(request)?;
@@ -204,12 +213,20 @@ impl session {
         Some(session)
     }
 
-    /// Only a four-method controller can opt into length-delimited replies.
+    /// Open a four-method session with length-delimited replies.
     #[cfg(feature = "native_renderer_sidebar")]
     pub fn open_v3(request: request) -> Option<Self> {
         let mut session = Self::open_for(request, extended_version)?;
         session.desktop = true;
         session.sidebar = true;
+        Some(session)
+    }
+
+    /// Enable the conversation query only on the five-method version-3 image.
+    #[cfg(feature = "native_renderer_conversation")]
+    pub fn open_conversation(request: request) -> Option<Self> {
+        let mut session = Self::open_v3(request)?;
+        session.conversation = true;
         Some(session)
     }
 
@@ -222,6 +239,8 @@ impl session {
             desktop: false,
             #[cfg(feature = "native_renderer_sidebar")]
             sidebar: false,
+            #[cfg(feature = "native_renderer_conversation")]
+            conversation: false,
         })
     }
 
@@ -266,6 +285,8 @@ impl session {
             desktop_get if self.desktop => session_action::desktop_get { id },
             #[cfg(feature = "native_renderer_sidebar")]
             sidebar_load if self.sidebar => session_action::sidebar_load { id },
+            #[cfg(feature = "native_renderer_conversation")]
+            conversation_load if self.conversation => session_action::conversation_load { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -656,6 +677,86 @@ mod tests {
         );
         assert!(session.is_closed());
         assert_eq!(session.accept(&last), None);
+    }
+
+    #[test]
+    fn earlier_sessions_cannot_dispatch_conversations() {
+        let open = request::try_new(1, open_session).unwrap();
+        let query = request::try_new(2, conversation_load).unwrap();
+        for mut session in [
+            session::open(open).unwrap(),
+            session::open_v2(open).unwrap(),
+            #[cfg(feature = "native_renderer_desktop")]
+            session::open_desktop(open).unwrap(),
+            #[cfg(feature = "native_renderer_sidebar")]
+            session::open_sidebar(open).unwrap(),
+            #[cfg(feature = "native_renderer_sidebar")]
+            session::open_v3(open).unwrap(),
+        ] {
+            let frame = if session.is_v3() {
+                query.encode_v3()
+            } else if session.is_v2() {
+                query.encode_v2()
+            } else {
+                query.encode()
+            };
+            assert_eq!(
+                session.accept(&frame),
+                Some(session_action::reply {
+                    id: 2,
+                    status: status::unsupported,
+                })
+            );
+        }
+    }
+
+    #[cfg(feature = "native_renderer_conversation")]
+    #[test]
+    fn conversation_shares_the_version_three_session_order_and_frame_budget() {
+        let query = request::try_new(2, conversation_load).unwrap();
+        assert!(session::open_conversation(query).is_none());
+        let mut session =
+            session::open_conversation(request::try_new(1, open_session).unwrap()).unwrap();
+        assert!(session.is_v3());
+        assert_eq!(
+            session.accept(&query.encode_v2()),
+            Some(session_action::reply {
+                id: 0,
+                status: status::bad_request,
+            })
+        );
+        assert_eq!(
+            session.accept(&query.encode_v3()),
+            Some(session_action::conversation_load { id: 2 })
+        );
+        assert_eq!(
+            session.accept(&query.encode_v3()),
+            Some(session_action::reply {
+                id: 2,
+                status: status::stale_request,
+            })
+        );
+        for (id, method, action) in [
+            (3, sidebar_load, session_action::sidebar_load { id: 3 }),
+            (4, desktop_get, session_action::desktop_get { id: 4 }),
+            (5, setup_get, session_action::setup_get { id: 5 }),
+            (6, appearance_get, session_action::appearance_get { id: 6 }),
+            (
+                7,
+                conversation_load,
+                session_action::conversation_load { id: 7 },
+            ),
+        ] {
+            assert_eq!(
+                session.accept(&request::try_new(id, method).unwrap().encode_v3()),
+                Some(action)
+            );
+        }
+        assert!(session.is_closed());
+        assert_eq!(
+            session.accept(&request::try_new(8, conversation_load).unwrap().encode_v3()),
+            None
+        );
     }
 
     #[test]

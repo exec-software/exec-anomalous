@@ -61,7 +61,7 @@ fn query_sidebar<'a>(
     )
 }
 
-fn query_sidebar_for<'a>(
+pub(super) fn query_sidebar_for<'a>(
     protocol: reply_format,
     id: u64,
     snapshot: Option<&'a [u8]>,
@@ -204,6 +204,7 @@ fn prove(directory: &Path, extended: bool) -> Result<(), String> {
             state: Some(&desktop_path),
         }),
         sidebar: None,
+        conversation: None,
     };
     let appearance_query = exchange {
         label: "appearance",

@@ -93,6 +93,17 @@ const setup_bridge_profile: artifact_profile = artifact_profile {
     vessel_feature: Some("native_setup_bridge"),
 };
 
+const conversation_profile: artifact_profile = artifact_profile {
+    directory: "native-renderer-conversation",
+    tag: "native_renderer_conversation_v1",
+    symbol_prefix: "x86_64_native_renderer_conversation",
+    section: ".rodata.native_renderer_conversation",
+    code_limit: native_setup_bridge_smoke::conversation::code_pages as usize * 4096,
+    arena_bytes: 320 * 4096,
+    stack_bytes: 256 * 4096,
+    vessel_feature: Some("native_renderer_conversation"),
+};
+
 const sidebar_profile: artifact_profile = artifact_profile {
     directory: "native-renderer-sidebar",
     tag: "native_renderer_sidebar_v1",
@@ -297,6 +308,13 @@ pub(super) fn package_setup_completion_image(
     build: &Path,
 ) -> Result<artifact, String> {
     package_profile(root, build, setup_completion_profile)
+}
+
+pub(super) fn package_renderer_conversation_image(
+    root: &Path,
+    build: &Path,
+) -> Result<artifact, String> {
+    package_profile(root, build, conversation_profile)
 }
 
 pub(super) fn package_renderer_sidebar_image(

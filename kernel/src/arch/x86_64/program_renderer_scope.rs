@@ -39,6 +39,15 @@ mod tests {
         check_snapshot_grant(service::sidebar_bridge, service::sidebar_state_read);
     }
 
+    #[cfg(feature = "native_renderer_conversation_test")]
+    #[test]
+    fn conversation_snapshot_grant_is_disjoint_and_revocable() {
+        check_snapshot_grant(
+            service::conversation_bridge,
+            service::conversation_state_read,
+        );
+    }
+
     fn check_snapshot_grant(grant: u64, read: u64) {
         let circle = circle_id::try_from_parts(0, 1).unwrap();
         let owner = task_identity::new(task_id::try_from_parts(0, 1).unwrap(), circle);
@@ -56,6 +65,8 @@ mod tests {
             service::desktop_state_read,
             #[cfg(feature = "native_renderer_sidebar_test")]
             service::sidebar_state_read,
+            #[cfg(feature = "native_renderer_conversation_test")]
+            service::conversation_state_read,
         ] {
             if other_read == read {
                 continue;
@@ -72,6 +83,8 @@ mod tests {
             service::desktop_bridge,
             #[cfg(feature = "native_renderer_sidebar_test")]
             service::sidebar_bridge,
+            #[cfg(feature = "native_renderer_conversation_test")]
+            service::conversation_bridge,
         ] {
             if other_grant == grant {
                 continue;

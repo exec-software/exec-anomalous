@@ -121,11 +121,19 @@ the window and saves to a temporary profile in the offline preview.
 The freestanding conversation reader now fits the native arena with
 26,464 bytes free even when reserving the largest desktop package.
 The stock WebView switched between two pinned chats and restored a
-saved draft. Linux runs the standalone reader and the window. The
-next guest step is to fit the fifth method in the linked vessel and
-bind one read-only snapshot to each admitted task.
+saved draft. This standalone check runs on Linux.
 [ADR 0188](../../docs/adr/0188-qualify-freestanding-antimatter-conversation-loading.md) ·
 [Qualification log](../Development/2026-12-20%20Freestanding%20Antimatter%20Conversation%20Loading%20Log.md)
+
+The five-method proof image now serves setup, appearance, desktop,
+sidebar and conversation reads in one version-3 session. The unmodified
+Linux WebView displayed both pinned chats and a draft even when the
+Linux profile started without any chats. The guest reads one pinned
+snapshot. Linux still handles the window and temporary saves. Adding a
+second chat to a full reply grew the next response to 2,287 bytes.
+Resolve that read limit before enabling durable conversation writes.
+[ADR 0189](../../docs/adr/0189-qualify-native-antimatter-conversation-loading.md) ·
+[Qualification log](../Development/2026-12-20%20Native%20Antimatter%20Conversation%20Loading%20Log.md)
 
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both

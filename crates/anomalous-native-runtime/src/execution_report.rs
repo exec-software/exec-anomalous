@@ -12,6 +12,9 @@ const desktop_authority: u64 = (1 << 10) | 1;
 pub const sidebar_fuel: u64 = 65_536;
 pub const sidebar_output_budget: u64 = crate::renderer_bridge::maximum_wide_body_bytes as u64;
 pub const extended_output_budget: u64 = crate::renderer_bridge::maximum_extended_body_bytes as u64;
+pub const conversation_fuel: u64 = 4096;
+pub const conversation_output_budget: u64 = extended_output_budget;
+const conversation_authority: u64 = (1 << 12) | 1;
 const sidebar_authority: u64 = (1 << 11) | 1;
 const sidebar_edition_limit: u64 = 112 * 1024;
 const legacy_edition_limit: u64 = 65_536;
@@ -156,6 +159,7 @@ enum profile {
     appearance,
     desktop,
     sidebar,
+    conversation,
 }
 
 impl<'a> report<'a> {
@@ -193,6 +197,11 @@ impl<'a> report<'a> {
         Self::decode_for(bytes, profile::sidebar)
     }
 
+    /// Check a version-3 conversation receipt under its own read and reply ceiling.
+    pub fn decode_conversation(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_for(bytes, profile::conversation)
+    }
+
     /// Use only when the launcher selected extended desktop replies.
     pub fn decode_desktop_extended(bytes: &'a [u8]) -> Result<Self, report_error> {
         Self::decode_with_budget(bytes, profile::desktop, extended_output_budget)
@@ -208,6 +217,7 @@ impl<'a> report<'a> {
             profile::appearance => appearance_output_budget,
             profile::desktop => desktop_output_budget,
             profile::sidebar => sidebar_output_budget,
+            profile::conversation => conversation_output_budget,
             _ => output_budget,
         };
         Self::decode_with_budget(bytes, selected, maximum_output)
@@ -232,6 +242,7 @@ impl<'a> report<'a> {
             profile::appearance => (value.fuel() == appearance_fuel, appearance_authority),
             profile::desktop => (value.fuel() == desktop_fuel, desktop_authority),
             profile::sidebar => (value.fuel() == sidebar_fuel, sidebar_authority),
+            profile::conversation => (value.fuel() == conversation_fuel, conversation_authority),
             profile::setup => (value.fuel() == setup_fuel, 1),
             profile::setup_state => (value.fuel() == setup_fuel, 1 | setup_state_authority),
             profile::setup_completion => (
@@ -276,11 +287,15 @@ impl<'a> report<'a> {
                     || value.required_services() != value.granted_services()
                     || (selected == profile::appearance
                         && value.required_services() != appearance_authority)
-                    || (matches!(selected, profile::desktop | profile::sidebar)
-                        && (value.required_services() != allowed_ceiling
-                            || value.console_calls() != u64::from(value.result() == Some(0))))
+                    || (matches!(
+                        selected,
+                        profile::desktop | profile::sidebar | profile::conversation
+                    ) && (value.required_services() != allowed_ceiling
+                        || value.console_calls() != u64::from(value.result() == Some(0))))
                     || (selected == profile::sidebar
                         && !matches!(value.result(), None | Some(0 | 42..=44)))
+                    || (selected == profile::conversation
+                        && !matches!(value.result(), None | Some(0 | 42 | 43)))
                     || (selected == profile::setup_state
                         && value.required_services() & setup_state_authority == 0)
                     || (selected == profile::setup_completion
@@ -310,7 +325,8 @@ impl<'a> report<'a> {
                         | profile::setup_state
                         | profile::appearance
                         | profile::desktop
-                        | profile::sidebar => reason::setup_execution(value.reason()),
+                        | profile::sidebar
+                        | profile::conversation => reason::setup_execution(value.reason()),
                         profile::setup_completion => {
                             reason::setup_completion_execution(value.reason())
                         }
@@ -681,6 +697,79 @@ mod tests {
         put32(&mut bytes, offset::console_calls, 1);
         put32(&mut bytes, offset::console_bytes, 1);
         assert!(report::decode_sidebar(&bytes).is_err());
+    }
+
+    #[test]
+    fn conversation_receipts_require_the_scoped_profile_and_one_complete_reply() {
+        let mut bytes = [0; report_bytes];
+        bytes[..8].copy_from_slice(magic);
+        bytes[8..10].copy_from_slice(&version.to_le_bytes());
+        bytes[10..12].copy_from_slice(&(report_bytes as u16).to_le_bytes());
+        for (at, value) in [
+            (offset::status, status::returned),
+            (offset::image_length, 53_521),
+            (offset::edition_length, 53_315),
+            (offset::read_calls, 14),
+            (offset::read_bytes, 53_521),
+            (offset::fuel, 4096),
+            (offset::instructions, 2656),
+            (offset::line, 12),
+            (offset::ceiling, 4097),
+            (offset::required_services, 4097),
+            (offset::granted_services, 4097),
+            (offset::console_calls, 1),
+            (offset::console_bytes, 2048),
+        ] {
+            put32(&mut bytes, at, value);
+        }
+        assert_eq!(
+            report::decode_conversation(&bytes).unwrap().result(),
+            Some(0)
+        );
+        assert!(report::decode_sidebar_extended(&bytes).is_err());
+        assert!(report::decode_desktop_extended(&bytes).is_err());
+        assert!(report::decode_appearance(&bytes).is_err());
+        for (at, value) in [
+            (offset::read_calls, 13),
+            (offset::fuel, 65_536),
+            (offset::instructions, 4097),
+            (offset::ceiling, 4097 | 2048),
+            (offset::console_calls, 2),
+            (offset::console_bytes, 2049),
+            (offset::result, 42),
+        ] {
+            let mut altered = bytes;
+            put32(&mut altered, at, value);
+            assert!(report::decode_conversation(&altered).is_err());
+        }
+        let mut large = bytes;
+        for (at, value) in [
+            (offset::image_length, 66_208),
+            (offset::edition_length, 65_536),
+            (offset::read_bytes, 66_208),
+            (offset::read_calls, 17),
+        ] {
+            put32(&mut large, at, value);
+        }
+        assert!(report::decode_conversation(&large).is_ok());
+        put32(&mut large, offset::edition_length, 65_537);
+        assert!(report::decode_conversation(&large).is_err());
+        put32(&mut bytes, offset::console_calls, 0);
+        put32(&mut bytes, offset::console_bytes, 0);
+        for code in [0, 42, 43, 44] {
+            put32(&mut bytes, offset::result, code);
+            assert_eq!(
+                report::decode_conversation(&bytes).is_ok(),
+                matches!(code, 42 | 43)
+            );
+        }
+        put32(&mut bytes, offset::result, 0);
+        put32(&mut bytes, offset::status, status::execution_refused);
+        put32(&mut bytes, offset::reason, reason::output_limit);
+        assert_eq!(report::decode_conversation(&bytes).unwrap().result(), None);
+        put32(&mut bytes, offset::console_calls, 1);
+        put32(&mut bytes, offset::console_bytes, 1);
+        assert!(report::decode_conversation(&bytes).is_err());
     }
 
     #[test]

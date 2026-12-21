@@ -192,3 +192,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0186 — Qualify bounded Antimatter renderer replies](0186-qualify-bounded-antimatter-renderer-replies.md) — Accepted default-off version-3 session with exact-length replies and a 2,048-byte desktop and sidebar limit.
 - [0187 — Qualify Antimatter conversation loading on the host](0187-qualify-host-antimatter-conversation-loading.md) — Accepted host profile 60 for one read-only conversation snapshot and a bounded reply.
 - [0188 — Qualify freestanding Antimatter conversation loading](0188-qualify-freestanding-antimatter-conversation-loading.md) — Accepted compact and shared profile 60 probes with one read and a 2,048-byte reply limit.
+- [0189 — Qualify native Antimatter conversation loading](0189-qualify-native-antimatter-conversation-loading.md) — Accepted a fifth version-3 renderer method with a separate task-bound read grant.

@@ -22,6 +22,11 @@ use anomalous_native_runtime::{
     appearance_bridge_launch, appearance_state_grant, appearance_state_read_bytes,
     program_appearance_state_read_operation, program_descriptor, setup_bridge_launch,
 };
+#[cfg(feature = "native_renderer_conversation")]
+use anomalous_native_runtime::{
+    conversation_bridge_launch, conversation_state_grant, conversation_state_read_bytes,
+    program_conversation_state_read_operation,
+};
 #[cfg(feature = "native_renderer_desktop")]
 use anomalous_native_runtime::{
     desktop_bridge_launch, desktop_state_grant, desktop_state_read_bytes,
@@ -46,6 +51,8 @@ pub(super) enum route {
     desktop,
     #[cfg(feature = "native_renderer_sidebar")]
     sidebar,
+    #[cfg(feature = "native_renderer_conversation")]
+    conversation,
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -56,6 +63,8 @@ pub(super) enum launch {
     desktop(desktop_bridge_launch),
     #[cfg(feature = "native_renderer_sidebar")]
     sidebar(sidebar_bridge_launch),
+    #[cfg(feature = "native_renderer_conversation")]
+    conversation(conversation_bridge_launch),
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -68,6 +77,10 @@ impl launch {
         #[cfg(feature = "native_renderer_sidebar")]
         if let Ok(sidebar) = sidebar_bridge_launch::decode(bytes) {
             return Self::sidebar(sidebar);
+        }
+        #[cfg(feature = "native_renderer_conversation")]
+        if let Ok(conversation) = conversation_bridge_launch::decode(bytes) {
+            return Self::conversation(conversation);
         }
         if let Ok(appearance) = appearance_bridge_launch::decode(bytes) {
             Self::appearance(appearance)
@@ -84,6 +97,8 @@ impl launch {
             Self::desktop(_) => route::desktop,
             #[cfg(feature = "native_renderer_sidebar")]
             Self::sidebar(_) => route::sidebar,
+            #[cfg(feature = "native_renderer_conversation")]
+            Self::conversation(_) => route::conversation,
         }
     }
 
@@ -95,6 +110,8 @@ impl launch {
             Self::desktop(launch) => launch.program(),
             #[cfg(feature = "native_renderer_sidebar")]
             Self::sidebar(launch) => launch.program(),
+            #[cfg(feature = "native_renderer_conversation")]
+            Self::conversation(launch) => launch.program(),
         }
     }
 
@@ -106,6 +123,8 @@ impl launch {
             desktop: None,
             #[cfg(feature = "native_renderer_sidebar")]
             sidebar: None,
+            #[cfg(feature = "native_renderer_conversation")]
+            conversation: None,
             grants: 0,
             scratch,
         };
@@ -128,6 +147,11 @@ impl launch {
                 state.sidebar = launch.state();
                 state.grants = launch.granted_services();
             }
+            #[cfg(feature = "native_renderer_conversation")]
+            Self::conversation(launch) => {
+                state.conversation = launch.state();
+                state.grants = launch.granted_services();
+            }
         }
         state
     }
@@ -140,6 +164,8 @@ impl launch {
             Self::desktop(launch) => launch.granted_services(),
             #[cfg(feature = "native_renderer_sidebar")]
             Self::sidebar(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_conversation")]
+            Self::conversation(launch) => launch.granted_services(),
         }
     }
 }
@@ -152,6 +178,8 @@ pub(super) struct transport<'a> {
     desktop: Option<desktop_state_grant>,
     #[cfg(feature = "native_renderer_sidebar")]
     sidebar: Option<sidebar_state_grant>,
+    #[cfg(feature = "native_renderer_conversation")]
+    conversation: Option<conversation_state_grant>,
     pub(super) grants: u64,
     pub(super) scratch: &'a mut [u8],
 }
@@ -165,6 +193,8 @@ impl<'a> transport<'a> {
         let scope = scope.or_else(|| self.desktop.map(desktop_state_grant::value));
         #[cfg(feature = "native_renderer_sidebar")]
         let scope = scope.or_else(|| self.sidebar.map(sidebar_state_grant::value));
+        #[cfg(feature = "native_renderer_conversation")]
+        let scope = scope.or_else(|| self.conversation.map(conversation_state_grant::value));
         scope.filter(|_| self.grants & service::renderer_reply_write != 0)
     }
 
@@ -211,6 +241,21 @@ impl<'a> transport<'a> {
                 .map(sidebar_state_grant::value),
             preference: preference_kind::sidebar,
             operation: program_sidebar_state_read_operation,
+            scratch: self.scratch,
+        }
+    }
+
+    #[cfg(feature = "native_renderer_conversation")]
+    pub(super) fn bind_conversation(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
+        assert_eq!(self.scratch.len(), conversation_state_read_bytes);
+        preference_reader {
+            edition_identity,
+            grant: self
+                .conversation
+                .filter(|_| self.grants & service::conversation_state_read != 0)
+                .map(conversation_state_grant::value),
+            preference: preference_kind::conversation,
+            operation: program_conversation_state_read_operation,
             scratch: self.scratch,
         }
     }
