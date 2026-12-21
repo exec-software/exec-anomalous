@@ -409,6 +409,9 @@ impl runtime {
             19 => self.readonly_successor(relro::target::executable),
             20 => self.readonly_successor(relro::target::interpreter),
             21 => self.stack_output_successor(),
+            22 if echo_profile => {
+                self.sequence == stack_output::sequence + 2 && self.startup_scalar_successor()
+            }
             _ => false,
         }
     }
@@ -427,6 +430,7 @@ impl runtime {
             19 => (relro::executable_sequence, 957, 37),
             20 => (relro::interpreter_sequence, 966, 39),
             21 => (stack_output::sequence, 984, 41),
+            22 if echo_profile => (stack_output::sequence + 1, 988, 43),
             _ => return true,
         };
         self.raw_calls == last + 1

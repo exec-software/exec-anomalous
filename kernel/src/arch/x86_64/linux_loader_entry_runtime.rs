@@ -31,15 +31,17 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 21;
-// The second image exercises one complete startup and stops at the next
-// held invocation. It cannot issue a successful process-exit receipt.
-const hold_after_stack: bool = cfg!(feature = "linux_loader_echo_test");
-const first_scenario: u64 = if hold_after_stack { last_scenario } else { 0 };
+const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
+const stack_scenario: u64 = 21;
+const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
+const last_scenario: u64 = if echo_profile { 22 } else { stack_scenario };
 
+// Each image has its own terminal disposition. A supervised stop never
+// establishes a successful process exit, even with an identical call count.
 fn expects_process_exit(scenario: u64) -> bool {
-    !hold_after_stack && scenario == last_scenario
+    !echo_profile && scenario == stack_scenario
 }
+
 const file_deliveries: usize = 4;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(first_scenario + 1);
@@ -1402,6 +1404,9 @@ impl runtime {
             && self.sequence == registration::unavailable_sequence;
         let stack_reply =
             value.data == 0 && self.scenario >= 21 && self.sequence == stack_output::sequence;
+        let scalar_reply = value.data == 0
+            && self.scenario > stack_scenario
+            && self.sequence > stack_output::sequence;
         let readonly_target = relro::target_for(self.scenario, self.sequence);
         let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
@@ -1416,6 +1421,8 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if scalar_reply {
+                staged || !self.inspect_startup_scalar(value.source_index)
             } else if stack_reply {
                 !self.inspect_stack_output(value.source_index)
             } else if readonly_reply {
@@ -1495,6 +1502,7 @@ impl runtime {
             && !tid_reply
             && !head_reply
             && !unavailable_reply
+            && !scalar_reply
             && !readonly_reply
             && !stack_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
@@ -1624,7 +1632,7 @@ impl runtime {
                     .relro
                     .get(readonly_target.unwrap())
                     .matches(prepared.authorization()))
-            || (unavailable_reply
+            || ((unavailable_reply || scalar_reply)
                 && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
             fail("loader_reply_task");
@@ -2122,7 +2130,7 @@ fn prepare_lifetime(
     let live = allocator.accounting();
     // Pin the caller independently of the measured allocator delta. Both
     // profiles use the same 36 companion pages and 28 page-table frames.
-    let caller_pages = if hold_after_stack { 84 } else { 81 };
+    let caller_pages = if echo_profile { 84 } else { 81 };
     let owned_data = caller_pages + 36 + source_pages;
     let expected_free_consumed = owned_data + 28;
     let expected_data_owned = initial.data_owned + owned_data;
@@ -2566,6 +2574,10 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.last_committed > stack_output::sequence {
+            if !state.startup_scalar_successor() {
+                fail("loader_startup_scalar_next");
+            }
         } else if state.scenario >= 21 && state.last_committed == stack_output::sequence {
             if !state.stack_output_successor() {
                 fail("loader_stack_output_next");
@@ -3200,7 +3212,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
                 || (scenario >= 16 && boundary.sequence == head_observation::sequence)
                 || (scenario >= 17 && boundary.sequence == registration::unavailable_sequence)
                 || relro::target_for(scenario, boundary.sequence).is_some()
-                || (scenario >= 21 && boundary.sequence == stack_output::sequence)
+                || (scenario >= stack_scenario && boundary.sequence >= stack_output::sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {

@@ -30,7 +30,7 @@ use anomalous_veil_protocol::{
 };
 #[cfg(feature = "loader-echo")]
 use anomalous_veil_protocol::{
-    loader_prlimit_policy::echo_stack_limit as stack_limit,
+    loader_getrandom_policy, loader_prlimit_policy::echo_stack_limit as stack_limit,
     loader_relro_policy::protect_echo_executable as protect_executable,
 };
 
@@ -914,6 +914,12 @@ fn complete_after_close(
             assert!(stage_copyout(sequence, destination, bytes, 0));
             return acknowledge_closed_reply(sequence, 0, sequence, bytes.len() as u64, context);
         }
+        #[cfg(feature = "loader-echo")]
+        26 => {
+            let result =
+                loader_getrandom_policy::unsupported_getrandom(current, acknowledged).unwrap();
+            return acknowledge_closed_reply(sequence, result, 0, 0, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
@@ -995,8 +1001,8 @@ fn close_mapping_file(
         (next, context) = complete_after_close(next, &context);
         publish_closed_report(service, owner, mode, next.sequence(), acknowledged);
     }
-    // Only true has a qualified terminal status. Echo stops at the first
-    // observed successor of its stack-limit query without replying to it.
+    // Only true has a qualified terminal status. Each echo scenario stops
+    // with the next invocation still pending.
     #[cfg(not(feature = "loader-echo"))]
     if mode == stack_limit_scenario {
         let exit =

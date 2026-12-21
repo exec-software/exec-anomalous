@@ -22,7 +22,13 @@ const protection_sequence: u64 = head_sequence + 2;
 const executable_sequence: u64 = protection_sequence + 1;
 const interpreter_sequence: u64 = executable_sequence + 1;
 const stack_output_sequence: u64 = interpreter_sequence + 1;
-const retirement_sequence: u64 = stack_output_sequence + 1;
+// Keep each build's retained mapping window bounded by its final held call.
+const retirement_sequence: u64 = stack_output_sequence
+    + if cfg!(feature = "linux_loader_echo_test") {
+        2
+    } else {
+        1
+    };
 
 mod readonly;
 pub(in crate::arch::x86_64) use readonly::{

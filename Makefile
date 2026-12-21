@@ -642,6 +642,7 @@ check:
 	cargo test --package kernel --lib --features linux_application_test
 	cargo test --package kernel --lib --features linux_tls_test
 	cargo test --package kernel --lib --features linux_loader_entry_test
+	cargo test --package kernel --lib --features linux_loader_echo_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,workspace_dev
 	cargo test --package kernel --lib --features linux_loader_entry_test,linux_tls_test,shared_veil_test
 	cargo test --package kernel --lib --features linux_loader_entry_test,application_profile_test
@@ -719,6 +720,7 @@ check:
 	cargo xtask build-shared-veil
 	cargo xtask build-linux-tls
 	cargo xtask build-linux-loader-entry
+	cargo xtask build-linux-loader-echo
 	cargo xtask source-mapping-execute-image
 	cargo xtask source-mapping-write-image
 	cargo xtask source-mapping-zero-image
@@ -800,6 +802,7 @@ check:
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-entry -- -D warnings
+	cargo clippy --package anomalous-linux-veil --target x86_64-unknown-none --features loader-echo -- -D warnings
 	cargo clippy --package anomalous-linux-client --target x86_64-unknown-none --features tls -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --all-targets --all-features -- -D warnings
 	cargo clippy --package anomalous-veil-protocol --target x86_64-unknown-none --features linux-policy -- -D warnings
@@ -922,6 +925,7 @@ check:
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_application_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_tls_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test -- -D warnings
+	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_echo_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,workspace_dev -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,linux_tls_test,shared_veil_test -- -D warnings
 	cargo clippy --package kernel --target x86_64-unknown-none --features linux_loader_entry_test,application_profile_test -- -D warnings
