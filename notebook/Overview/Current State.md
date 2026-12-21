@@ -191,6 +191,16 @@ transcript matches the whole-answer and Linux comparison runs.
 [ADR 0195](../../docs/adr/0195-stream-native-assistant-previews.md) ·
 [Streaming log](../Development/2026-12-21%20Native%20Antimatter%20Streaming%20Log.md)
 
+Use `--session` to create a chat with Ctrl+N and rename it with F3.
+The guest keeps drafts and message history across multiple turns in
+one QEMU window. A profile created by the earlier inference preview
+reached revision 16 after creation, rename, streaming, cancellation
+and a follow-up. The stock Linux renderer retained all four chats
+through two automatic saves when each had messages or draft text. It
+removed an unpinned empty chat in a separate comparison.
+[ADR 0196](../../docs/adr/0196-renew-native-antimatter-sessions.md) ·
+[Session log](../Development/2026-12-21%20Native%20Antimatter%20Sessions%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

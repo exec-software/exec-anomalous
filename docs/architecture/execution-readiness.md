@@ -16,6 +16,23 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Continuous Antimatter sessions (2026-12-21)
+
+The interactive launcher keeps one QEMU window through repeated guest
+requests. A version-5 renewal extends the eight-frame allowance while
+preserving the current keyboard state, ID ordering, single device owner
+and cumulative task accounting. Each task still retires before the guest
+asks for the next action.
+
+Use `--session` for streaming and conversation management. Ctrl+N adds a
+chat. F3 edits the selected title. Creating or renaming a chat saves the
+selection and preserves every draft. Only a Ctrl+Enter post can ask the
+host model for a reply. The original reader remains the ELF comparison.
+The pinned Linux renderer drops unpinned empty chats on autosave if they
+have no draft text. Anomalous keeps those chats.
+[ADR 0196](../adr/0196-renew-native-antimatter-sessions.md) ·
+[Session tests](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Sessions%20Log.md)
+
 ## Streaming replies in the native Antimatter window (2026-12-21)
 
 Use `--stream` to see an assistant answer as it arrives. Esc cancels
@@ -25,7 +42,7 @@ text to Matrix after an explicit finish. It verifies publication before
 displaying **Answered**. A cold reopen cannot resume a cancelled reply.
 
 The Linux launcher reuses its isolated CPU worker across successful
-turns and QEMU reopens. Both model modes supply the selected chat's
+turns. The model modes supply the selected chat's
 bounded context explicitly. The streamed two-turn snapshot matched
 the whole-reply workload and stock Linux autosaves byte for byte.
 Model execution remains on the host. The original ELF comparison
