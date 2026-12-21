@@ -1,7 +1,8 @@
 //! Echo first leaves the nonblocking entropy probe suspended. Its next
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
 //! Later lifetimes commit one and then two samples on the caller stack.
-//! The second brk(0) must return the same break as the interpreter received.
+//! Both the repeated brk(0) and the refused growth return the launch break.
+//! Libc then tries an anonymous mapping. This last call remains suspended.
 
 use super::*;
 use anomalous_veil_protocol::{
@@ -13,7 +14,8 @@ const getrandom: u64 = stack_limit::next_sequence;
 const clock: u64 = getrandom + 1;
 const second_clock: u64 = clock + 1;
 const break_query: u64 = second_clock + 1;
-pub(super) const last_call: u64 = break_query + 1;
+const growth: u64 = break_query + 1;
+pub(super) const last_call: u64 = growth + 1;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
 
@@ -41,14 +43,13 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fb98,
             0x7fff_0000_fba0,
         ),
-        break_query | last_call => {
+        break_query | growth => {
             // The same libc wrapper first queries the break and then asks
             // for 33 more pages. The requested end is not a granted mapping.
             let extent = 0x2_1000;
             let (address, arg2, saved) = if sequence == break_query {
                 (0, 0x1_0020_4b20, extent)
             } else {
-                check(!returned, "echo returned after the held growth request")?;
                 let end = initial_break
                     .checked_add(extent)
                     .ok_or("echo break overflow")?;
@@ -62,7 +63,20 @@ pub(super) fn verify_invocation(
                 saved,
             )
         }
-        _ => return Err("echo resumed past the observed growth request".into()),
+        last_call => {
+            check(
+                !returned,
+                "echo returned after the held anonymous mapping request",
+            )?;
+            (
+                9,
+                [0, 0x10_0000, 3, 0x22, 0xffff_ffff, 0],
+                0x1_0012_55ea,
+                0x7fff_0000_fac0,
+                0,
+            )
+        }
+        _ => return Err("echo resumed past the observed anonymous mapping request".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
@@ -84,15 +98,19 @@ pub(super) fn verify_invocation(
     // and binds both RIP and RCX to the instruction immediately after it.
     require_number(boundary, events[9], "syscall_instruction", instruction)?;
     require_number(boundary, events[9], "stack_pointer", rsp)?;
-    let flags = if sequence == last_call { 0x206 } else { 0x246 };
+    let flags = if sequence == growth { 0x206 } else { 0x246 };
     require_number(boundary, events[9], "r11", flags)?;
-    if matches!(sequence, break_query | last_call) {
+    if sequence == last_call {
+        return check(
+            [
+                frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+            ] == [rbx, 0x7fff_0000_fad0, 0x22, 0x7fff_0000_fb60, 0x10_0000, 0],
+            "echo preserved registers differ from the suspended mmap caller",
+        );
+    }
+    if matches!(sequence, break_query | growth) {
         // On the second call libc still holds the returned break in R12.
-        let r12 = if sequence == last_call {
-            initial_break
-        } else {
-            0
-        };
+        let r12 = if sequence == growth { initial_break } else { 0 };
         return check(
             [
                 frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
@@ -136,13 +154,17 @@ pub(super) fn verify_chain(
     )?;
     if pending > break_query {
         // The startup verifier independently binds reply 1 to the launch plan.
-        // Neither brk(0) permits the break to move or allocates any pages.
+        // The query and the refusal both leave this value unchanged.
         let initial = required_number(&flow.replies[0], events[10], "result_bits")?;
-        let current = &flow.replies[break_query as usize - 1];
-        check(
-            required_number(current, events[10], "result_bits")? == initial,
-            "echo break reply differs from the interpreter's initial break",
-        )?;
+        for seq in break_query..pending.min(growth + 1) {
+            // On failure the raw Linux brk call returns the unchanged break.
+            // A negative errno or the requested address would be a different reply.
+            let current = &flow.replies[seq as usize - 1];
+            check(
+                required_number(current, events[10], "result_bits")? == initial,
+                "echo break reply differs from the interpreter's initial break",
+            )?;
+        }
     }
     // Each fresh scheduler allocates one pair per invocation. No earlier
     // scenario may supply a plausible reply or successor.

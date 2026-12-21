@@ -11,6 +11,7 @@ pub(super) const sequence: u64 = relro::interpreter_sequence + 1;
 pub(super) const clock_sequence: u64 = sequence + 2;
 const repeated_sequence: u64 = clock_sequence + 1;
 pub(super) const repeat_initial_sequence: u64 = repeated_sequence + 1;
+pub(super) const unchanged_sequence: u64 = repeat_initial_sequence + 1;
 const width: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,8 +38,7 @@ impl target {
             .into_iter()
             .rev()
             .find(|which| Self::at(scenario, which.number()).is_some())
-            .unwrap()
-            .delivery()
+            .map_or(file_deliveries - 1, Self::delivery)
     }
 
     const fn number(self) -> u64 {
@@ -64,6 +64,7 @@ impl target {
 pub(super) enum scalar {
     unavailable,
     repeat_initial,
+    unchanged,
 }
 
 impl scalar {
@@ -71,14 +72,15 @@ impl scalar {
         match number {
             n if echo_profile && scenario >= 22 && n == sequence + 1 => Some(Self::unavailable),
             repeat_initial_sequence if echo_profile && scenario >= 25 => Some(Self::repeat_initial),
+            unchanged_sequence if echo_profile && scenario >= 26 => Some(Self::unchanged),
             _ => None,
         }
     }
 
-    fn predecessor(self) -> target {
+    fn last_output(self) -> target {
         match self {
             Self::unavailable => target::limits,
-            Self::repeat_initial => target::repeated_clock,
+            Self::repeat_initial | Self::unchanged => target::repeated_clock,
         }
     }
 
@@ -87,7 +89,7 @@ impl scalar {
             Self::unavailable => (-38i64) as u64,
             // Replay only the bits actually delivered to this caller at call 1.
             // No address from the reported launch plan grants a mapping here.
-            Self::repeat_initial => state.boundaries[0].result_bits,
+            Self::repeat_initial | Self::unchanged => state.boundaries[0].result_bits,
         }
     }
 }
@@ -413,12 +415,13 @@ impl runtime {
         };
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        let follows_output = match kind {
+        let follows_predecessor = match kind {
             scalar::unavailable => self.stack_output_successor(),
             scalar::repeat_initial => self.clock_successor(),
+            scalar::unchanged => self.startup_scalar_successor(),
         };
-        follows_output
-            && self.delivery_index == kind.predecessor().delivery()
+        follows_predecessor
+            && self.delivery_index == kind.last_output().delivery()
             && self.copy.is_clear()
             && self.scratch_is_clear()
             && self.waiting.is_none()
@@ -431,12 +434,18 @@ impl runtime {
             return false;
         };
         let previous = self.last_committed as usize - 1;
-        let predecessor = kind.predecessor();
+        let output = kind.last_output();
         self.sequence == self.last_committed + 1
             && self.raw_calls == self.sequence
             && self.caller_returns == self.last_committed
-            && self.output_committed(predecessor)
-            && (predecessor == target::limits || self.sample_bound(predecessor))
+            && self.output_committed(output)
+            && (output == target::limits || self.sample_bound(output))
+            && (matches!(kind, scalar::unavailable | scalar::repeat_initial)
+                || (self.boundaries[previous - 1].result_bits == kind.result(self)
+                    && follows(
+                        self.reply_correlations[previous - 1],
+                        self.reply_correlations[previous],
+                    )))
             && self.boundaries[previous].result_bits == kind.result(self)
             && self.boundaries[previous].fs_base == self.fs.after
             && self.boundaries[previous + 1].fs_base == self.fs.after
