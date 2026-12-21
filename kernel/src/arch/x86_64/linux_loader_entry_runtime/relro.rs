@@ -1,18 +1,76 @@
-//! A one-use permission reduction on the suspended caller's existing image.
+//! Two one-use permission reductions on the suspended caller’s retained images.
 //! The Linux veil selects the request. The kernel owns the physical effect.
 use super::close_reply::{closed_report_valid, follows};
 use super::mapping_zero::preserved_path;
 use super::*;
-pub(super) use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::private_byte_count;
+pub(super) use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::readonly_target as target;
 use crate::arch::x86_64::owned_execution::loader_mapping_lifetime::{
     lifetime_context, loader_readonly_observation as witness, readonly_sample,
 };
-use anomalous_veil_protocol::readonly_stage::{
-    readonly_bytes, readonly_pages, readonly_stage_call,
-};
+use anomalous_veil_protocol::readonly_stage::readonly_stage_call;
 
-pub(super) const sequence: u64 = registration::unavailable_sequence + 1;
-const index: usize = sequence as usize - 1;
+pub(super) const sequence: u64 = target::private.sequence();
+pub(super) const executable_sequence: u64 = target::executable.sequence();
+
+pub(super) fn target_for(scenario: u64, held: u64) -> Option<target> {
+    match held {
+        sequence if scenario >= 18 => Some(target::private),
+        executable_sequence if scenario >= 19 => Some(target::executable),
+        _ => None,
+    }
+}
+
+// Both snapshots live in BSS. They overlap in lifetime from the second
+// proposal through the final held call and must never share a buffer.
+pub(super) struct images {
+    private: [u8; target::private.image_bytes()],
+    executable: [u8; target::executable.image_bytes()],
+}
+
+impl images {
+    pub(super) fn buffer(&mut self, region: target) -> &mut [u8] {
+        match region {
+            target::private => &mut self.private,
+            target::executable => &mut self.executable,
+        }
+    }
+}
+
+pub(super) struct observations {
+    pub(super) private: observation,
+    pub(super) executable: observation,
+    executable_base: u64,
+    restored: Option<[[u64; 4]; 2]>,
+}
+
+impl observations {
+    pub(super) fn new(executable_base: u64) -> Self {
+        Self {
+            private: observation::default(),
+            executable: observation::default(),
+            executable_base,
+            restored: None,
+        }
+    }
+
+    pub(super) fn get(&self, region: target) -> &observation {
+        match region {
+            target::private => &self.private,
+            target::executable => &self.executable,
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, region: target) -> &mut observation {
+        match region {
+            target::private => &mut self.private,
+            target::executable => &mut self.executable,
+        }
+    }
+
+    pub(super) fn needs_token(&self) -> bool {
+        self.private.needs_token() || self.executable.needs_token()
+    }
+}
 
 struct proposal {
     request: [u8; 80],
@@ -49,11 +107,14 @@ impl observation {
 }
 
 impl runtime {
-    fn readonly_pending(&self) -> bool {
-        self.scenario == 18
-            && self.authenticated_request(sequence)
-            && self.unavailable_successor()
-            && self.raw_calls == sequence
+    fn readonly_pending(&self, region: target) -> bool {
+        target_for(self.scenario, self.sequence) == Some(region)
+            && self.authenticated_request(region.sequence())
+            && match region {
+                target::private => self.unavailable_successor(),
+                target::executable => self.readonly_successor(target::private),
+            }
+            && self.raw_calls == region.sequence()
             && self.waiting.is_none()
             && !self.deliveries[self.delivery_index].staged
             && !self.fs.update.is_pending()
@@ -64,11 +125,16 @@ impl runtime {
     }
 
     #[inline(never)]
-    pub(super) fn readonly_stage(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+    pub(super) fn readonly_stage(
+        &mut self,
+        region: target,
+        value: scheduler_frame,
+    ) -> (u64, u64, u64) {
         let refused = (native_status::invalid as u64, 0, 0);
-        if !self.readonly_pending() {
+        if !self.readonly_pending(region) {
             return refused;
         }
+        let index = region.sequence() as usize - 1;
         let caller = self.execution.frame(0).unwrap_or_else(|error| fail(error));
         if !self.execution.frame_owned(0, caller) {
             fail("loader_readonly_frame_owner");
@@ -80,10 +146,10 @@ impl runtime {
         if before != self.reply_frames[index][0] || correlation != self.reply_correlations[index] {
             fail("loader_readonly_pending_frame");
         }
-        self.relro.attempts += 1;
-        let result = self.propose_readonly(value);
+        self.relro.get_mut(region).attempts += 1;
+        let result = self.propose_readonly(region, value);
         // SAFETY: Staging does not select a task or move the retained frame.
-        if !self.readonly_pending()
+        if !self.readonly_pending(region)
             || self.request != request
             || self.pending.as_ref().unwrap().correlation_words() != correlation
             || frame_words(unsafe { ptr::read(caller) }) != before
@@ -92,37 +158,50 @@ impl runtime {
         }
         match result {
             Ok(staged) => {
-                self.relro.staged = Some(staged);
-                (0, sequence, 0)
+                self.relro.get_mut(region).staged = Some(staged);
+                (0, region.sequence(), 0)
             }
             Err(_) => {
-                self.relro.rejections += 1;
+                self.relro.get_mut(region).rejections += 1;
                 refused
             }
         }
     }
 
-    fn propose_readonly(&mut self, value: scheduler_frame) -> Result<proposal, native_status> {
-        if self.relro.staged.is_some() || self.relro.completion_rejections != 1 {
+    fn propose_readonly(
+        &mut self,
+        region: target,
+        value: scheduler_frame,
+    ) -> Result<proposal, native_status> {
+        let observed = self.relro.get(region);
+        if observed.staged.is_some() || observed.completion_rejections != 1 {
             return Err(native_status::invalid);
         }
-        let address = readonly_stage_call::decode(
-            sequence,
-            [
-                value.destination_index,
-                value.source_index,
-                value.data,
-                value.register_10,
-                value.register_8,
-                value.register_9,
-            ],
-        )?
-        .address();
+        let held = region.sequence();
+        let arguments = [
+            value.destination_index,
+            value.source_index,
+            value.data,
+            value.register_10,
+            value.register_8,
+            value.register_9,
+        ];
+        let (address, expected) = match region {
+            target::private => (
+                readonly_stage_call::decode(held, arguments)?.address(),
+                self.mapping_write.ready.base,
+            ),
+            target::executable => (
+                readonly_stage_call::decode_executable(held, arguments)?.address(),
+                self.relro.executable_base,
+            ),
+        };
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        if !closed_report_valid(&report, self.scenario, sequence, sequence - 1)
-            || address != self.mapping_write.ready.base
-            || self.boundaries[index].arguments[..2] != [address, readonly_bytes]
+        if !closed_report_valid(&report, self.scenario, held, held - 1)
+            || address != expected
+            || self.boundaries[held as usize - 1].arguments[..2]
+                != [address, region.protected_pages() * paging::page_size]
         {
             return Err(native_status::invalid);
         }
@@ -134,12 +213,13 @@ impl runtime {
                     scheduler: &self.scheduler,
                     authorization: self.pending.as_ref().unwrap(),
                     binding: self.file_binding,
-                    sequence,
+                    sequence: held,
                     incarnation: self.incarnation,
                 },
                 &self.circles,
+                region,
                 address,
-                readonly_sample::capture(&mut self.private_image),
+                readonly_sample::capture(self.readonly_images.buffer(region)),
             )
         })
         .unwrap_or_else(|error| fail(error.reason()))?;
@@ -150,31 +230,36 @@ impl runtime {
         })
     }
 
-    pub(super) fn inspect_readonly_reply(&mut self, result: u64) -> bool {
+    pub(super) fn inspect_readonly_reply(&mut self, region: target, result: u64) -> bool {
         if result != 0
-            || !self.readonly_pending()
-            || !self.relro.matches(self.pending.as_ref().unwrap())
+            || !self.readonly_pending(region)
+            || !self
+                .relro
+                .get(region)
+                .matches(self.pending.as_ref().unwrap())
         {
             return false;
         }
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        let staged = self.relro.staged.as_ref().unwrap();
-        self.relro.attempts == 3
-            && self.relro.rejections == 2
-            && self.relro.completion_rejections == 2
+        let observed = self.relro.get(region);
+        let staged = observed.staged.as_ref().unwrap();
+        observed.attempts == 3
+            && observed.rejections == 2
+            && observed.completion_rejections == 2
             && staged.request == self.request
             && staged.report == report
     }
 
-    pub(super) fn readonly_successor(&self) -> bool {
-        self.sequence == sequence + 1
-            && self.last_committed == sequence
+    pub(super) fn readonly_successor(&self, region: target) -> bool {
+        let index = region.sequence() as usize - 1;
+        self.sequence == region.sequence() + 1
+            && self.last_committed == region.sequence()
             && self.raw_calls == self.sequence
             && self.boundaries[index].result_bits == 0
             && self.boundaries[index + 1].fs_base == self.fs.after
             && self.path_copies[index].is_clear()
-            && self.relro.after.is_some_and(|after| {
+            && self.relro.get(region).after.is_some_and(|after| {
                 after.correlation == self.reply_correlations[index]
                     && self.pending.as_ref().is_some_and(|pending| {
                         let next = pending.correlation_words();
@@ -185,11 +270,12 @@ impl runtime {
     }
 
     #[inline(never)]
-    pub(super) fn retire_readonly(&mut self) {
-        if !self.readonly_successor() || self.relro.terminal.is_some() {
+    pub(super) fn retire_readonly(&mut self, region: target) {
+        if !self.registration_terminal_allowed() || self.relro.get(region).terminal.is_some() {
             fail("loader_readonly_retirement");
         }
-        let address = self.relro.before().base;
+        let address = self.relro.get(region).before().base;
+        let bytes = self.readonly_images.buffer(region);
         let terminal = memory::with_frame_allocator(|allocator| {
             self.execution.inspect_loader_readonly(
                 allocator,
@@ -202,29 +288,71 @@ impl runtime {
                     incarnation: self.incarnation,
                 },
                 &self.circles,
+                region,
                 address,
-                readonly_sample::compare(&self.private_image, &mut self.copy_scratch),
+                readonly_sample::compare(bytes, &mut self.copy_scratch),
             )
         })
         .unwrap_or_else(|error| fail(error.reason()));
-        for byte in &mut self.private_image {
+        for byte in bytes {
             // SAFETY: Exclusive initialized snapshot, never shared with a task.
             unsafe { ptr::write_volatile(byte, 0) };
         }
-        self.relro.terminal =
+        self.relro.get_mut(region).terminal =
             Some(terminal.unwrap_or_else(|_| fail("loader_readonly_terminal_image")));
     }
 
     pub(super) fn readonly_qualified(&self) -> bool {
-        let observed = &self.relro;
-        let enabled = self.scenario == 18;
-        observed.staged.is_some() == enabled
-            && observed.after.is_some() == enabled
-            && observed.terminal.is_some() == enabled
-            && observed.attempts == if enabled { 3 } else { 0 }
-            && observed.rejections == if enabled { 2 } else { 0 }
-            && observed.completion_rejections == if enabled { 2 } else { 0 }
-            && self.private_image.iter().all(|&byte| byte == 0)
+        let qualified = |observed: &observation, enabled| {
+            observed.staged.is_some() == enabled
+                && observed.after.is_some() == enabled
+                && observed.terminal.is_some() == enabled
+                && observed.attempts == if enabled { 3 } else { 0 }
+                && observed.rejections == if enabled { 2 } else { 0 }
+                && observed.completion_rejections == if enabled { 2 } else { 0 }
+        };
+        qualified(&self.relro.private, self.scenario >= 18)
+            && qualified(&self.relro.executable, self.scenario >= 19)
+            && self
+                .readonly_images
+                .private
+                .iter()
+                .chain(&self.readonly_images.executable)
+                .all(|&byte| byte == 0)
+    }
+
+    #[inline(never)]
+    pub(super) fn withdraw_executable_readonly(&mut self, allocator: &frame_allocator<'_>) {
+        if self.scenario < 19 {
+            return;
+        }
+        if self.terminal != [true; 3]
+            || self.pending.is_some()
+            || self.waiting.is_some()
+            || self.relro.restored.is_some()
+            || !self.identities.iter().all(|&id| {
+                self.tasks.snapshot(id).is_ok_and(|task| {
+                    matches!(task.state(), task_state::faulted | task_state::exited)
+                })
+            })
+        {
+            fail("loader_executable_withdraw_context");
+        }
+        let terminal = self
+            .relro
+            .executable
+            .terminal
+            .as_ref()
+            .unwrap_or_else(|| fail("loader_executable_terminal_missing"));
+        // SAFETY: All tasks have retired on the bootstrap continuation.
+        // The anonymous edge is gone. No selection precedes primary teardown.
+        self.relro.restored = Some(
+            unsafe {
+                self.execution
+                    .withdraw_loader_executable_readonly(allocator, terminal)
+            }
+            .unwrap_or_else(|_| fail("loader_executable_withdraw")),
+        );
     }
 
     // In the earlier zero, close and anonymous observations only sample 1
@@ -236,25 +364,32 @@ impl runtime {
         prior: &[u64; 4],
         terminal: &[u64; 4],
     ) -> bool {
-        if sample == 1 && self.scenario == 18 {
-            return self.relro.staged.as_ref().is_some_and(|staged| {
-                preserved_path(prior, &staged.before.paths[0], true)
+        if sample == 1 && self.scenario >= 18 {
+            return self.relro.private.staged.as_ref().is_some_and(|staged| {
+                preserved_path(prior, &staged.before.paths()[0], true)
                     && self
                         .relro
+                        .private
                         .terminal
-                        .is_some_and(|end| end.paths[0] == *terminal)
+                        .is_some_and(|end| end.paths()[0] == *terminal)
             });
         }
         preserved_path(prior, terminal, sample != 0)
     }
 }
 
-#[inline(never)]
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario != 18 || state.fault_vector != 0 {
-        return;
+    if state.fault_vector == 0 && state.scenario >= 18 {
+        emit_region(state, serial, target::private);
+        if state.scenario >= 19 {
+            emit_region(state, serial, target::executable);
+        }
     }
-    let observed = &state.relro;
+}
+
+#[inline(never)]
+fn emit_region(state: &runtime, serial: &mut serial_port, region: target) {
+    let observed = state.relro.get(region);
     let staged = observed
         .staged
         .as_ref()
@@ -269,48 +404,81 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         .as_ref()
         .unwrap_or_else(|| fail("loader_readonly_terminal_missing"));
     let write = state.mapping_write.terminal.as_ref().unwrap();
+    let held = region.sequence();
+    let index = held as usize - 1;
     let previous = state.reply_correlations[index - 1];
+    let next = state.reply_correlations[index + 1];
+    let last = state.raw_calls as usize - 1;
     let [saved, returned] = &state.reply_frames[index];
+    let protected = region.protected_pages();
+    let length = protected * paging::page_size;
+    let verified = region.image_bytes();
     if !state.readonly_qualified()
         || state.execution.has_loader_mapping()
         || before.caller_root != write.caller_root
-        || before.candidate_root != write.candidate_root
-        || before.base != write.base
+        || before.target() != region
+        || after.target() != region
+        || terminal.target() != region
         || terminal.base != before.base
         || terminal.caller_root != before.caller_root
         || terminal.candidate_root != before.candidate_root
         || before.correlation != state.reply_correlations[index]
         || !follows(previous, before.correlation)
-        || !follows(after.correlation, terminal.correlation)
-        || terminal.correlation != state.reply_correlations[index + 1]
+        || !follows(after.correlation, next)
+        || terminal.correlation != state.reply_correlations[last]
         || before.digest != after.digest
         || after.digest != terminal.digest
-        || terminal.paths[0] != write.paths[2]
-        || terminal.paths[5] != write.paths[3]
         || !after
-            .paths
+            .paths()
             .iter()
-            .zip(&terminal.paths)
+            .zip(terminal.paths())
             .enumerate()
-            .all(|(i, (a, b))| preserved_path(a, b, i as u64 >= readonly_pages))
+            .all(|(i, (a, b))| preserved_path(a, b, i as u64 >= protected))
         || returned[0] != 0
         || saved[1..] != returned[1..]
-        || state.terminal_frames != [state.reply_frames[index + 1][0]; 2]
+        || state.terminal_frames != [state.reply_frames[last][0]; 2]
         || !state.path_copies[index + 1].is_clear()
     {
         fail("loader_readonly_evidence");
     }
+    let name = match region {
+        target::private => {
+            if before.base != write.base
+                || before.candidate_root != Some(write.candidate_root)
+                || terminal.paths()[0] != write.paths[2]
+                || terminal.paths()[5] != write.paths[3]
+            {
+                fail("loader_readonly_private_evidence");
+            }
+            "relro"
+        }
+        target::executable => {
+            if before.base != state.relro.executable_base
+                || before.candidate_root.is_some()
+                || state.relro.restored.is_none()
+            {
+                fail("loader_readonly_executable_evidence");
+            }
+            "executable_relro"
+        }
+    };
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.relro","level":"info","scenario":{},"sequence":{sequence},"next_sequence":{},"base":{},"byte_length":{readonly_bytes},"caller_root":{},"candidate_root":{},"fs_base":{},"result_bits":{},"protected_pages":{readonly_pages},"writable_pages":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{},"verified_bytes":{private_byte_count},"before_fnv64":{},"after_fnv64":{},"terminal_fnv64":{},"invalidations":1"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{name}","level":"info","scenario":{},"sequence":{held},"next_sequence":{},"base":{},"byte_length":{length},"caller_root":{}"#,
         state.scenario,
-        sequence + 1,
+        held + 1,
         before.base,
-        before.caller_root,
-        before.candidate_root,
+        before.caller_root
+    );
+    if let Some(root) = before.candidate_root {
+        let _ = write!(serial, r#","candidate_root":{root}"#);
+    }
+    let _ = write!(
+        serial,
+        r#","fs_base":{},"result_bits":{},"protected_pages":{protected},"writable_pages":{},"stage_attempts":{},"stage_rejections":{},"completion_rejections":{},"verified_bytes":{verified},"before_fnv64":{},"after_fnv64":{},"terminal_fnv64":{},"invalidations":1"#,
         state.boundaries[index].fs_base,
         returned[0],
-        write.page_count - readonly_pages,
+        before.paths().len() as u64 - protected,
         observed.attempts,
         observed.rejections,
         observed.completion_rejections,
@@ -321,16 +489,20 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     for (key, words) in [
         ("previous_correlation_hex", &previous[..]),
         ("correlation_hex", &before.correlation[..]),
-        ("next_correlation_hex", &terminal.correlation[..]),
-        ("paths_before_hex", before.paths.as_flattened()),
-        ("paths_after_hex", after.paths.as_flattened()),
-        ("paths_terminal_hex", terminal.paths.as_flattened()),
+        ("next_correlation_hex", &next[..]),
+        ("paths_before_hex", before.paths().as_flattened()),
+        ("paths_after_hex", after.paths().as_flattened()),
+        ("paths_terminal_hex", terminal.paths().as_flattened()),
     ] {
-        let _ = write!(serial, r#","{key}":""#);
-        for word in words {
-            emit_hex(serial, &word.to_le_bytes());
-        }
-        let _ = write!(serial, "\"");
+        emit_words(serial, key, words);
+    }
+    if region == target::executable {
+        emit_words(
+            serial,
+            "paths_restored_hex",
+            state.relro.restored.as_ref().unwrap().as_flattened(),
+        );
+        let _ = write!(serial, r#","restored":true"#);
     }
     registration::emit_field(serial, "request_hex", &staged.request);
     registration::emit_field(serial, "service_before_hex", &staged.report);
@@ -338,4 +510,12 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
         serial,
         r#","committed":true,"bytes_preserved":true,"mapping_released":true}}"#
     );
+}
+
+fn emit_words(serial: &mut serial_port, key: &str, words: &[u64]) {
+    let _ = write!(serial, r#","{key}":""#);
+    for word in words {
+        emit_hex(serial, &word.to_le_bytes());
+    }
+    let _ = write!(serial, "\"");
 }

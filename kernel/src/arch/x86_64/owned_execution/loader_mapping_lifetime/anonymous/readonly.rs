@@ -1,25 +1,73 @@
-//! Remove write access from a prefix of the private image under the held
-//! caller's reply. No data frame, mapping edge or backing owner is replaced.
+//! Downgrade a prefix of an existing image without replacing any data frame.
+//! Both backing owners use the same held-reply and byte verification rules.
 
 use super::*;
 use anomalous_veil_protocol::readonly_stage::readonly_pages;
 
-pub(in crate::arch::x86_64) const private_byte_count: usize = 6 * page_size as usize;
-type image = [u8; private_byte_count];
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::arch::x86_64) enum readonly_target {
+    private,
+    executable,
+}
+
+impl readonly_target {
+    pub(in crate::arch::x86_64) const fn sequence(self) -> u64 {
+        match self {
+            Self::private => protection_sequence,
+            Self::executable => executable_sequence,
+        }
+    }
+
+    pub(in crate::arch::x86_64) const fn protected_pages(self) -> u64 {
+        match self {
+            Self::private => readonly_pages,
+            Self::executable => 1,
+        }
+    }
+
+    pub(in crate::arch::x86_64) const fn image_bytes(self) -> usize {
+        match self {
+            Self::private => 6 * page_size as usize,
+            Self::executable => 2 * page_size as usize,
+        }
+    }
+}
 
 pub(in crate::arch::x86_64) enum readonly_sample<'a> {
-    capture(&'a mut image),
-    compare(&'a image, &'a mut [u8; 4096]),
+    capture(&'a mut [u8]),
+    compare(&'a [u8], &'a mut [u8; 4096]),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum image_paths {
+    private([[u64; 4]; 6]),
+    executable([[u64; 4]; 2]),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::arch::x86_64) struct loader_readonly_observation {
     pub base: u64,
     pub caller_root: u64,
-    pub candidate_root: u64,
-    pub paths: [[u64; 4]; 6],
+    pub candidate_root: Option<u64>,
+    paths: image_paths,
     pub digest: u64,
     pub correlation: [u64; 4],
+}
+
+impl loader_readonly_observation {
+    pub(in crate::arch::x86_64) fn paths(&self) -> &[[u64; 4]] {
+        match &self.paths {
+            image_paths::private(paths) => paths,
+            image_paths::executable(paths) => paths,
+        }
+    }
+
+    pub(in crate::arch::x86_64) fn target(&self) -> readonly_target {
+        match self.paths {
+            image_paths::private(_) => readonly_target::private,
+            image_paths::executable(_) => readonly_target::executable,
+        }
+    }
 }
 
 impl owned_execution_group<3> {
@@ -29,38 +77,37 @@ impl owned_execution_group<3> {
         allocator: &frame_allocator<'_>,
         context: lifetime_context<'_>,
         circles: &circle_table,
+        target: readonly_target,
         address: u64,
         sample: readonly_sample<'_>,
     ) -> Result<loader_readonly_observation, native_status> {
-        if !matches!(context.sequence, protection_sequence | retirement_sequence) {
+        if !(target.sequence()..=retirement_sequence).contains(&context.sequence) {
             return Err(native_status::invalid);
         }
         self.authenticated_overlay(allocator, &context, circles)?;
         let slot = self.loader_mapping.as_ref().unwrap();
         let write = slot.write.as_ref().ok_or(native_status::denied)?;
-        let (request, _) = write.zero_predecessor();
         let correlation = context.authorization.correlation_words();
-        if !write.precedes(context.sequence, correlation)
-            || request.base() != address
-            || request.byte_length() != private_byte_count as u64
-        {
+        if !write.precedes(context.sequence, correlation) {
             return Err(native_status::invalid);
         }
-        self.sample_private_image(
+        self.sample_readonly_image(
             allocator,
+            target,
             address,
             correlation,
-            context.sequence == retirement_sequence,
+            context.sequence > target.sequence(),
             sample,
         )
     }
 
-    // The caller, both grafts and the retained source are already authenticated
-    // under the pending call. Recheck the tree and physical span on every read.
+    // Authenticate all three owners on each walk. For the executable the
+    // original caller supplies DATA, while libc still has to be protected.
     #[inline(never)]
-    fn sample_private_image(
+    fn sample_readonly_image(
         &mut self,
         allocator: &frame_allocator<'_>,
+        target: readonly_target,
         address: u64,
         correlation: [u64; 4],
         protected: bool,
@@ -72,45 +119,77 @@ impl owned_execution_group<3> {
         let caller = self.launches[slot.caller_index].as_ref().unwrap().mapping();
         let view = composition(caller, slot, secondary.owner.mapping())
             .map_err(|_| native_status::denied)?;
-        // SAFETY: The actual caller and both candidates are inactive. All
-        // leases stay bound through inspection and use of the physical alias.
-        let paths =
-            unsafe { overlay.observe_private_write(view, allocator, &mut self.access, address) }
-                .map_err(|_| native_status::bad_copy)?;
-        let candidate = slot.owner.mapping();
-        let data = candidate.data_range(0).ok_or(native_status::denied)?;
-        let offset = address
-            .checked_sub(slot.creation.base())
-            .ok_or(native_status::invalid)?;
-        if offset
-            .checked_add(private_byte_count as u64)
-            .is_none_or(|end| end > data.length)
-        {
-            return Err(native_status::denied);
+        let (request, _) = slot
+            .write
+            .as_ref()
+            .ok_or(native_status::denied)?
+            .zero_predecessor();
+        // SAFETY: The independent veil root is active. The composed caller
+        // and both candidates stay inactive, leased and fenced against use.
+        let private = unsafe {
+            overlay.observe_private_write(view, allocator, &mut self.access, request.base())
         }
-        let start = data.base.checked_add(offset).ok_or(native_status::denied)?;
-        for (index, path) in paths.iter().enumerate() {
+        .map_err(|_| native_status::bad_copy)?;
+        let (paths, candidate_root, start) = match target {
+            readonly_target::private => {
+                let candidate = slot.owner.mapping();
+                let data = candidate.data_range(0).ok_or(native_status::denied)?;
+                let offset = address
+                    .checked_sub(slot.creation.base())
+                    .ok_or(native_status::invalid)?;
+                if request.base() != address
+                    || request.byte_length() != target.image_bytes() as u64
+                    || offset
+                        .checked_add(request.byte_length())
+                        .is_none_or(|end| end > data.length)
+                {
+                    return Err(native_status::denied);
+                }
+                let start = data.base.checked_add(offset).ok_or(native_status::denied)?;
+                let root = candidate.root_address().ok_or(native_status::denied)?;
+                (image_paths::private(private), Some(root), start)
+            }
+            readonly_target::executable => {
+                if private[..readonly_pages as usize]
+                    .iter()
+                    .any(|path| path[3] & paging::writable != 0)
+                {
+                    return Err(native_status::denied);
+                }
+                // SAFETY: The composition check just verified this caller's
+                // leases. The whole two-page DATA region must start here.
+                let paths = unsafe { caller.observe_caller_readonly(address, &mut self.access) }
+                    .map_err(|_| native_status::bad_copy)?;
+                (
+                    image_paths::executable(paths),
+                    None,
+                    paging::entry_address(paths[0][3]),
+                )
+            }
+        };
+        let mut observed = loader_readonly_observation {
+            base: address,
+            caller_root: slot.caller_root,
+            candidate_root,
+            paths,
+            digest: 0,
+            correlation,
+        };
+        for (index, path) in observed.paths().iter().enumerate() {
             let permissions = paging::effective_permissions_from_path(path);
             if !permissions.present
                 || !permissions.user
                 || permissions.executable
-                || permissions.writable != (!protected || index as u64 >= readonly_pages)
+                || permissions.writable != (!protected || index as u64 >= target.protected_pages())
                 || paging::entry_address(path[3]) != start + index as u64 * page_size
             {
                 return Err(native_status::denied);
             }
         }
-        // SAFETY: All six contiguous pages lie in the verified private DATA
+        // SAFETY: The complete contiguous span belongs to the verified DATA
         // lease. Only independent BSS buffers are used as destinations.
-        let digest = unsafe { sample.read(&mut self.access, start) }?;
-        Ok(loader_readonly_observation {
-            base: address,
-            caller_root: slot.caller_root,
-            candidate_root: candidate.root_address().ok_or(native_status::denied)?,
-            paths,
-            digest,
-            correlation,
-        })
+        observed.digest = unsafe { sample.read(&mut self.access, start, target.image_bytes()) }?;
+        Ok(observed)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -123,7 +202,7 @@ impl owned_execution_group<3> {
         binding: source_binding,
         incarnation: u64,
         prior: &loader_readonly_observation,
-        bytes: &image,
+        bytes: &[u8],
         scratch: &mut [u8; 4096],
     ) -> Result<loader_readonly_observation, native_status> {
         let before = self.inspect_loader_readonly(
@@ -133,10 +212,11 @@ impl owned_execution_group<3> {
                 scheduler: prepared.scheduler(),
                 authorization: prepared.authorization(),
                 binding,
-                sequence: protection_sequence,
+                sequence: prior.target().sequence(),
                 incarnation,
             },
             circles,
+            prior.target(),
             prior.base,
             readonly_sample::compare(bytes, scratch),
         )?;
@@ -156,7 +236,7 @@ impl owned_execution_group<3> {
         // No selection is possible until the complete transaction succeeds.
         // Any uncertain effect leaves the owner fenced and the leases intact.
         self.loader_mapping.as_mut().unwrap().resume = resume_phase::blocked;
-        let result = self.reduce_private_permissions(allocator, prior, bytes, scratch);
+        let result = self.reduce_image_permissions(allocator, prior, bytes, scratch);
         let after = match result {
             Ok(after) => after,
             Err(error) => {
@@ -184,40 +264,54 @@ impl owned_execution_group<3> {
     }
 
     #[inline(never)]
-    fn reduce_private_permissions(
+    fn reduce_image_permissions(
         &mut self,
         allocator: &frame_allocator<'_>,
         prior: &loader_readonly_observation,
-        bytes: &image,
+        bytes: &[u8],
         scratch: &mut [u8; 4096],
     ) -> Result<loader_readonly_observation, native_status> {
         let slot = self.loader_mapping.as_mut().unwrap();
-        let caller = self.launches[slot.caller_index].as_ref().unwrap().mapping();
-        let secondary = slot.anonymous.as_ref().unwrap();
-        let primary = slot.graft.as_mut().unwrap();
-        // SAFETY: The prepared reply holds the suspended caller. The independent
-        // veil root, sole BSP, IF-clear and no-PCID/no-global controls hold from
-        // authentication through the last readback. No alias or lease escapes.
-        let installed = unsafe {
-            primary.protect_readonly(
-                caller,
-                slot.owner.mapping(),
-                secondary.graft.as_ref().unwrap(),
-                secondary.owner.mapping(),
-                allocator,
-                &mut self.access,
-                prior.base,
-            )
-        }
-        .map_err(|_| native_status::bad_copy)?;
+        let launch = self.launches[slot.caller_index].as_mut().unwrap();
+        let installed = match prior.target() {
+            readonly_target::private => {
+                let secondary = slot.anonymous.as_ref().unwrap();
+                let primary = slot.graft.as_mut().unwrap();
+                // SAFETY: The prepared reply holds the suspended caller under
+                // the independent veil root with IF clear and NMI masked.
+                let paths = unsafe {
+                    primary.protect_readonly(
+                        launch.mapping(),
+                        slot.owner.mapping(),
+                        secondary.graft.as_ref().unwrap(),
+                        secondary.owner.mapping(),
+                        allocator,
+                        &mut self.access,
+                        prior.base,
+                    )
+                }
+                .map_err(|_| native_status::bad_copy)?;
+                image_paths::private(paths)
+            }
+            readonly_target::executable => {
+                // SAFETY: The same prepared reply fences all selection. The
+                // retained launch keeps its root, DATA and frames throughout.
+                let caller =
+                    unsafe { launch.committed_mapping_mut() }.map_err(|_| native_status::denied)?;
+                let paths = unsafe { caller.protect_caller_readonly(prior.base, &mut self.access) }
+                    .map_err(|_| native_status::bad_copy)?;
+                image_paths::executable(paths)
+            }
+        };
         // SAFETY: Flush all non-global translations before admission. No
         // asynchronous switch or user execution can intervene.
         unsafe { paging::write_cr3(paging::read_cr3()) };
         if !self.access.is_current() || !execute_controls_valid() {
             return Err(native_status::denied);
         }
-        let after = self.sample_private_image(
+        let after = self.sample_readonly_image(
             allocator,
+            prior.target(),
             prior.base,
             prior.correlation,
             true,
@@ -229,8 +323,14 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::denied);
         }
-        for (index, (mut old, new)) in prior.paths.into_iter().zip(after.paths).enumerate() {
-            if (index as u64) < readonly_pages {
+        for (index, (mut old, new)) in prior
+            .paths()
+            .iter()
+            .copied()
+            .zip(after.paths().iter().copied())
+            .enumerate()
+        {
+            if (index as u64) < prior.target().protected_pages() {
                 old[3] &= !paging::writable;
             }
             if old != new {
@@ -239,17 +339,88 @@ impl owned_execution_group<3> {
         }
         Ok(after)
     }
+
+    /// Restore the original caller leaf before its original-tree check.
+    ///
+    /// # Safety
+    /// All tasks are irrevocably terminal on the independent bootstrap root.
+    /// The anonymous graft has already been detached. Keep the remaining
+    /// owners fenced on every error and through primary withdrawal.
+    #[inline(never)]
+    pub(in crate::arch::x86_64) unsafe fn withdraw_loader_executable_readonly(
+        &mut self,
+        allocator: &frame_allocator<'_>,
+        terminal: &loader_readonly_observation,
+    ) -> Result<[[u64; 4]; 2], native_status> {
+        let image_paths::executable(mut expected) = terminal.paths else {
+            return Err(native_status::invalid);
+        };
+        if !self.anonymous_terminal_context() {
+            return Err(native_status::denied);
+        }
+        let slot = self.loader_mapping.as_mut().ok_or(native_status::denied)?;
+        if slot.anonymous.is_some()
+            || !slot.resume_committed()
+            || slot.caller_root != terminal.caller_root
+            || allocator.accounting() != slot.live
+        {
+            return Err(native_status::denied);
+        }
+        slot.resume = resume_phase::revoked;
+        let primary = slot.graft.as_ref().ok_or(native_status::denied)?;
+        let candidate = slot.owner.mapping();
+        let launch = self.launches[slot.caller_index]
+            .as_mut()
+            .ok_or(native_status::denied)?;
+        // SAFETY: The committed launch remains inactive under the independent
+        // bootstrap alias. No task or continuation may be selected again.
+        let caller =
+            unsafe { launch.committed_mapping_mut() }.map_err(|_| native_status::denied)?;
+        if unsafe { primary.verify_hardware_use(caller, candidate, allocator, &mut self.access) }
+            != Ok(terminal.caller_root)
+            || unsafe { caller.observe_caller_readonly(terminal.base, &mut self.access) }
+                != Ok(expected)
+        {
+            return Err(native_status::bad_copy);
+        }
+        expected[0][3] |= paging::writable;
+        // SAFETY: The verified terminal leaf belongs to this fenced caller.
+        // Restore only W and flush non-global translations before rechecking.
+        let restored = unsafe { caller.withdraw_caller_readonly(terminal.base, &mut self.access) }
+            .map_err(|_| native_status::bad_copy)?;
+        unsafe { paging::write_cr3(paging::read_cr3()) };
+        if restored != expected
+            || !self.access.is_current()
+            || !execute_controls_valid()
+            || unsafe {
+                primary.verify_hardware_use(caller, candidate, allocator, &mut self.access)
+            } != Ok(terminal.caller_root)
+            || unsafe { caller.observe_caller_readonly(terminal.base, &mut self.access) }
+                != Ok(expected)
+        {
+            return Err(native_status::bad_copy);
+        }
+        Ok(restored)
+    }
 }
 
 impl readonly_sample<'_> {
     /// # Safety
-    /// All six pages belong to the authenticated inactive DATA lease.
+    /// All pages in the exact span belong to the authenticated inactive DATA lease.
     /// Neither buffer aliases the physical source or another active reader.
     unsafe fn read(
         self,
         access: &mut bootstrap_physical_access_group<3>,
         start: u64,
+        length: usize,
     ) -> Result<u64, native_status> {
+        let supplied = match &self {
+            Self::capture(bytes) => bytes.len(),
+            Self::compare(bytes, _) => bytes.len(),
+        };
+        if supplied != length {
+            return Err(native_status::invalid);
+        }
         let mut digest = 0xcbf29ce484222325u64;
         let mut read_page = |index: usize, page: &mut [u8]| {
             let range = physical_range::new(start + index as u64 * page_size, page_size);

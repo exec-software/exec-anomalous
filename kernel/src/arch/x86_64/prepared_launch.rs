@@ -345,7 +345,11 @@ impl prepared_launch {
     /// The caller must retain complete privileged residency and access, borrow
     /// this mapping through every active root/continuation, and restore and
     /// withdraw them before ending that borrow. It may validate or activate the
-    /// mapping but must not replace, rebuild, clean, or change its payload.
+    /// mapping. The loader may also reduce one caller leaf under an exclusive
+    /// held reply, restoring it only after irrevocable caller retirement. Both
+    /// changes require an independent active root, authenticated leases and
+    /// translation invalidation. No replacement, rebuild, cleanup or payload
+    /// change is permitted through this borrow.
     pub(super) unsafe fn committed_mapping_mut(
         &mut self,
     ) -> Result<&mut staged_mapping, launch_error> {

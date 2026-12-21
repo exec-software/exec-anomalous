@@ -405,7 +405,8 @@ impl runtime {
                 self.head.terminal_allowed(self.sequence) && current == self.head.next_correlation
             }
             17 => self.unavailable_successor(),
-            18 => self.readonly_successor(),
+            18 => self.readonly_successor(relro::target::private),
+            19 => self.readonly_successor(relro::target::executable),
             _ => false,
         }
     }
@@ -421,6 +422,7 @@ impl runtime {
             16 => (head_observation::sequence, 935, 31),
             17 => (unavailable_sequence, 939, 33),
             18 => (relro::sequence, 948, 35),
+            19 => (relro::executable_sequence, 957, 37),
             _ => return true,
         };
         self.raw_calls == last + 1

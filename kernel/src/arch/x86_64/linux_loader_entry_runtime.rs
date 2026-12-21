@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 18;
+const last_scenario: u64 = 19;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
 const completion_status: u64 = 0x4c45;
@@ -224,8 +224,8 @@ struct runtime {
     fs: fs_observation,
     tid: tid_observation,
     head: head_observation,
-    relro: relro::observation,
-    private_image: [u8; relro::private_byte_count],
+    relro: relro::observations,
+    readonly_images: relro::images,
     execute_bytes: [u8; 96],
     file_binding: source_binding,
     file_copy: file_copy_observation,
@@ -1241,8 +1241,10 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario == 18 && self.sequence >= relro::sequence {
-            self.relro.completion_rejections += 1;
+        if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
+            self.relro.executable.completion_rejections += 1;
+        } else if self.scenario >= 18 && self.sequence >= relro::sequence {
+            self.relro.private.completion_rejections += 1;
         } else if self.scenario >= 16 && self.sequence >= head_observation::sequence {
             self.head.completion_rejections += 1;
         } else if self.scenario >= 15 && self.sequence >= tid_observation::sequence {
@@ -1367,8 +1369,8 @@ impl runtime {
         let unavailable_reply = value.data == 0
             && self.scenario >= 17
             && self.sequence == registration::unavailable_sequence;
-        let readonly_reply =
-            value.data == 0 && self.scenario == 18 && self.sequence == relro::sequence;
+        let readonly_target = relro::target_for(self.scenario, self.sequence);
+        let readonly_reply = value.data == 0 && readonly_target.is_some();
         if matches!(self.scenario, 12..=last_scenario)
             && self.sequence >= 16
             && if close_reply {
@@ -1382,7 +1384,7 @@ impl runtime {
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
             } else if readonly_reply {
-                !self.inspect_readonly_reply(value.source_index)
+                !self.inspect_readonly_reply(readonly_target.unwrap(), value.source_index)
             } else if unavailable_reply {
                 staged || !self.inspect_unavailable_reply(value.source_index)
             } else if head_reply {
@@ -1525,8 +1527,11 @@ impl runtime {
             if matches!(self.scenario, 14..=last_scenario) {
                 self.capture_fs_terminal();
             }
-            if self.scenario == 18 {
-                self.retire_readonly();
+            if self.scenario >= 18 {
+                self.retire_readonly(relro::target::private);
+            }
+            if self.scenario >= 19 {
+                self.retire_readonly(relro::target::executable);
             }
             if self.scenario >= 15 {
                 self.retire_registrations();
@@ -1561,7 +1566,11 @@ impl runtime {
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
-            || (readonly_reply && !self.relro.matches(prepared.authorization()))
+            || (readonly_reply
+                && !self
+                    .relro
+                    .get(readonly_target.unwrap())
+                    .matches(prepared.authorization()))
             || (unavailable_reply
                 && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
@@ -1583,7 +1592,9 @@ impl runtime {
         // The complete destination readback uses the same admission. No new
         // fallible authority operation follows its first write.
         if readonly_reply {
-            self.relro.after = Some(
+            let target = readonly_target.unwrap();
+            let observed = self.relro.get_mut(target);
+            observed.after = Some(
                 memory::with_frame_allocator(|allocator| {
                     self.execution.complete_loader_readonly(
                         allocator,
@@ -1591,8 +1602,8 @@ impl runtime {
                         &self.circles,
                         self.file_binding,
                         self.incarnation,
-                        self.relro.before(),
-                        &self.private_image,
+                        observed.before(),
+                        self.readonly_images.buffer(target),
                         &mut self.copy_scratch,
                     )
                 })
@@ -1856,8 +1867,9 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
-        ptr::addr_of_mut!((*pointer).relro).write(relro::observation::default());
-        ptr::write_bytes(ptr::addr_of_mut!((*pointer).private_image), 0, 1);
+        ptr::addr_of_mut!((*pointer).relro)
+            .write(relro::observations::new(plan.regions[3].virtual_address));
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).readonly_images), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).execute_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_correlations), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).fault_frame), 0, 1);
@@ -2253,6 +2265,7 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     state.inspect_execute_terminal(allocator);
     state.inspect_write_terminal(allocator);
     state.inspect_zero_terminal(allocator);
+    state.withdraw_executable_readonly(allocator);
     // SAFETY: Bootstrap continuation proves all tasks and translations are
     // quiescent before runtime leases or the execution alias may be released.
     if state.execution.has_loader_mapping() {
@@ -2479,8 +2492,8 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if state.scenario == 18 && state.last_committed == relro::sequence {
-            if !state.readonly_successor() {
+        } else if let Some(target) = relro::target_for(state.scenario, state.last_committed) {
+            if !state.readonly_successor(target) {
                 fail("loader_readonly_next");
             }
         } else if state.scenario >= 17 && state.last_committed == registration::unavailable_sequence
@@ -2669,7 +2682,13 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
         anomalous_veil_protocol::readonly_stage::caller_readonly_stage_operation
             if state.selected == 2 && state.started[2] =>
         {
-            reply = state.readonly_stage(value);
+            reply = state.readonly_stage(relro::target::private, value);
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_executable_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(relro::target::executable, value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -3092,7 +3111,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
                 || (scenario >= 15 && boundary.sequence == tid_observation::sequence)
                 || (scenario >= 16 && boundary.sequence == head_observation::sequence)
                 || (scenario >= 17 && boundary.sequence == registration::unavailable_sequence)
-                || (scenario == 18 && boundary.sequence == relro::sequence)
+                || relro::target_for(scenario, boundary.sequence).is_some()
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {

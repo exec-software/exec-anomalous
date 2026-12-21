@@ -2,7 +2,10 @@
 //! Retain the exact physical frames and all prior Accessed/Dirty evidence.
 
 use super::*;
-use anomalous_veil_protocol::{loader_relro_policy::protect_readonly, request_size};
+use anomalous_veil_protocol::{
+    loader_relro_policy::{protect_executable, protect_readonly},
+    request_size,
+};
 use zero::{physical_frame, words};
 
 pub(super) const event: &str = "kernel.linux_loader_entry_test.relro";
@@ -72,41 +75,83 @@ fn verify_paths(
     )
 }
 
-pub(super) fn verify(
+pub(super) enum protection {
+    libc,
+    executable,
+}
+
+struct geometry {
+    event: &'static str,
+    sequence: u64,
+    next_sequence: u64,
+    base: u64,
+    protected_pages: usize,
+    pages: usize,
+}
+
+pub(super) fn verify_reply(
+    target: protection,
     record: &structured_record,
     original: &structured_record,
-    anonymous: &structured_record,
     flow: &flow,
     scenario: u64,
 ) -> Result<(), String> {
-    let numbers = [
-        ("sequence", sequence),
-        ("next_sequence", next_sequence),
-        ("base", base),
-        ("byte_length", protected_pages as u64 * memory_frame_size),
+    let proof = match target {
+        protection::libc => geometry {
+            event,
+            sequence,
+            next_sequence,
+            base,
+            protected_pages,
+            pages,
+        },
+        protection::executable => geometry {
+            event: executable_relro::event,
+            sequence: executable_relro::sequence,
+            next_sequence: executable_relro::next_sequence,
+            base: executable_relro::base,
+            protected_pages: 1,
+            pages: 2,
+        },
+    };
+    let mut numbers = vec![
+        ("sequence", proof.sequence),
+        ("next_sequence", proof.next_sequence),
+        ("base", proof.base),
+        (
+            "byte_length",
+            proof.protected_pages as u64 * memory_frame_size,
+        ),
         (
             "caller_root",
             required_number(original, write::event, "caller_root")?,
         ),
-        (
-            "candidate_root",
-            required_number(original, write::event, "candidate_root")?,
-        ),
         ("fs_base", tls::fs_base),
         ("result_bits", 0),
-        ("protected_pages", protected_pages as u64),
-        ("writable_pages", (pages - protected_pages) as u64),
+        ("protected_pages", proof.protected_pages as u64),
+        (
+            "writable_pages",
+            (proof.pages - proof.protected_pages) as u64,
+        ),
         ("stage_attempts", 3),
         ("stage_rejections", 2),
         ("completion_rejections", 2),
-        ("verified_bytes", pages as u64 * memory_frame_size),
+        ("verified_bytes", proof.pages as u64 * memory_frame_size),
         ("invalidations", 1),
     ];
-    let flags = ["committed", "bytes_preserved", "mapping_released"];
+    let mut flags = vec!["committed", "bytes_preserved", "mapping_released"];
+    if matches!(target, protection::libc) {
+        numbers.push((
+            "candidate_root",
+            required_number(original, write::event, "candidate_root")?,
+        ));
+    } else {
+        flags.push("restored");
+    }
     let fields = numbers
         .iter()
         .map(|(field, _)| *field)
-        .chain(flags)
+        .chain(flags.iter().copied())
         .chain([
             "before_fnv64",
             "after_fnv64",
@@ -120,36 +165,40 @@ pub(super) fn verify(
             "paths_after_hex",
             "paths_terminal_hex",
         ])
+        .chain(matches!(target, protection::executable).then_some("paths_restored_hex"))
         .collect::<Vec<_>>();
-    require_control_header(record, event, &fields)?;
+    require_control_header(record, proof.event, &fields)?;
     for (field, expected) in numbers {
-        require_number(record, event, field, expected)?;
+        require_number(record, proof.event, field, expected)?;
     }
     for field in flags {
-        require_bool(record, event, field, true)?;
+        require_bool(record, proof.event, field, true)?;
     }
-    let digest = required_number(record, event, "before_fnv64")?;
-    require_number(record, event, "after_fnv64", digest)?;
-    require_number(record, event, "terminal_fnv64", digest)?;
+    let digest = required_number(record, proof.event, "before_fnv64")?;
+    require_number(record, proof.event, "after_fnv64", digest)?;
+    require_number(record, proof.event, "terminal_fnv64", digest)?;
     check(
-        flow.raw_calls() == 12 + mapping_extensions(scenario) && flow.pending_after(sequence),
+        flow.raw_calls() == 12 + mapping_extensions(scenario) && flow.pending_after(proof.sequence),
         "RELRO requires a committed reply and the actual successor",
     )?;
-    let previous = &flow.replies[rseq::sequence as usize - 1];
+    let previous = &flow.replies[proof.sequence as usize - 2];
     let acknowledged = required_number(previous, events[10], "sequence")?;
-    let boundary = &flow.boundaries[sequence as usize - 1];
+    let boundary = &flow.boundaries[proof.sequence as usize - 1];
     let request = boundary_invocation(boundary)?;
     check(
-        protect_readonly(request, acknowledged) == Some(base)
-            && decode_hex(record, event, "request_hex", request_size)? == request.encode(),
-        "RELRO did not retain the exact mprotect request after the rseq refusal",
+        match target {
+            protection::libc => protect_readonly(request, acknowledged),
+            protection::executable => protect_executable(request, acknowledged),
+        } == Some(proof.base)
+            && decode_hex(record, proof.event, "request_hex", request_size)? == request.encode(),
+        "RELRO did not retain the exact acknowledged mprotect request",
     )?;
     check(
-        words::<10>(record, event, "service_before_hex")?
+        words::<10>(record, proof.event, "service_before_hex")?
             == [
                 u64::from_le_bytes(*b"ANFSPR01"),
                 scenario,
-                sequence,
+                proof.sequence,
                 acknowledged,
                 close::sequence,
                 0,
@@ -161,19 +210,35 @@ pub(super) fn verify(
         "RELRO did not preserve the closed file service state",
     )?;
     let prior = words::<4>(previous, events[10], "correlation_hex")?;
-    let current = words::<4>(record, event, "correlation_hex")?;
-    let next = words::<4>(record, event, "next_correlation_hex")?;
-    let reply = &flow.replies[sequence as usize - 1];
+    let current = words::<4>(record, proof.event, "correlation_hex")?;
+    let next = words::<4>(record, proof.event, "next_correlation_hex")?;
+    let reply = &flow.replies[proof.sequence as usize - 1];
     check(
-        words::<4>(record, event, "previous_correlation_hex")? == prior
+        words::<4>(record, proof.event, "previous_correlation_hex")? == prior
             && words::<4>(reply, events[10], "correlation_hex")? == current
             && close::follows(prior, current)
             && close::follows(current, next),
-        "RELRO lacks the fresh scheduler correlation following the rseq refusal",
+        "RELRO lacks a fresh scheduler correlation after the prior reply",
     )?;
+    Ok(())
+}
+
+pub(super) fn verify(
+    record: &structured_record,
+    original: &structured_record,
+    anonymous: &structured_record,
+    flow: &flow,
+    scenario: u64,
+) -> Result<(), String> {
+    verify_reply(protection::libc, record, original, flow, scenario)?;
     verify_paths(record, original, anonymous)?;
     let successor = &flow.boundaries[next_sequence as usize - 1];
-    require_bool(successor, events[9], "returned_to_caller", false)?;
+    require_bool(
+        successor,
+        events[9],
+        "returned_to_caller",
+        flow.raw_calls() > next_sequence,
+    )?;
     require_number(successor, events[9], "fs_base", tls::fs_base)?;
     let pending = boundary_invocation(successor)?;
     check(
