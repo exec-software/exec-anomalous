@@ -199,12 +199,15 @@ impl anonymous_graft {
         installed: bool,
     ) -> Result<u64, graft_error> {
         let edge = self.verify_identity(owners)?;
-        // SAFETY: The primary candidate stays retained and no pending mutation
-        // can coexist with another published edge under this admission model.
+        // Only withdrawal of an admitted sibling may encounter an interrupted
+        // reduction of the primary's private write permissions. Selection and
+        // copies must always see the complete, confirmed primary.
+        let withdrawing = self.admitted && self.phase == graft_phase::uncertain;
+        // SAFETY: Both owned candidates remain held throughout this full walk.
         unsafe {
             owners
                 .primary
-                .verify_candidate(owners.primary_mapping, memory, false)
+                .verify_candidate(owners.primary_mapping, memory, withdrawing)
         }?;
         let candidate = owners.anonymous;
         candidate

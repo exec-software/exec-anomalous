@@ -10,7 +10,7 @@ pub(super) const enosys: u64 = (-38i64) as u64;
 
 pub(super) fn verify(robust_list: &structured_record, flow: &flow) -> Result<(), String> {
     check(
-        flow.raw_calls() == next_sequence && flow.replies.len() as u64 == sequence,
+        flow.pending_after(sequence),
         "rseq refusal lacks a reply and a pending successor",
     )?;
     // An unanswered boundary uses the same result bits. Require the ordinary
@@ -26,14 +26,19 @@ pub(super) fn verify(robust_list: &structured_record, flow: &flow) -> Result<(),
     )?;
     require_bool(boundary, events[9], "returned_to_caller", true)?;
     require_number(reply, events[10], "result_bits", enosys)?;
-    let pending = &flow.boundaries[next_sequence as usize - 1];
-    require_bool(pending, events[9], "returned_to_caller", false)?;
-    require_number(pending, events[9], "fs_base", tls::fs_base)?;
-    let request = boundary_invocation(pending)?;
+    let successor = &flow.boundaries[next_sequence as usize - 1];
+    require_bool(
+        successor,
+        events[9],
+        "returned_to_caller",
+        flow.raw_calls() > next_sequence,
+    )?;
+    require_number(successor, events[9], "fs_base", tls::fs_base)?;
+    let request = boundary_invocation(successor)?;
     check(
         request.sequence() == next_sequence
             && request.number() == 10
             && request.arguments() == [0x1_0020_0000, 0x4000, 1, 0x6003_9aa0, 0x6003_9aa0, 0],
-        "pending mprotect invocation differs from the observed loader registers",
+        "mprotect invocation differs from the observed loader registers",
     )
 }

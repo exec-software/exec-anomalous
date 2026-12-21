@@ -1,4 +1,4 @@
-//! Independent physical oracle for eighteen bounded loader lifetimes.
+//! Independent physical oracle for nineteen bounded loader lifetimes.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
@@ -9,6 +9,7 @@ mod close;
 mod execute;
 mod owned_rw;
 mod registration;
+mod relro;
 mod retained_reply;
 mod robust_list;
 mod rseq;
@@ -18,7 +19,7 @@ mod write;
 mod zero;
 
 const boundary_limit: usize = 32;
-const last_scenario: u64 = 17;
+const last_scenario: u64 = 18;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -295,7 +296,7 @@ fn mapping_extensions(scenario: u64) -> u64 {
 impl flow {
     fn pending_after(&self, sequence: u64) -> bool {
         let raw = self.raw_calls();
-        (sequence + 1..=rseq::next_sequence).contains(&raw) && self.replies.len() as u64 == raw - 1
+        (sequence + 1..=relro::next_sequence).contains(&raw) && self.replies.len() as u64 == raw - 1
     }
 
     fn raw_calls(&self) -> u64 {
@@ -323,12 +324,12 @@ fn verify_lifetimes(
 ) -> Result<run_evidence, String> {
     check(
         transcript.len() <= transcript_byte_limit,
-        "loader transcript exceeds 832 KiB proof budget",
+        "loader transcript exceeds 896 KiB proof budget",
     )?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 768,
+            line.len() <= line_limit && records.len() < 832,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -444,6 +445,10 @@ fn verify_mapping_extensions(
     robust_list::verify(&robust_list, &tid, &owned, flow, scenario)?;
     if scenario >= 17 {
         rseq::verify(&robust_list, flow)?;
+    }
+    if scenario >= 18 {
+        let protected = take(relro::event)?;
+        relro::verify(&protected, &writable, &owned, flow, scenario)?;
     }
     Ok(())
 }
@@ -623,7 +628,7 @@ fn verify_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && matches!(sequence, 16..=rseq::sequence) {
+            if scenario >= 12 && matches!(sequence, 16..=relro::sequence) {
                 require_number(&reply, events[10], "copy_bytes", 0)?;
             }
             copied = pathname(&reply, &boundary, plan, source, sequence)?;
@@ -675,6 +680,8 @@ fn verify_flow(
                 require_number(&boundary, events[9], "result_bits", 0)?;
             } else if scenario >= 17 && sequence == rseq::sequence {
                 require_number(&boundary, events[9], "result_bits", rseq::enosys)?;
+            } else if scenario >= 18 && sequence == relro::sequence {
+                require_number(&boundary, events[9], "result_bits", 0)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -1354,7 +1361,8 @@ fn verify_passed(
         + u64::from(scenario >= 14)
         + u64::from(scenario >= 15)
         + u64::from(scenario >= 16)
-        + u64::from(scenario >= 17);
+        + u64::from(scenario >= 17)
+        + u64::from(scenario >= 18);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1386,6 +1394,7 @@ fn verify_passed(
     // Scenarios 15 and 16 repeat those counts for the TID and robust list.
     // Scenario 17 adds one context recheck to the ordinary request, completion
     // and query counts. Its scalar rseq refusal has no staging or copy calls.
+    // Scenario 18 adds a recheck, three stage calls and two refused completions.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1410,7 +1419,8 @@ fn verify_passed(
         + 4 * u64::from(scenario >= 13)
         + 5 * u64::from(scenario >= 14)
         + 5 * u64::from(scenario >= 15)
-        + 5 * u64::from(scenario >= 16);
+        + 5 * u64::from(scenario >= 16)
+        + 5 * u64::from(scenario >= 18);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -3149,6 +3159,7 @@ mod tests {
     mod close_tests;
     mod execute_tests;
     mod owned_rw_tests;
+    mod relro_tests;
     mod retained_reply_tests;
     mod robust_list_tests;
     mod rseq_tests;

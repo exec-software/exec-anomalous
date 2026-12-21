@@ -59,6 +59,7 @@ fn verify_backing(
     closed: &structured_record,
     zero: &structured_record,
     writable: &structured_record,
+    readonly_prefix: bool,
 ) -> Result<(), String> {
     let table = required_number(record, event, "table_base")?;
     let data = required_number(record, event, "data_base")?;
@@ -107,6 +108,7 @@ fn verify_backing(
         words::<24>(closed, close::event, "paths_before_hex")?,
         prior_ready,
         prior_terminal,
+        readonly_prefix,
     )?;
     let installed = (table + 2 * page) | table_flags;
     require_number(record, event, "installed_entry", installed)?;
@@ -318,5 +320,11 @@ pub(super) fn verify(
         "terminal anonymous byte witness is inconsistent with its lease",
     )?;
     verify_extent(flow, plan)?;
-    verify_backing(record, closed, zero, writable)
+    verify_backing(
+        record,
+        closed,
+        zero,
+        writable,
+        flow.raw_calls() > relro::sequence,
+    )
 }

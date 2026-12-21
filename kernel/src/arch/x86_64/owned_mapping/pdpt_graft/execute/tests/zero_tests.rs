@@ -6,6 +6,8 @@ use crate::arch::x86_64::owned_source::source_memory;
 use anomalous_veil_protocol::source_mapping_write::source_mapping_write_request;
 use anomalous_veil_protocol::source_mapping_zero::source_mapping_zero_request;
 
+mod readonly_tests;
+
 const original_pages: u64 = 520;
 const virtual_pages: u64 = 531;
 const first_write: u64 = 512;
@@ -156,7 +158,7 @@ fn exercise_zero(
     run: impl FnOnce(
         &staged_mapping,
         &staged_mapping,
-        &frame_allocator<'_>,
+        &mut frame_allocator<'_>,
         &mut memory,
         &mut pdpt_graft,
         &zero_backing_leases,
@@ -348,7 +350,7 @@ fn exercise_zero(
         run(
             &caller,
             &candidate,
-            &allocator,
+            &mut allocator,
             &mut memory,
             &mut graft,
             &backing,
@@ -375,6 +377,7 @@ fn exercise_zero(
     assert_eq!(allocator.accounting(), baseline);
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_replacement_fences_ready_and_routes_old_fresh_and_formerly_absent_pages() {
     exercise_zero(|caller, candidate, allocator, memory, graft, backing| {
@@ -510,6 +513,7 @@ fn zero_replacement_fences_ready_and_routes_old_fresh_and_formerly_absent_pages(
     });
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_each_uncertain_store_checks_exact_prefix_and_terminal_leaf() {
     for position in 0..zero_pages as usize {
@@ -578,6 +582,7 @@ fn zero_each_uncertain_store_checks_exact_prefix_and_terminal_leaf() {
     }
 }
 
+#[cfg(feature = "source_mapping_zero_test")]
 #[test]
 fn zero_uncertain_parent_publication_retains_fresh_leaves_until_terminal_scrub() {
     for failure in [

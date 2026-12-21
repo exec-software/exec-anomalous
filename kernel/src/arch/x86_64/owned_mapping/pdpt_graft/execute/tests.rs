@@ -1,7 +1,10 @@
 extern crate std;
 
 mod write_tests;
-#[cfg(feature = "source_mapping_zero_test")]
+#[cfg(any(
+    feature = "source_mapping_zero_test",
+    not(feature = "source_mapping_execute_test")
+))]
 mod zero_tests;
 
 use super::*;

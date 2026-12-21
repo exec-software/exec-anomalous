@@ -5,17 +5,19 @@ use zero::words;
 
 const scenario: u64 = 17;
 
-fn fixture() -> (
-    Vec<structured_record>,
-    [u64; plan_word_count],
-    Vec<u8>,
-    Vec<u8>,
-) {
-    let (mut records, plan, source, file) = robust_list_tests::fixture();
-    let start = position(&records, 16, events[8], None);
+/// Preserve all prior lifetimes, including each suspended predecessor.
+pub(super) fn extend_lane(
+    records: &[structured_record],
+    next_lane: u64,
+    pending: u64,
+    added_calls: u64,
+    queries: u64,
+) -> Vec<structured_record> {
+    let previous = pending - 1;
+    let start = position(records, next_lane - 1, events[8], None);
     let mut lane = records[start..].to_vec();
     for row in &mut lane {
-        number(row, "scenario", scenario);
+        number(row, "scenario", next_lane);
     }
     for field in ["incarnation", "caller_generation", "veil_generation"] {
         let previous = required_number(&lane[0], events[8], field).unwrap();
@@ -28,11 +30,55 @@ fn fixture() -> (
         tid::event,
         robust_list::event,
     ] {
-        let at = position(&lane, scenario, name, None);
+        let at = position(&lane, next_lane, name, None);
         let mut report = words::<10>(&lane[at], name, "service_before_hex").unwrap();
-        report[1] = scenario;
+        report[1] = next_lane;
         string(&mut lane[at], "service_before_hex", &word_hex(&report));
     }
+    let service = position(&lane, next_lane, service_event, None);
+    number(&mut lane[service], "active_request_sequence", pending);
+    number(&mut lane[service], "acknowledged_sequence", previous);
+    let magic = u64::from_le_bytes(*b"ANFSPR01");
+    string(
+        &mut lane[service],
+        "report_hex",
+        &word_hex(&[
+            magic,
+            next_lane,
+            pending,
+            previous,
+            16,
+            0,
+            0,
+            0,
+            u64::MAX,
+            0,
+        ]),
+    );
+    let containment = position(&lane, next_lane, containment_event, None);
+    number(&mut lane[containment], "pending_sequence", pending);
+    number(&mut lane[containment], "last_committed_sequence", previous);
+    let passed = position(&lane, next_lane, events[18], None);
+    let native = required_number(&lane[passed], events[18], "native_calls").unwrap();
+    for (field, value) in [
+        ("raw_calls", pending),
+        ("caller_returns", previous),
+        ("native_calls", native + added_calls),
+        ("context_queries", queries),
+    ] {
+        number(&mut lane[passed], field, value);
+    }
+    lane
+}
+
+pub(super) fn fixture() -> (
+    Vec<structured_record>,
+    [u64; plan_word_count],
+    Vec<u8>,
+    Vec<u8>,
+) {
+    let (mut records, plan, source, file) = robust_list_tests::fixture();
+    let mut lane = extend_lane(&records, scenario, 22, 4, 33);
     let prior = &lane[position(&lane, scenario, robust_list::event, None)];
     let correlation = words::<4>(prior, robust_list::event, "next_correlation_hex").unwrap();
     let at = position(&lane, scenario, events[9], Some(21));
@@ -67,28 +113,6 @@ fn fixture() -> (
     number(&mut operations[2], "fs_base", tls::fs_base);
     lane.splice(at..at + 2, operations);
 
-    let service = position(&lane, scenario, service_event, None);
-    number(&mut lane[service], "active_request_sequence", 22);
-    number(&mut lane[service], "acknowledged_sequence", 21);
-    let magic = u64::from_le_bytes(*b"ANFSPR01");
-    string(
-        &mut lane[service],
-        "report_hex",
-        &word_hex(&[magic, scenario, 22, 21, 16, 0, 0, 0, u64::MAX, 0]),
-    );
-    let containment = position(&lane, scenario, containment_event, None);
-    number(&mut lane[containment], "pending_sequence", 22);
-    number(&mut lane[containment], "last_committed_sequence", 21);
-    let passed = position(&lane, scenario, events[18], None);
-    let native = required_number(&lane[passed], events[18], "native_calls").unwrap();
-    for (field, value) in [
-        ("raw_calls", 22),
-        ("caller_returns", 21),
-        ("native_calls", native + 4),
-        ("context_queries", 33),
-    ] {
-        number(&mut lane[passed], field, value);
-    }
     records.extend(lane);
     (records, plan, source, file)
 }
@@ -98,7 +122,7 @@ fn rseq_refusal_resumes_the_loader_exactly_once() {
     let (mut records, plan, source, file) = fixture();
     assert_eq!(records.len(), 748);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 18)
     };
     verify(&records).unwrap();
     assert!(verify(&records[..position(&records, scenario, events[8], None)]).is_err());
