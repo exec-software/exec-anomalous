@@ -8,7 +8,23 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current integration — Antimatter Next on the native ABI
+## Current handoff — native conversation baseline to Linux ELF
+
+Use the original reader plus the fixed two-turn replay as the native
+baseline. Both QEMU engines matched on the ordinary kernel and the
+three-page replay also matched at the full 3 MiB resident limit.
+The stock Linux service returned the same 25 successful replies.
+Its HTTP errors have different bodies. Keep the transport check
+separate from exact application parity.
+
+The [loader checkpoint](#paused-linux-elf-checkpoint--task-id-registration)
+is ready to resume at request 20. Continue from the current public
+source tree with the native baseline intact. The earlier loader branch
+identifies the checkpoint before the native work.
+[ADR 0201](../../docs/adr/0201-freeze-antimatter-conversation-comparisons.md) ·
+[Comparison log](../Development/2026-12-21%20Antimatter%20Comparison%20Baseline%20Log.md)
+
+## Native integration — Antimatter Next on the native ABI
 
 [ADR 0131](../../docs/adr/0131-prioritize-native-antimatter-next.md)
 selects Antimatter Next as the first native application milestone. Build the
@@ -477,7 +493,7 @@ See the [Choice Record Fields Log](../Development/2026-12-02%20Choice%20Record%2
 
 ## Paused Linux ELF checkpoint — task ID registration
 
-Resume the Linux backend from `codex/linux-loader-tid-reply` at
+The Linux backend checkpoint on `codex/linux-loader-tid-reply` is
 `92599dcdf9720e95fe0031102ce71abbc8e5275c`. The pinned
 `/usr/bin/true` interpreter has received 19 replies. Request 20 is
 x86-64 syscall 273, `set_robust_list(0x140001460, 24)`, at
