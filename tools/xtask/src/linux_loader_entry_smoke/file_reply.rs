@@ -25,7 +25,8 @@ mod write;
 mod zero;
 
 const boundary_limit: usize = 32;
-const last_scenario: u64 = 21;
+const stack_scenario: u64 = 21;
+const last_scenario: u64 = 22;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -302,8 +303,11 @@ fn mapping_extensions(scenario: u64) -> u64 {
 impl flow {
     fn pending_after(&self, sequence: u64) -> bool {
         let raw = self.raw_calls();
-        (sequence + 1..=stack_limit::next_sequence).contains(&raw)
-            && self.replies.len() as u64 == raw - 1
+        let last_call = match self.profile {
+            program_profile::true_program => stack_limit::next_sequence,
+            program_profile::echo => echo::last_call,
+        };
+        (sequence + 1..=last_call).contains(&raw) && self.replies.len() as u64 == raw - 1
     }
 
     fn raw_calls(&self) -> u64 {
@@ -318,7 +322,7 @@ pub(super) fn verify(
     file: &[u8],
     faults: [u64; 2],
 ) -> Result<run_evidence, String> {
-    verify_lifetimes(transcript, plan, source, file, faults, last_scenario + 1)
+    verify_lifetimes(transcript, plan, source, file, faults, stack_scenario + 1)
 }
 
 pub(super) fn verify_echo(
@@ -328,7 +332,7 @@ pub(super) fn verify_echo(
     file: &[u8],
     faults: [u64; 2],
 ) -> Result<run_evidence, String> {
-    // Select the standalone lifetime out of band. Neither a missing true
+    // Select the echo lifetimes out of band. Neither a missing true
     // prefix nor a transcript-provided flag can switch the program profile.
     verify_for(
         transcript,
@@ -337,7 +341,7 @@ pub(super) fn verify_echo(
         file,
         faults,
         program_profile::echo,
-        21..22,
+        stack_scenario..last_scenario + 1,
     )
 }
 
@@ -371,7 +375,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (128 * 1024, 84),
+        program_profile::echo => (192 * 1024, 162),
     };
     check(
         transcript.len() <= bytes,
@@ -402,7 +406,7 @@ fn verify_for(
     let mut incarnations = Vec::new();
     for scenario in scenarios {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
-        let incarnation = verify_ready(&ready, plan, file, profile)?;
+        let incarnation = verify_ready(&ready, plan, file, profile, scenario)?;
         check(
             !incarnations.contains(&incarnation),
             "service incarnation reused across clean lifetimes",
@@ -527,7 +531,7 @@ fn verify_mapping_extensions(
                 let retirement = take(process_exit::event)?;
                 process_exit::verify(&retirement, &limits, flow)?;
             }
-            program_profile::echo => echo::verify_chain(flow, &limits)?,
+            program_profile::echo => echo::verify_chain(flow, &limits, scenario)?,
         }
     }
     Ok(())
@@ -538,13 +542,14 @@ fn verify_ready(
     plan: &[u64; plan_word_count],
     file: &[u8],
     profile: program_profile,
+    scenario: u64,
 ) -> Result<u64, String> {
     if profile == program_profile::echo {
         check(
             plan[5] == 0x7fff_0000_fe90 && plan[12] == 0x4000_3010 && plan[15] == 0x4000_a000,
             "unexpected echo stack, entry or break in retained plan",
         )?;
-        require_number(record, events[8], "incarnation", 22)?;
+        require_number(record, events[8], "incarnation", scenario + 1)?;
     }
     let numbers = [
         ("tasks", 3),
@@ -670,7 +675,7 @@ fn verify_program_flow(
         let boundary = next(records, cursor, events[9], scenario)?;
         let returned = boolean(&boundary, events[9], "returned_to_caller")?;
         let exited = profile == program_profile::true_program
-            && scenario == 21
+            && scenario == stack_scenario
             && sequence == stack_limit::next_sequence;
         require_bool(&boundary, events[9], "linux_exit_observed", exited)?;
         boundary_header(
@@ -722,7 +727,7 @@ fn verify_program_flow(
                 after[0] == result && before[1..] == after[1..],
                 "file reply changed caller frame outside RAX",
             )?;
-            if scenario >= 12 && matches!(sequence, 16..=stack_limit::sequence) {
+            if scenario >= 12 && sequence >= 16 {
                 require_number(&reply, events[10], "copy_bytes", 0)?;
             }
             copied = pathname(&reply, &boundary, plan, source, sequence)?;
@@ -780,6 +785,8 @@ fn verify_program_flow(
                 || (scenario >= 21 && sequence == stack_limit::sequence)
             {
                 require_number(&boundary, events[9], "result_bits", 0)?;
+            } else if profile == program_profile::echo && sequence > stack_limit::sequence {
+                echo::verify_invocation(&boundary, &before, sequence, true)?;
             } else if path_shape(&boundary)? {
                 check(
                     !copied.is_empty(),
@@ -841,7 +848,7 @@ fn verify_program_flow(
                 "terminal operation changed its suspended caller frame",
             )?;
             if profile == program_profile::echo {
-                echo::verify_stop(&boundary, &before)?;
+                echo::verify_invocation(&boundary, &before, sequence, false)?;
             }
             if scenario >= 12 {
                 require_number(&terminal, events[16], "copy_bytes", 0)?;
@@ -1463,7 +1470,8 @@ fn verify_passed(
         + u64::from(scenario >= 18)
         + u64::from(scenario >= 19)
         + u64::from(scenario >= 20)
-        + u64::from(scenario >= 21);
+        + u64::from(scenario >= stack_scenario)
+        + u64::from(scenario >= 22);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1498,6 +1506,8 @@ fn verify_passed(
     // Each RELRO reply adds a recheck, three stage calls and two refused completions.
     // The stack-limit query adds its own recheck, one early refusal and a
     // nine-stage/four-refusal journal without another file delivery or read.
+    // Each echo scalar adds a context recheck and the normal request,
+    // completion and context gates. It cannot add a delivery or a copy.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
