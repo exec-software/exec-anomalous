@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) mod conversation;
 #[path = "native_renderer_desktop_smoke.rs"]
 pub(super) mod desktop;
+#[path = "native_renderer_persistence_smoke.rs"]
+pub(super) mod persistence;
 #[path = "native_renderer_preferences_smoke.rs"]
 pub(super) mod preferences;
 #[path = "native_renderer_sidebar_smoke.rs"]
@@ -103,6 +105,10 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
         conversation::feature,
+        persistence::feature,
+        "x86_64_native_renderer_persistence",
+        "ANMCVOL1",
+        "ANMCSLT1",
         conversation::edition_fwcfg,
         conversation::state_fwcfg,
         "x86_64_native_renderer_conversation",

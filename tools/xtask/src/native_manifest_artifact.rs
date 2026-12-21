@@ -93,6 +93,17 @@ const setup_bridge_profile: artifact_profile = artifact_profile {
     vessel_feature: Some("native_setup_bridge"),
 };
 
+const persistence_profile: artifact_profile = artifact_profile {
+    directory: "native-renderer-persistence",
+    tag: "native_renderer_persistence_v1",
+    symbol_prefix: "x86_64_native_renderer_persistence",
+    section: ".rodata.native_renderer_persistence",
+    code_limit: native_setup_bridge_smoke::persistence::code_pages as usize * 4096,
+    arena_bytes: 320 * 4096,
+    stack_bytes: 256 * 4096,
+    vessel_feature: Some("native_renderer_persistence"),
+};
+
 const conversation_profile: artifact_profile = artifact_profile {
     directory: "native-renderer-conversation",
     tag: "native_renderer_conversation_v1",
@@ -308,6 +319,13 @@ pub(super) fn package_setup_completion_image(
     build: &Path,
 ) -> Result<artifact, String> {
     package_profile(root, build, setup_completion_profile)
+}
+
+pub(super) fn package_renderer_persistence_image(
+    root: &Path,
+    build: &Path,
+) -> Result<artifact, String> {
+    package_profile(root, build, persistence_profile)
 }
 
 pub(super) fn package_renderer_conversation_image(

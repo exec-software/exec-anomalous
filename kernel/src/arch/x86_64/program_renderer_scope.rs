@@ -48,6 +48,15 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "native_renderer_persistence_test")]
+    #[test]
+    fn conversation_proposal_is_a_separate_revocable_grant() {
+        check_snapshot_grant(
+            service::conversation_update | service::renderer_reply_write,
+            service::conversation_update,
+        );
+    }
+
     fn check_snapshot_grant(grant: u64, read: u64) {
         let circle = circle_id::try_from_parts(0, 1).unwrap();
         let owner = task_identity::new(task_id::try_from_parts(0, 1).unwrap(), circle);
@@ -67,6 +76,8 @@ mod tests {
             service::sidebar_state_read,
             #[cfg(feature = "native_renderer_conversation_test")]
             service::conversation_state_read,
+            #[cfg(feature = "native_renderer_persistence_test")]
+            service::conversation_update,
         ] {
             if other_read == read {
                 continue;

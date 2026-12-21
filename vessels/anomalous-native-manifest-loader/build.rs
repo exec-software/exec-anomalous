@@ -17,6 +17,11 @@ fn main() {
             "cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=--defsym=anomalous_native_manifest_loader_execution=1"
         );
     }
+    if env::var_os("CARGO_FEATURE_NATIVE_RENDERER_PERSISTENCE").is_some() {
+        println!(
+            "cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=--defsym=anomalous_native_manifest_loader_renderer_persistence=1"
+        );
+    }
     if env::var_os("CARGO_FEATURE_NATIVE_RENDERER_SIDEBAR").is_some() {
         println!(
             "cargo:rustc-link-arg-bin=anomalous-native-manifest-loader=--defsym=anomalous_native_manifest_loader_renderer_sidebar=1"

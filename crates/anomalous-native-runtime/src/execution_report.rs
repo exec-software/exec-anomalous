@@ -14,6 +14,8 @@ pub const sidebar_output_budget: u64 = crate::renderer_bridge::maximum_wide_body
 pub const extended_output_budget: u64 = crate::renderer_bridge::maximum_extended_body_bytes as u64;
 pub const conversation_fuel: u64 = 4096;
 pub const conversation_output_budget: u64 = extended_output_budget;
+pub const persistence_output_budget: u64 =
+    crate::renderer_bridge::maximum_persistence_body_bytes as u64;
 const conversation_authority: u64 = (1 << 12) | 1;
 const sidebar_authority: u64 = (1 << 11) | 1;
 const sidebar_edition_limit: u64 = 112 * 1024;
@@ -200,6 +202,11 @@ impl<'a> report<'a> {
     /// Check a version-3 conversation receipt under its own read and reply ceiling.
     pub fn decode_conversation(bytes: &'a [u8]) -> Result<Self, report_error> {
         Self::decode_for(bytes, profile::conversation)
+    }
+
+    /// Check a profile-60 receipt only for a version-4 load or update.
+    pub fn decode_persistence(bytes: &'a [u8]) -> Result<Self, report_error> {
+        Self::decode_with_budget(bytes, profile::conversation, persistence_output_budget)
     }
 
     /// Use only when the launcher selected extended desktop replies.
@@ -742,6 +749,12 @@ mod tests {
             put32(&mut altered, at, value);
             assert!(report::decode_conversation(&altered).is_err());
         }
+        for size in [2049, 3072, 3073] {
+            let mut v4 = bytes;
+            put32(&mut v4, offset::console_bytes, size);
+            assert_eq!(report::decode_persistence(&v4).is_ok(), size <= 3072);
+            assert!(report::decode_conversation(&v4).is_err());
+        }
         let mut large = bytes;
         for (at, value) in [
             (offset::image_length, 66_208),
@@ -765,11 +778,14 @@ mod tests {
         }
         put32(&mut bytes, offset::result, 0);
         put32(&mut bytes, offset::status, status::execution_refused);
+        put32(&mut bytes, offset::reason, reason::service);
+        assert_eq!(report::decode_persistence(&bytes).unwrap().result(), None);
         put32(&mut bytes, offset::reason, reason::output_limit);
         assert_eq!(report::decode_conversation(&bytes).unwrap().result(), None);
         put32(&mut bytes, offset::console_calls, 1);
         put32(&mut bytes, offset::console_bytes, 1);
         assert!(report::decode_conversation(&bytes).is_err());
+        assert!(report::decode_persistence(&bytes).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Run the read-only setup witness against durable media and release one reply.
+//! Bind scoped inputs to admitted renderer queries and stage one complete reply.
 
 use super::call;
 use anomalous_document_protocol::durable::{
@@ -26,6 +26,10 @@ use anomalous_native_runtime::{
 use anomalous_native_runtime::{
     conversation_bridge_launch, conversation_state_grant, conversation_state_read_bytes,
     program_conversation_state_read_operation,
+};
+#[cfg(feature = "native_renderer_persistence")]
+use anomalous_native_runtime::{
+    conversation_update_grant, conversation_update_launch, program_conversation_update_operation,
 };
 #[cfg(feature = "native_renderer_desktop")]
 use anomalous_native_runtime::{
@@ -65,6 +69,8 @@ pub(super) enum launch {
     sidebar(sidebar_bridge_launch),
     #[cfg(feature = "native_renderer_conversation")]
     conversation(conversation_bridge_launch),
+    #[cfg(feature = "native_renderer_persistence")]
+    update(conversation_update_launch),
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -81,6 +87,10 @@ impl launch {
         #[cfg(feature = "native_renderer_conversation")]
         if let Ok(conversation) = conversation_bridge_launch::decode(bytes) {
             return Self::conversation(conversation);
+        }
+        #[cfg(feature = "native_renderer_persistence")]
+        if let Ok(update) = conversation_update_launch::decode(bytes) {
+            return Self::update(update);
         }
         if let Ok(appearance) = appearance_bridge_launch::decode(bytes) {
             Self::appearance(appearance)
@@ -99,6 +109,8 @@ impl launch {
             Self::sidebar(_) => route::sidebar,
             #[cfg(feature = "native_renderer_conversation")]
             Self::conversation(_) => route::conversation,
+            #[cfg(feature = "native_renderer_persistence")]
+            Self::update(_) => route::conversation,
         }
     }
 
@@ -112,6 +124,8 @@ impl launch {
             Self::sidebar(launch) => launch.program(),
             #[cfg(feature = "native_renderer_conversation")]
             Self::conversation(launch) => launch.program(),
+            #[cfg(feature = "native_renderer_persistence")]
+            Self::update(launch) => launch.program(),
         }
     }
 
@@ -125,6 +139,8 @@ impl launch {
             sidebar: None,
             #[cfg(feature = "native_renderer_conversation")]
             conversation: None,
+            #[cfg(feature = "native_renderer_persistence")]
+            update: None,
             grants: 0,
             scratch,
         };
@@ -152,6 +168,11 @@ impl launch {
                 state.conversation = launch.state();
                 state.grants = launch.granted_services();
             }
+            #[cfg(feature = "native_renderer_persistence")]
+            Self::update(launch) => {
+                state.update = launch.state();
+                state.grants = launch.granted_services();
+            }
         }
         state
     }
@@ -166,6 +187,8 @@ impl launch {
             Self::sidebar(launch) => launch.granted_services(),
             #[cfg(feature = "native_renderer_conversation")]
             Self::conversation(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_persistence")]
+            Self::update(launch) => launch.granted_services(),
         }
     }
 }
@@ -180,6 +203,8 @@ pub(super) struct transport<'a> {
     sidebar: Option<sidebar_state_grant>,
     #[cfg(feature = "native_renderer_conversation")]
     conversation: Option<conversation_state_grant>,
+    #[cfg(feature = "native_renderer_persistence")]
+    update: Option<conversation_update_grant>,
     pub(super) grants: u64,
     pub(super) scratch: &'a mut [u8],
 }
@@ -195,6 +220,8 @@ impl<'a> transport<'a> {
         let scope = scope.or_else(|| self.sidebar.map(sidebar_state_grant::value));
         #[cfg(feature = "native_renderer_conversation")]
         let scope = scope.or_else(|| self.conversation.map(conversation_state_grant::value));
+        #[cfg(feature = "native_renderer_persistence")]
+        let scope = scope.or_else(|| self.update.map(conversation_update_grant::value));
         scope.filter(|_| self.grants & service::renderer_reply_write != 0)
     }
 
@@ -248,6 +275,18 @@ impl<'a> transport<'a> {
     #[cfg(feature = "native_renderer_conversation")]
     pub(super) fn bind_conversation(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
         assert_eq!(self.scratch.len(), conversation_state_read_bytes);
+        #[cfg(feature = "native_renderer_persistence")]
+        if let Some(update) = self.update {
+            return preference_reader {
+                edition_identity,
+                grant: (self.grants & service::conversation_update_bridge
+                    == service::conversation_update_bridge)
+                    .then_some(update.value()),
+                preference: preference_kind::conversation,
+                operation: program_conversation_update_operation,
+                scratch: self.scratch,
+            };
+        }
         preference_reader {
             edition_identity,
             grant: self
@@ -450,6 +489,16 @@ impl preference_state_provider for preference_reader<'_> {
             return Err(service_error::refused);
         }
         let grant = self.grant.take().ok_or(service_error::refused)?;
+        #[cfg(feature = "native_renderer_persistence")]
+        if operation == program_conversation_update_operation {
+            // Both effects consume the same transfer page. Preserve the first
+            // input only for the duration of reconciliation in this task.
+            let mut current = [0; conversation_state_read_bytes];
+            let result = self.read_update(grant, &mut current, destination);
+            current.fill(0);
+            self.scratch.fill(0);
+            return result;
+        }
         let reply = call(
             operation,
             grant,
@@ -473,5 +522,60 @@ impl preference_state_provider for preference_reader<'_> {
         };
         self.scratch.fill(0);
         result
+    }
+}
+
+#[cfg(feature = "native_renderer_persistence")]
+impl preference_reader<'_> {
+    fn read_update(
+        &mut self,
+        grant: u64,
+        current: &mut [u8; conversation_state_read_bytes],
+        destination: &mut [u8],
+    ) -> Result<Option<usize>, service_error> {
+        use anomalous_native_runtime::{
+            conversation_update::reconcile, renderer_bridge::maximum_persistence_body_bytes,
+        };
+
+        let snapshot = call(
+            program_conversation_state_read_operation,
+            grant,
+            self.scratch.as_mut_ptr() as u64,
+            self.scratch.len(),
+            1,
+            0,
+        );
+        let current = match (
+            snapshot.status,
+            snapshot.returned_sequence,
+            snapshot.returned_length,
+        ) {
+            (program_status::absent, 1, 0) => None,
+            (program_status::ok, 1, length) if length <= self.scratch.len() as u64 => {
+                let length = length as usize;
+                current[..length].copy_from_slice(&self.scratch[..length]);
+                Some(&current[..length])
+            }
+            _ => return Err(service_error::refused),
+        };
+        self.scratch.fill(0);
+        let proposal = call(
+            program_conversation_update_operation,
+            grant,
+            self.scratch.as_mut_ptr() as u64,
+            self.scratch.len(),
+            1,
+            0,
+        );
+        if (proposal.status, proposal.returned_sequence) != (program_status::ok, 1)
+            || !(1..=maximum_persistence_body_bytes as u64).contains(&proposal.returned_length)
+        {
+            return Err(service_error::refused);
+        }
+        let patch = &self.scratch[..proposal.returned_length as usize];
+        let out = destination.try_into().map_err(|_| service_error::refused)?;
+        reconcile(current, patch, out)
+            .map(Some)
+            .map_err(|_| service_error::refused)
     }
 }

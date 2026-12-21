@@ -1,0 +1,481 @@
+//! A single opaque object for the opt-in renderer proof. The coordinator
+//! admits the task, validates the application output and owns the sole IDE
+//! device. Neither that task nor the on-disk records can choose an address.
+//!
+//! A host provisions a blank private extent at LBA 32 with "ANMCVOL1" and
+//! 504 zero bytes. The guest never formats it. Each following slot contains
+//! six zero-padded data sectors and a separately flushed publication record.
+//! CRC32C detects accidental damage under the assumptions of ADR 0060. It
+//! grants no authority and cannot detect a rollback of the entire volume.
+
+use super::native_storage_device::{sector_bytes, storage_error};
+
+const volume: &[u8; 8] = b"ANMCVOL1";
+const marker: &[u8; 8] = b"ANMCSLT1";
+const data_sectors: usize = 6;
+const maximum: usize = 3051;
+const checksum_offset: usize = sector_bytes - 4;
+type sector = [u8; sector_bytes];
+
+pub(super) trait media {
+    fn read(&mut self, index: usize, destination: &mut sector) -> Result<(), storage_error>;
+    fn write(&mut self, index: usize, source: &sector) -> Result<(), storage_error>;
+    fn flush(&mut self) -> Result<(), storage_error>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum error {
+    unprovisioned,
+    corrupt,
+    invalid_size,
+    exhausted,
+    io(storage_error),
+    publication_uncertain(storage_error),
+    verification_failed,
+}
+
+impl From<storage_error> for error {
+    fn from(value: storage_error) -> Self {
+        Self::io(value)
+    }
+}
+
+struct scratch([sector; data_sectors]);
+
+impl Drop for scratch {
+    fn drop(&mut self) {
+        for byte in self.0.as_flattened_mut() {
+            // SAFETY: Each reference names a distinct live byte of this
+            // private copy. Clearing must survive dead-store elimination.
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct record {
+    generation: u64,
+    length: usize,
+    checksum: u32,
+}
+
+impl record {
+    fn start(self) -> usize {
+        1 + ((self.generation - 1) % 2) as usize * (data_sectors + 1)
+    }
+
+    fn encode(self, bytes: &mut sector) {
+        bytes.fill(0);
+        bytes[..8].copy_from_slice(marker);
+        bytes[8..16].copy_from_slice(&self.generation.to_le_bytes());
+        bytes[16..20].copy_from_slice(&(self.length as u32).to_le_bytes());
+        bytes[20..24].copy_from_slice(&self.checksum.to_le_bytes());
+        let checksum = crc32c(&bytes[..checksum_offset]);
+        bytes[checksum_offset..].copy_from_slice(&checksum.to_le_bytes());
+    }
+
+    fn decode(bytes: &sector, start: usize) -> Option<Self> {
+        if &bytes[..8] != marker
+            || bytes[24..checksum_offset].iter().any(|&byte| byte != 0)
+            || crc32c(&bytes[..checksum_offset]).to_le_bytes() != bytes[checksum_offset..]
+        {
+            return None;
+        }
+        let value = Self {
+            generation: u64::from_le_bytes(bytes[8..16].try_into().ok()?),
+            length: u32::from_le_bytes(bytes[16..20].try_into().ok()?) as usize,
+            checksum: u32::from_le_bytes(bytes[20..24].try_into().ok()?),
+        };
+        (value.generation != 0 && value.start() == start && (1..=maximum).contains(&value.length))
+            .then_some(value)
+    }
+}
+
+fn crc32c(bytes: &[u8]) -> u32 {
+    let mut value = !0u32;
+    for &byte in bytes {
+        value ^= u32::from(byte);
+        for _ in 0..8 {
+            value = (value >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(value & 1));
+        }
+    }
+    !value
+}
+
+// Only a completely blank provisioned volume may fall back to the original
+// firmware snapshot. A read error is never evidence of a missing generation.
+fn recover(disk: &mut impl media, buffer: &mut scratch) -> Result<Option<record>, error> {
+    let header = &mut buffer.0[0];
+    disk.read(0, header)?;
+    if &header[..8] != volume || header[8..].iter().any(|&byte| byte != 0) {
+        return Err(error::unprovisioned);
+    }
+
+    let mut blank = true;
+    let mut slots = [None; 2];
+    for (index, slot) in slots.iter_mut().enumerate() {
+        let start = 1 + index * (data_sectors + 1);
+        disk.read(start + data_sectors, header)?;
+        blank &= header.iter().all(|&byte| byte == 0);
+        *slot = record::decode(header, start);
+    }
+    if blank {
+        for start in [1, 2 + data_sectors] {
+            for index in start..start + data_sectors {
+                disk.read(index, header)?;
+                if header.iter().any(|&byte| byte != 0) {
+                    return Err(error::corrupt);
+                }
+            }
+        }
+        return Ok(None);
+    }
+
+    // Two well-formed publication records must belong to consecutive
+    // generations. A torn replacement may leave an old marker on a new body.
+    if let [Some(first), Some(second)] = slots {
+        if first.generation.abs_diff(second.generation) != 1 {
+            return Err(error::corrupt);
+        }
+        if first.generation < second.generation {
+            slots.swap(0, 1);
+        }
+    }
+    for slot in slots.into_iter().flatten() {
+        for (offset, sector) in buffer.0.iter_mut().enumerate() {
+            disk.read(slot.start() + offset, sector)?;
+        }
+        let bytes = buffer.0.as_flattened();
+        if crc32c(&bytes[..slot.length]) == slot.checksum
+            && bytes[slot.length..].iter().all(|&byte| byte == 0)
+        {
+            return Ok(Some(slot));
+        }
+    }
+    Err(error::corrupt)
+}
+
+pub(super) fn load(
+    disk: &mut impl media,
+    destination: &mut [u8; 4096],
+) -> Result<Option<usize>, error> {
+    destination.fill(0);
+    let mut buffer = scratch([[0; sector_bytes]; data_sectors]);
+    let Some(active) = recover(disk, &mut buffer)? else {
+        return Ok(None);
+    };
+    destination[..active.length].copy_from_slice(&buffer.0.as_flattened()[..active.length]);
+    Ok(Some(active.length))
+}
+
+/// Returns false only for an exact byte match. The caller stops the proof
+/// on error. After publication begins, only fresh recovery can settle whether
+/// an unacknowledged write survived. The transport never retries failed I/O.
+pub(super) fn commit(disk: &mut impl media, payload: &[u8]) -> Result<bool, error> {
+    if !(1..=maximum).contains(&payload.len()) {
+        return Err(error::invalid_size);
+    }
+    let mut buffer = scratch([[0; sector_bytes]; data_sectors]);
+    let generation = match recover(disk, &mut buffer)? {
+        Some(active) => {
+            if &buffer.0.as_flattened()[..active.length] == payload {
+                return Ok(false);
+            }
+            active.generation.checked_add(1).ok_or(error::exhausted)?
+        }
+        None => 1,
+    };
+    let next = record {
+        generation,
+        length: payload.len(),
+        checksum: crc32c(payload),
+    };
+    let data = buffer.0.as_flattened_mut();
+    data[..payload.len()].copy_from_slice(payload);
+    data[payload.len()..].fill(0);
+    for (offset, sector) in buffer.0.iter().enumerate() {
+        disk.write(next.start() + offset, sector)?;
+    }
+    disk.flush()?;
+    next.encode(&mut buffer.0[0]);
+    disk.write(next.start() + data_sectors, &buffer.0[0])
+        .and_then(|()| disk.flush())
+        .map_err(error::publication_uncertain)?;
+
+    match recover(disk, &mut buffer) {
+        Ok(Some(observed))
+            if observed == next && &buffer.0.as_flattened()[..next.length] == payload =>
+        {
+            Ok(true)
+        }
+        Err(error::io(cause)) => Err(error::publication_uncertain(cause)),
+        _ => Err(error::verification_failed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::vec::Vec;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum operation {
+        read(usize),
+        write(usize),
+        flush,
+    }
+
+    #[derive(Clone)]
+    struct image {
+        sectors: [sector; 15],
+        log: Vec<operation>,
+        fail_at: Option<usize>,
+        discard_write: Option<usize>,
+    }
+
+    impl image {
+        fn provision() -> Self {
+            let mut disk = Self {
+                sectors: [[0; sector_bytes]; 15],
+                log: Vec::new(),
+                fail_at: None,
+                discard_write: None,
+            };
+            disk.sectors[0][..8].copy_from_slice(b"ANMCVOL1");
+            disk
+        }
+
+        fn event(&mut self, op: operation) -> Result<(), storage_error> {
+            let index = self.log.len();
+            self.log.push(op);
+            if self.fail_at == Some(index) {
+                return Err(storage_error::device_error);
+            }
+            Ok(())
+        }
+
+        fn expect_payload(&mut self, bytes: &[u8]) {
+            let mut destination = [0xa5; 4096];
+            assert_eq!(load(self, &mut destination), Ok(Some(bytes.len())));
+            assert_eq!(&destination[..bytes.len()], bytes);
+            assert!(destination[bytes.len()..].iter().all(|&byte| byte == 0));
+        }
+
+        fn expect_rejected(&mut self, reason: error) {
+            self.log.clear();
+            let mut destination = [0xa5; 4096];
+            assert_eq!(load(self, &mut destination), Err(reason));
+            assert_eq!(destination, [0; 4096]);
+            assert_eq!(commit(self, b"[]"), Err(reason));
+            assert!(self.log.iter().all(|op| matches!(op, operation::read(_))));
+        }
+    }
+
+    impl media for image {
+        fn read(&mut self, index: usize, destination: &mut sector) -> Result<(), storage_error> {
+            self.event(operation::read(index))?;
+            *destination = self.sectors[index];
+            Ok(())
+        }
+
+        fn write(&mut self, index: usize, source: &sector) -> Result<(), storage_error> {
+            assert!((1..=14).contains(&index));
+            self.event(operation::write(index))?;
+            if self.discard_write != Some(index) {
+                self.sectors[index] = *source;
+            }
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), storage_error> {
+            self.event(operation::flush)
+        }
+    }
+
+    #[test]
+    fn requires_provisioned_blank_media_before_firmware_fallback() {
+        let mut disk = image::provision();
+        let mut destination = [0xa5; 4096];
+        assert_eq!(load(&mut disk, &mut destination), Ok(None));
+        assert_eq!(destination, [0; 4096]);
+        assert_eq!(disk.log.len(), 15);
+        for (sector, byte) in [(0, 0), (0, 511), (1, 42), (7, 0), (13, 511), (14, 511)] {
+            let mut damaged = disk.clone();
+            damaged.sectors[sector][byte] ^= 1;
+            damaged.expect_rejected(if sector == 0 {
+                error::unprovisioned
+            } else {
+                error::corrupt
+            });
+        }
+        disk.log.clear();
+        assert_eq!(commit(&mut disk, &[]), Err(error::invalid_size));
+        assert_eq!(commit(&mut disk, &[0; 3052]), Err(error::invalid_size));
+        assert!(disk.log.is_empty());
+    }
+
+    #[test]
+    fn commits_exact_bytes_with_two_barriers_and_suppresses_noop() {
+        use operation::{flush, read, write};
+
+        assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+        let mut disk = image::provision();
+        let body = [0x51; maximum];
+        assert_eq!(commit(&mut disk, &body), Ok(true));
+        assert_eq!(
+            &disk.log[15..],
+            &[
+                write(1),
+                write(2),
+                write(3),
+                write(4),
+                write(5),
+                write(6),
+                flush,
+                write(7),
+                flush,
+                read(0),
+                read(7),
+                read(14),
+                read(1),
+                read(2),
+                read(3),
+                read(4),
+                read(5),
+                read(6),
+            ]
+        );
+        assert_eq!(&disk.sectors[7][..8], b"ANMCSLT1");
+        assert_eq!(&disk.sectors[7][8..16], &1u64.to_le_bytes());
+        assert_eq!(&disk.sectors[7][16..20], &3051u32.to_le_bytes());
+        disk.expect_payload(&body);
+        disk.log.clear();
+        assert_eq!(commit(&mut disk, &body), Ok(false));
+        assert!(disk.log.iter().all(|event| matches!(event, read(_))));
+        assert_eq!(commit(&mut disk, b"[1]"), Ok(true));
+        assert_eq!(&disk.sectors[14][8..16], &2u64.to_le_bytes());
+        disk.expect_payload(b"[1]");
+        assert_eq!(commit(&mut disk, b"[]"), Ok(true));
+        assert_eq!(&disk.sectors[7][8..16], &3u64.to_le_bytes());
+        disk.expect_payload(b"[]");
+        assert!(
+            disk.sectors[1..7].as_flattened()[2..]
+                .iter()
+                .all(|&byte| byte == 0)
+        );
+    }
+
+    #[test]
+    fn corrupt_sibling_recovers_and_can_be_replaced_without_erasing_survivor() {
+        let mut disk = image::provision();
+        assert_eq!(commit(&mut disk, b"[1]"), Ok(true));
+        assert_eq!(commit(&mut disk, b"[2]"), Ok(true));
+        for (sector, byte) in [(8, 0), (13, 511), (14, 0), (14, 8), (14, 16), (14, 511)] {
+            let mut damaged = disk.clone();
+            damaged.sectors[sector][byte] ^= 1;
+            damaged.expect_payload(b"[1]");
+            assert_eq!(commit(&mut damaged, b"[3]"), Ok(true));
+            assert_eq!(damaged.sectors[..8], disk.sectors[..8]);
+            damaged.expect_payload(b"[3]");
+        }
+        disk.sectors[1][2] ^= 1;
+        disk.expect_payload(b"[2]");
+        disk.sectors[8][2] ^= 1;
+        disk.expect_rejected(error::corrupt);
+    }
+
+    #[test]
+    fn rejects_impossible_publications_and_generation_overflow_without_writing() {
+        let mut disk = image::provision();
+        assert_eq!(commit(&mut disk, b"[]"), Ok(true));
+        let first = record::decode(&disk.sectors[7], 1).unwrap();
+        for (generation, length) in [(0, 2), (2, 2), (1, 0), (1, maximum + 1)] {
+            record {
+                generation,
+                length,
+                ..first
+            }
+            .encode(&mut disk.sectors[7]);
+            disk.expect_rejected(error::corrupt);
+        }
+        record {
+            generation: u64::MAX,
+            ..first
+        }
+        .encode(&mut disk.sectors[7]);
+        disk.expect_payload(b"[]");
+        disk.log.clear();
+        assert_eq!(commit(&mut disk, b"[]"), Ok(false));
+        assert_eq!(commit(&mut disk, b"[1]"), Err(error::exhausted));
+        assert!(
+            disk.log
+                .iter()
+                .all(|event| matches!(event, operation::read(_)))
+        );
+        disk.sectors[8] = disk.sectors[1];
+        record {
+            generation: 2,
+            ..first
+        }
+        .encode(&mut disk.sectors[14]);
+        disk.expect_rejected(error::corrupt);
+    }
+
+    #[test]
+    fn every_command_failure_stops_immediately_and_preserves_a_complete_snapshot() {
+        let mut original = image::provision();
+        assert_eq!(commit(&mut original, b"[1]"), Ok(true));
+        original.log.clear();
+        // Nine recovery reads, six writes, flush, publication, flush,
+        // then nine readback commands. Failed writes here do not land.
+        for cut in 0..27 {
+            let mut disk = original.clone();
+            disk.fail_at = Some(cut);
+            let reason = if cut < 16 {
+                error::io(storage_error::device_error)
+            } else {
+                error::publication_uncertain(storage_error::device_error)
+            };
+            assert_eq!(commit(&mut disk, b"[2]"), Err(reason));
+            assert_eq!(disk.log.len(), cut + 1);
+            disk.fail_at = None;
+            disk.expect_payload(if cut <= 16 { b"[1]" } else { b"[2]" });
+        }
+        for discarded in [8, 14] {
+            let mut disk = original.clone();
+            disk.discard_write = Some(discarded);
+            assert_eq!(commit(&mut disk, b"[2]"), Err(error::verification_failed));
+            disk.expect_payload(b"[1]");
+        }
+        original.fail_at = Some(8);
+        let mut destination = [0xa5; 4096];
+        assert_eq!(
+            load(&mut original, &mut destination),
+            Err(error::io(storage_error::device_error))
+        );
+        assert_eq!(destination, [0; 4096]);
+    }
+
+    #[test]
+    fn every_sector_prefix_tear_during_slot_reuse_keeps_old_or_new_generation() {
+        let mut old = image::provision();
+        assert_eq!(commit(&mut old, &[1; maximum]), Ok(true));
+        assert_eq!(commit(&mut old, b"[2]"), Ok(true));
+        let mut new = old.clone();
+        let replacement = [3; maximum];
+        assert_eq!(commit(&mut new, &replacement), Ok(true));
+        for index in 1..=7 {
+            for prefix in 0..=sector_bytes {
+                old.sectors[index][..prefix].copy_from_slice(&new.sectors[index][..prefix]);
+                old.log.clear();
+                if index == 7 && old.sectors[7] == new.sectors[7] {
+                    old.expect_payload(&replacement);
+                } else {
+                    old.expect_payload(b"[2]");
+                }
+            }
+        }
+    }
+}

@@ -29,6 +29,7 @@ const identify_command: u8 = 0xec;
 const read_command: u8 = 0x20;
 #[cfg(any(
     test,
+    feature = "native_renderer_persistence_test",
     feature = "native_editor_workspace_test",
     all(
         feature = "native_setup_completion_test",
@@ -42,6 +43,7 @@ const read_command: u8 = 0x20;
 const write_command: u8 = 0x30;
 #[cfg(any(
     test,
+    feature = "native_renderer_persistence_test",
     feature = "native_editor_workspace_test",
     all(
         feature = "native_setup_completion_test",
@@ -189,6 +191,30 @@ impl device {
     }
 }
 
+// The existing five-sector capability never expands. Only this opt-in
+// coordinator can address the separate object on the same retained owner.
+#[cfg(feature = "native_renderer_persistence_test")]
+impl super::native_conversation_store::media for device {
+    fn read(
+        &mut self,
+        index: usize,
+        destination: &mut [u8; sector_bytes],
+    ) -> Result<(), storage_error> {
+        let address = self.transport.conversation_address(index, false)?;
+        self.transport.read_at(address, destination)
+    }
+
+    fn write(&mut self, index: usize, source: &[u8; sector_bytes]) -> Result<(), storage_error> {
+        let address = self.transport.conversation_address(index, true)?;
+        self.transport.write_at(address, source)
+    }
+
+    fn flush(&mut self) -> Result<(), storage_error> {
+        self.transport.conversation_address(0, false)?;
+        self.transport.flush()
+    }
+}
+
 fn valid_extent(start: u64) -> bool {
     start
         .checked_add(extent_sectors)
@@ -215,6 +241,7 @@ trait port_io {
     fn read_word(&mut self, port: u16) -> u16;
     #[cfg(any(
         test,
+        feature = "native_renderer_persistence_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -302,6 +329,26 @@ impl<P: port_io> transport<P> {
         Ok(address as u32)
     }
 
+    #[cfg(feature = "native_renderer_persistence_test")]
+    fn conversation_address(&self, index: usize, writing: bool) -> Result<u32, storage_error> {
+        self.preflight(true)?;
+        if self.extent_start != 8
+            || self.geometry
+                != Some(geometry {
+                    sectors: 2048,
+                    logical_sector_bytes: sector_bytes as u64,
+                })
+        {
+            return Err(storage_error::invalid_extent);
+        }
+        // Only the private 1 MiB secondary image qualifies. Never issue
+        // writes to the provisioning marker, even from the store adapter.
+        if index >= 15 || (writing && index == 0) {
+            return Err(storage_error::outside_extent);
+        }
+        Ok(32 + index as u32)
+    }
+
     fn identify(&mut self) -> Result<geometry, storage_error> {
         self.preflight(false)?;
         if self.geometry.is_some() {
@@ -341,6 +388,14 @@ impl<P: port_io> transport<P> {
         destination: &mut [u8; sector_bytes],
     ) -> Result<(), storage_error> {
         let address = self.sector_address(relative)?;
+        self.read_at(address, destination)
+    }
+
+    fn read_at(
+        &mut self,
+        address: u32,
+        destination: &mut [u8; sector_bytes],
+    ) -> Result<(), storage_error> {
         let mut bytes = [0; sector_bytes];
         let mut budget = poll_budget;
         let result = (|| {
@@ -375,6 +430,23 @@ impl<P: port_io> transport<P> {
         source: &[u8; sector_bytes],
     ) -> Result<(), storage_error> {
         let address = self.sector_address(relative)?;
+        self.write_at(address, source)
+    }
+
+    #[cfg(any(
+        test,
+        feature = "native_renderer_persistence_test",
+        feature = "native_editor_workspace_test",
+        all(
+            feature = "native_setup_completion_test",
+            not(feature = "native_setup_bridge_test")
+        ),
+        all(
+            feature = "native_durable_test",
+            not(any(feature = "native_relaunch_test", feature = "elf_application_test"))
+        )
+    ))]
+    fn write_at(&mut self, address: u32, source: &[u8; sector_bytes]) -> Result<(), storage_error> {
         let mut budget = poll_budget;
         let result = (|| {
             self.begin_sector(address, write_command, &mut budget)?;
@@ -392,6 +464,7 @@ impl<P: port_io> transport<P> {
 
     #[cfg(any(
         test,
+        feature = "native_renderer_persistence_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -557,6 +630,7 @@ impl<P: port_io> transport<P> {
 
     #[cfg(any(
         test,
+        feature = "native_renderer_persistence_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -662,6 +736,7 @@ impl port_io for hardware_ports {
 
     #[cfg(any(
         test,
+        feature = "native_renderer_persistence_test",
         feature = "native_editor_workspace_test",
         all(
             feature = "native_setup_completion_test",
@@ -840,6 +915,64 @@ mod tests {
     fn assert_port_accounting(transport: &transport<mock_ports>) {
         assert_eq!(transport.counters.port_reads, transport.ports.reads);
         assert_eq!(transport.counters.port_writes, transport.ports.writes);
+    }
+
+    #[cfg(feature = "native_renderer_persistence_test")]
+    #[test]
+    fn conversation_addresses_leave_setup_grant_and_provisioning_marker_intact() {
+        let mut disk = transport::new(mock_ports::new(), 8).unwrap();
+        assert_eq!(
+            disk.conversation_address(0, false),
+            Err(storage_error::not_identified)
+        );
+        disk.identify().unwrap();
+        let before = disk.counters;
+        assert_eq!(
+            disk.conversation_address(0, false),
+            Err(storage_error::invalid_extent)
+        );
+        disk.geometry.as_mut().unwrap().sectors = 2048;
+        for index in 0..15 {
+            let expected = Ok(32 + index as u32);
+            assert_eq!(disk.conversation_address(index, false), expected);
+            assert_eq!(
+                disk.conversation_address(index, true),
+                if index == 0 {
+                    Err(storage_error::outside_extent)
+                } else {
+                    expected
+                }
+            );
+        }
+        for index in [15, usize::MAX] {
+            for writing in [false, true] {
+                assert_eq!(
+                    disk.conversation_address(index, writing),
+                    Err(storage_error::outside_extent)
+                );
+            }
+        }
+        assert_eq!(disk.sector_address(4), Ok(12));
+        assert_eq!(disk.sector_address(5), Err(storage_error::outside_extent));
+        assert_eq!(disk.sector_address(24), Err(storage_error::outside_extent));
+        disk.extent_start = 32;
+        assert_eq!(
+            disk.conversation_address(1, true),
+            Err(storage_error::invalid_extent)
+        );
+        disk.extent_start = 8;
+        disk.ports.if_clear = false;
+        assert_eq!(
+            disk.conversation_address(1, true),
+            Err(storage_error::interrupts_enabled)
+        );
+        disk.poisoned = true;
+        assert_eq!(
+            disk.conversation_address(1, false),
+            Err(storage_error::poisoned)
+        );
+        assert_eq!(disk.counters, before);
+        assert_port_accounting(&disk);
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub(in super::super) enum startup_launch {
     sidebar(anomalous_native_runtime::sidebar_bridge_launch),
     #[cfg(feature = "native_renderer_conversation_test")]
     conversation(anomalous_native_runtime::conversation_bridge_launch),
+    #[cfg(feature = "native_renderer_persistence_test")]
+    save(anomalous_native_runtime::conversation_update_launch),
 }
 
 impl startup_launch {
@@ -51,6 +53,8 @@ impl startup_launch {
             Self::sidebar(launch) => launch.granted_services(),
             #[cfg(feature = "native_renderer_conversation_test")]
             Self::conversation(launch) => launch.granted_services(),
+            #[cfg(feature = "native_renderer_persistence_test")]
+            Self::save(launch) => launch.granted_services(),
         }
     }
 
@@ -64,6 +68,8 @@ impl startup_launch {
             Self::sidebar(launch) => launch.encode(),
             #[cfg(feature = "native_renderer_conversation_test")]
             Self::conversation(launch) => launch.encode(),
+            #[cfg(feature = "native_renderer_persistence_test")]
+            Self::save(launch) => launch.encode(),
         }
     }
 }
@@ -80,6 +86,8 @@ impl boot_context {
             route::sidebar => service::sidebar_bridge,
             #[cfg(feature = "native_renderer_conversation_test")]
             route::conversation => service::conversation_bridge,
+            #[cfg(feature = "native_renderer_persistence_test")]
+            route::save => service::conversation_update_bridge,
         }
     }
 
@@ -132,6 +140,15 @@ impl boot_context {
                 )
                 .unwrap_or_else(|_| fail("conversation_bridge_descriptor")),
             ),
+            #[cfg(feature = "native_renderer_persistence_test")]
+            route::save => startup_launch::save(
+                anomalous_native_runtime::conversation_update_launch::try_new(
+                    descriptor,
+                    selected.state_handle,
+                    selected.granted_services & service::conversation_update_bridge,
+                )
+                .unwrap_or_else(|_| fail("conversation_update_bridge_descriptor")),
+            ),
         }
     }
 
@@ -157,6 +174,9 @@ impl boot_context {
                 anomalous_native_runtime::conversation_bridge_launch::decode(readback)
                     .is_ok_and(|value| value.encode() == *expected)
             }
+            #[cfg(feature = "native_renderer_persistence_test")]
+            route::save => anomalous_native_runtime::conversation_update_launch::decode(readback)
+                .is_ok_and(|value| value.encode() == *expected),
         }
     }
 }

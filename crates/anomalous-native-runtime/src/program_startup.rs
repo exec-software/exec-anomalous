@@ -34,6 +34,8 @@ pub const desktop_bridge_startup_size: usize = program_startup_size;
 pub const sidebar_bridge_startup_size: usize = program_startup_size;
 /// ANPG v8 grants an independent conversation snapshot and reply scope.
 pub const conversation_bridge_startup_size: usize = program_startup_size;
+/// ANPG v9 binds a snapshot, a proposal and a staged reply to one task.
+pub const conversation_update_startup_size: usize = program_startup_size;
 
 /// Arena bounds for a program-bearing task.
 ///
@@ -79,6 +81,8 @@ pub mod service {
     pub const sidebar_bridge: u64 = sidebar_state_read | renderer_reply_write;
     pub const conversation_state_read: u64 = 1 << 10;
     pub const conversation_bridge: u64 = conversation_state_read | renderer_reply_write;
+    pub const conversation_update: u64 = 1 << 11;
+    pub const conversation_update_bridge: u64 = conversation_bridge | conversation_update;
     pub const setup_bridge: u64 = setup_state_read | renderer_reply_write;
 
     /// Families understood by the v1 descriptor. Its decoder refuses an
@@ -135,6 +139,7 @@ const appearance_bridge_version: [u8; 4] = [5, 0, 0, 1];
 const desktop_bridge_version: [u8; 4] = [6, 0, 0, 1];
 const sidebar_bridge_version: [u8; 4] = [7, 0, 0, 1];
 const conversation_bridge_version: [u8; 4] = [8, 0, 0, 1];
+const conversation_update_version: [u8; 4] = [9, 0, 0, 1];
 const setup_bridge_version: [u8; 4] = [4, 0, 0, 1];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,6 +157,7 @@ pub enum program_startup_error {
     desktop_state,
     sidebar_state,
     conversation_state,
+    conversation_update,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -557,8 +563,18 @@ impl conversation_state_grant {
     }
 }
 
-/// ANPG v4 through v8 share a layout. Each accepts only its own read service
-/// and the independent renderer reply grant. None can grant a console.
+/// A separate ANPG v9 scope. Reading a proposal grants no write to storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct conversation_update_grant(u64);
+
+impl conversation_update_grant {
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+/// ANPG v4 through v9 share a layout. Each accepts only its own scoped
+/// services and the renderer reply grant. None can grant a console.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct bridge_launch<scope> {
     program: program_descriptor,
@@ -571,6 +587,7 @@ pub type appearance_bridge_launch = bridge_launch<appearance_state_grant>;
 pub type desktop_bridge_launch = bridge_launch<desktop_state_grant>;
 pub type sidebar_bridge_launch = bridge_launch<sidebar_state_grant>;
 pub type conversation_bridge_launch = bridge_launch<conversation_state_grant>;
+pub type conversation_update_launch = bridge_launch<conversation_update_grant>;
 
 impl<scope: Copy> bridge_launch<scope> {
     pub const fn program(&self) -> &program_descriptor {
@@ -626,8 +643,23 @@ fn decode_bridge(
     Ok((program, handle, grants))
 }
 
+// An update must read both inputs or neither. The reply-only launch
+// proves that admission fails before requesting either snapshot.
+fn validate_update(program: &program_descriptor, grants: u64) -> Result<(), program_startup_error> {
+    if !matches!(
+        grants,
+        service::renderer_reply_write | service::conversation_update_bridge
+    ) {
+        return Err(program_startup_error::services);
+    }
+    if program.arguments() != crate::renderer_bridge::persistence_arguments {
+        return Err(program_startup_error::arguments);
+    }
+    Ok(())
+}
+
 macro_rules! bridge_format {
-    ($scope:ident, $format:ident, $allowed:ident, $error:ident) => {
+    ($scope:ident, $format:ident, $allowed:ident, $error:ident $(, $validate:ident)?) => {
         impl bridge_launch<$scope> {
             pub fn try_new(
                 program: program_descriptor,
@@ -641,6 +673,7 @@ macro_rules! bridge_format {
                     service::$allowed,
                     program_startup_error::$error,
                 )?;
+                $($validate(&program, grants)?;)?
                 Ok(Self {
                     program,
                     state: handle.map($scope),
@@ -655,6 +688,7 @@ macro_rules! bridge_format {
                     service::$allowed,
                     program_startup_error::$error,
                 )?;
+                $($validate(&program, grants)?;)?
                 Ok(Self {
                     program,
                     state: handle.map($scope),
@@ -703,6 +737,13 @@ bridge_format!(
     conversation_bridge_version,
     conversation_bridge,
     conversation_state
+);
+bridge_format!(
+    conversation_update_grant,
+    conversation_update_version,
+    conversation_update_bridge,
+    conversation_update,
+    validate_update
 );
 
 #[cfg(test)]
@@ -953,6 +994,68 @@ mod tests {
                 assert!(conversation_bridge_launch::decode(&bytes).is_err());
             }
         }
+    }
+
+    #[test]
+    fn update_launch_only_pairs_both_inputs_with_the_selected_reply() {
+        let descriptor = |arguments: &[u8]| {
+            program_descriptor::try_new(
+                base,
+                minimum_arena_bytes,
+                7,
+                53_521,
+                0,
+                service::file_read,
+                arguments,
+            )
+            .unwrap()
+        };
+        let program = descriptor(crate::renderer_bridge::persistence_arguments);
+        let all = service::conversation_update_bridge;
+        let handle = Some(11);
+        let update = conversation_update_launch::try_new(program, handle, all).unwrap();
+        let mut bytes = update.encode();
+        assert_eq!(&bytes[..8], b"ANPG\x09\x00\x00\x01");
+        assert_eq!(&bytes[48..56], &3138u64.to_le_bytes());
+        assert_eq!(update.state().unwrap().value(), 11);
+        assert!(conversation_bridge_launch::decode(&bytes).is_err());
+        let load =
+            conversation_bridge_launch::try_new(program, handle, service::conversation_bridge)
+                .unwrap();
+        assert!(conversation_update_launch::decode(&load.encode()).is_err());
+        for invalid in [None, Some(0), Some(7)] {
+            assert!(conversation_update_launch::try_new(program, invalid, all).is_err());
+            bytes[56..64].copy_from_slice(&invalid.unwrap_or_default().to_le_bytes());
+            assert!(conversation_update_launch::decode(&bytes).is_err());
+        }
+        bytes = update.encode();
+        for mask in 0..1u64 << 12 {
+            let granted = mask & !service::file_read;
+            let ok = granted == all || granted == service::renderer_reply_write;
+            let created = conversation_update_launch::try_new(program, handle, granted);
+            assert_eq!(created.is_ok(), ok);
+            bytes[48..56].copy_from_slice(&mask.to_le_bytes());
+            let decoded = conversation_update_launch::decode(&bytes);
+            if mask & service::file_read == 0 {
+                assert!(decoded.is_err());
+            } else {
+                assert_eq!(decoded.is_ok(), ok);
+                if ok {
+                    assert_eq!(decoded, created);
+                }
+            }
+        }
+        let v3 = descriptor(crate::renderer_bridge::conversation_arguments);
+        assert_eq!(
+            conversation_update_launch::try_new(v3, handle, all),
+            Err(program_startup_error::arguments)
+        );
+        bytes = update.encode();
+        bytes[arguments_offset..].copy_from_slice(&v3.encode()[arguments_offset..]);
+        assert_eq!(
+            conversation_update_launch::decode(&bytes),
+            Err(program_startup_error::arguments)
+        );
     }
 
     #[test]

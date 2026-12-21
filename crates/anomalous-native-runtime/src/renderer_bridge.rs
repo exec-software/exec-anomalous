@@ -16,13 +16,17 @@ pub const extended_reply_header_bytes: usize = reply_header;
 pub const maximum_extended_body_bytes: usize = 2048;
 /// Only the controller supplies this exact argument block to a selected task.
 pub const extended_arguments: &[u8] = b"fuel=65536\0reply=2048";
-/// Conversations have a smaller instruction budget and require version 3.
+/// Conversation loads in version 3 use a smaller instruction budget.
 pub const conversation_arguments: &[u8] = b"fuel=4096\0reply=2048";
+/// Only version-4 loads and saves use the rest of the staging page.
+pub const maximum_persistence_body_bytes: usize = 3072;
+pub const persistence_arguments: &[u8] = b"fuel=4096\0reply=3072";
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
 pub const desktop_get: u32 = 3;
 pub const sidebar_load: u32 = 4;
 pub const conversation_load: u32 = 5;
+pub const conversation_save: u32 = 6;
 /// Negotiate repeated requests as the first frame on the bridge.
 pub const open_session: u32 = 0xffff_fffe;
 /// End a negotiated session after acknowledging this request.
@@ -35,6 +39,7 @@ const reply_magic: &[u8; 8] = b"ANMRS001";
 const version: u16 = 1;
 const wide_version: u16 = 2;
 const extended_version: u16 = 3;
+const persistence_version: u16 = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum error {
@@ -74,10 +79,53 @@ impl request {
         Self::decode_for(bytes, extended_version)
     }
 
+    /// After v4 negotiation, consume the entire bounded frame even if its
+    /// magic, version, method or ID is invalid. Only `decode_v4` accepts it.
+    pub fn frame_length_v4(header: &[u8]) -> Result<usize, error> {
+        if header.len() != request_bytes {
+            return Err(error::encoding);
+        }
+        let width = usize::from(u16::from_le_bytes(header[10..12].try_into().unwrap()));
+        if !(request_bytes..=request_bytes + maximum_persistence_body_bytes).contains(&width) {
+            return Err(error::body);
+        }
+        Ok(width)
+    }
+
+    /// The proposal stays in the caller's buffer immediately after the header.
+    pub fn decode_v4(bytes: &[u8]) -> Result<Self, error> {
+        let header = bytes.get(..request_bytes).ok_or(error::encoding)?;
+        if Self::frame_length_v4(header)? != bytes.len()
+            || &header[..8] != request_magic
+            || header[8..10] != persistence_version.to_le_bytes()
+        {
+            return Err(error::encoding);
+        }
+        let request = Self::decode_fields(header)?;
+        request.validate_body_v4(bytes.len() - request_bytes)?;
+        Ok(request)
+    }
+
+    fn validate_body_v4(self, length: usize) -> Result<(), error> {
+        if length > maximum_persistence_body_bytes
+            || (self.method == conversation_save) != (length != 0)
+        {
+            return Err(error::body);
+        }
+        Ok(())
+    }
+
     fn decode_for(bytes: &[u8], expected_version: u16) -> Result<Self, error> {
+        if expected_version == persistence_version {
+            return Self::decode_v4(bytes);
+        }
         if !valid_header(bytes, request_magic, request_bytes, expected_version) {
             return Err(error::encoding);
         }
+        Self::decode_fields(bytes)
+    }
+
+    fn decode_fields(bytes: &[u8]) -> Result<Self, error> {
         let method = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
         let id = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
         Self::try_new(id, method)
@@ -93,6 +141,19 @@ impl request {
 
     pub fn encode_v3(self) -> [u8; request_bytes] {
         self.encode_for(extended_version)
+    }
+
+    /// Encode a bodyless version-4 request. Saves require `encode_v4_header`
+    /// followed by the declared proposal.
+    pub fn encode_v4(self) -> [u8; request_bytes] {
+        self.encode_for(persistence_version)
+    }
+
+    pub fn encode_v4_header(self, body_len: usize) -> Result<[u8; request_bytes], error> {
+        self.validate_body_v4(body_len)?;
+        let mut header = self.encode_v4();
+        header[10..12].copy_from_slice(&((request_bytes + body_len) as u16).to_le_bytes());
+        Ok(header)
     }
 
     fn encode_for(self, selected_version: u16) -> [u8; request_bytes] {
@@ -163,6 +224,10 @@ pub enum session_action {
     conversation_load {
         id: u64,
     },
+    #[cfg(feature = "native_renderer_persistence")]
+    conversation_save {
+        id: u64,
+    },
     reply {
         id: u64,
         status: status,
@@ -230,6 +295,14 @@ impl session {
         Some(session)
     }
 
+    /// Negotiate the six methods only on an explicit version-4 open.
+    #[cfg(feature = "native_renderer_persistence")]
+    pub fn open_persistence(request: request) -> Option<Self> {
+        let mut session = Self::open_conversation(request)?;
+        session.protocol = persistence_version;
+        Some(session)
+    }
+
     fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
             protocol,
@@ -250,6 +323,10 @@ impl session {
 
     pub const fn is_v3(&self) -> bool {
         self.protocol == extended_version
+    }
+
+    pub const fn is_v4(&self) -> bool {
+        self.protocol == persistence_version
     }
 
     pub const fn is_closed(&self) -> bool {
@@ -280,13 +357,17 @@ impl session {
         self.last_id = id;
         Some(match request.method() {
             setup_get => session_action::setup_get { id },
-            appearance_get if self.is_v2() || self.is_v3() => session_action::appearance_get { id },
+            appearance_get if self.is_v2() || self.is_v3() || self.is_v4() => {
+                session_action::appearance_get { id }
+            }
             #[cfg(feature = "native_renderer_desktop")]
             desktop_get if self.desktop => session_action::desktop_get { id },
             #[cfg(feature = "native_renderer_sidebar")]
             sidebar_load if self.sidebar => session_action::sidebar_load { id },
             #[cfg(feature = "native_renderer_conversation")]
             conversation_load if self.conversation => session_action::conversation_load { id },
+            #[cfg(feature = "native_renderer_persistence")]
+            conversation_save if self.is_v4() => session_action::conversation_save { id },
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -378,18 +459,29 @@ fn validate_reply(id: u64, status: status, length: usize, limit: usize) -> Resul
     Ok(())
 }
 
-/// A v3 frame borrows its complete, unpadded body. A transport can send the
-/// header and body without constructing a second maximum-sized buffer.
+pub type extended_reply<'a> = variable_reply<'a, extended_version>;
+pub type persistence_reply<'a> = variable_reply<'a, persistence_version>;
+
+/// Versions 3 and 4 borrow their complete, unpadded bodies. A transport can
+/// send the header and body without a second maximum-sized buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct extended_reply<'a> {
+pub struct variable_reply<'a, const protocol: u16> {
     id: u64,
     status: status,
     body: &'a [u8],
 }
 
-impl<'a> extended_reply<'a> {
+impl<'a, const protocol: u16> variable_reply<'a, protocol> {
+    const fn limit() -> Result<usize, error> {
+        match protocol {
+            extended_version => Ok(maximum_extended_body_bytes),
+            persistence_version => Ok(maximum_persistence_body_bytes),
+            _ => Err(error::encoding),
+        }
+    }
+
     pub fn try_new(id: u64, status: status, body: &'a [u8]) -> Result<Self, error> {
-        validate_reply(id, status, body.len(), maximum_extended_body_bytes)?;
+        validate_reply(id, status, body.len(), Self::limit()?)?;
         Ok(Self { id, status, body })
     }
 
@@ -397,7 +489,7 @@ impl<'a> extended_reply<'a> {
         let mut bytes = [0; reply_header];
         let length = self.body.len() as u16;
         bytes[..8].copy_from_slice(reply_magic);
-        bytes[8..10].copy_from_slice(&extended_version.to_le_bytes());
+        bytes[8..10].copy_from_slice(&protocol.to_le_bytes());
         bytes[10..12].copy_from_slice(&(reply_header as u16 + length).to_le_bytes());
         bytes[12..14].copy_from_slice(&(self.status as u16).to_le_bytes());
         bytes[14..16].copy_from_slice(&length.to_le_bytes());
@@ -408,7 +500,7 @@ impl<'a> extended_reply<'a> {
     fn parse_header(header: &[u8]) -> Result<(usize, status, u64), error> {
         if header.len() != reply_header
             || &header[..8] != reply_magic
-            || header[8..10] != extended_version.to_le_bytes()
+            || header[8..10] != protocol.to_le_bytes()
         {
             return Err(error::encoding);
         }
@@ -419,7 +511,7 @@ impl<'a> extended_reply<'a> {
         if width != reply_header + length {
             return Err(error::encoding);
         }
-        validate_reply(id, status, length, maximum_extended_body_bytes)?;
+        validate_reply(id, status, length, Self::limit()?)?;
         Ok((width, status, id))
     }
 
@@ -756,6 +848,133 @@ mod tests {
         assert_eq!(
             session.accept(&request::try_new(8, conversation_load).unwrap().encode_v3()),
             None
+        );
+    }
+
+    #[test]
+    fn version_four_requires_exactly_one_nonempty_save_proposal() {
+        let save = request::try_new(8, conversation_save).unwrap();
+        let mut frame = [0; request_bytes + maximum_persistence_body_bytes + 1];
+        let width = frame.len() - 1;
+        let header = save
+            .encode_v4_header(maximum_persistence_body_bytes)
+            .unwrap();
+        assert_eq!(&header[..16], b"ANMRQ001\x04\x00\x18\x0c\x06\x00\x00\x00");
+        assert_eq!(request::frame_length_v4(&header), Ok(width));
+        frame[..request_bytes].copy_from_slice(&header);
+        assert_eq!(request::decode_v4(&frame[..width]), Ok(save));
+        assert!(request::decode_v4(&frame).is_err());
+        for end in 0..width {
+            assert!(request::decode_v4(&frame[..end]).is_err());
+        }
+        for length in [0, maximum_persistence_body_bytes + 1, usize::MAX] {
+            assert_eq!(save.encode_v4_header(length), Err(error::body));
+        }
+        for length in [0, 23, 3097, u16::MAX] {
+            frame[10..12].copy_from_slice(&length.to_le_bytes());
+            assert!(request::frame_length_v4(&frame[..request_bytes]).is_err());
+        }
+        frame[..request_bytes].copy_from_slice(&header);
+        for method in [
+            setup_get,
+            conversation_load,
+            open_session,
+            close_session,
+            999,
+        ] {
+            let other = request::try_new(8, method).unwrap();
+            assert_eq!(request::decode_v4(&other.encode_v4()), Ok(other));
+            assert_eq!(other.encode_v4_header(1), Err(error::body));
+            frame[12..16].copy_from_slice(&method.to_le_bytes());
+            assert_eq!(request::decode_v4(&frame[..width]), Err(error::body));
+        }
+    }
+
+    #[cfg(feature = "native_renderer_persistence")]
+    #[test]
+    fn saves_share_the_version_four_id_and_frame_budget() {
+        let open = request::try_new(1, open_session).unwrap();
+        let save = request::try_new(2, conversation_save).unwrap();
+        let mut previous = session::open_conversation(open).unwrap();
+        assert_eq!(
+            previous.accept(&save.encode_v3()),
+            Some(session_action::reply {
+                id: 2,
+                status: status::unsupported
+            })
+        );
+        let mut active = session::open_persistence(open).unwrap();
+        assert!(active.is_v4());
+        assert!(session::open_persistence(save).is_none());
+        for bad in [save.encode_v3(), save.encode_v4()] {
+            assert_eq!(request::frame_length_v4(&bad), Ok(request_bytes));
+            assert_eq!(
+                active.accept(&bad),
+                Some(session_action::reply {
+                    id: 0,
+                    status: status::bad_request
+                })
+            );
+        }
+        let mut frame = [0; request_bytes + 1];
+        frame[..request_bytes].copy_from_slice(&save.encode_v4_header(1).unwrap());
+        assert_eq!(
+            active.accept(&frame),
+            Some(session_action::conversation_save { id: 2 })
+        );
+        assert_eq!(
+            active.accept(&frame),
+            Some(session_action::reply {
+                id: 2,
+                status: status::stale_request
+            })
+        );
+        for (id, method, action) in [
+            (
+                3,
+                conversation_load,
+                session_action::conversation_load { id: 3 },
+            ),
+            (4, appearance_get, session_action::appearance_get { id: 4 }),
+            (5, desktop_get, session_action::desktop_get { id: 5 }),
+            (6, sidebar_load, session_action::sidebar_load { id: 6 }),
+        ] {
+            assert_eq!(
+                active.accept(&request::try_new(id, method).unwrap().encode_v4()),
+                Some(action)
+            );
+        }
+        assert!(active.is_closed());
+        assert_eq!(active.accept(&frame), None);
+    }
+
+    #[test]
+    fn version_four_replies_keep_their_own_width_and_version() {
+        let mut frame = [b'x'; reply_header + maximum_persistence_body_bytes + 1];
+        let bytes = frame.len() - 1;
+        let header = persistence_reply::try_new(8, status::ok, &frame[reply_header..bytes])
+            .unwrap()
+            .encode_header();
+        frame[..reply_header].copy_from_slice(&header);
+        assert_eq!(&header[..16], b"ANMRS001\x04\x00\x18\x0c\x00\x00\x00\x0c");
+        assert_eq!(persistence_reply::frame_length(&header), Ok(bytes));
+        assert_eq!(
+            persistence_reply::decode(&frame[..bytes]).unwrap().body(),
+            &frame[reply_header..bytes]
+        );
+        assert!(persistence_reply::decode(&frame).is_err());
+        assert!(persistence_reply::decode(&frame[..bytes - 1]).is_err());
+        assert!(persistence_reply::try_new(8, status::ok, &frame[reply_header..]).is_err());
+        assert!(extended_reply::frame_length(&header).is_err());
+        frame[8] = 3;
+        assert!(extended_reply::decode(&frame[..bytes]).is_err());
+        assert!(persistence_reply::decode(&frame[..bytes]).is_err());
+        assert!(persistence_reply::try_new(8, status::service_failure, b"x").is_err());
+        assert_eq!(
+            persistence_reply::try_new(8, status::service_failure, b"")
+                .unwrap()
+                .encode_header()[10],
+            24
         );
     }
 

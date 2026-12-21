@@ -99,6 +99,11 @@ impl policy {
         #[cfg(feature = "native_renderer_sidebar")]
         let extended_reply = matches!(route, route::desktop | route::sidebar)
             && startup.arguments() == anomalous_native_runtime::renderer_bridge::extended_arguments;
+        #[cfg(feature = "native_renderer_persistence")]
+        let extended_reply = extended_reply
+            || (route == route::conversation
+                && startup.arguments()
+                    == anomalous_native_runtime::renderer_bridge::persistence_arguments);
         #[cfg(not(feature = "native_renderer_sidebar"))]
         let extended_reply = false;
         if !extended_reply {
@@ -357,6 +362,8 @@ fn execute_admitted<'a>(
         route::desktop => wire::desktop_output_budget,
         #[cfg(feature = "native_renderer_sidebar")]
         route::sidebar => wire::sidebar_output_budget,
+        #[cfg(feature = "native_renderer_persistence")]
+        route::conversation if policy.extended_reply => wire::persistence_output_budget,
         #[cfg(feature = "native_renderer_conversation")]
         route::conversation => wire::conversation_output_budget,
     } as usize;
@@ -444,6 +451,16 @@ fn execute_admitted<'a>(
             &mut sink,
             &mut state.bind_sidebar(witness.identity()),
         ),
+        #[cfg(feature = "native_renderer_persistence")]
+        route::conversation if policy.extended_reply => {
+            anomalous_program_executor::flow::execute_with_persistence_state(
+                witness,
+                limits,
+                workspace,
+                &mut sink,
+                &mut state.bind_conversation(witness.identity()),
+            )
+        }
         #[cfg(feature = "native_renderer_conversation")]
         route::conversation => {
             anomalous_program_executor::flow::execute_with_extended_preference_state(

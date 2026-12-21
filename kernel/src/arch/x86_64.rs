@@ -1,3 +1,5 @@
+#[cfg(feature = "native_renderer_persistence_test")]
+mod native_conversation_store;
 #[cfg(any(
     test,
     all(

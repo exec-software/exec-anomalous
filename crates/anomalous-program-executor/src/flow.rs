@@ -126,7 +126,7 @@ pub const maximum_preference_output_bytes: usize = 512;
 /// Per-execution instruction ceiling for the read-only conversation query.
 #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
 pub const maximum_conversation_steps: usize = 4096;
-/// Maximum complete reply from a conversation query.
+/// Maximum complete reply from a version-3 conversation query.
 #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
 pub const maximum_conversation_output_bytes: usize =
     anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes;
@@ -2076,6 +2076,39 @@ pub fn execute_with_extended_preference_state<'a>(
             extended_preference_arrays,
             preference_output_limit:
                 anomalous_native_runtime::renderer_bridge::maximum_extended_body_bytes,
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute the profile-60 reader with the version-4 reply capacity. The
+/// provider may return a reconciled proposal. NIL has no storage write grant.
+#[cfg(feature = "native_renderer_persistence")]
+pub fn execute_with_persistence_state<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    provider: &mut impl preference_state_provider,
+) -> execution {
+    if admitted.profile() != preference_response::conversation::derivation_profile {
+        return execution {
+            outcome: Err(error::authority),
+            statistics: statistics::default(),
+            edition_identity: admitted.identity(),
+            line: 0,
+        };
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            preference_state: Some(provider),
+            preference_output_limit:
+                anomalous_native_runtime::renderer_bridge::maximum_persistence_body_bytes,
             ..services::console(sink)
         },
     )
