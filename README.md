@@ -27,8 +27,9 @@ desktop, or a security boundary for sensitive workloads.
   thirteen anonymous zero-backed pages and a successful `close(3)`. It then
   receives an 8 KiB mapping, sets its FS base and registers its TID word
   and [robust-list head](docs/adr/0202-register-the-pinned-linux-loader-robust-list.md).
-  The interpreter stops at `rseq` after 20 replies. The executable's entry
-  point and Linux exit remain ahead.
+  The loader takes its [fallback for unavailable restartable sequences](docs/adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
+  and stops at `mprotect` after 21 replies. The executable's entry point
+  and Linux exit remain ahead.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final

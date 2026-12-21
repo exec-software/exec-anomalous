@@ -65,9 +65,11 @@ commits the sequence-18 FS update and observes `set_tid_address` under
 that new base. [ADR 0130](adr/0130-return-the-pinned-linux-loader-tid.md)
 returns the namespace TID at sequence 19.
 [ADR 0202](adr/0202-register-the-pinned-linux-loader-robust-list.md)
-returns zero for `set_robust_list` at sequence 20. The interpreter now
-stops at `rseq`. Dynamic linking, entry into `true`, Linux exit and
-running the Antimatter Next Linux bundle remain open.
+returns zero for `set_robust_list` at sequence 20.
+[ADR 0203](adr/0203-return-unavailable-for-the-loader-rseq-probe.md)
+returns `-ENOSYS` for `rseq` at sequence 21. The interpreter next asks to
+make four libc pages read-only. Dynamic linking, entry into `true`, Linux
+exit and running the Antimatter Next Linux bundle remain open.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -338,7 +340,7 @@ boundaries and the source evidence. The next gates are:
 3. Qualify the native NIL interpreter and connect Antimatter Next's runtime
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
-4. Continue the pinned Linux loader at request 21 (`rseq`). Follow the unchanged
+4. Continue the pinned loader at request 22 (`mprotect`). Follow the unchanged
    interpreter through the remaining startup services to a small-program
    exit. Qualify the services needed by the Antimatter Next Linux bundle,
    then compare its behavior in the guest with the native application.

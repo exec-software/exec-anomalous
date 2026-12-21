@@ -31,7 +31,8 @@ The old failed trace is excluded from the results.
 
 ## Results
 
-The 96 and 320 MiB TCG runs each produced 684 records across 17 lifetimes.
+The 96 and 320 MiB guests each produced 684 records across 17 lifetimes
+on both TCG and KVM. All four runs used the same boot image and inputs.
 The previous 207 syscall boundaries and 191 caller replies matched the
 earlier 16 lifetimes field for field at each memory size. The two guests
 differed by 57,344 free frames. A clean build produced a fresh 16-byte
