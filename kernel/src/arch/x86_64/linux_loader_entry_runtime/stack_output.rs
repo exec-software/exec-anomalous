@@ -1,15 +1,47 @@
-//! One delayed output to the suspended caller's original stack. The veil
-//! interprets the request and supplies the bytes. The kernel checks their
-//! destination and carries the existing copy admission through the reply.
+//! Delayed 16-byte outputs to the suspended caller's original stack.
+//! The veil supplies the Linux encoding. Every effect has its own sealed
+//! request, before-image and journal on the native copy path.
 
 use super::close_reply::{closed_report_valid, follows};
 use super::registration::emit_field;
 use super::*;
-use crate::arch::x86_64::linux_loader_reply::stack_output_address;
+use crate::arch::x86_64::linux_loader_reply::{elapsed_nanoseconds, stack_output_address};
 
 pub(super) const sequence: u64 = relro::interpreter_sequence + 1;
+pub(super) const clock_sequence: u64 = sequence + 2;
 const index: usize = sequence as usize - 1;
 const width: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum target {
+    limits,
+    clock,
+}
+
+impl target {
+    pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
+        match number {
+            sequence if scenario >= stack_scenario => Some(Self::limits),
+            clock_sequence if echo_profile && scenario == 23 => Some(Self::clock),
+            _ => None,
+        }
+    }
+
+    const fn number(self) -> u64 {
+        match self {
+            Self::limits => sequence,
+            Self::clock => clock_sequence,
+        }
+    }
+
+    const fn position(self) -> usize {
+        self.number() as usize - 1
+    }
+
+    pub(super) const fn delivery(self) -> usize {
+        file_deliveries + self as usize
+    }
+}
 
 struct held_output {
     address: u64,
@@ -19,11 +51,32 @@ struct held_output {
     correlation: [u64; 4],
 }
 
+#[derive(Default)]
+pub(super) struct journal {
+    held: Option<held_output>,
+    pub(super) early_rejections: u64,
+}
+
+impl journal {
+    pub(super) fn prepared_matches(&self, authority: &scheduler_call_authorization) -> bool {
+        self.held
+            .as_ref()
+            .is_some_and(|held| held.correlation == authority.correlation_words())
+    }
+}
+
+struct clock_sample {
+    tick: u64,
+    elapsed_ns: u64,
+    correlation: [u64; 4],
+}
+
 pub(super) struct observation {
     base: u64,
     bytes: u64,
-    held: Option<held_output>,
-    pub(super) early_rejections: u64,
+    outputs: [journal; 2],
+    sample: Option<clock_sample>,
+    clock_rejections: u64,
 }
 
 impl observation {
@@ -32,49 +85,120 @@ impl observation {
         Self {
             base: stack.virtual_address,
             bytes: stack.page_count * paging::page_size,
-            held: None,
-            early_rejections: 0,
+            outputs: Default::default(),
+            sample: None,
+            clock_rejections: 0,
         }
     }
 
-    pub(super) fn matches_probe(&self, value: &scheduler_frame) -> bool {
-        self.held
-            .as_ref()
-            .is_some_and(|held| value.data == held.address && value.register_10 == width as u64)
+    pub(super) fn journal(&self, which: target) -> &journal {
+        &self.outputs[which as usize]
     }
 
-    pub(super) fn prepared_matches(&self, authority: &scheduler_call_authorization) -> bool {
-        self.held
-            .as_ref()
-            .is_some_and(|held| held.correlation == authority.correlation_words())
+    pub(super) fn journal_mut(&mut self, which: target) -> &mut journal {
+        &mut self.outputs[which as usize]
     }
 }
 
 impl runtime {
-    pub(super) fn stack_output_pending(&self) -> bool {
-        self.scenario >= 21
-            && self.readonly_successor(relro::target::interpreter)
-            && self.stack_output.early_rejections == 1
-            && self.stack_output.held.as_ref().is_some_and(|held| {
-                held.request == self.request && held.correlation == self.reply_correlations[index]
+    // This proof grants one elapsed-time observation to the active veil.
+    // No argument permits a caller address or a change to the clock.
+    #[inline(never)]
+    pub(super) fn read_monotonic(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
+        let invalid = (native_status::invalid as u64, 0, 0);
+        if target::at(self.scenario, self.sequence) != Some(target::clock)
+            || !self.authenticated_request(clock_sequence)
+            || !self.startup_scalar_successor()
+            || !self.copy.is_clear()
+            || !self.scratch_is_clear()
+            || self.waiting.is_some()
+            || self.stack_output.journal(target::clock).held.is_some()
+            || self.delivery_index != target::limits.delivery()
+            || !self.deliveries[target::clock.delivery()].is_pristine()
+        {
+            return invalid;
+        }
+        if self.stack_output.sample.is_some()
+            || [
+                value.destination_index,
+                value.source_index,
+                value.data,
+                value.register_10,
+                value.register_8,
+                value.register_9,
+            ] != [clock_sequence, 0, 0, 0, 0, 0]
+        {
+            self.stack_output.clock_rejections += 1;
+            return invalid;
+        }
+        let mut report = [0; 80];
+        self.read_service_report(&mut report);
+        if !closed_report_valid(&report, self.scenario, self.sequence, self.last_committed) {
+            return invalid;
+        }
+        // SAFETY: The sole BSP holds the authenticated dispatch latch with
+        // interrupts disabled. No NMI or other CPU accesses this clock.
+        let instant = unsafe { crate::time::now_if_disabled() };
+        let Some(elapsed_ns) = elapsed_nanoseconds(instant) else {
+            return invalid;
+        };
+        if instant.tick() < self.last_tick {
+            return invalid;
+        }
+        self.stack_output.sample = Some(clock_sample {
+            tick: instant.tick(),
+            elapsed_ns,
+            correlation: self.pending.as_ref().unwrap().correlation_words(),
+        });
+        (native_status::ok as u64, clock_sequence, elapsed_ns)
+    }
+
+    fn output_predecessor(&self, which: target) -> bool {
+        match which {
+            target::limits => self.readonly_successor(relro::target::interpreter),
+            target::clock => {
+                self.startup_scalar_successor()
+                    && self.stack_output.clock_rejections == 3
+                    && self.stack_output.sample.as_ref().is_some_and(|sample| {
+                        sample.correlation == self.reply_correlations[which.position()]
+                    })
+            }
+        }
+    }
+
+    pub(super) fn stack_stage_allowed(&self, candidate: usize, value: &scheduler_frame) -> bool {
+        let Some(which) = target::at(self.scenario, self.sequence) else {
+            return false;
+        };
+        let journal = self.stack_output.journal(which);
+        candidate == which.delivery()
+            && self.output_predecessor(which)
+            && journal.early_rejections == 1
+            && journal.held.as_ref().is_some_and(|held| {
+                held.request == self.request
+                    && held.correlation == self.reply_correlations[which.position()]
+                    && (self.deliveries[candidate].probe_length != 0
+                        || (value.data == held.address && value.register_10 == width as u64))
             })
     }
 
-    // The early, tokenless completion must fail. Capture the real destination
-    // before refusing it, then recheck it against the independent stage probe
-    // and the still-suspended caller immediately before preparing the reply.
+    // Capture the actual destination before refusing the first tokenless
+    // completion. Recheck against the independent stage probe before commit.
     #[inline(never)]
-    pub(super) fn inspect_stack_output(&mut self, result: u64) -> bool {
+    pub(super) fn inspect_stack_output(&mut self, which: target, result: u64) -> bool {
         if result != 0
-            || !self.readonly_successor(relro::target::interpreter)
+            || !self.output_predecessor(which)
             || !self.copy.is_clear()
             || !self.scratch_is_clear()
             || self.waiting.is_some()
         {
             return false;
         }
-        let frame = &self.boundaries[index];
-        let address = frame.arguments[3];
+        let frame = &self.boundaries[which.position()];
+        let address = match which {
+            target::limits => frame.arguments[3],
+            target::clock => frame.arguments[1],
+        };
         if !stack_output_address(
             self.stack_output.base,
             self.stack_output.bytes,
@@ -86,7 +210,7 @@ impl runtime {
         }
         let mut report = [0; 80];
         self.read_service_report(&mut report);
-        if !closed_report_valid(&report, self.scenario, sequence, sequence - 1) {
+        if !closed_report_valid(&report, self.scenario, self.sequence, self.last_committed) {
             return false;
         }
         let mut before = [0; width];
@@ -104,32 +228,36 @@ impl runtime {
         {
             return false;
         }
-        let Some(held) = self.stack_output.held.as_ref() else {
-            if self.delivery_index == file_deliveries - 1
+        let journal = self.stack_output.journal_mut(which);
+        let correlation = self.reply_correlations[which.position()];
+        let delivery = &self.deliveries[which.delivery()];
+        let Some(held) = journal.held.as_ref() else {
+            if self.delivery_index + 1 == which.delivery()
                 && self.deliveries[self.delivery_index].committed
-                && self.deliveries[file_deliveries].is_pristine()
+                && delivery.is_pristine()
                 && self.stage_bytes.iter().all(|byte| *byte == 0)
-                && self.stack_output.early_rejections == 0
+                && journal.early_rejections == 0
             {
-                self.stack_output.held = Some(held_output {
+                journal.held = Some(held_output {
                     address,
                     before,
                     request: self.request,
                     report,
-                    correlation: self.reply_correlations[index],
+                    correlation,
                 });
             }
             return false;
         };
-        let delivery = &self.deliveries[file_deliveries];
-        self.stack_output_pending()
-            && self.delivery_index == file_deliveries
+        journal.early_rejections == 1
+            && held.request == self.request
+            && held.correlation == correlation
+            && self.delivery_index == which.delivery()
             && held.report == report
             && held.address == address
             && held.before == before
             && delivery.staged
             && !delivery.committed
-            && delivery.sequence == sequence
+            && delivery.sequence == which.number()
             && delivery.address == address
             && delivery.length == width
             && delivery.before[..width] == before
@@ -138,24 +266,84 @@ impl runtime {
             && delivery.completion_rejections == 4
     }
 
-    pub(super) fn stack_output_successor(&self) -> bool {
-        self.sequence == sequence + 1
-            && self.last_committed == sequence
-            && self.raw_calls == self.sequence
-            && self.boundaries[index + 1].fs_base == self.fs.after
-            && self.pending.as_ref().is_some_and(|authority| {
-                authority.correlation_words() == self.reply_correlations[index + 1]
-            })
-            && self.stack_output_qualified()
+    fn output_committed(&self, which: target) -> bool {
+        let position = which.position();
+        let journal = self.stack_output.journal(which);
+        let delivery = &self.deliveries[which.delivery()];
+        let Some(held) = journal.held.as_ref() else {
+            return false;
+        };
+        journal.early_rejections == 1
+            && self.delivery_index >= which.delivery()
+            && delivery.committed
+            && !delivery.staged
+            && delivery.sequence == which.number()
+            && delivery.address == held.address
+            && delivery.length == width
+            && delivery.source_reads == 0
+            && delivery.before[..width] == held.before
+            && delivery.after[..width] == delivery.bytes[..width]
+            && self.path_copies[position].is_clear()
+            && self.boundaries[position].result_bits == 0
+            && held.correlation == self.reply_correlations[position]
+            && follows(self.reply_correlations[position - 1], held.correlation)
+            && follows(held.correlation, self.reply_correlations[position + 1])
     }
 
+    pub(super) fn stack_output_qualified(&self) -> bool {
+        [target::limits, target::clock].into_iter().all(|which| {
+            if target::at(self.scenario, which.number()).is_some() {
+                self.output_committed(which)
+            } else {
+                let journal = self.stack_output.journal(which);
+                journal.held.is_none()
+                    && journal.early_rejections == 0
+                    && self
+                        .deliveries
+                        .get(which.delivery())
+                        .is_none_or(delivery_observation::is_pristine)
+            }
+        }) && self.stage_bytes.iter().all(|byte| *byte == 0)
+            && if self.scenario == 23 {
+                self.stack_output.clock_rejections == 3
+                    && self.stack_output.sample.as_ref().is_some_and(|s| {
+                        s.correlation == self.reply_correlations[target::clock.position()]
+                    })
+            } else {
+                self.stack_output.clock_rejections == 0 && self.stack_output.sample.is_none()
+            }
+    }
+
+    fn output_successor(&self, which: target) -> bool {
+        self.sequence == which.number() + 1
+            && self.last_committed == which.number()
+            && self.raw_calls == self.sequence
+            && self.caller_returns == self.last_committed
+            && self.boundaries[which.position() + 1].fs_base == self.fs.after
+            && self.pending.as_ref().is_some_and(|authority| {
+                authority.correlation_words() == self.reply_correlations[which.position() + 1]
+            })
+            && self.stage_bytes.iter().all(|byte| *byte == 0)
+            && self.output_committed(which)
+    }
+
+    pub(super) fn stack_output_successor(&self) -> bool {
+        self.output_successor(target::limits)
+    }
+
+    pub(super) fn clock_successor(&self) -> bool {
+        echo_profile
+            && self.scenario == 23
+            && self.output_successor(target::clock)
+            && self.stack_output_qualified()
+    }
     // An unavailable service may return a scalar error only to the same
     // suspended caller. There is no staged output or mapping transaction.
     pub(super) fn inspect_startup_scalar(&mut self, result: u64) -> bool {
         let mut report = [0; 80];
         self.read_service_report(&mut report);
         echo_profile
-            && self.scenario == 22
+            && self.scenario >= 22
             && self.stack_output_successor()
             && self.copy.is_clear()
             && self.scratch_is_clear()
@@ -167,12 +355,12 @@ impl runtime {
     pub(super) fn startup_scalar_successor(&self) -> bool {
         let previous = index + 1;
         echo_profile
-            && self.scenario == 22
+            && self.scenario >= 22
             && self.sequence == sequence + 2
             && self.last_committed == sequence + 1
             && self.raw_calls == self.sequence
             && self.caller_returns == self.last_committed
-            && self.stack_output_qualified()
+            && self.output_committed(target::limits)
             && self.boundaries[previous].result_bits == (-38i64) as u64
             && self.boundaries[previous].fs_base == self.fs.after
             && self.boundaries[previous + 1].fs_base == self.fs.after
@@ -185,63 +373,56 @@ impl runtime {
                     )
             })
     }
-
-    pub(super) fn stack_output_qualified(&self) -> bool {
-        let evidence = &self.stack_output;
-        let delivery = &self.deliveries[file_deliveries];
-        if self.scenario < 21 {
-            return evidence.held.is_none()
-                && evidence.early_rejections == 0
-                && delivery.is_pristine();
-        }
-        let Some(held) = evidence.held.as_ref() else {
-            return false;
-        };
-        evidence.early_rejections == 1
-            && self.delivery_index == file_deliveries
-            && delivery.committed
-            && !delivery.staged
-            && delivery.sequence == sequence
-            && delivery.address == held.address
-            && delivery.length == width
-            && delivery.source_reads == 0
-            && delivery.before[..width] == held.before
-            && delivery.after[..width] == delivery.bytes[..width]
-            && self.stage_bytes.iter().all(|byte| *byte == 0)
-            && self.path_copies[index].is_clear()
-            && self.boundaries[index].result_bits == 0
-            && held.correlation == self.reply_correlations[index]
-            && follows(self.reply_correlations[index - 1], held.correlation)
-            && follows(held.correlation, self.reply_correlations[index + 1])
-    }
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    if state.scenario < 21 {
-        return;
+    for which in [target::limits, target::clock] {
+        if target::at(state.scenario, which.number()).is_some() {
+            emit_output(state, serial, which);
+        }
     }
+}
+
+fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
     let evidence = &state.stack_output;
-    let held = evidence
+    let position = which.position();
+    let journal = evidence.journal(which);
+    let held = journal
         .held
         .as_ref()
         .unwrap_or_else(|| fail("loader_stack_output_missing"));
-    let delivery = &state.deliveries[file_deliveries];
+    let delivery = &state.deliveries[which.delivery()];
     let _ = write!(
         serial,
-        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.stack_limit","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"stack_base":{},"stack_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
+        r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"stack_base":{},"stack_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
+        match which {
+            target::limits => "stack_limit",
+            target::clock => "monotonic_clock",
+        },
         state.scenario,
-        sequence,
-        sequence + 1,
+        which.number(),
+        which.number() + 1,
         delivery.address,
         delivery.length,
         evidence.base,
         evidence.bytes,
         delivery.sequence,
-        state.boundaries[index].result_bits,
-        evidence.early_rejections,
+        state.boundaries[position].result_bits,
+        journal.early_rejections,
         delivery.stage_rejections,
         delivery.completion_rejections
     );
+    if which == target::clock {
+        let sample = evidence
+            .sample
+            .as_ref()
+            .unwrap_or_else(|| fail("loader_clock_sample"));
+        let _ = write!(
+            serial,
+            r#","tick":{},"elapsed_ns":{},"clock_rejections":{}"#,
+            sample.tick, sample.elapsed_ns, evidence.clock_rejections
+        );
+    }
     emit_field(serial, "before_hex", &held.before);
     emit_field(serial, "stage_bytes_hex", &delivery.bytes[..width]);
     emit_field(serial, "after_hex", &delivery.after[..width]);
@@ -250,10 +431,13 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
     for (key, words) in [
         (
             "previous_correlation_hex",
-            &state.reply_correlations[index - 1],
+            &state.reply_correlations[position - 1],
         ),
         ("correlation_hex", &held.correlation),
-        ("next_correlation_hex", &state.reply_correlations[index + 1]),
+        (
+            "next_correlation_hex",
+            &state.reply_correlations[position + 1],
+        ),
     ] {
         relro::emit_words(serial, key, words);
     }
