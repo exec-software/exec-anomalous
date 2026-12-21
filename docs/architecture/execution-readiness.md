@@ -1,6 +1,6 @@
 # Native execution and compatibility readiness
 
-## Pinned Linux echo startup (2026-12-21)
+## Pinned Linux echo output and exit (2026-12-21)
 
 [ADR 0207](../adr/0207-sample-monotonic-time-for-linux-echo.md) gives
 the second executable its own launch and verifier. The unchanged echo
@@ -22,10 +22,19 @@ scalar replies leave the memory map unchanged. Scenario 26 stops at
 reply with 256 zeroed pages at `0x180000000`. The earlier thread pages
 and libc mappings stay live. Libc writes to the new allocation and
 reaches `fstat(1, 0x7fff0000faf0)`. The supervisor leaves that request
-pending and retires the heap before the thread pages. A status reply
-for descriptor 1, standard output, an echo exit status and the Linux
-Antimatter bundle remain open.
-[Guest log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+pending and retires the heap before the thread pages.
+[Allocation log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
+
+[ADR 0210](../adr/0210-capture-linux-echo-output-and-exit.md) adds
+scenarios 28 through 31. The veil supplies the 144-byte status of a
+captured output stream, then reads ten bytes from the caller's heap.
+The supervisor checks a second read and commits the capture with the
+write reply. The last launch closes descriptors 1 and 2 and requests
+`exit_group(0)` at call 36. It receives 35 replies. The host prints
+the captured line after both memory sizes agree. This establishes
+observable output for one fixed argument. General stream I/O and the
+Linux Antimatter bundle remain open.
+[Output log](../../notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
 
 ## Pinned Linux program exit (2026-12-21)
 
@@ -37,8 +46,7 @@ syscall is `exit_group(0)` in libc. The supervisor accepts that status
 and retires the caller without a 26th return. The earlier stopping
 points remain independently replayable.
 
-This establishes startup and successful termination for one silent
-program. Observable output and the Linux Antimatter bundle remain open.
+The silent program remains an independent startup and exit regression.
 [Guest log](../../notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
 
 ## Pinned Linux launch protections (2026-12-21)

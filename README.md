@@ -32,14 +32,16 @@ desktop, or a security boundary for sensitive workloads.
   It then [protects one executable page and two interpreter pages](docs/adr/0205-protect-the-launched-linux-images.md).
   Libc [receives the fixed stack limits](docs/adr/0206-return-the-stack-limit-and-retire-the-linux-caller.md)
   on call 25. Call 26 is `exit_group(0)`.
-- A second opt-in launch runs the unchanged `/usr/bin/echo Anomalous`
-  through `main`, an unavailable entropy probe and
+- The unchanged `/usr/bin/echo Anomalous` [writes ten bytes and exits
+  successfully](docs/adr/0210-capture-linux-echo-output-and-exit.md).
+  This second opt-in launch reaches `main`, an unavailable entropy probe and
   [two monotonic clock reads](docs/adr/0207-sample-monotonic-time-for-linux-echo.md).
   Libc [receives the unchanged break](docs/adr/0208-preserve-the-linux-echo-break-on-refused-growth.md)
   when it asks for 33 more pages. It then
-  [receives a private 1 MiB mapping](docs/adr/0209-back-the-linux-echo-allocation.md),
-  writes to it and asks for the status of standard output. Call 32,
-  `fstat(1, …)`, remains pending. Echo has yet to print or exit.
+  [receives a private 1 MiB mapping](docs/adr/0209-back-the-linux-echo-allocation.md)
+  and checks the status of stdout. The guest captures `Anomalous\n`
+  from that allocation. Echo closes stdout and stderr and calls
+  `exit_group(0)`. Both Linux programs use fixed launch profiles.
 - An experimental host-only NIL executor runs admitted integer/text programs
   with bounded console output. A separate profile-2 increment adds validated
   static calls, branches, loops and bounded recursion, qualified by 25 final
@@ -110,14 +112,16 @@ Run `make linux-loader-entry-smoke` to boot the 22 scenarios at 96 and
 320 MiB. The [Linux true log](notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
 also shows how to trace the executable's entry and `main` under QEMU.
 
-Run `make linux-loader-echo-smoke` for seven echo launches at each memory
-size. The echo profile reads `/usr/bin/echo` by default. Set
+Run `make linux-loader-echo-smoke` for eleven echo launches at each memory
+size. The first ten stop at successive requests. The last runs through
+exit. After verifying both boots, the host prints the captured line once.
+The echo profile reads `/usr/bin/echo` by default. Set
 `ANOMALOUS_LINUX_LOADER_ECHO` to select a retained copy of the reviewed
 35,208-byte Ubuntu coreutils 9.4-3ubuntu6.3 executable. Its SHA-256 is
 `5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7`.
 Both profiles share the interpreter and libc pins. The
-[Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Mapping%20Log.md)
-covers the execution trace, the live allocation and its teardown.
+[Linux echo log](notebook/Development/2026-12-21%20Linux%20Echo%20Output%20Log.md)
+covers the execution trace, stdout capture, exit and resource recovery.
 
 ## Build and boot
 
