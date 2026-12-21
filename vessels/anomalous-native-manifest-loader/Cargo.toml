@@ -33,3 +33,9 @@ native_renderer_sidebar = [
     "anomalous-program-executor/native_sidebar_preferences",
     "anomalous-program-flow/native_sidebar_preferences",
 ]
+native_renderer_conversation = [
+    "native_renderer_sidebar",
+    "anomalous-native-runtime/native_renderer_conversation",
+    "anomalous-program-executor/native_conversation_preferences",
+    "anomalous-program-flow/native_conversation_preferences",
+]

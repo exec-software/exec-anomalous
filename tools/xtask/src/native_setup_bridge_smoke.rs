@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "native_renderer_conversation_smoke.rs"]
+pub(super) mod conversation;
 #[path = "native_renderer_desktop_smoke.rs"]
 pub(super) mod desktop;
 #[path = "native_renderer_preferences_smoke.rs"]
@@ -100,6 +102,10 @@ pub(super) fn build() -> Result<built_image, String> {
 pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
+        conversation::feature,
+        conversation::edition_fwcfg,
+        conversation::state_fwcfg,
+        "x86_64_native_renderer_conversation",
         sidebar::feature,
         sidebar::edition_fwcfg,
         sidebar::state_fwcfg,
@@ -197,6 +203,7 @@ impl exchange<'_> {
 
     fn profile(self) -> &'static task_profile {
         match self.method {
+            wire::conversation_load => &conversation::profile,
             wire::sidebar_load => &sidebar::profile,
             wire::desktop_get => &desktop::profile,
             wire::appearance_get => &preferences::profile,
@@ -531,7 +538,11 @@ impl bridge_boot<'_> {
                     self.transfer(&mut bridge, &exchange_stem, expected, protocol)?;
                 }
                 if let Some(request) = rejected {
-                    let bytes = request.encode_v2();
+                    let bytes = match protocol {
+                        reply_format::legacy => request.encode(),
+                        reply_format::wide => request.encode_v2(),
+                        reply_format::extended => request.encode_v3(),
+                    };
                     write_artifact(
                         &self.evidence.join(format!("{stem}-rejected.request.bin")),
                         &bytes,
@@ -680,6 +691,13 @@ fn control(
         instructions: 0,
         failure: None,
     })
+}
+
+fn extended(mut frame: exchange<'_>) -> Result<exchange<'_>, String> {
+    frame.outgoing = request::try_new(frame.id, frame.method)
+        .map_err(|error| format!("construct v3 frame: {error:?}"))?
+        .encode_v3();
+    Ok(frame)
 }
 
 // Bind the response format to the opening request. A v3 frame may have
@@ -987,6 +1005,7 @@ enum session_image {
     preferences,
     desktop,
     sidebar,
+    conversation,
 }
 
 fn verify_session(
@@ -1017,16 +1036,21 @@ fn verify_session(
         &[],
     )?;
 
-    let wide = reply_format::negotiated(open) != reply_format::legacy;
+    let protocol = reply_format::negotiated(open);
+    let wide = protocol != reply_format::legacy;
     let pages = match image {
         session_image::setup => 37,
         session_image::preferences => preferences::code_pages,
         session_image::desktop => desktop::code_pages,
         session_image::sidebar => sidebar::code_pages,
+        session_image::conversation => conversation::code_pages,
     };
     let mut launches = 0u64;
-    let has_desktop = matches!(image, session_image::desktop | session_image::sidebar);
-    let has_sidebar = image == session_image::sidebar;
+    let has_conversation =
+        image == session_image::conversation && protocol == reply_format::extended;
+    let has_sidebar = matches!(image, session_image::sidebar | session_image::conversation);
+    let has_desktop = image == session_image::desktop || has_sidebar;
+    let mut conversation_requests = 0u64;
     let mut sidebar_requests = 0u64;
     let mut desktop_requests = 0u64;
     let mut setup_requests = 0u64;
@@ -1081,6 +1105,7 @@ fn verify_session(
                 wire::appearance_get if wide => appearance_requests += 1,
                 wire::desktop_get if wide && has_desktop => desktop_requests += 1,
                 wire::sidebar_load if wide && has_sidebar => sidebar_requests += 1,
+                wire::conversation_load if has_conversation => conversation_requests += 1,
                 _ => return Err("unexpected renderer task for session".into()),
             }
             publications += u64::from(expected.status == status::ok);
@@ -1089,6 +1114,7 @@ fn verify_session(
             match expected.method {
                 wire::desktop_get if has_desktop => desktop_requests += 1,
                 wire::sidebar_load if has_sidebar => sidebar_requests += 1,
+                wire::conversation_load if has_conversation => conversation_requests += 1,
                 _ => {}
             }
         }
@@ -1117,6 +1143,9 @@ fn verify_session(
         }
         if has_sidebar {
             totals.push(("sidebar_requests", sidebar_requests));
+        }
+        if has_conversation {
+            totals.push(("conversation_requests", conversation_requests));
         }
     }
     native_document_smoke::verify_numbers(

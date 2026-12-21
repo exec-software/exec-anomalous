@@ -575,7 +575,10 @@ impl directory_scan {
 ///
 /// # Safety
 /// The sole BSP owns read-only fw_cfg with interrupts and NMI excluded.
-#[cfg(feature = "native_setup_completion_test")]
+#[cfg(all(
+    feature = "native_setup_completion_test",
+    not(feature = "native_setup_bridge_test")
+))]
 pub(super) unsafe fn setup_completion_clock() -> Result<Option<i64>, source_load_error> {
     if super::interrupts::interrupts_enabled() {
         return Err(source_load_error::interrupts_enabled);
@@ -703,6 +706,56 @@ fn read_sidebar_snapshot(
         (2028, 0x47be21aba8536098),
         (2029, 0x32238672c5e5628c),
         (0, fnv_offset),
+    ];
+    read_pinned_snapshot(ports, output, name, &snapshots)
+}
+
+#[cfg(feature = "native_renderer_conversation_test")]
+pub(super) fn conversation_snapshot(
+    output: &mut [u8; anomalous_native_runtime::conversation_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    if super::interrupts::interrupts_enabled() {
+        return Err(source_load_error::interrupts_enabled);
+    }
+    read_conversation_snapshot(&mut hardware_ports, output)
+}
+
+#[cfg(feature = "native_renderer_conversation_test")]
+fn read_conversation_snapshot(
+    ports: &mut impl firmware_ports,
+    output: &mut [u8; anomalous_native_runtime::conversation_state_read_bytes],
+) -> Result<Option<usize>, source_load_error> {
+    const name: &[u8] = b"opt/anomalous-conversation-state";
+    // Keep equal extents together. This proof admits only the captured
+    // conversation inputs, including distinct full-page and same-size states.
+    const snapshots: [(usize, u64); 27] = [
+        (0, fnv_offset),            // empty
+        (1, 0xaf63f64c860218ba),    // malformed
+        (89, 0x0d29f2ba17db0656),   // wrong-threads
+        (105, 0xb5a0726832e44092),  // opaque-child
+        (181, 0xa0abc0fc823fab22),  // single
+        (406, 0xfc1ad6e1e6c5f8f3),  // without-revision
+        (419, 0x745fe47088f120ef),  // pair
+        (419, 0x3181c0f26c878cf4),  // unsupported
+        (419, 0x5ec3c46feb94e66f),  // wrong-drafts
+        (419, 0x098884cf7c60ae6f),  // wrong-pinned
+        (420, 0xa52310c52b8b161e),  // revision-negative
+        (434, 0x48f1ebc0bb520c62),  // revision-over
+        (434, 0x264316a030e68011),  // revision-upper
+        (470, 0x41ceb4ba5f189785),  // unicode
+        (488, 0x049c0fab56d35c1a),  // ui-unicode
+        (491, 0xf5dd35999b26bfd6),  // boundary-512
+        (492, 0xc40af80855ccce03),  // boundary-513
+        (637, 0x51ef83b080599659),  // whitespace
+        (658, 0xbdc28c4f5e7f500a),  // four
+        (750, 0x2e18aadbd02336d6),  // duplicate-id
+        (1189, 0xd0a563fba716b7d1), // messages
+        (1697, 0xe2c060257e754a9e), // tour
+        (2027, 0x245855aa019c4dd6), // boundary-2048
+        (2027, 0x441605deb948d3ff), // ui-2048
+        (2028, 0x34d073e66f8d1803), // boundary-2049
+        (4096, 0x08df07c5cb45dcef), // boundary-4117
+        (4096, 0xba834883200998e2), // padded-2048
     ];
     read_pinned_snapshot(ports, output, name, &snapshots)
 }
@@ -944,6 +997,51 @@ mod tests {
         let mut repeated = ports::new(&[entry(sidebar, 0x31, 1), entry(sidebar, 0x32, 1)], b"{");
         assert_eq!(
             read_sidebar_snapshot(&mut repeated, &mut output),
+            Err(source_load_error::duplicate_entry)
+        );
+        assert!(!repeated.selections.contains(&0x31));
+    }
+
+    #[cfg(feature = "native_renderer_conversation_test")]
+    #[test]
+    fn conversation_reads_only_the_pinned_document_and_preserves_absence() {
+        let name = b"opt/anomalous-conversation-state";
+        let mut output = [0; anomalous_native_runtime::conversation_state_read_bytes];
+        let mut unrelated = ports::new(&[entry(b"opt/anomalous-sidebar-state", 0x31, 1)], b"{");
+        assert_eq!(
+            read_conversation_snapshot(&mut unrelated, &mut output),
+            Ok(None)
+        );
+        assert!(!unrelated.selections.contains(&0x31));
+        for bytes in [b"".as_slice(), b"{"] {
+            let mut source = ports::new(&[entry(name, 0x31, bytes.len() as u32)], bytes);
+            assert_eq!(read_sidebar_snapshot(&mut source, &mut output), Ok(None));
+            assert!(!source.selections.contains(&0x31));
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Ok(Some(bytes.len()))
+            );
+            assert_eq!(&output[..bytes.len()], bytes);
+        }
+        for length in [1, 419, 2027, 4096] {
+            let mut source = ports::new(&[entry(name, 0x31, length)], &vec![1; length as usize]);
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Err(source_load_error::hash)
+            );
+            assert!(output.iter().all(|byte| *byte == 0));
+        }
+        for length in [2, 4095, 4097] {
+            let mut source = ports::new(&[entry(name, 0x31, length)], b"");
+            assert_eq!(
+                read_conversation_snapshot(&mut source, &mut output),
+                Err(source_load_error::size)
+            );
+            assert!(!source.selections.contains(&0x31));
+        }
+        let mut repeated = ports::new(&[entry(name, 0x31, 1), entry(name, 0x32, 1)], b"{");
+        assert_eq!(
+            read_conversation_snapshot(&mut repeated, &mut output),
             Err(source_load_error::duplicate_entry)
         );
         assert!(!repeated.selections.contains(&0x31));

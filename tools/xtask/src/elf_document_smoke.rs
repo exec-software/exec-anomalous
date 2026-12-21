@@ -63,6 +63,7 @@ pub(super) fn selected(features: &[&str]) -> bool {
                             | native_setup_bridge_smoke::preferences::feature
                             | native_setup_bridge_smoke::desktop::feature
                             | native_setup_bridge_smoke::sidebar::feature
+                            | native_setup_bridge_smoke::conversation::feature
                     )
                 })
                 .chain(core::iter::once(native_application_smoke::feature))

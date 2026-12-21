@@ -65,6 +65,7 @@ pub(super) struct firmware<'a> {
     pub(super) state: Option<&'a Path>,
     pub(super) desktop: Option<files<'a>>,
     pub(super) sidebar: Option<files<'a>>,
+    pub(super) conversation: Option<files<'a>>,
 }
 
 impl firmware<'_> {
@@ -76,6 +77,11 @@ impl firmware<'_> {
         for (input, edition_key, state_key) in [
             (self.desktop, desktop::edition_fwcfg, desktop::state_fwcfg),
             (self.sidebar, sidebar::edition_fwcfg, sidebar::state_fwcfg),
+            (
+                self.conversation,
+                conversation::edition_fwcfg,
+                conversation::state_fwcfg,
+            ),
         ] {
             if let Some(files) = input {
                 durable::firmware_file(command, edition_key, files.program)?;
@@ -115,6 +121,7 @@ pub(super) fn verify_state(
     expected: exchange<'_>,
 ) -> Result<(), String> {
     let state_event = match expected.method {
+        wire::conversation_load => conversation::state_event,
         wire::sidebar_load => sidebar::state_event,
         wire::desktop_get => desktop::state_event,
         wire::appearance_get => appearance_event,
@@ -233,6 +240,7 @@ pub(crate) fn smoke() -> Result<(), String> {
                 program: &program,
                 desktop: None,
                 sidebar: None,
+                conversation: None,
                 state: state.map(|_| staged.as_path()),
             };
             let appearance_query = |id| -> Result<exchange<'_>, String> {

@@ -343,6 +343,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         native_setup_bridge::route::sidebar => {
             anomalous_program_flow::preference_response::sidebar::maximum_image_bytes
         }
+        #[cfg(feature = "native_renderer_conversation")]
+        native_setup_bridge::route::conversation => {
+            anomalous_program_flow::preference_response::conversation::maximum_image_bytes
+        }
         _ => maximum_image_bytes,
     };
     #[cfg(not(feature = "native_renderer_desktop"))]

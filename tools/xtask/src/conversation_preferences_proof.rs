@@ -14,7 +14,7 @@ use anomalous_program_flow::{
 use native_setup_state_smoke::pinned_input;
 use preference_proof::{case, check_console_only, ensure, expected, probe, run_proof};
 
-mod fixtures;
+pub(super) mod fixtures;
 use fixtures::{cases, edition, outcome, package};
 
 const fixture_variable: &str = "ANOMALOUS_CONVERSATION_PREFERENCES_FIXTURES";
@@ -217,14 +217,22 @@ fn check_limits<'a>(
     Ok(())
 }
 
-fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
-    let source = edition.read(directory)?;
-    let mut validation = validation_workspace::new();
+pub(super) fn prepare_program<'a>(
+    source: &'a [u8],
+    validation: &mut validation_workspace<'a>,
+) -> Result<Vec<u8>, String> {
     let mut image = vec![0; conversation::maximum_image_bytes];
-    let size = conversation::encode(&source, &mut image, &mut validation)
+    let size = conversation::encode(source, &mut image, validation)
         .map_err(|error| format!("derive conversation package: {error:?}"))?;
     image.truncate(size);
     package.verify(&image)?;
+    Ok(image)
+}
+
+fn prove(directory: &Path, standalone: bool) -> Result<(), String> {
+    let source = edition.read(directory)?;
+    let mut validation = validation_workspace::new();
+    let image = prepare_program(&source, &mut validation)?;
     let probes = if standalone {
         vec![
             probe::build(preference_kind::conversation)?,
