@@ -169,9 +169,17 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
         program_profile::true_program => println!(
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
         ),
-        program_profile::echo => println!(
-            "Verified echo startup at 96/320 MiB. Calls 29 and 30 returned the initial break. Call 31 mapped a 1 MiB anonymous heap. Call 32 returned pipe metadata. Captured Anomalous\\n from stdout at call 33. Call 34 remains pending at close(1). No exit was observed."
-        ),
+        program_profile::echo => {
+            let captured = evidence[0].stdout.ok_or("96 MiB echo output missing")?;
+            if evidence[1].stdout != Some(captured) {
+                return Err("96/320 MiB echo output differs".into());
+            }
+            std::io::Write::write_all(&mut std::io::stdout().lock(), &captured)
+                .map_err(|error| format!("could not display verified echo output: {error}"))?;
+            println!(
+                "Verified ten stdout bytes at 96/320 MiB. Echo closed descriptors 1 and 2 and retired through exit_group(0) at call 36."
+            );
+        }
     }
     Ok(())
 }
@@ -194,6 +202,7 @@ pub(super) fn verify_transcript(transcript: &str, profile: program_profile) -> R
 
 #[derive(Clone, Copy)]
 struct run_evidence {
+    stdout: Option<[u8; 10]>,
     total_frames: u64,
     free_frames: u64,
     unavailable_frames: u64,
@@ -340,6 +349,7 @@ fn verify_source_records(
         require_bool(passed, events[18], name, true)?;
     }
     Ok(run_evidence {
+        stdout: None,
         total_frames: required_number(&records[4], events[4], "total_frames")?,
         free_frames: required_number(&records[4], events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,

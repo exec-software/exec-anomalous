@@ -9,14 +9,18 @@ pub(super) const sequence: u64 = stdout_stat::sequence + 1;
 pub(super) const address: u64 = echo::heap_base + 0x2f0;
 const output: &[u8; 10] = b"Anomalous\n";
 
-pub(super) fn verify_copy(reply: &structured_record) -> Result<(), String> {
+pub(super) fn verify_copy(reply: &structured_record) -> Result<[u8; 10], String> {
     require_number(reply, events[10], "copy_sequence", sequence)?;
     require_number(reply, events[10], "copy_address", address)?;
     require_number(reply, events[10], "copy_bytes", output.len() as u64)?;
+    let captured = decode_hex(reply, events[10], "copy_hex", output.len())?;
     check(
-        decode_hex(reply, events[10], "copy_hex", output.len())? == output,
+        captured == output,
         "stdout write copy differs from the exact echo output",
-    )
+    )?;
+    captured
+        .try_into()
+        .map_err(|_| "stdout write has the wrong length".into())
 }
 
 pub(super) fn verify(

@@ -2,7 +2,8 @@
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
 //! Later lifetimes commit one and then two samples on the caller stack.
 //! Both the repeated brk(0) and the refused growth return the launch break.
-//! Libc falls back to a 1 MiB anonymous heap and asks for stdout metadata.
+//! Libc uses a 1 MiB anonymous heap, obtains stdout metadata, writes the
+//! line and closes both streams before the final exit_group(0).
 
 use super::*;
 use anomalous_veil_protocol::{
@@ -16,7 +17,9 @@ const second_clock: u64 = clock + 1;
 const break_query: u64 = second_clock + 1;
 const growth: u64 = break_query + 1;
 pub(super) const heap: u64 = growth + 1;
-pub(super) const last_call: u64 = stdout_write::sequence + 1;
+const close_stdout: u64 = stdout_write::sequence + 1;
+const close_stderr: u64 = close_stdout + 1;
+pub(super) const last_call: u64 = close_stderr + 1;
 pub(super) const heap_base: u64 = 6 << 30;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
@@ -28,6 +31,16 @@ pub(super) fn verify_invocation(
     returned: bool,
     initial_break: u64,
 ) -> Result<(), String> {
+    if sequence == last_call {
+        // process_exit verifies the request, volatile registers and retirement.
+        return check(
+            !returned
+                && [
+                    frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+                ] == [0x1_0020_5fa8, 0x7fff_0000_fd60, 2, 0, 0, 0x1_0020_5fc0],
+            "echo exit changed the preserved registers or resumed the caller",
+        );
+    }
     // These are the actual full-width arguments, including registers whose
     // values do not participate in the corresponding Linux service policy.
     let (number, args, instruction, rsp, rbx) = match sequence {
@@ -93,17 +106,21 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fbc8,
             10,
         ),
-        last_call => {
-            check(!returned, "echo returned after the held stdout close")?;
+        close_stdout | close_stderr => {
+            let (fd, rsi, stream) = if sequence == close_stdout {
+                (1, stdout_write::address, 0x1_0020_55c0)
+            } else {
+                (2, 1, 0x1_0020_54e0)
+            };
             (
                 3,
-                [1, stdout_write::address, 0x1_0020_2ee0, 1, 0, 0],
+                [fd, rsi, 0x1_0020_2ee0, 1, 0, 0],
                 0x1_0011_c8d9,
                 0x7fff_0000_fc58,
-                0x1_0020_55c0,
+                stream,
             )
         }
-        _ => return Err("echo resumed past the observed stdout close".into()),
+        _ => return Err("echo resumed past the observed exit".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
@@ -127,17 +144,24 @@ pub(super) fn verify_invocation(
     require_number(boundary, events[9], "stack_pointer", rsp)?;
     let flags = match sequence {
         growth => 0x206,
-        stdout_stat::sequence | last_call => 0x297,
+        stdout_stat::sequence | close_stdout | close_stderr => 0x297,
         stdout_write::sequence => 0x202,
         _ => 0x246,
     };
     require_number(boundary, events[9], "r11", flags)?;
-    if sequence == last_call {
+    if matches!(sequence, close_stdout | close_stderr) {
+        if returned {
+            require_number(boundary, events[9], "result_bits", 0)?;
+            check(
+                anomalous_veil_protocol::loader_stdout_policy::close_stream(request, sequence - 1),
+                "echo closed an unacknowledged stream",
+            )?;
+        }
         return check(
             [
                 frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
             ] == [rbx, 0x7fff_0000_fc80, 0, 0x1_0020_3030, 0, 0x1_0020_5fc0],
-            "echo preserved registers differ from the stdout close caller",
+            "echo preserved registers differ from the stream close caller",
         );
     }
     if sequence == stdout_write::sequence {

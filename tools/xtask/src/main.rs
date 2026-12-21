@@ -17007,7 +17007,7 @@ Usage:\n\
   cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
   cargo xtask verify-source-mapping-execute-transcript LOG verify controlled execute evidence\n\
   cargo xtask build-linux-loader-echo build the independent Linux echo image\n\
-  cargo xtask smoke-linux-loader-echo boot and verify the pinned echo startup at two RAM sizes\n\
+  cargo xtask smoke-linux-loader-echo boot and verify pinned echo output and exit at two RAM sizes\n\
   cargo xtask verify-linux-loader-echo-transcript LOG verify echo against its retained artifacts\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\

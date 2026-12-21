@@ -28,9 +28,9 @@ mod tls;
 mod write;
 mod zero;
 
-const boundary_limit: usize = 34;
+const boundary_limit: usize = 36;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 29;
+const last_scenario: u64 = 31;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -275,6 +275,7 @@ struct flow {
     deliveries: Vec<delivery>,
     copy_bytes: u64,
     scoped_misses: usize,
+    stdout: Option<[u8; 10]>,
 }
 
 struct delivery {
@@ -379,7 +380,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (864 * 1024, 783),
+        program_profile::echo => (1088 * 1024, 984),
     };
     check(
         transcript.len() <= bytes,
@@ -410,6 +411,7 @@ fn verify_for(
     let mut incarnations = Vec::new();
     // Clean service lifetimes in this transcript still share one boot clock.
     let mut last_elapsed_ns = 0;
+    let mut stdout = None;
     for scenario in scenarios {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
         let incarnation = verify_ready(&ready, plan, file, profile, scenario)?;
@@ -445,12 +447,18 @@ fn verify_for(
         verify_containment(&containment, &flow, scenario, faults)?;
         let passed = next(&records, &mut cursor, events[18], scenario)?;
         verify_passed(&passed, &flow, source_attempts, scenario)?;
+        // Earlier lifetimes also exercise the write without exiting.
+        // Deliver only the final caller's verified capture to the smoke test.
+        if profile == program_profile::echo && scenario == last_scenario {
+            stdout = Some(flow.stdout.ok_or("echo exited without captured output")?);
+        }
     }
     check(
         cursor == records.len(),
         "file-reply transcript has unexpected trailing records",
     )?;
     Ok(run_evidence {
+        stdout,
         total_frames: required_number(&records[4], events[4], "total_frames")?,
         free_frames: required_number(&records[4], events[4], "free_frames")?,
         unavailable_frames: required_number(&records[4], events[4], "unavailable_frames")?,
@@ -587,6 +595,10 @@ fn verify_mapping_extensions(
                             stdout_write::verify(&write, &status, flow, scenario)?;
                         }
                     }
+                }
+                if scenario == last_scenario {
+                    let retirement = take(process_exit::event)?;
+                    process_exit::verify(&retirement, &limits, flow)?;
                 }
             }
         }
@@ -727,13 +739,17 @@ fn verify_program_flow(
         deliveries: Vec::new(),
         copy_bytes: 0,
         scoped_misses: 0,
+        stdout: None,
     };
     for sequence in 1..=boundary_limit as u64 {
         let boundary = next(records, cursor, events[9], scenario)?;
         let returned = boolean(&boundary, events[9], "returned_to_caller")?;
-        let exited = profile == program_profile::true_program
-            && scenario == stack_scenario
-            && sequence == stack_limit::next_sequence;
+        let exited = match profile {
+            program_profile::true_program => {
+                scenario == stack_scenario && sequence == stack_limit::next_sequence
+            }
+            program_profile::echo => scenario == last_scenario && sequence == echo::last_call,
+        };
         require_bool(&boundary, events[9], "linux_exit_observed", exited)?;
         boundary_header(
             &boundary,
@@ -785,7 +801,7 @@ fn verify_program_flow(
                 "file reply changed caller frame outside RAX",
             )?;
             if profile == program_profile::echo && sequence == stdout_write::sequence {
-                stdout_write::verify_copy(&reply)?;
+                flow.stdout = Some(stdout_write::verify_copy(&reply)?);
                 copied = Vec::new();
             } else {
                 if scenario >= 12 && sequence >= 16 {
@@ -879,11 +895,7 @@ fn verify_program_flow(
             flow.replies.push(reply);
         } else {
             check(
-                sequence > 4
-                    && (sequence < boundary_limit as u64
-                        || (profile == program_profile::echo
-                            && scenario == last_scenario
-                            && sequence == echo::last_call)),
+                sequence > 4 && (sequence < boundary_limit as u64 || exited),
                 "terminal before useful file progress or at observation exhaustion",
             )?;
             let terminal = next(records, cursor, events[16], scenario)?;
@@ -1544,7 +1556,9 @@ fn verify_passed(
         + u64::from(scenario >= 26)
         + u64::from(scenario >= 27)
         + u64::from(scenario >= 28)
-        + u64::from(scenario >= 29);
+        + u64::from(scenario >= 29)
+        + u64::from(scenario >= 30)
+        + u64::from(scenario >= 31);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1585,6 +1599,7 @@ fn verify_passed(
     // break query, growth refusal and heap mmap each add one context recheck.
     // The stdout status rechecks context and uses the same 14 journal
     // gates as the stack limit. It does not reopen the library service.
+    // Closing each stream adds one recheck besides the ordinary gates.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -2728,6 +2743,7 @@ mod tests {
             deliveries: Vec::new(),
             copy_bytes: 0,
             scoped_misses: 0,
+            stdout: None,
         };
         // A source one byte longer than the mapping's whole extent, so the
         // hash is required to cover the extent and stop. The extent follows
