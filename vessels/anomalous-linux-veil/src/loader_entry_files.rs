@@ -972,6 +972,24 @@ fn complete_after_close(
                 loader_stdout_policy::stdout_stat(current, acknowledged).unwrap();
             return complete_stack_output(sequence, context, destination, bytes);
         }
+        #[cfg(feature = "loader-echo")]
+        33 => {
+            let source = loader_stdout_policy::stdout_write(current, acknowledged).unwrap();
+            mapping_completion_refusal(sequence, loader_stdout_policy::write_bytes as u64);
+            let captured = loader_stdout_policy::capture_stdout(source, |address| {
+                caller_byte(sequence, address)
+            })
+            .unwrap();
+            let count = captured.len() as u64;
+            let before = captured;
+            mapping_completion_refusal(sequence, count - 1);
+            for (actual, expected) in captured.iter().zip(before) {
+                // SAFETY: This initialized private buffer remains live and
+                // exclusively owned across the rejected completion.
+                assert_eq!(unsafe { ptr::read_volatile(actual) }, expected);
+            }
+            return acknowledge_closed_reply(sequence, count, 0, 0, context);
+        }
         _ => unreachable!(),
     };
     complete_address_stage(operation, sequence, address, result, context)
