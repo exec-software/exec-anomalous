@@ -16,6 +16,23 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Streaming replies in the native Antimatter window (2026-12-21)
+
+Use `--stream` to see an assistant answer as it arrives. Esc cancels
+the preview and leaves the posted message on disk. The guest checks
+each update against the active stream and only submits the accumulated
+text to Matrix after an explicit finish. It verifies publication before
+displaying **Answered**. A cold reopen cannot resume a cancelled reply.
+
+The Linux launcher reuses its isolated CPU worker across successful
+turns and QEMU reopens. Both model modes supply the selected chat's
+bounded context explicitly. The streamed two-turn snapshot matched
+the whole-reply workload and stock Linux autosaves byte for byte.
+Model execution remains on the host. The original ELF comparison
+workload is unchanged.
+[ADR 0195](../adr/0195-stream-native-assistant-previews.md) ·
+[Streaming tests](../../notebook/Development/2026-12-21%20Native%20Antimatter%20Streaming%20Log.md)
+
 ## Native Antimatter conversations with local inference (2026-12-21)
 
 In the opt-in `--inference` preview, Ctrl+Enter publishes a user message
