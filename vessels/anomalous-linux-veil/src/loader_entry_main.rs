@@ -43,7 +43,7 @@ static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chu
 
 const stack_limit_scenario: u64 = 21;
 const last_scenario: u64 = if cfg!(feature = "loader-echo") {
-    24
+    25
 } else {
     stack_limit_scenario
 };
@@ -466,7 +466,7 @@ extern "C" fn anomalous_linux_veil_run(role: u64, reserved: u64) -> ! {
     })
     .expect("incomplete live loader pathname capture");
     consume_file_source(fourth.sequence());
-    loader_entry_files::run(fourth, &mut path, length - 1, reserved)
+    loader_entry_files::run(fourth, &mut path, length - 1, reserved, policy)
 }
 
 #[panic_handler]
