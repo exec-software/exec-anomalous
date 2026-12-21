@@ -218,7 +218,11 @@ pub(super) fn extend_echo(
         let name = event(row).unwrap().to_string();
         if matches!(
             name.as_str(),
-            stack_limit::event | echo::clock_event | heap::event | stdout_stat::event
+            stack_limit::event
+                | echo::clock_event
+                | heap::event
+                | stdout_stat::event
+                | stdout_write::event
         ) {
             let mut report = words::<10>(row, &name, "service_before_hex").unwrap();
             report[1] = next_lane;

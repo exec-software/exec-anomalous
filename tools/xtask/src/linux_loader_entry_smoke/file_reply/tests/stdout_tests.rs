@@ -51,6 +51,36 @@ fn append_successor(end: &mut Vec<structured_record>, lifetime: u64) {
                 0x1_0020_5fc0,
             ],
         ),
+        30 => (
+            3,
+            [2, 1, 0x1_0020_2ee0, 1, 0, 0],
+            0x1_0011_c8db,
+            0x7fff_0000_fc58,
+            0x297,
+            [
+                0x1_0020_54e0,
+                0x7fff_0000_fc80,
+                0,
+                0x1_0020_3030,
+                0,
+                0x1_0020_5fc0,
+            ],
+        ),
+        31 => (
+            231,
+            [
+                0,
+                0xffff_ffff_ffff_ff88,
+                231,
+                0x7fff_0000_fc3f,
+                0x7fff_0000_fca8,
+                0,
+            ],
+            0x1_000e_e31d,
+            0x7fff_0000_fd08,
+            0x206,
+            [0x1_0020_5fa8, 0x7fff_0000_fd60, 2, 0, 0, 0x1_0020_5fc0],
+        ),
         _ => unreachable!(),
     };
     operation(
@@ -59,10 +89,11 @@ fn append_successor(end: &mut Vec<structured_record>, lifetime: u64) {
         lifetime + 5,
         number_value,
         args,
-        (-38i64) as u64,
+        if lifetime == 31 { 0 } else { (-38i64) as u64 },
         false,
         None,
     );
+    flag(&mut end[2], "linux_exit_observed", lifetime == 31);
     for (key, value) in [
         ("fs_base", tls::fs_base),
         ("syscall_instruction", rip - 2),
@@ -324,8 +355,9 @@ pub(super) fn write_fixture() -> (
 #[test]
 fn stdout_write_requires_the_caller_bytes_readback_and_exact_return_count() {
     let (rows, plan, source, file) = write_fixture();
-    let verify =
-        |rs: &[structured_record]| verify_echo(&transcript(rs), &plan, &source, &file, faults);
+    let verify = |rs: &[structured_record]| {
+        echo_tests::verify_prefix(29, &transcript(rs), &plan, &source, &file)
+    };
     assert_eq!(rows.len(), 783);
     verify(&rows).unwrap();
     assert!(verify(&rows[..686]).is_err());
@@ -372,5 +404,117 @@ fn stdout_write_requires_the_caller_bytes_readback_and_exact_return_count() {
     assert!(verify(&bad).is_err());
     let mut bad = rows.clone();
     flag(&mut bad[at + 2], "returned_to_caller", true);
+    assert!(verify(&bad).is_err());
+}
+
+fn shutdown(rows: &mut Vec<structured_record>, lifetime: u64) {
+    let pending = lifetime + 5;
+    let mut lane = extend_echo(rows, lifetime, pending, 4, 57 + 2 * (lifetime - 29));
+    let at = position(&lane, lifetime, events[9], Some(pending - 1));
+    let mut end = resume_held(&lane, at, 0);
+    append_successor(&mut end, lifetime);
+    lane.splice(at..at + 2, end);
+    if lifetime == 31 {
+        let mut proof = record(process_exit::event, lifetime);
+        for (field, value) in [
+            ("sequence", 36),
+            ("acknowledged_sequence", 35),
+            ("status", 0),
+            ("stage_token", 0),
+        ] {
+            number(&mut proof, field, value);
+        }
+        for field in ["accepted", "caller_retired", "veil_retired"] {
+            flag(&mut proof, field, true);
+        }
+        flag(&mut proof, "returned_to_caller", false);
+        let exit = boundary_invocation(&lane[at + 2]).unwrap();
+        string(&mut proof, "request_hex", &hex(&exit.encode()));
+        string(&mut proof, "correlation_hex", &word_hex(&[11, 0, 71, 72]));
+        lane.insert(position(&lane, lifetime, containment_event, None), proof);
+    }
+    rows.extend(lane);
+}
+
+#[test]
+fn only_the_completed_echo_releases_its_verified_stdout_and_requires_both_closes() {
+    let (mut rows, plan, source, file) = write_fixture();
+    shutdown(&mut rows, 30);
+    let prefix = echo_tests::verify_prefix(30, &transcript(&rows), &plan, &source, &file).unwrap();
+    assert_eq!(prefix.stdout, None);
+    let verify =
+        |rs: &[structured_record]| verify_echo(&transcript(rs), &plan, &source, &file, faults);
+    assert!(verify(&rows).is_err());
+    shutdown(&mut rows, 31);
+    assert_eq!(rows.len(), 984);
+    assert_eq!(verify(&rows).unwrap().stdout, Some(*b"Anomalous\n"));
+    for (seq, fd) in [(34, 2), (35, 1)] {
+        let at = position(&rows, 31, events[9], Some(seq));
+        let mut bad = rows.clone();
+        number(&mut bad[at], "arg0", fd);
+        for key in ["frame_before_hex", "frame_after_hex"] {
+            let mut words = reply_frame(&bad[at + 1], key).unwrap();
+            words[6] = fd;
+            string(&mut bad[at + 1], key, &frame_hex(&words));
+        }
+        assert!(verify(&bad).is_err());
+        let mut bad = rows.clone();
+        change_scalar(&mut bad, at, (-9i64) as u64);
+        assert!(verify(&bad).is_err());
+    }
+}
+
+#[test]
+fn echo_exit_rejects_replayed_receipts_or_a_resumed_caller() {
+    let (mut rows, plan, source, file) = write_fixture();
+    shutdown(&mut rows, 30);
+    shutdown(&mut rows, 31);
+    let at = position(&rows, 31, events[9], Some(36));
+    let receipt = position(&rows, 31, process_exit::event, None);
+    let verify =
+        |rs: &[structured_record]| verify_echo(&transcript(rs), &plan, &source, &file, faults);
+    let mut bad = rows.clone();
+    bad.remove(receipt);
+    assert!(verify(&bad).is_err());
+    for (key, value) in [
+        ("status", 1),
+        ("acknowledged_sequence", 34),
+        ("stage_token", 36),
+    ] {
+        let mut bad = rows.clone();
+        number(&mut bad[receipt], key, value);
+        assert!(verify(&bad).is_err(), "{key}");
+    }
+    for key in [
+        "caller_retired",
+        "veil_retired",
+        "accepted",
+        "returned_to_caller",
+    ] {
+        let mut bad = rows.clone();
+        flag(&mut bad[receipt], key, key == "returned_to_caller");
+        assert!(verify(&bad).is_err(), "{key}");
+    }
+    let mut bad = rows.clone();
+    string(
+        &mut bad[receipt],
+        "correlation_hex",
+        &word_hex(&[10, 0, 71, 72]),
+    );
+    string(
+        &mut bad[at - 1],
+        "correlation_hex",
+        &word_hex(&[10, 0, 69, 70]),
+    );
+    assert!(verify(&bad).is_err());
+    let mut bad = rows.clone();
+    flag(&mut bad[at], "linux_exit_observed", false);
+    assert!(verify(&bad).is_err());
+    let mut bad = rows;
+    let mut words = reply_frame(&bad[at + 1], "frame_before_hex").unwrap();
+    words[11] = 0;
+    for key in ["frame_before_hex", "frame_after_hex"] {
+        string(&mut bad[at + 1], key, &frame_hex(&words));
+    }
     assert!(verify(&bad).is_err());
 }
