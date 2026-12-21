@@ -926,7 +926,10 @@ impl controller {
             #[cfg(feature = "native_renderer_persistence_test")]
             renderer_bridge::conversation_save => route::save,
             #[cfg(feature = "native_renderer_baseline_test")]
-            renderer_bridge::edit_draft | renderer_bridge::compose_message => route::save,
+            renderer_bridge::edit_draft
+            | renderer_bridge::compose_message
+            | renderer_bridge::compose_turn
+            | renderer_bridge::assistant_reply => route::save,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
@@ -987,15 +990,14 @@ impl controller {
         #[cfg(feature = "native_renderer_baseline_test")]
         let keyboard = matches!(
             method,
-            renderer_bridge::edit_draft | renderer_bridge::compose_message
+            renderer_bridge::edit_draft
+                | renderer_bridge::compose_message
+                | renderer_bridge::compose_turn
         );
         #[cfg(feature = "native_renderer_baseline_test")]
         let can_run = can_run
-            && (!keyboard
-                || self
-                    .context
-                    .proposal
-                    .local_draft(&mut self.window, method == renderer_bridge::compose_message));
+            && ((!keyboard && method != renderer_bridge::assistant_reply)
+                || self.context.proposal.local_update(&mut self.window, method));
         // A terminal keyboard failure cannot be fixed by another request.
         // Distinguish it from an editable refusal without returning text.
         #[cfg(feature = "native_renderer_baseline_test")]
@@ -1354,6 +1356,8 @@ fn run_session(
     #[cfg(feature = "native_renderer_persistence_test")]
     let mut save_requests = 0;
     let mut reply_publications = 0;
+    #[cfg(feature = "native_renderer_baseline_test")]
+    let mut expected_reply = None;
     let (id, termination) = loop {
         #[cfg(not(feature = "native_renderer_baseline_test"))]
         let frame = receive_request(bridge);
@@ -1373,6 +1377,18 @@ fn run_session(
         let action = session
             .accept(frame)
             .unwrap_or_else(|| fail("setup_bridge_session_state"));
+        // Spend the invitation on the very next frame, even if its header
+        // is stale or malformed. A load or a new boot cannot revive it.
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let completing = {
+            let expected = expected_reply.take();
+            let matches =
+                matches!(action, session_action::assistant_reply { id } if Some(id) == expected);
+            if expected.is_some() && !matches {
+                controller.window.reply_failed();
+            }
+            matches
+        };
         let request = match action {
             session_action::setup_get { id } => {
                 setup_requests += 1;
@@ -1448,6 +1464,33 @@ fn run_session(
                     status: wire_status::ok,
                 }
             }
+            #[cfg(feature = "native_renderer_baseline_test")]
+            session_action::compose_turn { id } => {
+                save_requests += 1;
+                exchange {
+                    method: renderer_bridge::compose_turn,
+                    id,
+                    // Keep room for a reply and orderly close before arming.
+                    status: if session.remaining() >= 2 && id <= u64::MAX - 2 {
+                        wire_status::ok
+                    } else {
+                        wire_status::unsupported
+                    },
+                }
+            }
+            #[cfg(feature = "native_renderer_baseline_test")]
+            session_action::assistant_reply { id } => {
+                save_requests += 1;
+                exchange {
+                    method: renderer_bridge::assistant_reply,
+                    id,
+                    status: if completing {
+                        wire_status::ok
+                    } else {
+                        wire_status::service_failure
+                    },
+                }
+            }
             session_action::reply {
                 id,
                 status: wire_status::session_closed,
@@ -1483,12 +1526,22 @@ fn run_session(
         #[cfg(feature = "native_renderer_baseline_test")]
         let draft = matches!(
             request.method,
-            renderer_bridge::edit_draft | renderer_bridge::compose_message
+            renderer_bridge::edit_draft
+                | renderer_bridge::compose_message
+                | renderer_bridge::compose_turn
         );
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let inference = request.method == renderer_bridge::compose_turn;
         let status = controller.exchange(bridge, serial, request, true);
         #[cfg(feature = "native_renderer_baseline_test")]
         if draft && status == wire_status::service_failure {
-            controller.window.edit_refused(session.remaining() > 1);
+            controller
+                .window
+                .edit_refused(session.remaining() > 1 + usize::from(inference));
+        } else if inference && status == wire_status::ok && controller.window.waiting() {
+            expected_reply = id.checked_add(1);
+        } else if completing && status != wire_status::ok {
+            controller.window.reply_failed();
         }
         #[cfg(feature = "native_renderer_persistence_test")]
         controller.context.proposal.clear();

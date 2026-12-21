@@ -7,9 +7,11 @@ The trusted local boot image is checked for Threshold integrity and the baseline
 profile, not authenticated. No network adapter or host renderer is used.
 With --edit, press F2 to edit the selected draft. Enter saves, Esc cancels.
 With --chat, Ctrl+Enter also posts a user message locally. No model is connected.
+With --inference, Ctrl+Enter posts and asks the pinned Qwen3 model on this Linux host.
 """
 
 import argparse
+from copy import deepcopy
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
@@ -35,7 +37,8 @@ packages = {
                 "6aad5a4bfc0ebd9e7253b95e199e55e360fc0c54221b0c27d6aea394e604e723"),
 }
 open_session, close_session = 0xfffffffe, 0xffffffff
-load, save, edit_draft, compose_message = 5, 6, 7, 8
+load, save, edit_draft, compose_message, compose_turn, assistant_reply = 5, 6, 7, 8, 9, 10
+keyboard_methods = (edit_draft, compose_message, compose_turn)
 frame_limit = 8  # All frames after open, including the final close.
 empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
          "threads": [], "version": 1}
@@ -83,7 +86,7 @@ def checked_file(path, size):
     return data
 
 
-def check_boot(image, editing=False, chat=False):
+def check_boot(image, editing=False, chat=False, inference=False):
     # Use the same manifest offsets and FNV-1a checks as Threshold. A fresh
     # build can relink the kernel without changing the pinned Matrix editions.
     def check_sum(data, expected):
@@ -110,6 +113,8 @@ def check_boot(image, editing=False, chat=False):
     )), "Expected the opt-in image from 'cargo xtask build-native-renderer-baseline'.")
     if editing:
         require(b"F2  Edit draft" in kernel, "Rebuild the baseline image to enable --edit.")
+    if inference:
+        require(b"Ctrl+Enter  Ask Qwen3" in kernel, "Rebuild the baseline image to enable --inference.")
     if chat:
         require(b"Ctrl+Enter  Post locally" in kernel, "Rebuild the baseline image to enable --chat.")
 
@@ -122,9 +127,60 @@ def prepare(args, work):
         require(sha256(data).hexdigest() == digest, f"Unexpected {name} identity.")
         (work / name).write_bytes(data)
     image = checked_file(args.image, 16 * 1024 * 1024)
-    check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False))
+    check_boot(image, getattr(args, "edit", False), getattr(args, "chat", False),
+               getattr(args, "inference", False))
     (work / "boot.img").write_bytes(image)
     print(f"Boot image SHA-256 {sha256(image).hexdigest()}", flush=True)
+
+
+def appended(state, thread_id, role, text):
+    """Predict the complete durable snapshot, including the new message."""
+    expected = deepcopy(state)
+    row = next((r for r in expected["threads"] if r["id"] == thread_id), None)
+    require(row is not None, "Unknown conversation.")
+    expected["revision"] += 1
+    row["revision"] = row.get("revision", 0) + 1
+    if role == "user":
+        expected["activeThreadId"] = thread_id
+        expected["drafts"].pop(thread_id, None)
+        if not row["messages"] and row["title"] == "New Conversation":
+            row["title"] = text if len(text) <= 42 else text[:42] + "…"
+    row["messages"].append({"id": f"anomalous-local-{expected['revision']}",
+                            "role": role, "content": text})
+    return expected
+
+
+def model_context(previous, posted, provider):
+    """Take a contiguous tail of plain local messages from the posted thread."""
+    thread = posted["activeThreadId"]
+    row = next((r for r in posted["threads"] if r["id"] == thread), None)
+    require(row and row["messages"], "Missing user turn.")
+    text = row["messages"][-1]["content"]
+    require(isinstance(text, str) and 0 < len(text) <= 1024 and text == text.strip()
+            and text.isascii() and text.isprintable()
+            and posted == appended(previous, thread, "user", text), "Unverified user turn.")
+    context = []
+    remaining = provider.max_prompt_bytes
+    upper = posted["revision"] + 1
+    for message in reversed(row["messages"]):
+        if (len(context) >= provider.max_messages or not isinstance(message, dict)
+                or message.keys() != {"role", "content", "id"}):
+            break
+        identifier, content = message["id"], message["content"]
+        if not isinstance(identifier, str) or not identifier.startswith("anomalous-local-"):
+            break
+        suffix = identifier[len("anomalous-local-"):]
+        if (not suffix.isascii() or not suffix.isdecimal() or len(suffix) > 16
+                or not 0 < int(suffix) < upper or message["role"] not in ("user", "assistant")
+                or not isinstance(content, str)):
+            break
+        remaining -= len(content.encode())
+        if remaining < 0:
+            break
+        upper = int(suffix)
+        context.append({"role": message["role"], "content": content})
+    require(context, "The new message did not fit the local model.")
+    return context[::-1]
 
 
 def exact(stream, length):
@@ -143,6 +199,7 @@ class session:
         self.work = work
         self.request_id = 0
         self.keyboard_method = edit_draft
+        self.provider = None
         self.evidence = evidence
 
     def command(self, action, **arguments):
@@ -155,7 +212,8 @@ class session:
                 return
 
     def send(self, method, body=b""):
-        require(not body or method == save, "Only conversations:save accepts a proposal.")
+        require(not body or method == save or (method == assistant_reply and len(body) <= 2048),
+                "Unexpected renderer request body.")
         self.request_id += 1
         request = struct.pack("<8sHHIQ", b"ANMRQ001", 5, 24 + len(body), method, self.request_id)
         started = time.monotonic_ns()
@@ -170,13 +228,13 @@ class session:
         header = exact(self.bridge, 24)
         magic, version, size, status, length, number = struct.unpack("<8sHHHHQ", header)
         expected = {open_session: 4, close_session: 5}.get(method, 0)
-        if method in (edit_draft, compose_message) and status in (1, 3):
+        if (method in keyboard_methods and status in (1, 3)) or (method == assistant_reply and status == 3):
             expected = status  # Unavailable input and rejected edits are bodyless.
         require((magic, version, size, status, number) ==
                 (b"ANMRS001", 5, length + 24, expected, self.request_id)
                 and (length == 0 if expected else 0 < length <= 16_384),
                 f"Invalid or refused v5 reply to method {method} (status {status}).")
-        if method in (edit_draft, compose_message) and status == 1:
+        if method in keyboard_methods and status == 1:
             return None
         return exact(self.bridge, length)
 
@@ -209,7 +267,9 @@ class session:
             return reply
         require(state == empty, "Expected an empty guest volume.")
         proposal = sample()
-        if self.keyboard_method == compose_message:
+        if self.keyboard_method == compose_turn:
+            proposal["threads"][0].update(title="New Conversation", messages=[])
+        elif self.keyboard_method == compose_message:
             proposal["threads"][0]["messages"][-1]["content"] = (
                 "Press F2 to compose. Enter saves a draft. Ctrl+Enter posts it to this local chat. "
                 "No model is connected.")
@@ -265,14 +325,36 @@ class session:
         self.exchange(close_session)
         require(process.wait(timeout=20) == 33 and not self.bridge.recv(1), "Guest did not close cleanly.")
 
+    def complete_turn(self, previous, reply):
+        """Dispatch once after publication. Never replay on failure or cold open."""
+        posted = json.loads(reply)["result"]
+        messages = model_context(previous, posted, self.provider)
+        try:
+            text = self.provider.complete(messages)
+        except RuntimeError:
+            text = ""  # Cancel the pending request without fabricating a response.
+        saved = self.exchange(assistant_reply, text.encode())
+        if not saved:
+            print("No model reply saved. Your message is saved. No automatic retry.", flush=True)
+            return reply
+        require(text and json.loads(saved) == {
+            "ok": True, "result": appended(posted, posted["activeThreadId"], "assistant", text)
+        }, "Unexpected assistant save result.")
+        print(f"Reply saved at revision {posted['revision'] + 1}.", flush=True)
+        return saved
+
     def edit_interactively(self, process, current):
         print("Up/Down select a chat. F2 edits its draft. Enter saves and Esc cancels. "
               "Wait for Saved before closing QEMU.", flush=True)
         if self.keyboard_method == compose_message:
             print("Ctrl+Enter posts to the local conversation. No model is connected.", flush=True)
-        # Reserve a frame for correction after a refusal and one for close.
+        inference = self.keyboard_method == compose_turn
+        if inference:
+            print("Ctrl+Enter asks Qwen3 on this Linux host using recent messages in this chat.", flush=True)
+        # Reserve a correction, its possible completion and the final close.
+        last_edit = frame_limit - int(inference)
         correcting = False
-        while self.request_id < frame_limit - 1 or correcting:
+        while self.request_id < last_edit - 1 or correcting:
             self.send(self.keyboard_method)
             # There is no deadline for human input. Once the first byte arrives,
             # receive() still enforces the normal bounded serial read timeout.
@@ -286,13 +368,13 @@ class session:
                 require(process.wait() == 0, "The editor exited unexpectedly.")
                 return None
             if not reply:
-                if self.request_id >= frame_limit:
+                if self.request_id >= last_edit:
                     print("The session is full. Close QEMU to discard the unsaved draft. "
                           "The previous save is intact.", flush=True)
                     require(process.wait() == 0, "The editor exited unexpectedly.")
                     return None
                 print("Update refused. Edit and retry, or press Esc to discard." if
-                      self.keyboard_method == compose_message else
+                      self.keyboard_method != edit_draft else
                       "Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
                 correcting = True
                 continue
@@ -303,10 +385,12 @@ class session:
             require(saved["ok"] is True and saved["result"]["version"] == 1
                     and saved["result"]["revision"] == revision, "Unexpected draft save result.")
             current = reply
-            posted = (self.keyboard_method == compose_message and
+            posted = (self.keyboard_method != edit_draft and
                       previous["threads"] != saved["result"]["threads"])
             verb = "Posted locally at" if posted else "Saved"
             print(f"{verb} revision {revision}.", flush=True)
+            if inference and posted:
+                current = self.complete_turn(previous, reply)
         print("Reopening QEMU on the same encrypted disk for a new editing session.", flush=True)
         return current
 
@@ -352,15 +436,10 @@ class session:
             key("ctrl+ret" if post else "ret")
             saved = self.receive(self.keyboard_method)
             state = expected["result"]
-            state["revision"] += 1
             if post:
-                row = next(row for row in state["threads"] if row["id"] == thread)
-                row["messages"].append({"id": f"anomalous-local-{state['revision']}",
-                                        "role": "user", "content": text})
-                row["revision"] += 1
-                state["activeThreadId"] = thread
-                state["drafts"].pop(thread, None)
+                expected["result"] = appended(state, thread, "user", text)
             else:
+                state["revision"] += 1
                 state["drafts"][thread] = {"attachments": [], "text": text}
             require(saved and json.loads(saved) == expected, "The edited conversation differs.")
             return saved
@@ -370,14 +449,25 @@ class session:
         require(press("esc", press("x", editing)) == first, "Esc did not discard local changes.")
         require(press("ret", press("f2", first)) == first, "Unchanged Enter did not cancel.")
         require(not select.select([self.bridge], [], [], 0)[0], "Cancellation completed the request.")
-        commit(first, "f2 shift+s a v t left delete e shift+1 home shift+apostrophe end "
-               "shift+apostrophe", "welcome", '"Save!"')
+        if self.keyboard_method == compose_turn:
+            question = "name the capital of france"
+            keys = " ".join("spc" if c == " " else c for c in question)
+            draft = commit(first, "f2 " + keys, "welcome", question)
+            posted = commit(arm(), "f2", "welcome", question, post=True)
+            saved = self.complete_turn(json.loads(draft)["result"], posted)
+            requests.append(self.request_id)
+            require(saved != posted and "paris" in
+                    json.loads(saved)["result"]["threads"][0]["messages"][-1]["content"].lower(),
+                    "The pinned local model did not answer the guest question.")
+        else:
+            commit(first, "f2 shift+s a v t left delete e shift+1 home shift+apostrophe end "
+                   "shift+apostrophe", "welcome", '"Save!"')
         if self.keyboard_method == compose_message:
             # Replace a draft, trim the post, then post an unchanged saved draft
             # in the other chat. Nothing on the wire supplies a role or content.
             commit(arm(), "down f2 ctrl+a spc h i shift+1 spc", "notes", "hi!", post=True)
             saved = commit(arm(), "up f2", "welcome", '"Save!"', post=True)
-        else:
+        elif self.keyboard_method == edit_draft:
             commit(arm(), "down f2 ctrl+a a 9 dot", "notes", "a9.")
             # Local selection must survive a save without changing activeThreadId.
             saved = commit(arm(), "f2 backspace home right delete b shift+slash", "notes", "ab?")
@@ -404,7 +494,9 @@ def verify_shutdown(log, seeded, edits=(), keyboard_method=edit_draft):
         for row in candidates), "Expected verified guest candidate readback.")
     if edits:
         accepted = [row for row in rows if row["event"].endswith(".passed")
-                    and row["method"] == keyboard_method and row["reply_status"] == 0
+                    and row["method"] == (assistant_reply if keyboard_method == compose_turn
+                                          and row["request_id"] == edits[-1] else keyboard_method)
+                    and row["reply_status"] == 0
                     and row["program_tasks"] == 4 and row["reply_publications"] == 1
                     and row["resources_restored"] and row["authority_revoked"]]
         committed = [row for row in rows if row["event"].endswith(".conversation_commit")
@@ -479,7 +571,10 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
         guest = session(bridge, stack.enter_context(control.makefile("rwb")), work, evidence)
         if getattr(args, "chat", False):
             guest.keyboard_method = compose_message
-        editing = getattr(args, "edit", False) or guest.keyboard_method == compose_message
+        if getattr(args, "inference", False):
+            guest.keyboard_method = compose_turn
+            guest.provider = args.provider
+        editing = getattr(args, "edit", False) or guest.keyboard_method != edit_draft
         reply = guest.open(pristine, editing)
         require(previous is None or reply == previous, "The editing session reopened different data.")
         if not args.self_test:
@@ -494,7 +589,7 @@ def run(args, work, volume, pristine, evidence=None, previous=None):
         edits = ()
         if editing and pristine:
             reply, edits = guest.edit_test(reply)
-        frame = guest.navigate() if pristine else guest.frame()
+        frame = guest.navigate() if pristine and guest.keyboard_method != compose_turn else guest.frame()
         guest.close(process)
         terminal = verify_shutdown(work / "boot.log", pristine, edits, guest.keyboard_method)
         if evidence is not None:
@@ -539,10 +634,16 @@ def main():
     keyboard.add_argument("--edit", action="store_true", help="edit guest drafts with F2, Enter and Esc")
     keyboard.add_argument("--chat", action="store_true",
                           help="also post a local user message with Ctrl+Enter, without model dispatch")
+    keyboard.add_argument("--inference", action="store_true",
+                          help="ask the pinned Qwen3 model on this host with Ctrl+Enter")
+    parser.add_argument("--runtime", type=Path, metavar="DIR", help="pinned llama-server runtime")
+    parser.add_argument("--model", type=Path, metavar="FILE", help="pinned Qwen3-0.6B Q8_0 GGUF")
     parser.add_argument("--receipt", type=Path, metavar="FILE",
                         help="write a new JSON comparison record for --self-test only")
     args = parser.parse_args()
-    if args.receipt and (args.edit or args.chat):
+    if args.inference != bool(args.runtime) or args.inference != bool(args.model):
+        parser.error("--inference, --runtime and --model must be supplied together")
+    if args.receipt and (args.edit or args.chat or args.inference):
         parser.error("--receipt is for the read-only comparison only")
     if args.receipt and not args.self_test:
         parser.error("--receipt requires --self-test")
@@ -553,9 +654,12 @@ def main():
     os.umask(0o077)
     # The launcher and its children can hold disk keys and guest plaintext.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    with TemporaryDirectory(prefix="anomalous-preview-") as directory:
+    with TemporaryDirectory(prefix="anomalous-preview-") as directory, ExitStack() as resources:
         work = Path(directory)
         prepare(args, work)
+        if args.inference:
+            from antimatter_local_model import local_model
+            args.provider = resources.enter_context(local_model(args.runtime, args.model))
         profile = args.profile or work
         profile.mkdir(mode=0o700, exist_ok=True)
         print("Opening an encrypted profile using Secret Service." if args.profile else
@@ -563,7 +667,7 @@ def main():
         with encrypted_volume(profile / "conversations.luks", persistent=bool(args.profile)) as volume:
             before = volume.initial
             first = run(args, work, volume, before == volume.seed, evidence)
-            if (args.edit or args.chat) and not args.self_test:
+            if (args.edit or args.chat or args.inference) and not args.self_test:
                 while first is not None:
                     volume.read()  # Validate all guards before reattaching the same volume.
                     first = run(args, work, volume, False, previous=first)
@@ -579,7 +683,9 @@ def main():
                         "Cold reopening changed the reply, the first frame or the disk.")
                 if args.receipt:
                     write_receipt(args.receipt, work, args.kvm, evidence, after)
-                if args.chat:
+                if args.inference:
+                    print("Passed guest post, local Qwen3 completion, exact reply save and encrypted cold reopen.")
+                elif args.chat:
                     print("Passed guest draft save, local posts in both chats and encrypted cold reopen.")
                 elif args.edit:
                     print("Passed guest draft cancellation, editing both chats and cold reopen.")

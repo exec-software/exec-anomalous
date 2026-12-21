@@ -12,6 +12,8 @@ use crate::display::{
     framebuffer_presenter, rgb8_frame_height as height, rgb8_frame_width as width,
 };
 use anomalous_native_runtime::conversation_update::view;
+#[cfg(not(test))]
+use anomalous_native_runtime::renderer_bridge;
 
 #[path = "native_renderer_draft.rs"]
 mod draft;
@@ -110,15 +112,27 @@ impl presenter {
 
     /// The bridge supplies a fresh correlation ID and an empty body. Only
     /// physical input during this wait can turn it into a proposal.
-    pub(super) fn wait_for_draft(&mut self, output: &mut [u8], chat: bool) -> Option<usize> {
+    pub(super) fn wait_for_draft(&mut self, output: &mut [u8], method: u32) -> Option<usize> {
         if self.input_lost || self.view.titles().next().is_none() {
             return None;
         }
-        let switched = self.editor.chat != chat;
+        let chat = method != renderer_bridge::edit_draft;
+        let inference = method == renderer_bridge::compose_turn;
+        if inference && self.editor.mode == mode::reader {
+            // A bounded session can reopen immediately after a long answer.
+            self.scroll = self.end;
+        }
+        let switched = self.editor.chat != chat || self.editor.inference != inference;
+        self.editor.inference = inference;
         self.editor.chat = chat;
         if !matches!(
             self.editor.mode,
-            mode::saved | mode::posted | mode::retry | mode::interrupted
+            mode::saved
+                | mode::posted
+                | mode::retry
+                | mode::interrupted
+                | mode::answered
+                | mode::no_reply
         ) {
             self.editor.reset(mode::ready);
             self.paint(false);
@@ -161,7 +175,11 @@ impl window<'_> {
         let code = edge.key().make_code();
         // Never change the local target while an unacknowledged edit is
         // on screen, even between the previous reply and the next request.
-        if self.editor.mode == mode::exhausted || (!armed && self.editor.mode.typing()) {
+        if matches!(
+            self.editor.mode,
+            mode::exhausted | mode::waiting | mode::replying
+        ) || (!armed && self.editor.mode.typing())
+        {
             return false;
         }
         if self.editor.mode.typing() {
@@ -211,7 +229,7 @@ impl window<'_> {
     /// A proposal must round-trip to this exact local thread and text.
     /// Matrix retains the persisted selection, which can be a different row.
     fn load(&mut self, body: &[u8]) -> bool {
-        if self.editor.mode == mode::posting {
+        if matches!(self.editor.mode, mode::posting | mode::replying) {
             // The already verified reply selected the posted conversation.
             return self.view.load(body).is_ok();
         }
@@ -257,6 +275,24 @@ impl window<'_> {
         self.paint(false);
     }
 
+    pub(super) fn waiting(&self) -> bool {
+        self.editor.mode == mode::waiting
+    }
+
+    pub(super) fn assistant_proposal(&mut self, length: usize, output: &mut [u8]) -> Option<usize> {
+        if !self.editor.stage_reply(output.get(..length)?) {
+            return None;
+        }
+        self.view.assistant_patch(self.editor.text(), output).ok()
+    }
+
+    pub(super) fn reply_failed(&mut self) {
+        if matches!(self.editor.mode, mode::waiting | mode::replying) {
+            self.editor.reset(mode::no_reply);
+            self.paint(false);
+        }
+    }
+
     /// Build the projection before publication. Unrepresentable data must
     /// neither terminate the session nor replace a readable disk snapshot.
     pub(super) fn prepare(&mut self, body: &[u8]) -> bool {
@@ -269,11 +305,18 @@ impl window<'_> {
             // append. The unverified candidate must not reach the disk.
             return false;
         }
+        if self.editor.mode == mode::replying
+            && !self
+                .view
+                .verify_assistant(self.editor.text(), body, self.verification)
+        {
+            return false;
+        }
         if !self.load(body) {
             self.clear();
             return false;
         }
-        self.scroll = if self.editor.mode == mode::posting {
+        self.scroll = if matches!(self.editor.mode, mode::posting | mode::replying) {
             transcript_end(
                 self.view
                     .messages()
@@ -290,7 +333,13 @@ impl window<'_> {
         if self.editor.mode == mode::saving {
             self.editor.reset(mode::saved);
         } else if self.editor.mode == mode::posting {
-            self.editor.reset(mode::posted);
+            self.editor.reset(if self.editor.inference {
+                mode::waiting
+            } else {
+                mode::posted
+            });
+        } else if self.editor.mode == mode::replying {
+            self.editor.reset(mode::answered);
         }
         self.paint(false);
     }
@@ -481,6 +530,7 @@ impl canvas<'_> {
             mode::saving => "Saving draft...",
             mode::posting => "Saving local message...",
             mode::editing if edit.draft_only => "Draft only  -  files or extra draft data",
+            mode::editing if edit.inference => "Message for Qwen3 on the local host",
             mode::editing if edit.chat && edit.text().trim_matches(' ').is_empty() => {
                 "Type a message to post locally"
             }
@@ -555,6 +605,10 @@ impl canvas<'_> {
         }
         let (badge, color) = match edit.mode {
             mode::reader => ("Read only", secondary),
+            mode::ready | mode::unavailable if edit.inference => ("Qwen3", teal),
+            mode::waiting | mode::replying => ("Thinking", accent),
+            mode::answered => ("Answered", teal),
+            mode::no_reply => ("No reply", accent),
             mode::ready | mode::unavailable if edit.chat => ("Local", teal),
             mode::ready | mode::unavailable => ("Drafts", teal),
             mode::posted => ("Posted", teal),
@@ -582,14 +636,20 @@ impl canvas<'_> {
                 322,
                 612,
                 18,
-                if compose {
+                if compose && edit.inference {
+                    "Qwen3 on host"
+                } else if compose {
                     "Local message"
                 } else {
                     "Saved draft"
                 },
                 secondary,
             );
-            let hint = if compose {
+            let hint = if matches!(edit.mode, mode::waiting | mode::replying) {
+                "Message saved. Waiting for a reply..."
+            } else if edit.mode == mode::no_reply {
+                "Your message is saved. Press F2 to compose."
+            } else if compose {
                 "Press F2 to compose."
             } else {
                 "No draft"
@@ -617,6 +677,12 @@ impl canvas<'_> {
             let hint = match edit.mode {
                 mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
                 mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
+                mode::editing if edit.inference && !edit.draft_only => {
+                    "Ctrl+Enter  Ask Qwen3    Enter  Save    Esc  Back"
+                }
+                mode::waiting | mode::replying => "Waiting for the local model...",
+                mode::no_reply => "No reply saved. No automatic retry.",
+                mode::answered => "Reply saved    F2  Compose    PgUp/PgDn  Read",
                 mode::editing if edit.chat && !edit.draft_only => {
                     "Ctrl+Enter  Post locally    Enter  Save    Esc  Back"
                 }
@@ -851,6 +917,40 @@ mod tests {
         }
         assert_eq!(window.editor.text(), " ");
         assert_eq!(window.view.messages().count(), 2);
+
+        // Recreate the verified post in inference mode. The pending turn
+        // blocks retargeting, cannot consume a second completion, and never
+        // publishes an unverified assistant message.
+        window.editor.inference = true;
+        window.editor.reset(mode::posting);
+        window.present();
+        assert!(window.waiting());
+        assert!(!window.key(edge(0x48), false));
+        assert_eq!(window.view.selected_id(), Some("y"));
+        let mut frame = [0; 4096];
+        frame[..2].copy_from_slice(b"ok");
+        assert!(window.assistant_proposal(2, &mut frame).is_some());
+        assert!(!window.prepare(posted.as_bytes()));
+        window.reply_failed();
+        assert!(window.editor.mode == mode::no_reply);
+        assert!(window.editor.text().is_empty());
+        assert_eq!(window.view.messages().count(), 2);
+        assert!(window.assistant_proposal(2, &mut frame).is_none());
+        window.editor.reset(mode::waiting);
+        frame[..2].copy_from_slice(b"ok");
+        assert!(window.assistant_proposal(2, &mut frame).is_some());
+        let answered = posted.replace(r#""revision":2"#, r#""revision":3"#).replace(
+            r#""anomalous-local-2"}]"#,
+            r#""anomalous-local-2"},{"id":"anomalous-local-3","role":"assistant","content":"ok"}]"#,
+        );
+        assert!(window.prepare(answered.as_bytes()));
+        assert!(window.editor.mode == mode::replying);
+        window.present();
+        assert!(window.editor.mode == mode::answered);
+        assert!(window.editor.text().is_empty());
+        assert_eq!(window.view.messages().last(), Some(("Assistant", "ok")));
+        assert_eq!(window.scroll, window.end);
+        assert!(window.assistant_proposal(2, &mut frame).is_none());
     }
 
     #[test]
