@@ -21,7 +21,7 @@ pub(super) const heap_sequence: u64 = loader_heap_sequence;
 const heap_index: usize = heap_sequence as usize - 1;
 
 pub(super) fn heap_scenario(scenario: u64) -> bool {
-    echo_profile && scenario == 27
+    echo_profile && matches!(scenario, 27..=last_scenario)
 }
 
 struct staged_placement {
@@ -514,7 +514,9 @@ pub(super) fn emit_heap(state: &runtime, serial: &mut serial_port) {
         || ready.base != state.boundaries[heap_index].result_bits
         || after[0] != ready.base
         || before[1..] != after[1..]
-        || state.terminal_frames != [state.reply_frames[heap_index + 1][0]; 2]
+        // The heap's immediate successor is always call 32. Its frame
+        // stays terminal only in the launch that stops before the copy.
+        || state.terminal_frames != [state.reply_frames[state.caller_returns as usize][0]; 2]
         || !state.path_copies[heap_index].is_clear()
         || !state.path_copies[heap_index + 1].is_clear()
         || !ready

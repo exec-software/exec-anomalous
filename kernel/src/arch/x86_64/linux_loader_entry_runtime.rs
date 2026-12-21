@@ -30,11 +30,16 @@ use anomalous_veil_protocol::{native_status, source_mapping::source_mapping_requ
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
-const boundary_capacity: usize = 32;
+// One slot per invocation, including the final suspended successor.
+const boundary_capacity: usize = if echo_profile {
+    super::linux_loader_reply::echo_last_call as usize
+} else {
+    32
+};
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 27 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 28 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -259,7 +264,7 @@ struct runtime {
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
     // After descriptor close only actual stack deliveries consume journals.
-    deliveries: [delivery_observation; file_deliveries + 1 + 2 * echo_profile as usize],
+    deliveries: [delivery_observation; file_deliveries + stack_output::delivery_count],
     stack_output: stack_output::observation,
     process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
@@ -2591,7 +2596,11 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if state.heap.committed {
+        } else if state.last_committed == stack_output::stat_sequence {
+            if !state.stat_successor() {
+                fail("loader_stat_next");
+            }
+        } else if state.last_committed == anonymous_reply::heap_sequence {
             state
                 .heap
                 .observe_next(sequence, state.reply_correlations[sequence as usize - 1]);
@@ -3388,8 +3397,9 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     fs_reply::emit(state, &mut serial);
     registration::emit(state, &mut serial);
     relro::emit(state, &mut serial);
-    stack_output::emit(state, &mut serial);
+    stack_output::emit_startup(state, &mut serial);
     anonymous_reply::emit_heap(state, &mut serial);
+    stack_output::emit_stat(state, &mut serial);
     process_exit::emit(state, &mut serial);
     let _ = writeln!(
         serial,
