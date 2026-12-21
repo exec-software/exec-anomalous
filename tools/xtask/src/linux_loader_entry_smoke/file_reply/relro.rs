@@ -157,10 +157,10 @@ pub(super) fn verify_reply(
     } else {
         flags.push("restored");
     }
-    // All four interpreter pages are compared across commit. The loader
-    // can write the last two after resume, so the three reported digests
-    // and the terminal comparison cover just the protected prefix.
-    if matches!(target, protection::interpreter) {
+    // Every page is compared across commit. Through exit the caller may
+    // use all three writable tails. The reported digests and retirement
+    // checks then cover the protected prefixes. Preserve earlier evidence.
+    if scenario >= 21 || matches!(target, protection::interpreter) {
         numbers.push((
             "terminal_verified_bytes",
             proof.protected_pages as u64 * memory_frame_size,

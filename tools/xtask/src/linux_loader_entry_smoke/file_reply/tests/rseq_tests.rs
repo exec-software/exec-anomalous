@@ -33,6 +33,7 @@ pub(super) fn extend_lane(
     .into_iter()
     .chain((next_lane >= 19).then_some(relro::event))
     .chain((next_lane >= 20).then_some(executable_relro::event))
+    .chain((next_lane >= 21).then_some(interpreter_relro::event))
     {
         let at = position(&lane, next_lane, name, None);
         let mut report = words::<10>(&lane[at], name, "service_before_hex").unwrap();

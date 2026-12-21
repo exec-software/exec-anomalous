@@ -36,7 +36,12 @@ impl executable_relro::history<'_> {
         )?;
         self.verify_paths::<16>(record, Some(executable))?;
         let successor = &flow.boundaries[next_sequence as usize - 1];
-        require_bool(successor, events[9], "returned_to_caller", false)?;
+        require_bool(
+            successor,
+            events[9],
+            "returned_to_caller",
+            flow.raw_calls() > next_sequence,
+        )?;
         require_number(successor, events[9], "fs_base", tls::fs_base)?;
         // prlimit64 enters from the retained libc RX segment. The common
         // hardware verifier also checks its SYSCALL against the file bytes.
@@ -49,12 +54,12 @@ impl executable_relro::history<'_> {
         ] {
             require_number(successor, events[9], field, expected)?;
         }
-        let pending = boundary_invocation(successor)?;
+        let query = boundary_invocation(successor)?;
         check(
-            pending.sequence() == next_sequence
-                && pending.number() == 302
-                && pending.arguments() == [0, 3, 0, 0x7fff_0000_faa0, 0, 13],
-            "pending prlimit64 invocation differs from the observed loader registers",
+            query.sequence() == next_sequence
+                && query.number() == 302
+                && query.arguments() == [0, 3, 0, 0x7fff_0000_faa0, 0, 13],
+            "prlimit64 invocation differs from the observed loader registers",
         )
     }
 }
