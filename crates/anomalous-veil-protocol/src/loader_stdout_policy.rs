@@ -1,7 +1,7 @@
-//! Status for the pinned echo launch's captured output stream. Descriptor
+//! Policy for the pinned echo launch's captured output stream. Descriptor
 //! one is separate from the immutable library file service and its handles.
 
-use crate::invocation;
+use crate::{invocation, loader_policy::read_error};
 
 const destination: u64 = 0x7fff_0000_faf0;
 
@@ -36,6 +36,38 @@ pub fn stdout_stat(request: invocation, acknowledged: u64) -> Option<(u64, &'sta
         && descriptor == 1
         && output == destination)
         .then_some((output, &status))
+}
+
+const source: u64 = 0x1_8000_02f0;
+pub const write_bytes: usize = 10;
+
+/// The pinned write follows the committed status report. Its unused
+/// argument registers do not describe the data to be delivered.
+pub fn stdout_write(request: invocation, acknowledged: u64) -> Option<u64> {
+    let [descriptor, buffer, count, ..] = request.arguments();
+    (request.sequence() == 33
+        && acknowledged == 32
+        && request.number() == 1
+        && descriptor == 1
+        && buffer == source
+        && count == write_bytes as u64)
+        .then_some(buffer)
+}
+
+/// Copy exactly the selected bytes, including any interior zero. A failed
+/// read stops immediately and never returns a partially filled record.
+pub fn capture_stdout(
+    buffer: u64,
+    mut read: impl FnMut(u64) -> Result<u8, read_error>,
+) -> Result<[u8; write_bytes], read_error> {
+    if buffer != source {
+        return Err(read_error::unsupported);
+    }
+    let mut bytes = [0; write_bytes];
+    for (offset, byte) in bytes.iter_mut().enumerate() {
+        *byte = read(buffer + offset as u64)?;
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -87,6 +119,80 @@ mod tests {
         ] {
             let request = invocation::new(sequence, number, pinned).unwrap();
             assert_eq!(stdout_stat(request, ack), None);
+        }
+    }
+
+    const write: [u64; 6] = [1, 0x1_8000_02f0, 10, 1, 0, 0];
+
+    #[test]
+    fn write_requires_the_exact_request_after_the_status_acknowledgement() {
+        for args in [write, [1, write[1], 10, u64::MAX, 2, 3]] {
+            let packet = invocation::new(33, 1, args).unwrap();
+            assert_eq!(stdout_write(packet, 32), Some(write[1]));
+            assert_eq!(stdout_stat(packet, 32), None);
+        }
+        for index in 0..3 {
+            for bit in 0..64 {
+                let mut args = write;
+                args[index] ^= 1 << bit;
+                assert_eq!(
+                    stdout_write(invocation::new(33, 1, args).unwrap(), 32),
+                    None
+                );
+            }
+        }
+        for (sequence, number, acknowledged) in [
+            (32, 1, 31),
+            (34, 1, 33),
+            ((1 << 32) | 33, 1, 32),
+            (33, 20, 32),
+            (33, (1 << 32) | 1, 32),
+            (33, 1, 31),
+            (33, 1, 33),
+            (33, 1, (1 << 32) | 32),
+        ] {
+            let query = invocation::new(sequence, number, write).unwrap();
+            assert_eq!(stdout_write(query, acknowledged), None);
+        }
+    }
+
+    #[test]
+    fn capture_preserves_each_caller_byte_including_zero_and_non_text() {
+        let input = [0, 12, 0xef, 0xa0, 0, 22, 0xff, 0x11, 0, 3];
+        let mut calls = 0;
+        let output = capture_stdout(write[1], |address| {
+            assert_eq!(address, write[1] + calls as u64);
+            let byte = input[calls];
+            calls += 1;
+            Ok(byte)
+        });
+        assert_eq!(output, Ok(input));
+        assert_eq!(calls, input.len());
+    }
+
+    #[test]
+    fn capture_fails_at_the_first_read_error_without_returning_a_prefix() {
+        for address in [0, write[1] - 1, write[1] + 1, u64::MAX] {
+            assert_eq!(
+                capture_stdout(address, |_| unreachable!()),
+                Err(read_error::unsupported)
+            );
+        }
+        for error in [read_error::inaccessible, read_error::unsupported] {
+            for failure in 0..write_bytes {
+                let mut calls = 0;
+                let result = capture_stdout(write[1], |address| {
+                    assert_eq!(address, write[1] + calls as u64);
+                    calls += 1;
+                    if calls == failure + 1 {
+                        Err(error)
+                    } else {
+                        Ok(0x5a)
+                    }
+                });
+                assert_eq!(result, Err(error));
+                assert_eq!(calls, failure + 1);
+            }
         }
     }
 }

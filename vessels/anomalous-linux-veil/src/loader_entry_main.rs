@@ -43,7 +43,7 @@ static mut anomalous_linux_veil_file_source_buffer: [u8; source_read::source_chu
 
 const stack_limit_scenario: u64 = 21;
 const last_scenario: u64 = if cfg!(feature = "loader-echo") {
-    28
+    29
 } else {
     stack_limit_scenario
 };
