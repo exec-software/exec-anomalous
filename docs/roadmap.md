@@ -78,6 +78,12 @@ executable reaches its entry point and `main`. The supervisor accepts
 `exit_group(0)` at sequence 26. The
 [guest log](../notebook/Development/2026-12-21%20Linux%20True%20Exit%20Log.md)
 records the execution trace and how to reproduce it.
+
+[ADR 0207](adr/0207-sample-monotonic-time-for-linux-echo.md)
+adds a second unchanged executable. The
+[echo launch](../notebook/Development/2026-12-21%20Linux%20Echo%20Startup%20Log.md)
+reaches `main`, takes the unavailable entropy path and completes two
+clock reads. The next held call is the libc heap query at sequence 29.
 Foreign syscall and ELF policy remain in userspace.
 Windows and macOS follow the Linux baseline.
 
@@ -349,8 +355,9 @@ boundaries and the source evidence. The next gates are:
    and desktop provider to the native services. Compare window, input and
    open/edit/save/relaunch behavior with its Linux host build.
 4. Preserve the pinned Linux `true` run as a startup and exit regression.
-   Run a second unchanged command and verify its exact standard output
-   and exit status. Qualify the services needed by the Antimatter Next
+   Answer echo's `brk(0)` from the caller's actual break, then follow
+   its allocation requests. Verify the exact bytes of `Anomalous\n`
+   and an accepted zero exit. Qualify the services needed by the Antimatter Next
    Linux bundle, then compare its behavior in the guest with the native
    application.
    Windows and macOS, Reliquary framing, inference and HAG acceleration
