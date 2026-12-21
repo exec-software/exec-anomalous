@@ -29,11 +29,12 @@ pub(super) struct history<'a> {
 }
 
 impl history<'_> {
-    fn verify_backing(
+    pub(super) fn verify_backing(
         &self,
         caller: u64,
         data: u64,
         interpreter: Option<u64>,
+        additional: &[(u64, u64)],
     ) -> Result<(), String> {
         let prior = words::<20>(self.write, write::event, "paths_ready_hex")?;
         let primary = required_number(self.write, write::event, "candidate_root")?;
@@ -72,6 +73,7 @@ impl history<'_> {
         if let Some(start) = interpreter {
             leases.push((start, 4 * page));
         }
+        leases.extend_from_slice(additional);
         verify_leases(&leases)
     }
 
@@ -96,14 +98,14 @@ impl history<'_> {
         if let Some(main) = executable {
             let previous = words::<8>(main, event, "paths_after_hex")?;
             let retained = words::<8>(main, event, "paths_terminal_hex")?;
-            self.verify_backing(caller, physical_frame(previous[3]), Some(data))?;
+            self.verify_backing(caller, physical_frame(previous[3]), Some(data), &[])?;
             check(
                 (0..2).all(|i| before[i] & previous[i] == previous[i])
                     && terminal[..2] == retained[..2],
                 "interpreter RELRO detached the shared caller tables from the executable",
             )?;
         } else {
-            self.verify_backing(caller, data, None)?;
+            self.verify_backing(caller, data, None, &[])?;
             let previous = words::<24>(self.libc, relro::event, "paths_after_hex")?;
             let retained = words::<24>(self.libc, relro::event, "paths_terminal_hex")?;
             check(

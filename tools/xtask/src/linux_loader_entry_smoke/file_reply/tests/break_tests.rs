@@ -40,7 +40,7 @@ fn fixture() -> (
     (rows, plan, source, file)
 }
 
-fn change_scalar(rows: &mut [structured_record], query: usize, value: u64) {
+pub(super) fn change_scalar(rows: &mut [structured_record], query: usize, value: u64) {
     number(&mut rows[query], "result_bits", value);
     number(&mut rows[query + 1], "result_bits", value);
     let mut after = reply_frame(&rows[query + 1], "frame_after_hex").unwrap();
@@ -105,7 +105,7 @@ fn echo_growth_request_keeps_the_returned_break_and_remains_suspended() {
     assert!(verify(&bad).is_err());
 }
 
-fn refusal_fixture() -> (
+pub(super) fn refusal_fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -162,7 +162,7 @@ fn refusal_fixture() -> (
 fn echo_refused_growth_returns_the_unchanged_break_before_mmap() {
     let (rows, plan, source, file) = refusal_fixture();
     let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+        |rows: &[structured_record]| verify_prefix(26, &transcript(rows), &plan, &source, &file);
     assert_eq!(rows.len(), 501);
     verify(&rows).unwrap();
     assert!(verify(&rows[..413]).is_err());
@@ -189,7 +189,7 @@ fn echo_refused_growth_returns_the_unchanged_break_before_mmap() {
 fn echo_mmap_after_refusal_is_an_exact_suspended_request() {
     let (rows, plan, source, file) = refusal_fixture();
     let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+        |rows: &[structured_record]| verify_prefix(26, &transcript(rows), &plan, &source, &file);
     let held = position(&rows, 26, events[9], Some(31));
     for (field, slot, value) in [
         ("arg0", 6, 0x4000_a000),

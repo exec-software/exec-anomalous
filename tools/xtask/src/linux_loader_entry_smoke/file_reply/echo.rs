@@ -2,7 +2,7 @@
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
 //! Later lifetimes commit one and then two samples on the caller stack.
 //! Both the repeated brk(0) and the refused growth return the launch break.
-//! Libc then tries an anonymous mapping. This last call remains suspended.
+//! Libc falls back to a 1 MiB anonymous heap and asks for stdout metadata.
 
 use super::*;
 use anomalous_veil_protocol::{
@@ -15,7 +15,9 @@ const clock: u64 = getrandom + 1;
 const second_clock: u64 = clock + 1;
 const break_query: u64 = second_clock + 1;
 const growth: u64 = break_query + 1;
-pub(super) const last_call: u64 = growth + 1;
+pub(super) const heap: u64 = growth + 1;
+pub(super) const last_call: u64 = heap + 1;
+pub(super) const heap_base: u64 = 6 << 30;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
 
@@ -63,20 +65,31 @@ pub(super) fn verify_invocation(
                 saved,
             )
         }
+        heap => (
+            9,
+            [0, 0x10_0000, 3, 0x22, 0xffff_ffff, 0],
+            0x1_0012_55ea,
+            0x7fff_0000_fac0,
+            0,
+        ),
         last_call => {
-            check(
-                !returned,
-                "echo returned after the held anonymous mapping request",
-            )?;
+            check(!returned, "echo returned after the held stdout fstat")?;
             (
-                9,
-                [0, 0x10_0000, 3, 0x22, 0xffff_ffff, 0],
-                0x1_0012_55ea,
-                0x7fff_0000_fac0,
-                0,
+                5,
+                [
+                    1,
+                    0x7fff_0000_faf0,
+                    0x1_0020_2ee0,
+                    0,
+                    0x8002,
+                    0x201_0000_0001,
+                ],
+                0x1_0011_7659,
+                0x7fff_0000_fae8,
+                0x1_0020_55c0,
             )
         }
-        _ => return Err("echo resumed past the observed anonymous mapping request".into()),
+        _ => return Err("echo resumed past the observed stdout fstat".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
@@ -98,14 +111,29 @@ pub(super) fn verify_invocation(
     // and binds both RIP and RCX to the instruction immediately after it.
     require_number(boundary, events[9], "syscall_instruction", instruction)?;
     require_number(boundary, events[9], "stack_pointer", rsp)?;
-    let flags = if sequence == growth { 0x206 } else { 0x246 };
+    let flags = match sequence {
+        growth => 0x206,
+        last_call => 0x297,
+        _ => 0x246,
+    };
     require_number(boundary, events[9], "r11", flags)?;
     if sequence == last_call {
         return check(
             [
                 frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+            ] == [rbx, 0x7fff_0000_fbb0, 0x1_0020_3030, 9, 0x7fff_0000_ffd8, 9],
+            "echo preserved registers differ from the stdout fstat caller",
+        );
+    }
+    if sequence == heap {
+        if returned {
+            require_number(boundary, events[9], "result_bits", heap_base)?;
+        }
+        return check(
+            [
+                frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
             ] == [rbx, 0x7fff_0000_fad0, 0x22, 0x7fff_0000_fb60, 0x10_0000, 0],
-            "echo preserved registers differ from the suspended mmap caller",
+            "echo preserved registers differ from the mmap caller",
         );
     }
     if matches!(sequence, break_query | growth) {

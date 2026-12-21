@@ -10,6 +10,7 @@ mod close;
 mod echo;
 mod executable_relro;
 mod execute;
+mod heap;
 mod interpreter_relro;
 mod owned_rw;
 mod process_exit;
@@ -27,7 +28,7 @@ mod zero;
 
 const boundary_limit: usize = 32;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 26;
+const last_scenario: u64 = 27;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -376,7 +377,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (576 * 1024, 501),
+        program_profile::echo => (672 * 1024, 592),
     };
     check(
         transcript.len() <= bytes,
@@ -564,6 +565,18 @@ fn verify_mapping_extensions(
                             "echo repeated clock read lost the preceding stack output",
                         )?;
                     }
+                }
+                if scenario >= 27 {
+                    let heap = take(heap::event)?;
+                    heap::verify(
+                        &heap,
+                        &history,
+                        &executable,
+                        &interpreter,
+                        flow,
+                        plan,
+                        scenario,
+                    )?;
                 }
             }
         }
@@ -851,7 +864,11 @@ fn verify_program_flow(
             flow.replies.push(reply);
         } else {
             check(
-                sequence > 4 && sequence < boundary_limit as u64,
+                sequence > 4
+                    && (sequence < boundary_limit as u64
+                        || (profile == program_profile::echo
+                            && scenario == 27
+                            && sequence == echo::last_call)),
                 "terminal before useful file progress or at observation exhaustion",
             )?;
             let terminal = next(records, cursor, events[16], scenario)?;
@@ -1509,7 +1526,8 @@ fn verify_passed(
         + u64::from(scenario >= 22)
         + clock_reads
         + u64::from(scenario >= 25)
-        + u64::from(scenario >= 26);
+        + u64::from(scenario >= 26)
+        + u64::from(scenario >= 27);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1547,7 +1565,7 @@ fn verify_passed(
     // The scalar error adds only its recheck and ordinary request, completion
     // and context gates. Each clock read adds four sample calls and a
     // 14-call output journal, again without another file delivery. The
-    // later break query and growth refusal each add one context recheck.
+    // break query, growth refusal and heap mmap each add one context recheck.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -3342,6 +3360,7 @@ mod tests {
     mod echo_tests;
     mod executable_relro_tests;
     mod execute_tests;
+    mod heap_tests;
     mod interpreter_relro_tests;
     mod owned_rw_tests;
     mod relro_tests;
