@@ -211,6 +211,15 @@ native-renderer-baseline-image:
 native-renderer-baseline-smoke:
 	cargo xtask smoke-native-renderer-baseline
 
+.PHONY: native-renderer-comparison-smoke
+native-renderer-comparison-smoke: native-renderer-baseline-image
+	@set -eu; umask 077; work=$$(mktemp -d); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	python3 -B scripts/preview_native_antimatter.py --self-test --receipt "$$work/reader.json"; \
+	python3 -B scripts/compare_antimatter_receipts.py "$$work/reader.json"; \
+	python3 -B scripts/preview_native_antimatter.py --self-test --replay --receipt "$$work/replay.json"; \
+	python3 -B scripts/compare_antimatter_receipts.py "$$work/replay.json"
+
 .PHONY: native-renderer-residency-smoke
 native-renderer-residency-smoke:
 	cargo xtask smoke-native-renderer-residency
