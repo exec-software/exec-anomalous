@@ -18,7 +18,13 @@ const anonymous_sequence: u64 = 17;
 const fs_window_bytes: u64 = 24;
 const word_sequence: u64 = anonymous_sequence + 2;
 const head_sequence: u64 = word_sequence + 1;
-const retirement_sequence: u64 = head_sequence + 2;
+const protection_sequence: u64 = head_sequence + 2;
+const retirement_sequence: u64 = protection_sequence + 1;
+
+mod readonly;
+pub(in crate::arch::x86_64) use readonly::{
+    loader_readonly_observation, private_byte_count, readonly_sample,
+};
 const retirement_word_bytes: usize = 4;
 const retirement_head_bytes: usize = 24;
 const anonymous_budget: runtime_budget = runtime_budget {
@@ -280,6 +286,54 @@ impl owned_execution_group<3> {
         length: u64,
         alignment: u64,
     ) -> Result<loader_address_observation, native_status> {
+        let caller = self.authenticated_overlay(allocator, context, circles)?;
+        let slot = self.loader_mapping.as_ref().unwrap();
+        let state = slot.anonymous.as_ref().unwrap();
+        let graft = state.graft.as_ref().ok_or(native_status::denied)?;
+        let offset = graft
+            .single_page_offset(base, length, alignment)
+            .ok_or(native_status::invalid)?;
+        let candidate = state.owner.mapping();
+        let data = candidate.data_range(0).ok_or(native_status::denied)?;
+        let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
+        let original = self.launches[caller].as_ref().unwrap().mapping();
+        let view = composition(original, slot, candidate).map_err(|_| native_status::denied)?;
+        // SAFETY: The authenticated independent veil root owns this named
+        // interval, with the caller and both private candidate roots inactive.
+        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
+            .map_err(|_| native_status::bad_copy)?;
+        let path = paths[(offset / page_size) as usize];
+        let physical_address = data.base.checked_add(offset).ok_or(native_status::denied)?;
+        let permissions = paging::effective_permissions_from_path(&path);
+        if data.length != anonymous_bytes
+            || !permissions.present
+            || !permissions.user
+            || !permissions.writable
+            || permissions.executable
+            || paging::entry_address(path[3]) != physical_address & !(page_size - 1)
+        {
+            return Err(native_status::denied);
+        }
+        Ok(loader_address_observation {
+            base,
+            caller_root: slot.caller_root,
+            candidate_root,
+            data_physical_base: data.base,
+            physical_address,
+            path,
+        })
+    }
+
+    #[inline(never)]
+    // Both the thread data and the earlier private libc mapping are now
+    // reached through the same live two-graft caller. Authenticate every
+    // lease and the exact scheduler hop before observing either one.
+    fn authenticated_overlay(
+        &self,
+        allocator: &frame_allocator<'_>,
+        context: &lifetime_context<'_>,
+        circles: &circle_table,
+    ) -> Result<usize, native_status> {
         let steps = context
             .sequence
             .checked_sub(anonymous_sequence)
@@ -316,13 +370,7 @@ impl owned_execution_group<3> {
         {
             return Err(native_status::denied);
         }
-        let graft = state.graft.as_ref().ok_or(native_status::denied)?;
-        let offset = graft
-            .single_page_offset(base, length, alignment)
-            .ok_or(native_status::invalid)?;
         let candidate = state.owner.mapping();
-        let data = candidate.data_range(0).ok_or(native_status::denied)?;
-        let candidate_root = candidate.root_address().ok_or(native_status::denied)?;
         let original = self.launches[caller].as_ref().unwrap().mapping();
         let view = composition(original, slot, candidate).map_err(|_| native_status::denied)?;
         view.verify_leases(allocator)
@@ -337,30 +385,7 @@ impl owned_execution_group<3> {
             .backing
             .verify_additional_owner(slot.owner.mapping(), candidate, allocator)
             .map_err(|_| native_status::denied)?;
-        // SAFETY: The authenticated independent veil root owns this named
-        // interval, with the caller and both private candidate roots inactive.
-        let paths = unsafe { graft.observe_two_pages(view, &mut self.access) }
-            .map_err(|_| native_status::bad_copy)?;
-        let path = paths[(offset / page_size) as usize];
-        let physical_address = data.base.checked_add(offset).ok_or(native_status::denied)?;
-        let permissions = paging::effective_permissions_from_path(&path);
-        if data.length != anonymous_bytes
-            || !permissions.present
-            || !permissions.user
-            || !permissions.writable
-            || permissions.executable
-            || paging::entry_address(path[3]) != physical_address & !(page_size - 1)
-        {
-            return Err(native_status::denied);
-        }
-        Ok(loader_address_observation {
-            base,
-            caller_root: slot.caller_root,
-            candidate_root,
-            data_physical_base: data.base,
-            physical_address,
-            path,
-        })
+        Ok(caller)
     }
 
     #[inline(never)]

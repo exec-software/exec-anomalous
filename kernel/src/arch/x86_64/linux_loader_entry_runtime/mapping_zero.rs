@@ -275,7 +275,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
             .iter()
             .zip(&terminal.paths)
             .enumerate()
-            .all(|(index, (prior, next))| preserved_path(prior, next, index != 0))
+            .all(|(index, (prior, next))| state.prior_path_to_terminal(index, prior, next))
         || terminal.paths[0] != execute_terminal.paths[1]
         || terminal.paths[1] != write_terminal.paths[2]
         || terminal.paths[2] != write_terminal.paths[4]

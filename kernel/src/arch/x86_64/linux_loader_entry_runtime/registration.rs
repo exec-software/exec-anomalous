@@ -377,6 +377,23 @@ impl runtime {
             && closed_report_valid(&report, self.scenario, self.sequence, self.last_committed)
     }
 
+    pub(super) fn unavailable_successor(&self) -> bool {
+        let Some(authority) = self.pending.as_ref() else {
+            return false;
+        };
+        let current = authority.correlation_words();
+
+        let index = unavailable_sequence as usize - 1;
+        self.sequence == unavailable_sequence + 1
+            && self.last_committed == unavailable_sequence
+            && self.head.terminal_allowed(unavailable_sequence)
+            && self.reply_correlations[index] == self.head.next_correlation
+            && follows(self.head.next_correlation, current)
+            && self.boundaries[index].result_bits == (-38i64) as u64
+            && self.boundaries[index + 1].fs_base == self.fs.after
+            && self.path_copies[index].is_clear()
+    }
+
     pub(super) fn registration_terminal_allowed(&self) -> bool {
         let Some(authority) = self.pending.as_ref() else {
             return false;
@@ -387,17 +404,8 @@ impl runtime {
             16 => {
                 self.head.terminal_allowed(self.sequence) && current == self.head.next_correlation
             }
-            17 => {
-                let index = unavailable_sequence as usize - 1;
-                self.sequence == unavailable_sequence + 1
-                    && self.last_committed == unavailable_sequence
-                    && self.head.terminal_allowed(unavailable_sequence)
-                    && self.reply_correlations[index] == self.head.next_correlation
-                    && follows(self.head.next_correlation, current)
-                    && self.boundaries[index].result_bits == (-38i64) as u64
-                    && self.boundaries[index + 1].fs_base == self.fs.after
-                    && self.path_copies[index].is_clear()
-            }
+            17 => self.unavailable_successor(),
+            18 => self.readonly_successor(),
             _ => false,
         }
     }
@@ -412,6 +420,7 @@ impl runtime {
             15 => (tid_observation::sequence, 926, 29),
             16 => (head_observation::sequence, 935, 31),
             17 => (unavailable_sequence, 939, 33),
+            18 => (relro::sequence, 948, 35),
             _ => return true,
         };
         self.raw_calls == last + 1
@@ -563,7 +572,7 @@ where
     }
 }
 
-fn emit_field(serial: &mut serial_port, key: &str, bytes: &[u8]) {
+pub(super) fn emit_field(serial: &mut serial_port, key: &str, bytes: &[u8]) {
     let _ = write!(serial, r#","{key}":""#);
     emit_hex(serial, bytes);
     let _ = write!(serial, "\"");

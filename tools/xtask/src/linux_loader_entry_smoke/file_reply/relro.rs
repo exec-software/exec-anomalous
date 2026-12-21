@@ -1,0 +1,193 @@
+//! The loader seals the first four of six relocated private libc pages.
+//! Retain the exact physical frames and all prior Accessed/Dirty evidence.
+
+use super::*;
+use anomalous_veil_protocol::{loader_relro_policy::protect_readonly, request_size};
+use zero::{physical_frame, words};
+
+pub(super) const event: &str = "kernel.linux_loader_entry_test.relro";
+pub(super) const sequence: u64 = rseq::next_sequence;
+pub(super) const next_sequence: u64 = sequence + 1;
+const base: u64 = 0x1_0020_0000;
+const protected_pages: usize = 4;
+const pages: usize = 6;
+const writable: u64 = 1 << 1;
+const accessed: u64 = 1 << 5;
+const dirty: u64 = 1 << 6;
+
+fn verify_paths(
+    record: &structured_record,
+    original: &structured_record,
+    anonymous: &structured_record,
+) -> Result<(), String> {
+    let before = words::<24>(record, event, "paths_before_hex")?;
+    let after = words::<24>(record, event, "paths_after_hex")?;
+    let terminal = words::<24>(record, event, "paths_terminal_hex")?;
+    let prior = words::<24>(anonymous, owned_rw::event, "prior_paths_hex")?;
+    let ready = words::<20>(original, write::event, "paths_ready_hex")?;
+    let endpoints = words::<20>(original, write::event, "paths_terminal_hex")?;
+    // The anonymous proof already binds this first RW path to the write
+    // mapping and proves the full contiguous allocation is in bounds.
+    let first = &prior[4..8];
+    for index in 0..pages {
+        let leaf = index * 4 + 3;
+        let protected = index < protected_pages;
+        for depth in 0..3 {
+            let slot = index * 4 + depth;
+            check(
+                before[slot] & !accessed == first[depth] & !accessed
+                    && before[slot] & first[depth] == first[depth]
+                    && before[slot] == before[depth]
+                    && after[slot] == before[slot]
+                    && terminal[slot] == endpoints[8 + depth]
+                    && terminal[slot] & !accessed == after[slot] & !accessed
+                    && terminal[slot] & after[slot] == after[slot],
+                "RELRO changed shared ancestry or lost Accessed history",
+            )?;
+        }
+        let frame = physical_frame(first[3]) + index as u64 * memory_frame_size;
+        check(
+            before[leaf] & !(accessed | dirty) == frame | (1 << 63) | 0x207
+                && (index != 0 || before[leaf] & first[3] == first[3])
+                && (index != pages - 1 || before[leaf] & ready[15] == ready[15]),
+            "RELRO does not start with the six original private RW/NX pages",
+        )?;
+        let remove = if protected { writable } else { 0 };
+        check(
+            after[leaf] == before[leaf] & !remove,
+            "RELRO changed more or fewer than the four admitted writable bits",
+        )?;
+        // Historical Dirty survives a downgrade. Only a still-writable
+        // neighbour may acquire a new Dirty bit after the reply.
+        let runtime_bits = accessed | if protected { 0 } else { dirty };
+        check(
+            terminal[leaf] & !runtime_bits == after[leaf] & !runtime_bits
+                && terminal[leaf] & after[leaf] == after[leaf],
+            "RELRO terminal leaf changed beyond admitted hardware use",
+        )?;
+    }
+    check(
+        terminal[..4] == endpoints[8..12] && terminal[20..] == endpoints[12..16],
+        "RELRO terminal paths disagree with the two original write samples",
+    )
+}
+
+pub(super) fn verify(
+    record: &structured_record,
+    original: &structured_record,
+    anonymous: &structured_record,
+    flow: &flow,
+    scenario: u64,
+) -> Result<(), String> {
+    let numbers = [
+        ("sequence", sequence),
+        ("next_sequence", next_sequence),
+        ("base", base),
+        ("byte_length", protected_pages as u64 * memory_frame_size),
+        (
+            "caller_root",
+            required_number(original, write::event, "caller_root")?,
+        ),
+        (
+            "candidate_root",
+            required_number(original, write::event, "candidate_root")?,
+        ),
+        ("fs_base", tls::fs_base),
+        ("result_bits", 0),
+        ("protected_pages", protected_pages as u64),
+        ("writable_pages", (pages - protected_pages) as u64),
+        ("stage_attempts", 3),
+        ("stage_rejections", 2),
+        ("completion_rejections", 2),
+        ("verified_bytes", pages as u64 * memory_frame_size),
+        ("invalidations", 1),
+    ];
+    let flags = ["committed", "bytes_preserved", "mapping_released"];
+    let fields = numbers
+        .iter()
+        .map(|(field, _)| *field)
+        .chain(flags)
+        .chain([
+            "before_fnv64",
+            "after_fnv64",
+            "terminal_fnv64",
+            "request_hex",
+            "service_before_hex",
+            "previous_correlation_hex",
+            "correlation_hex",
+            "next_correlation_hex",
+            "paths_before_hex",
+            "paths_after_hex",
+            "paths_terminal_hex",
+        ])
+        .collect::<Vec<_>>();
+    require_control_header(record, event, &fields)?;
+    for (field, expected) in numbers {
+        require_number(record, event, field, expected)?;
+    }
+    for field in flags {
+        require_bool(record, event, field, true)?;
+    }
+    let digest = required_number(record, event, "before_fnv64")?;
+    require_number(record, event, "after_fnv64", digest)?;
+    require_number(record, event, "terminal_fnv64", digest)?;
+    check(
+        flow.raw_calls() == 12 + mapping_extensions(scenario) && flow.pending_after(sequence),
+        "RELRO requires a committed reply and the actual successor",
+    )?;
+    let previous = &flow.replies[rseq::sequence as usize - 1];
+    let acknowledged = required_number(previous, events[10], "sequence")?;
+    let boundary = &flow.boundaries[sequence as usize - 1];
+    let request = boundary_invocation(boundary)?;
+    check(
+        protect_readonly(request, acknowledged) == Some(base)
+            && decode_hex(record, event, "request_hex", request_size)? == request.encode(),
+        "RELRO did not retain the exact mprotect request after the rseq refusal",
+    )?;
+    check(
+        words::<10>(record, event, "service_before_hex")?
+            == [
+                u64::from_le_bytes(*b"ANFSPR01"),
+                scenario,
+                sequence,
+                acknowledged,
+                close::sequence,
+                0,
+                0,
+                0,
+                u64::MAX,
+                0,
+            ],
+        "RELRO did not preserve the closed file service state",
+    )?;
+    let prior = words::<4>(previous, events[10], "correlation_hex")?;
+    let current = words::<4>(record, event, "correlation_hex")?;
+    let next = words::<4>(record, event, "next_correlation_hex")?;
+    let reply = &flow.replies[sequence as usize - 1];
+    check(
+        words::<4>(record, event, "previous_correlation_hex")? == prior
+            && words::<4>(reply, events[10], "correlation_hex")? == current
+            && close::follows(prior, current)
+            && close::follows(current, next),
+        "RELRO lacks the fresh scheduler correlation following the rseq refusal",
+    )?;
+    verify_paths(record, original, anonymous)?;
+    let successor = &flow.boundaries[next_sequence as usize - 1];
+    require_bool(successor, events[9], "returned_to_caller", false)?;
+    require_number(successor, events[9], "fs_base", tls::fs_base)?;
+    let pending = boundary_invocation(successor)?;
+    check(
+        pending.sequence() == next_sequence
+            && pending.number() == 10
+            && pending.arguments()
+                == [
+                    0x4000_5000,
+                    0x1000,
+                    1,
+                    0x6003_92e0,
+                    0x6003_92e0,
+                    0x1_0003_b9c0,
+                ],
+        "pending mprotect invocation differs from the observed loader registers",
+    )
+}

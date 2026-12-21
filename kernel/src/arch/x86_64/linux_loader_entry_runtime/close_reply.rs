@@ -262,7 +262,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
             .enumerate()
             .all(|(index, ((ready, before), terminal))| {
                 preserved_path(ready, before, index != 0)
-                    && preserved_path(before, terminal, index != 0)
+                    && state.prior_path_to_terminal(index, before, terminal)
             })
         || state.execution.has_loader_mapping()
         || !state.scratch_is_clear()

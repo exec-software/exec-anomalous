@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 17;
+const last_scenario: u64 = 18;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
 const completion_status: u64 = 0x4c45;
@@ -199,6 +199,8 @@ mod fs_reply;
 use fs_reply::fs_observation;
 #[path = "linux_loader_entry_runtime/registration.rs"]
 mod registration;
+#[path = "linux_loader_entry_runtime/relro.rs"]
+mod relro;
 use registration::{head_observation, target, tid_observation};
 
 struct runtime {
@@ -222,6 +224,8 @@ struct runtime {
     fs: fs_observation,
     tid: tid_observation,
     head: head_observation,
+    relro: relro::observation,
+    private_image: [u8; relro::private_byte_count],
     execute_bytes: [u8; 96],
     file_binding: source_binding,
     file_copy: file_copy_observation,
@@ -1237,7 +1241,9 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario >= 16 && self.sequence >= head_observation::sequence {
+        if self.scenario == 18 && self.sequence >= relro::sequence {
+            self.relro.completion_rejections += 1;
+        } else if self.scenario >= 16 && self.sequence >= head_observation::sequence {
             self.head.completion_rejections += 1;
         } else if self.scenario >= 15 && self.sequence >= tid_observation::sequence {
             self.tid.completion_rejections += 1;
@@ -1291,7 +1297,8 @@ impl runtime {
         let staged = self.deliveries[self.delivery_index].staged
             || self.fs.update.is_pending()
             || self.tid.needs_token()
-            || self.head.needs_token();
+            || self.head.needs_token()
+            || self.relro.needs_token();
         if !self.authenticated_request(value.destination_index)
             || !matches!(value.data, 0 | 2)
             || value.register_8 != 0
@@ -1358,8 +1365,10 @@ impl runtime {
         let head_reply =
             value.data == 0 && self.scenario >= 16 && self.sequence == head_observation::sequence;
         let unavailable_reply = value.data == 0
-            && self.scenario == 17
+            && self.scenario >= 17
             && self.sequence == registration::unavailable_sequence;
+        let readonly_reply =
+            value.data == 0 && self.scenario == 18 && self.sequence == relro::sequence;
         if matches!(self.scenario, 12..=last_scenario)
             && self.sequence >= 16
             && if close_reply {
@@ -1372,6 +1381,8 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if readonly_reply {
+                !self.inspect_readonly_reply(value.source_index)
             } else if unavailable_reply {
                 staged || !self.inspect_unavailable_reply(value.source_index)
             } else if head_reply {
@@ -1400,7 +1411,8 @@ impl runtime {
             || anonymous_reply
             || fs_reply
             || tid_reply
-            || head_reply)
+            || head_reply
+            || readonly_reply)
             && self.deliveries[self.delivery_index].staged
         {
             return self.completion_rejected(frame);
@@ -1441,6 +1453,7 @@ impl runtime {
             && !tid_reply
             && !head_reply
             && !unavailable_reply
+            && !readonly_reply
             && (self.mapping_preparations != 0 || self.execution.has_loader_mapping())
         {
             let context = super::owned_execution::loader_mapping_lifetime::lifetime_context {
@@ -1512,6 +1525,9 @@ impl runtime {
             if matches!(self.scenario, 14..=last_scenario) {
                 self.capture_fs_terminal();
             }
+            if self.scenario == 18 {
+                self.retire_readonly();
+            }
             if self.scenario >= 15 {
                 self.retire_registrations();
             }
@@ -1545,6 +1561,7 @@ impl runtime {
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
+            || (readonly_reply && !self.relro.matches(prepared.authorization()))
             || (unavailable_reply
                 && prepared.authorization().correlation_words() != self.reply_correlations[index])
         {
@@ -1565,7 +1582,24 @@ impl runtime {
         }
         // The complete destination readback uses the same admission. No new
         // fallible authority operation follows its first write.
-        if head_reply {
+        if readonly_reply {
+            self.relro.after = Some(
+                memory::with_frame_allocator(|allocator| {
+                    self.execution.complete_loader_readonly(
+                        allocator,
+                        prepared,
+                        &self.circles,
+                        self.file_binding,
+                        self.incarnation,
+                        self.relro.before(),
+                        &self.private_image,
+                        &mut self.copy_scratch,
+                    )
+                })
+                .unwrap_or_else(|error| fail(error.reason()))
+                .unwrap_or_else(|_| fail("loader_readonly_commit")),
+            );
+        } else if head_reply {
             self.head.commit(
                 &mut self.execution,
                 &self.circles,
@@ -1691,6 +1725,7 @@ impl runtime {
                     && !write_reply
                     && !zero_reply
                     && !anonymous_reply
+                    && !readonly_reply
                 {
                     (*caller_frame).accumulator = value.source_index;
                 }
@@ -1821,6 +1856,8 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
+        ptr::addr_of_mut!((*pointer).relro).write(relro::observation::default());
+        ptr::write_bytes(ptr::addr_of_mut!((*pointer).private_image), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).execute_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_correlations), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).fault_frame), 0, 1);
@@ -2148,6 +2185,7 @@ fn enter_lifetime() -> bool {
         || !state.anonymous.qualified(state)
         || !state.fs.qualified(state)
         || !state.registrations_qualified()
+        || !state.readonly_qualified()
         || state.execute_bytes != [0; 96]
         || state.execution.has_loader_mapping() != mapping_scenario
         || state.execution.loader_mapping_resumed() != mapping_scenario
@@ -2441,9 +2479,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if state.scenario == 17 && state.last_committed == registration::unavailable_sequence
+        } else if state.scenario == 18 && state.last_committed == relro::sequence {
+            if !state.readonly_successor() {
+                fail("loader_readonly_next");
+            }
+        } else if state.scenario >= 17 && state.last_committed == registration::unavailable_sequence
         {
-            if !state.registration_terminal_allowed() {
+            if !state.unavailable_successor() {
                 fail("loader_unavailable_next");
             }
         } else if state.head.committed() {
@@ -2622,6 +2664,12 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             } else {
                 (native_status::invalid as u64, 0, 0)
             };
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {
@@ -3043,7 +3091,8 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
                     && boundary.sequence == fs_reply::sequence)
                 || (scenario >= 15 && boundary.sequence == tid_observation::sequence)
                 || (scenario >= 16 && boundary.sequence == head_observation::sequence)
-                || (scenario == 17 && boundary.sequence == registration::unavailable_sequence)
+                || (scenario >= 17 && boundary.sequence == registration::unavailable_sequence)
+                || (scenario == 18 && boundary.sequence == relro::sequence)
             {
                 let _ = write!(serial, r#"","correlation_hex":""#);
                 for word in &state.reply_correlations[index] {
@@ -3184,6 +3233,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     anonymous_reply::emit(state, &mut serial);
     fs_reply::emit(state, &mut serial);
     registration::emit(state, &mut serial);
+    relro::emit(state, &mut serial);
     let _ = writeln!(
         serial,
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.containment","level":"info","scenario":{},"fault_vector":{},"fault_instruction_pointer":{},"pending_sequence":{},"last_committed_sequence":{},"expected_fault":{},"peer_survived":true}}"#,

@@ -152,6 +152,14 @@ pub(in crate::arch::x86_64) struct pdpt_graft {
         )
     ))]
     zero: Option<zero::zero_state>,
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        any(
+            not(feature = "source_mapping_execute_test"),
+            all(test, feature = "source_mapping_zero_test")
+        )
+    ))]
+    readonly: Option<readonly::readonly_state>,
 }
 
 /// The single candidate-entry expectation used by inspection, copies and
@@ -266,6 +274,14 @@ impl pdpt_graft {
                 )
             ))]
             zero: None,
+            #[cfg(all(
+                feature = "linux_loader_entry_test",
+                any(
+                    not(feature = "source_mapping_execute_test"),
+                    all(test, feature = "source_mapping_zero_test")
+                )
+            ))]
+            readonly: None,
         })
     }
 
@@ -834,7 +850,7 @@ impl pdpt_graft {
             let _ = allow_pending;
             (original, None)
         };
-        Ok(candidate_expectation {
+        let expected = candidate_expectation {
             exact,
             terminal_alternative,
             runtime_bits: self.candidate_runtime_bits(candidate, index, slot, exact),
@@ -846,7 +862,18 @@ impl pdpt_graft {
                 )
             ))]
             strict_alternative,
-        })
+        };
+        #[cfg(all(
+            feature = "linux_loader_entry_test",
+            any(
+                not(feature = "source_mapping_execute_test"),
+                all(test, feature = "source_mapping_zero_test")
+            )
+        ))]
+        if let Some(protection) = &self.readonly {
+            return protection.expected(index, slot, expected, allow_pending);
+        }
+        Ok(expected)
     }
 
     unsafe fn verify_candidate(
@@ -1005,23 +1032,18 @@ impl pdpt_graft {
             let table = owner
                 .table_address(index)
                 .map_err(|_| user_copy_error::owner_unavailable)?;
-            let expected = if depth == 1 {
-                self.directory_entry
+            let (expected, permitted) = if depth == 1 {
+                (self.directory_entry, self.external_runtime_bits())
             } else if depth >= 2 {
-                self.candidate_expectation(candidate, index, slot, false)
-                    .map_err(|_| user_copy_error::owner_unavailable)?
-                    .exact
+                let entry = self
+                    .candidate_expectation(candidate, index, slot, false)
+                    .map_err(|_| user_copy_error::owner_unavailable)?;
+                (entry.exact, entry.runtime_bits)
             } else {
-                owner
+                let word = owner
                     .expected_entry(index, slot)
-                    .map_err(|_| user_copy_error::owner_unavailable)?
-            };
-            let permitted = if depth == 1 {
-                self.external_runtime_bits()
-            } else if depth >= 2 {
-                self.candidate_runtime_bits(candidate, index, slot, expected)
-            } else {
-                owner.permitted_runtime_bits(index, expected)
+                    .map_err(|_| user_copy_error::owner_unavailable)?;
+                (word, owner.permitted_runtime_bits(index, word))
             };
             // SAFETY: Every table address derives from one retained lease and
             // an immutable plan descriptor, never the preceding actual entry.
@@ -1219,6 +1241,14 @@ mod replacement;
 mod write;
 #[cfg(feature = "linux_loader_entry_test")]
 pub(in crate::arch::x86_64) use write::retained_content_view;
+#[cfg(all(
+    feature = "linux_loader_entry_test",
+    any(
+        not(feature = "source_mapping_execute_test"),
+        all(test, feature = "source_mapping_zero_test")
+    )
+))]
+mod readonly;
 #[cfg(any(
     feature = "source_mapping_zero_test",
     all(

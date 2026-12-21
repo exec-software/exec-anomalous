@@ -380,7 +380,7 @@ pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
             .zip(&old.paths)
             .enumerate()
             .all(|(idx, ((a, b), c))| {
-                preserved_path(a, b, idx != 0) && preserved_path(b, c, idx != 0)
+                preserved_path(a, b, idx != 0) && state.prior_path_to_terminal(idx, b, c)
             })
         || ready.prior_source_fnv64 != old.source_fnv64
         || observed.entry_after_detach != Some(0)
