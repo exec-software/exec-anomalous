@@ -21,6 +21,12 @@ _size = 2048 * 512
 _start = 32 * 512
 _first_data = 33 * 512
 _end = 291 * 512
+# Match native_storage_device's 24 additional pages. Only the guest validates
+# slot contents. Every 72-sector stride ends in six immutable guard sectors.
+_history_start = 320 * 512
+_history_stride = 72 * 512
+_history_guards = tuple(slice(start + 66 * 512, start + _history_stride)
+                        for start in range(_history_start, _size, _history_stride))
 _app = "org.anomalous.antimatter.native-preview"
 _qemu_img = "qemu-img"
 _secret_tool = "secret-tool"
@@ -96,7 +102,7 @@ def _identify(fd):
 class encrypted_volume:
     """Use with a private parent directory. Only the guest writes the conversation slots."""
 
-    def __init__(self, path, *, persistent):
+    def __init__(self, path, *, persistent, history=False):
         self.path = Path(path)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         # Same nonzero guard sectors as the native-renderer-baseline smoke.
@@ -104,6 +110,7 @@ class encrypted_volume:
         self.seed = (b"\xa5" * _start + b"ANMCVOL2" + bytes(_end - _start - 8)
                      + b"\xa5" * (_size - _end))
         self.persistent = persistent
+        self.history = history
         self._stack = ExitStack()
 
     def __enter__(self):
@@ -177,7 +184,7 @@ class encrypted_volume:
                 "cache=writeback,cache.no-flush=off,werror=report,rerror=report"]
 
     def read(self):
-        """Check immutable sectors after a stopped guest, using only anonymous memory."""
+        """Check immutable sectors on open and after guest exit, using anonymous memory."""
         with ExitStack() as temporary:
             out = _memory(temporary, "preview-readback")
             image = f"driver=luks,key-secret=preview,file.driver=file,file.filename={_proc(self._disk)}"
@@ -185,6 +192,10 @@ class encrypted_volume:
                   "-O", "raw", image, _proc(out)], fds=(*self.pass_fds, out))
             raw = os.pread(out, _size + 1, 0)
         if (len(raw) != _size or raw[:_first_data] != self.seed[:_first_data]
-                or raw[_end:] != self.seed[_end:]):
+                or raw[_end:_history_start] != self.seed[_end:_history_start]
+                or any(raw[guard] != self.seed[guard] for guard in _history_guards)):
             raise RuntimeError("The encrypted preview disk failed its guard checks.")
+        if not self.history and raw[_history_start:] != self.seed[_history_start:]:
+            raise RuntimeError("The encrypted preview disk failed its guard checks. "
+                               "If this profile uses paged history, reopen it with --history.")
         return raw
