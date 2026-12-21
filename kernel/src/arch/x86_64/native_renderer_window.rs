@@ -1,4 +1,5 @@
-//! A single read-only conversation window in the opt-in renderer profile.
+//! Conversation window with a read-only default. An explicit v5 request
+//! waits for one native draft update, submitted only by the local keyboard.
 //! The controller owns this projection on the bootstrap root. Neither the
 //! framebuffer nor its pixels, decoded text or input are mapped into a task.
 
@@ -12,6 +13,11 @@ use crate::display::{
 };
 use anomalous_native_runtime::conversation_update::view;
 
+#[path = "native_renderer_draft.rs"]
+mod draft;
+use crate::input::{bootstrap_keymap, key_state, physical_key_transition};
+use draft::{action, editor, mode};
+
 type rgb = [u8; 3];
 const background: rgb = [20, 20, 20];
 const panel: rgb = [26, 26, 26];
@@ -24,6 +30,10 @@ const teal: rgb = [51, 183, 166];
 const visible_chats: usize = 11;
 const visible_lines: usize = 21;
 const columns: usize = 54;
+const field_x: usize = 305;
+const field_y: usize = 596;
+const field_width: usize = 670;
+const field_height: usize = 99;
 
 pub(super) struct window<'a> {
     aperture: framebuffer_presenter,
@@ -33,6 +43,8 @@ pub(super) struct window<'a> {
     scroll: usize,
     end: usize,
     input_lost: bool,
+    editor: editor,
+    keys: bootstrap_keymap,
 }
 
 #[cfg(not(test))]
@@ -61,37 +73,145 @@ impl presenter {
             scroll: 0,
             end: 0,
             input_lost: false,
+            editor: editor::new(),
+            keys: bootstrap_keymap::new(),
         }
     }
 
     pub(super) fn poll(&mut self) {
-        use crate::input::{key_state, physical_input_delivery};
+        self.poll_key(false);
+    }
+
+    fn poll_key(&mut self, armed: bool) -> bool {
+        use crate::input::physical_input_delivery;
         if self.input_lost {
-            return;
+            return false;
         }
         match interrupts::poll_renderer_keyboard() {
-            Some(physical_input_delivery::transition(record)) => {
-                let key = *record.payload();
-                if key.key().is_extended() && key.state() == key_state::pressed {
-                    self.navigate(key.key().make_code());
-                }
-            }
+            Some(physical_input_delivery::transition(record)) => self.key(*record.payload(), armed),
             Some(physical_input_delivery::loss(_)) => {
-                // IRQ1 remains masked. A discontinuity ends keyboard browsing
-                // for this boot instead of interpreting a partial sequence.
+                self.keys.reset_after_loss();
+                self.editor.reset(mode::reader);
                 self.input_lost = true;
                 self.paint(false);
+                false
             }
-            None => {}
+            None => false,
         }
+    }
+
+    /// The bridge supplies a fresh correlation ID and an empty body. Only
+    /// physical input during this wait can turn it into a proposal.
+    pub(super) fn wait_for_draft(&mut self, output: &mut [u8]) -> Option<usize> {
+        if self.input_lost || self.view.titles().next().is_none() {
+            return None;
+        }
+        if !matches!(self.editor.mode, mode::saved | mode::retry) {
+            self.editor.reset(mode::ready);
+            self.paint(false);
+        }
+        while !self.input_lost {
+            if self.poll_key(true) {
+                return self.view.draft_patch(self.editor.text(), output).ok();
+            }
+            core::hint::spin_loop();
+        }
+        None
     }
 }
 
 impl window<'_> {
+    fn key(&mut self, edge: physical_key_transition, armed: bool) -> bool {
+        let mapped = self.keys.map(edge);
+        if edge.state() != key_state::pressed {
+            return false;
+        }
+        let extended = edge.key().is_extended();
+        let code = edge.key().make_code();
+        // Never change the local target while an unacknowledged edit is
+        // on screen, even between the previous reply and the next request.
+        if self.editor.mode == mode::exhausted || (!armed && self.editor.mode.typing()) {
+            return false;
+        }
+        if self.editor.mode.typing() {
+            let retrying = self.editor.mode == mode::retry;
+            let select_all = code == 0x1e && self.keys.control_only();
+            match self.editor.press(extended, code, select_all, mapped) {
+                action::ignore => return false,
+                action::changed => {
+                    if self.editor.mode == mode::editing && retrying {
+                        self.paint(false);
+                    } else {
+                        self.paint_editor();
+                    }
+                    return false;
+                }
+                action::submit if self.view.editable_draft() != Ok(self.editor.text()) => {
+                    self.editor.mode = mode::saving;
+                    self.paint(false);
+                    return true;
+                }
+                action::cancel | action::submit => self.editor.reset(mode::ready),
+            }
+            self.paint(false);
+        } else if armed && !extended && code == 0x3c {
+            self.editor.start(self.view.editable_draft().ok());
+            self.paint(false);
+        } else if extended {
+            self.navigate(code);
+        }
+        false
+    }
+
+    /// A proposal must round-trip to this exact local thread and text.
+    /// Matrix retains the persisted selection, which can be a different row.
+    fn load(&mut self, body: &[u8]) -> bool {
+        if self.editor.mode != mode::saving {
+            self.editor.reset(mode::reader);
+            return self.view.load(body).is_ok();
+        }
+        let Some(row) = self.view.selection() else {
+            return false;
+        };
+        let Some(id) = self.view.selected_id() else {
+            return false;
+        };
+        let mut selected = [0; 256];
+        let Some(selected) = selected.get_mut(..id.len()) else {
+            return false;
+        };
+        selected.copy_from_slice(id.as_bytes());
+        let accepted = self.view.load(body).is_ok() && {
+            self.view.select(row);
+            self.view.selection() == Some(row)
+                && self.view.selected_id().map(str::as_bytes) == Some(&*selected)
+                && self.view.editable_draft() == Ok(self.editor.text())
+        };
+        selected.fill(0);
+        core::hint::black_box(selected);
+        accepted
+    }
+
+    pub(super) fn edit_refused(&mut self, retry_available: bool) {
+        if self.editor.mode == mode::saving {
+            // No candidate replaced the view. Keep the user's local text for
+            // correction without retrying it or forwarding it to the host.
+            self.editor.mode = if retry_available {
+                mode::retry
+            } else {
+                mode::exhausted
+            };
+        } else {
+            // No trusted projection remains to bind a correction to.
+            self.editor.reset(mode::refused);
+        }
+        self.paint(false);
+    }
+
     /// Build the projection before publication. Unrepresentable data must
     /// neither terminate the session nor replace a readable disk snapshot.
     pub(super) fn prepare(&mut self, body: &[u8]) -> bool {
-        if self.view.load(body).is_err() {
+        if !self.load(body) {
             self.clear();
             return false;
         }
@@ -100,10 +220,14 @@ impl window<'_> {
     }
 
     pub(super) fn present(&mut self) {
+        if self.editor.mode == mode::saving {
+            self.editor.reset(mode::saved);
+        }
         self.paint(false);
     }
 
     pub(super) fn clear(&mut self) {
+        self.editor.reset(mode::reader);
         self.view.clear();
         self.scroll = 0;
         self.end = 0;
@@ -134,8 +258,45 @@ impl window<'_> {
             _ => return,
         };
         if offset != self.scroll || selection != self.view.selection() {
+            if self.editor.mode != mode::reader {
+                self.editor.reset(mode::ready);
+            }
             self.scroll = offset;
             self.paint(false);
+        }
+    }
+
+    // Repaint just the draft box. A full-width strip here would also
+    // overwrite part of the last visible chat in a long sidebar.
+    fn paint_editor(&mut self) {
+        let render = |pixels: &mut [rgb]| {
+            canvas(pixels, field_width).field(&self.editor, 0, 0);
+            self.aperture
+                .prepare_rgb8_region(
+                    field_x,
+                    field_y,
+                    field_width,
+                    field_height,
+                    pixels.as_flattened(),
+                )
+                .is_ok_and(|patch| patch.commit_and_verify())
+        };
+        #[cfg(not(test))]
+        let verified = with_frame(field_width * field_height, render);
+        #[cfg(test)]
+        let verified = {
+            extern crate std;
+            let mut pixels = std::vec![[0; 3]; field_width * field_height];
+            let mut paint = render;
+            let valid = paint(&mut pixels);
+            for (row, line) in pixels.chunks_exact(field_width).enumerate() {
+                let start = (field_y + row) * width + field_x;
+                self.pixels[start..start + field_width].copy_from_slice(line);
+            }
+            valid
+        };
+        if !verified {
+            fail("conversation_window_readback");
         }
     }
 
@@ -144,8 +305,8 @@ impl window<'_> {
             if clear {
                 pixels.fill([0; 3]);
             } else {
-                let mut frame = canvas(pixels);
-                frame.shell(&self.view, self.input_lost);
+                let mut frame = canvas(pixels, width);
+                frame.shell(&self.view, self.input_lost, &self.editor);
                 self.end = frame.transcript(&self.view, self.scroll);
             }
             // Check the entire RGB8 frame before the first aperture write.
@@ -155,7 +316,7 @@ impl window<'_> {
                 .is_ok_and(|patch| patch.commit_and_verify())
         };
         #[cfg(not(test))]
-        let verified = with_frame(render);
+        let verified = with_frame(width * height, render);
         #[cfg(test)]
         let verified = {
             let mut paint = render;
@@ -171,14 +332,13 @@ impl window<'_> {
 // Borrow one private frame only on the restored bootstrap root. No allocator
 // borrow or display lease survives a repaint, even if verification fails.
 #[cfg(not(test))]
-fn with_frame(render: impl FnOnce(&mut [rgb]) -> bool) -> bool {
+fn with_frame(pixel_count: usize, render: impl FnOnce(&mut [rgb]) -> bool) -> bool {
     use crate::memory::{
         self,
         physical::{frame_purpose, frame_size},
     };
-    const bytes: usize = width * height * size_of::<rgb>();
-    const pages: usize = bytes / frame_size as usize;
-    const _: () = assert!(bytes.is_multiple_of(frame_size as usize));
+    assert!((1..=width * height).contains(&pixel_count));
+    let pages = (pixel_count * size_of::<rgb>()).div_ceil(frame_size as usize);
     memory::with_frame_allocator(|allocator| {
         let before = allocator.accounting();
         // SAFETY: The allocator grants the callback one exclusive extent
@@ -191,13 +351,12 @@ fn with_frame(render: impl FnOnce(&mut [rgb]) -> bool) -> bool {
         .unwrap_or_else(|_| fail("conversation_window_allocate"));
         let range = lease
             .range()
-            .filter(|r| r.length == bytes as u64)
+            .filter(|r| r.length == pages as u64 * frame_size)
             .unwrap_or_else(|| fail("conversation_window_extent"));
-        // SAFETY: The lease exclusively owns exactly width * height RGBs.
+        // SAFETY: The checked lease exclusively covers all requested pixels.
         // The borrow cannot escape the callback or outlive the lease.
-        let verified = render(unsafe {
-            core::slice::from_raw_parts_mut(range.base as *mut rgb, width * height)
-        });
+        let verified =
+            render(unsafe { core::slice::from_raw_parts_mut(range.base as *mut rgb, pixel_count) });
         // SAFETY: Rendering and readback are complete. No user mapping or
         // other reference exists. Clear and verify the entire extent.
         unsafe { allocator.release_with(&mut lease, |range| memory::clear_and_verify(range)) }
@@ -207,12 +366,12 @@ fn with_frame(render: impl FnOnce(&mut [rgb]) -> bool) -> bool {
     .unwrap_or_else(|_| fail("conversation_window_allocator"))
 }
 
-struct canvas<'a>(&'a mut [rgb]);
+struct canvas<'a>(&'a mut [rgb], usize);
 
 impl canvas<'_> {
     #[inline(never)]
     fn fill(&mut self, x: usize, y: usize, w: usize, h: usize, color: rgb) {
-        for row in self.0.chunks_exact_mut(width).skip(y).take(h) {
+        for row in self.0.chunks_exact_mut(self.1).skip(y).take(h) {
             row[x..x + w].fill(color);
         }
     }
@@ -234,16 +393,49 @@ impl canvas<'_> {
             for (row, bits) in rows.into_iter().enumerate() {
                 for i in 0..5 {
                     if bits & (16 >> i) != 0 {
-                        let pos = (y + 2 * row) * width + x + 12 * col + 2 * i;
+                        let pos = (y + 2 * row) * self.1 + x + 12 * col + 2 * i;
                         self.0[pos..pos + 2].fill(color);
-                        self.0[pos + width..pos + width + 2].fill(color);
+                        self.0[pos + self.1..pos + self.1 + 2].fill(color);
                     }
                 }
             }
         }
     }
 
-    fn shell(&mut self, view: &view::reader<'_>, input_lost: bool) {
+    fn field(&mut self, edit: &editor, x: usize, y: usize) {
+        self.fill(x, y, field_width, field_height, accent);
+        self.fill(x + 2, y + 2, field_width - 4, field_height - 4, raised);
+        let label = match edit.mode {
+            mode::full => "Draft full  -  delete text or cancel",
+            mode::retry | mode::exhausted => "Unsaved draft",
+            mode::saving => "Saving draft...",
+            _ => "Editing draft",
+        };
+        self.text(x + 17, y + 16, 52, label, accent);
+        let start = (edit.cursor / 52).saturating_sub(1) * 52;
+        let text = edit.text();
+        for line in 0..2 {
+            let first = start + line * 52;
+            let top = y + 46 + line * 22;
+            let Some(rest) = text.get(first..) else { break };
+            let part = &rest[..rest.len().min(52)];
+            if edit.selected {
+                self.fill(x + 15, top - 3, part.len() * 12, 20, teal);
+            }
+            self.text(
+                x + 17,
+                top,
+                52,
+                part,
+                if edit.selected { background } else { ink },
+            );
+            if !edit.selected && (first..first + 52).contains(&edit.cursor) {
+                self.fill(x + 15 + (edit.cursor - first) * 12, top - 2, 2, 18, accent);
+            }
+        }
+    }
+
+    fn shell(&mut self, view: &view::reader<'_>, input_lost: bool, edit: &editor) {
         self.0.fill(background);
         self.fill(12, 12, 1000, 744, border);
         self.fill(13, 13, 998, 742, background);
@@ -286,17 +478,29 @@ impl canvas<'_> {
             };
             self.text(306, 108, columns, hint, secondary);
         }
-        self.fill(850, 40, 7, 7, teal);
-        self.text(870, 36, 10, "Read only", secondary);
-        self.fill(305, 596, 670, 99, border);
-        self.fill(306, 597, 668, 97, panel);
-        self.text(322, 612, 18, "Saved draft", secondary);
-        let mut lines = wrap(view.draft().unwrap_or("No draft"), 52);
-        self.text(322, 642, 52, lines.next().unwrap_or(""), ink);
-        if let Some(line) = lines.next() {
-            self.text(322, 664, 52, line, ink);
-            if lines.next().is_some() {
-                self.text(953, 664, 1, ">", accent);
+        let (badge, color) = match edit.mode {
+            mode::reader => ("Read only", secondary),
+            mode::ready | mode::unavailable => ("Drafts", teal),
+            mode::saved => ("Saved", teal),
+            mode::refused | mode::retry | mode::exhausted => ("Not saved", accent),
+            mode::saving => ("Saving", accent),
+            mode::full | mode::editing => ("Editing", accent),
+        };
+        self.fill(850, 40, 7, 7, if color == secondary { teal } else { color });
+        self.text(870, 36, 10, badge, color);
+        if edit.mode.typing() || matches!(edit.mode, mode::saving | mode::exhausted) {
+            self.field(edit, field_x, field_y);
+        } else {
+            self.fill(305, 596, 670, 99, border);
+            self.fill(306, 597, 668, 97, panel);
+            self.text(322, 612, 18, "Saved draft", secondary);
+            let mut lines = wrap(view.draft().unwrap_or("No draft"), 52);
+            self.text(322, 642, 52, lines.next().unwrap_or(""), ink);
+            if let Some(line) = lines.next() {
+                self.text(322, 664, 52, line, ink);
+                if lines.next().is_some() {
+                    self.text(953, 664, 1, ">", accent);
+                }
             }
         }
         self.fill(13, 710, 998, 1, border);
@@ -304,13 +508,17 @@ impl canvas<'_> {
         if input_lost {
             self.text(306, 729, 52, "Keyboard unavailable", secondary);
         } else {
-            self.text(
-                306,
-                729,
-                52,
-                "Up/Down  Chats     PgUp/PgDn  Messages",
-                secondary,
-            );
+            let hint = match edit.mode {
+                mode::reader => "Up/Down  Chats     PgUp/PgDn  Messages",
+                mode::unavailable => "Can't edit this draft. Up/Down  Choose chat",
+                mode::editing | mode::full => "Enter  Save     Esc  Cancel     Ctrl+A  Select all",
+                mode::saving => "Verifying the saved text...",
+                mode::retry => "Shorten the draft and retry, or Esc to discard",
+                mode::exhausted => "Session full. Close QEMU to discard draft.",
+                mode::refused => "Draft refused. Previous state preserved.",
+                _ => "F2  Edit draft    Up/Down  Chats    PgUp/PgDn  Read",
+            };
+            self.text(306, 729, 52, hint, secondary);
         }
         self.text(36, 635, 16, "Revision", secondary);
         self.text(36, 663, 18, view.revision(), ink);
@@ -396,6 +604,64 @@ mod tests {
         assert!(wrap("", 4).next().is_none());
     }
 
+    fn exercise_editor(window: &mut window<'_>, reply: &str) {
+        use crate::input::renderer_test_edge as edge;
+        assert!(window.prepare(reply.as_bytes()));
+        window.present();
+        assert!(!window.key(edge(0x3c), false));
+        assert!(window.editor.mode == mode::reader);
+        window.editor.mode = mode::ready;
+        window.navigate(0x50);
+        let original = window.pixels.to_vec();
+        assert!(!window.key(edge(0x3c), true));
+        assert_eq!(window.editor.text(), "draft");
+        let typing = window.pixels.to_vec();
+        // Shift + X and a release exercise the actual bootstrap keymap.
+        for code in [0x2a, 0x2d, 0xad, 0xaa] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert_eq!(window.editor.text(), "draftX");
+        assert_ne!(window.pixels, typing);
+        let partial = window.pixels.to_vec();
+        window.paint(false);
+        assert_eq!(window.pixels, partial);
+        assert!(!window.key(edge(1), true));
+        assert_eq!(window.pixels, original);
+        assert_eq!(window.editor.text(), "");
+        for code in [0x3c, 0x1d, 0x1e, 0x9d, 0x2c] {
+            assert!(!window.key(edge(code), true));
+        }
+        assert_eq!(window.editor.text(), "z");
+        assert!(window.key(edge(0x1c), true));
+        assert!(window.editor.mode == mode::saving);
+        assert!(window.prepare(reply.replace(r#""draft""#, r#""z""#).as_bytes()));
+        window.present();
+        assert!(window.editor.mode == mode::saved);
+        assert_eq!(window.editor.text(), "");
+        assert_eq!(window.view.selected_id(), Some("y"));
+        assert_eq!(window.view.draft(), Some("z"));
+        assert!(!window.key(edge(0x3c), true));
+        assert!(!window.key(edge(0x2c), true));
+        assert!(window.key(edge(0x1c), true));
+        window.edit_refused(true);
+        assert!(window.editor.mode == mode::retry);
+        assert_eq!(window.editor.text(), "zz");
+        assert!(!window.key(edge(0x1c), true));
+        assert!(!window.key(edge(0x2d), true));
+        assert_eq!(window.editor.text(), "zzx");
+        assert!(window.key(edge(0x1c), true));
+        window.edit_refused(false);
+        assert!(window.editor.mode == mode::exhausted);
+        assert!(!window.key(edge(0x1c), true));
+        assert_eq!(window.editor.text(), "zzx");
+        // A successful reader that returned the wrong text is insufficient.
+        window.editor.mode = mode::saving;
+        assert!(!window.prepare(reply.as_bytes()));
+        window.edit_refused(true);
+        assert!(window.editor.mode == mode::refused);
+        assert_eq!(window.editor.text(), "");
+    }
+
     #[test]
     fn complete_frames_show_local_selection_scroll_and_clear() {
         let pitch = width * 4 + 16;
@@ -423,6 +689,8 @@ mod tests {
             scroll: 0,
             end: 0,
             input_lost: false,
+            editor: editor::new(),
+            keys: bootstrap_keymap::new(),
         };
         let reply = format!(
             r#"{{"ok":true,"result":{{"activeThreadId":"x","drafts":{{"y":{{"text":"draft"}}}},"pinned":[],"revision":1,"threads":[{{"id":"x","title":"One","createdAt":1,"messages":[]}},{{"id":"y","title":"Two","createdAt":2,"messages":[{{"role":"user","content":"{}end"}}]}}],"version":1}}}}"#,
@@ -445,6 +713,8 @@ mod tests {
         assert_eq!(window.pixels, top);
         window.navigate(0x48);
         assert_eq!(window.pixels, first);
+        let ready = reply.replace(r#""createdAt""#, r#""revision":1,"createdAt""#);
+        exercise_editor(&mut window, &ready);
         window.clear();
         assert!(window.pixels.iter().all(|pixel| *pixel == [0; 3]));
         assert_eq!(window.view.selection(), None);

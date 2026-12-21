@@ -75,6 +75,24 @@ impl proposal {
         &self.frame[..self.length]
     }
 
+    #[cfg(feature = "native_renderer_baseline_test")]
+    pub(super) fn local_draft(&mut self, window: &mut window::presenter) -> bool {
+        if self.length != request_bytes {
+            return false;
+        }
+        let output = &mut self.frame[request_bytes..];
+        match window.wait_for_draft(output) {
+            Some(n) if (1..=output.len()).contains(&n) => {
+                self.length += n;
+                true
+            }
+            _ => {
+                scrub(output);
+                false
+            }
+        }
+    }
+
     pub(super) fn bytes(&self) -> &[u8] {
         &self.frame[request_bytes..self.length]
     }

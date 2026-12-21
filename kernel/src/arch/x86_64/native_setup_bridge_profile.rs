@@ -925,6 +925,8 @@ impl controller {
             renderer_bridge::conversation_load => route::conversation,
             #[cfg(feature = "native_renderer_persistence_test")]
             renderer_bridge::conversation_save => route::save,
+            #[cfg(feature = "native_renderer_baseline_test")]
+            renderer_bridge::edit_draft => route::save,
             _ => route::setup,
         };
         #[cfg(feature = "native_renderer_preferences_test")]
@@ -980,6 +982,12 @@ impl controller {
                 #[cfg(feature = "native_renderer_persistence_test")]
                 route::save => self.context.format == reply_format::persistent,
             };
+        // No service authority or user mappings survive while waiting for
+        // the keyboard. The session is serialized until this request ends.
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let can_run = can_run
+            && (method != renderer_bridge::edit_draft
+                || self.context.proposal.local_draft(&mut self.window));
         emit_ready(serial, self.initial, method, id, status, can_run);
         let records = can_run.then(|| self.run_query(route));
         if !in_session {
@@ -1411,6 +1419,15 @@ fn run_session(
                     status: wire_status::ok,
                 }
             }
+            #[cfg(feature = "native_renderer_baseline_test")]
+            session_action::edit_draft { id } => {
+                save_requests += 1;
+                exchange {
+                    method: renderer_bridge::edit_draft,
+                    id,
+                    status: wire_status::ok,
+                }
+            }
             session_action::reply {
                 id,
                 status: wire_status::session_closed,
@@ -1443,7 +1460,13 @@ fn run_session(
             }
         };
         let id = request.id;
+        #[cfg(feature = "native_renderer_baseline_test")]
+        let draft = request.method == renderer_bridge::edit_draft;
         let status = controller.exchange(bridge, serial, request, true);
+        #[cfg(feature = "native_renderer_baseline_test")]
+        if draft && status == wire_status::service_failure {
+            controller.window.edit_refused(session.remaining() > 1);
+        }
         #[cfg(feature = "native_renderer_persistence_test")]
         controller.context.proposal.clear();
         reply_publications += usize::from(status == wire_status::ok);
