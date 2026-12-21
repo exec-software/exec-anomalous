@@ -14,6 +14,8 @@ pub(super) enum mode {
     full,
     saving,
     saved,
+    posting,
+    posted,
     retry,
     interrupted,
     exhausted,
@@ -42,6 +44,8 @@ pub(super) struct editor {
     used: usize,
     pub(super) cursor: usize,
     pub(super) selected: bool,
+    pub(super) chat: bool,
+    pub(super) draft_only: bool,
 }
 
 impl editor {
@@ -52,6 +56,8 @@ impl editor {
             used: 0,
             cursor: 0,
             selected: false,
+            chat: false,
+            draft_only: false,
         }
     }
 
@@ -61,6 +67,7 @@ impl editor {
         self.used = 0;
         self.cursor = 0;
         self.selected = false;
+        self.draft_only = false;
         self.mode = next;
     }
 
