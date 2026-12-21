@@ -8,7 +8,18 @@ domain: foundations
 
 # Anomalous — Current State
 
-## Current Linux ELF checkpoint — libc RELRO applied
+## Current Linux ELF checkpoint — all three RELRO requests returned
+
+The interpreter received zero for the executable and interpreter
+protections after the earlier libc protection. Scenario 19 retains the
+stop at request 24. Scenario 20 reaches request 25 in libc, a read-only
+`prlimit64` query for `RLIMIT_STACK`. Continue with the held stack-limit
+reply and its caller output buffer. Entry into `true` and Linux exit
+remain open.
+[ADR 0205](../../docs/adr/0205-protect-the-launched-linux-images.md) ·
+[Guest log](../Development/2026-12-21%20Linux%20Loader%20Launch%20RELRO%20Log.md)
+
+## Previous Linux ELF checkpoint — libc RELRO applied
 
 The pinned `/usr/bin/true` interpreter has received 22 replies. It made
 four relocated libc pages read-only and kept both adjacent pages writable.
