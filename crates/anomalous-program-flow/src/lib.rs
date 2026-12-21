@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! Bounded profile-2 and explicitly selected profile-3 through profile-60 admission.
+//! Bounded profile-2 and explicitly selected profile-3 through profile-61 admission.
 //! All syntax and references are checked before
 //! reachable CFG validation; even dead instructions contribute authority.
 //! The immutable plan is accessible only through a complete validation witness.
@@ -117,6 +117,8 @@ enum edition_syntax {
     text_setup_response(setup_response::metadata),
     #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
     text_preference_response(setup_response::metadata, preference_kind),
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    text_conversation_save(setup_response::metadata),
     #[cfg(not(target_os = "none"))]
     binary,
     #[cfg(not(target_os = "none"))]
@@ -279,6 +281,10 @@ impl edition_syntax {
 
     const fn decoded_limit(self) -> usize {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(_) => {
+                preference_response::conversation_save::maximum_edition_bytes
+            }
             #[cfg(not(target_os = "none"))]
             Self::text_bundled_file_time => bundled_file_time::file_time_edition_bytes,
             #[cfg(not(target_os = "none"))]
@@ -329,6 +335,14 @@ impl edition_syntax {
         }
     }
 
+    const fn conversation_save(self) -> bool {
+        match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(_) => true,
+            _ => false,
+        }
+    }
+
     const fn conversation_preference(self) -> bool {
         match self {
             #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
@@ -356,7 +370,7 @@ impl edition_syntax {
                 .is_some_and(|metadata| metadata.wrapper_at(slot, line));
         }
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
-        if self.sidebar_preference() {
+        if self.sidebar_preference() || self.conversation_save() {
             return preference_response::sidebar::wrapper_slot(slot).is_some_and(|slot| {
                 self.setup_metadata()
                     .is_some_and(|metadata| metadata.wrapper_at(slot, line))
@@ -385,11 +399,13 @@ impl edition_syntax {
         cfg!(all(
             target_os = "none",
             feature = "native_desktop_preferences"
-        )) && (self.desktop_preference() || self.sidebar_preference())
+        )) && (self.desktop_preference() || self.sidebar_preference() || self.conversation_save())
     }
 
     const fn block_limit(self) -> usize {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(_) => desktop_basic_blocks,
             #[cfg(not(target_os = "none"))]
             Self::binary_genuine_json_sse | Self::binary_monotonic_clock => {
                 genuine_sse_basic_blocks
@@ -428,6 +444,8 @@ impl edition_syntax {
 
     const fn array_push(self) -> Option<operation> {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(_) => Some(operation::array_push_text_or_record),
             #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
             Self::text_preference_response(_, preference_kind::desktop) => {
                 Some(operation::array_push_text)
@@ -626,6 +644,8 @@ impl edition_syntax {
 
     const fn setup_response(self) -> bool {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(_) => true,
             #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
             Self::text_setup_response(_) => true,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
@@ -637,6 +657,8 @@ impl edition_syntax {
     #[cfg(any(not(target_os = "none"), feature = "native_setup"))]
     const fn setup_metadata(self) -> Option<setup_response::metadata> {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::text_conversation_save(metadata) => Some(metadata),
             Self::text_setup_response(metadata) => Some(metadata),
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             Self::text_preference_response(metadata, _) => Some(metadata),
@@ -1543,6 +1565,10 @@ pub enum operation {
     global_load(usize),
     global_store(usize),
     integer_text,
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    conversation_input,
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    less_than_boolean,
     /// Format a validated boolean as the NIL integer spelling zero or one.
     #[cfg(not(target_os = "none"))]
     boolean_text,
@@ -3042,6 +3068,8 @@ impl<'a> validation_workspace<'a> {
                     operation::global_store(index)
                 }
             }
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            ["TO_STRING", "i64"] if syntax.conversation_save() => operation::integer_text,
             ["CAST", "text"] if profile.global_forms() => operation::integer_text,
             ["CAST", value] if profile.typed_scalar_forms() => {
                 operation::scalar_cast(match *value {
@@ -3071,6 +3099,7 @@ impl<'a> validation_workspace<'a> {
             ["STRLEN"]
                 if syntax.desktop_preference()
                     || syntax.sidebar_preference()
+                    || syntax.conversation_save()
                     || syntax.text_byte_ops()
                     || bundled_byte_operation
                     || entropy_wrapper_operation =>
@@ -3387,6 +3416,14 @@ impl<'a> validation_workspace<'a> {
                 let element = match *element {
                     "i64" => kind::integer,
                     "text" => kind::text,
+                    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                    preference_response::conversation_save::entry
+                        if syntax.conversation_save() && count == 0 =>
+                    {
+                        kind::record(
+                            self.record_index(preference_response::conversation_save::entry)?,
+                        )
+                    }
                     choice_records::sse_event if syntax.sse_feed() => {
                         kind::record(self.record_index(choice_records::sse_event)?)
                     }
@@ -3685,6 +3722,10 @@ impl<'a> validation_workspace<'a> {
                     operation::call(0)
                 }
             }
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            ["INTEROP_CALL", "intrinsic", "console.read_line", "0", "i64"] if matches!(syntax,edition_syntax::text_conversation_save(metadata) if metadata.state_at(physical_line - 1)) => {
+                operation::conversation_input
+            }
             ["CONSOLE_WRITE"] => operation::console { newline: false },
             ["CONSOLE_WRITELN"] => operation::console { newline: true },
             ["INTEROP_CALL", "intrinsic", "console.write", "1", "void"] => {
@@ -3742,6 +3783,8 @@ impl<'a> validation_workspace<'a> {
                 (edition_syntax::text_setup_response(_), line) => line,
                 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
                 (edition_syntax::text_preference_response(_, _), line) => line,
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                (edition_syntax::text_conversation_save(_), line) => line,
                 #[cfg(not(target_os = "none"))]
                 (
                     edition_syntax::binary
@@ -4159,8 +4202,27 @@ impl<'a> validation_workspace<'a> {
                                 not(target_os = "none"),
                                 feature = "native_desktop_preferences"
                             ))]
-                            if syntax.desktop_preference() || syntax.sidebar_preference() {
+                            if syntax.desktop_preference()
+                                || syntax.sidebar_preference()
+                                || syntax.conversation_save()
+                            {
                                 self.normalize_bool_argument(start, pc, target);
+                            }
+                            #[cfg(any(
+                                not(target_os = "none"),
+                                feature = "native_conversation_save"
+                            ))]
+                            if syntax.conversation_save()
+                                && pc > start
+                                && self.plan.instructions[pc - 1].operation
+                                    == operation::compare("CMP_LT")
+                                && self.plan.functions[target].parameter_kinds().last()
+                                    == Some(&kind::boolean)
+                            {
+                                // A direct jump lands on a label. The adjacent comparison
+                                // can only feed this exact, typed Boolean argument.
+                                self.plan.instructions[pc - 1].operation =
+                                    operation::less_than_boolean;
                             }
                             operation::call(target)
                         } else if let Some(newline) = builtin(name) {
@@ -4521,7 +4583,8 @@ impl<'a> validation_workspace<'a> {
     ) -> Result<(), error> {
         let stream_conditions = syntax.accept_stream_conditions()
             || syntax.desktop_preference()
-            || syntax.sidebar_preference();
+            || syntax.sidebar_preference()
+            || syntax.conversation_save();
         #[cfg(not(target_os = "none"))]
         let text_inequality = stream_conditions || syntax.typed_faults() || syntax.setup_response();
         #[cfg(target_os = "none")]
@@ -4617,6 +4680,8 @@ impl<'a> validation_workspace<'a> {
                         }
                         state.push(kind::text)?;
                     }
+                    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                    operation::conversation_input => state.push(kind::text)?,
                     operation::integer_text => {
                         state.integer()?;
                         state.push(kind::text)?;
@@ -5115,6 +5180,12 @@ impl<'a> validation_workspace<'a> {
                         }
                         state.push(kind::integer)?;
                     }
+                    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                    operation::less_than_boolean => {
+                        state.integer()?;
+                        state.integer()?;
+                        state.push(kind::boolean)?;
+                    }
                     operation::binary { .. } | operation::compare(_) => {
                         state.integer()?;
                         state.integer()?;
@@ -5411,6 +5482,8 @@ fn admit_with<'a, 'w>(
 
 const fn allowed_authority(profile: u32) -> u64 {
     match profile {
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        preference_response::conversation_save::derivation_profile => authority::console_write,
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::derivation_profile => {
             authority::known | authority::sidebar_state_read
@@ -5665,6 +5738,10 @@ fn value_kind(
         choice_records::sse_event_array if syntax.sse_feed() => {
             nominal_array_kind(choice_records::sse_event, records)
         }
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        preference_response::conversation_save::array if syntax.conversation_save() => {
+            nominal_array_kind(preference_response::conversation_save::entry, records)
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::project_array if syntax.sidebar_preference() => {
             nominal_array_kind(preference_response::sidebar::project_entry, records)
@@ -5818,7 +5895,8 @@ fn instruction_fields(
             ] if syntax.chat_json_decoder()
                 || syntax.desktop_preference()
                 || syntax.sidebar_preference()
-                || syntax.conversation_preference() =>
+                || syntax.conversation_preference()
+                || syntax.conversation_save() =>
             {
                 Some(4)
             }
@@ -6021,6 +6099,8 @@ fn signature_type_code(
         choice_records::sse_event_array if syntax.sse_feed() => Ok(137),
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         preference_response::sidebar::project_array if syntax.sidebar_preference() => Ok(138),
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        preference_response::conversation_save::array if syntax.conversation_save() => Ok(139),
         _ => {
             if let Some(index) = records.iter().position(|record| record.name == value) {
                 Ok(6 + index as u8)
@@ -6091,6 +6171,10 @@ fn choice_payload_kind(
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         Some(preference_response::sidebar::project_array) if syntax.sidebar_preference() => {
             nominal_array_kind(preference_response::sidebar::project_entry, records).map(Some)
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        Some(preference_response::conversation_save::array) if syntax.conversation_save() => {
+            nominal_array_kind(preference_response::conversation_save::entry, records).map(Some)
         }
         Some(name) => records
             .iter()

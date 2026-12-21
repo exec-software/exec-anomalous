@@ -209,7 +209,13 @@ impl arena_profile {
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => 320,
             #[cfg(feature = "native_setup_bridge_test")]
-            Self::setup_bridge => 320,
+            Self::setup_bridge => {
+                if cfg!(feature = "native_renderer_baseline_test") {
+                    480
+                } else {
+                    320
+                }
+            }
         }
     }
 
@@ -230,7 +236,13 @@ impl arena_profile {
             #[cfg(feature = "native_setup_completion_test")]
             Self::setup_completion => 256,
             #[cfg(feature = "native_setup_bridge_test")]
-            Self::setup_bridge => 256,
+            Self::setup_bridge => {
+                if cfg!(feature = "native_renderer_baseline_test") {
+                    320
+                } else {
+                    256
+                }
+            }
         }
     }
 

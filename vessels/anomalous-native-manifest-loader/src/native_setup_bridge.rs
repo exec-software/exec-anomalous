@@ -9,7 +9,7 @@ use anomalous_document_protocol::durable::{
 use anomalous_native_runtime::execution_report::output_budget;
 use anomalous_native_runtime::{
     program_renderer_reply_write_operation, program_setup_sector_read_operation, program_status,
-    service, setup_state_grant, setup_state_read_bytes, validate_console_text,
+    service, setup_state_grant, setup_state_read_bytes, validate_renderer_text,
 };
 use anomalous_program_executor::{
     console_request, console_sink, error,
@@ -57,6 +57,8 @@ pub(super) enum route {
     sidebar,
     #[cfg(feature = "native_renderer_conversation")]
     conversation,
+    #[cfg(feature = "native_renderer_baseline")]
+    save,
 }
 
 #[cfg(feature = "native_renderer_preferences")]
@@ -110,7 +112,16 @@ impl launch {
             #[cfg(feature = "native_renderer_conversation")]
             Self::conversation(_) => route::conversation,
             #[cfg(feature = "native_renderer_persistence")]
-            Self::update(_) => route::conversation,
+            Self::update(_) => {
+                #[cfg(feature = "native_renderer_baseline")]
+                {
+                    route::save
+                }
+                #[cfg(not(feature = "native_renderer_baseline"))]
+                {
+                    route::conversation
+                }
+            }
         }
     }
 
@@ -130,6 +141,12 @@ impl launch {
     }
 
     pub(super) fn transport<'a>(&self, scratch: &'a mut [u8]) -> transport<'a> {
+        #[cfg(feature = "native_renderer_baseline")]
+        let scratch = if matches!(self.route(), route::conversation | route::save) {
+            scratch
+        } else {
+            &mut scratch[..setup_state_read_bytes]
+        };
         let mut state = transport {
             scope: None,
             appearance: None,
@@ -210,6 +227,58 @@ pub(super) struct transport<'a> {
 }
 
 impl<'a> transport<'a> {
+    /// Both transfers belong to this ANPG update launch. NIL sees immutable
+    /// bytes only. Neither operation nor the task owns publication.
+    #[cfg(feature = "native_renderer_baseline")]
+    #[inline(never)]
+    pub(super) fn with_save_inputs<T>(self, run: impl FnOnce(Option<&[u8]>, &[u8]) -> T) -> T {
+        use anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes as capacity;
+        assert_eq!(
+            self.grants,
+            service::file_read | service::conversation_update_bridge
+        );
+        let grant = self.update.unwrap().value();
+        let scratch = self.scratch;
+        assert_eq!(scratch.len(), capacity);
+        let mut current = [0; capacity];
+        let first = call(
+            program_conversation_state_read_operation,
+            grant,
+            scratch.as_mut_ptr() as u64,
+            capacity,
+            1,
+            0,
+        );
+        let stored = match (first.status, first.returned_sequence, first.returned_length) {
+            (program_status::absent, 1, 0) => None,
+            (program_status::ok, 1, bytes) if bytes <= capacity as u64 => {
+                let length = bytes as usize;
+                current[..length].copy_from_slice(&scratch[..length]);
+                Some(&current[..length])
+            }
+            _ => panic!(),
+        };
+        scratch.fill(0);
+        let second = call(
+            program_conversation_update_operation,
+            grant,
+            scratch.as_mut_ptr() as u64,
+            capacity,
+            1,
+            0,
+        );
+        assert_eq!(
+            (second.status, second.returned_sequence),
+            (program_status::ok, 1)
+        );
+        let length = second.returned_length as usize;
+        assert!((1..=capacity).contains(&length));
+        let output = run(stored, &scratch[..length]);
+        scratch.fill(0);
+        current.fill(0);
+        output
+    }
+
     pub(super) fn reply_grant(&self) -> Option<u64> {
         let scope = self.scope.map(setup_state_grant::value);
         #[cfg(feature = "native_renderer_preferences")]
@@ -274,7 +343,14 @@ impl<'a> transport<'a> {
 
     #[cfg(feature = "native_renderer_conversation")]
     pub(super) fn bind_conversation(self, edition_identity: [u8; 32]) -> preference_reader<'a> {
-        assert_eq!(self.scratch.len(), conversation_state_read_bytes);
+        assert_eq!(
+            self.scratch.len(),
+            if cfg!(feature = "native_renderer_baseline") {
+                anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes
+            } else {
+                conversation_state_read_bytes
+            }
+        );
         #[cfg(feature = "native_renderer_persistence")]
         if let Some(update) = self.update {
             return preference_reader {
@@ -427,6 +503,8 @@ impl<'a> staged_reply<'a> {
                 }
             }
             (Ok(0), _, _) => (Err(error::service), 0, 0),
+            #[cfg(feature = "native_renderer_baseline")]
+            (Ok(42), _, _) => (Ok(42), 0, 0),
             (Ok(_), _, bytes) if bytes != 0 => (Err(error::service), 0, 0),
             (outcome, _, _) => (outcome, 0, 0),
         };
@@ -443,7 +521,7 @@ impl console_sink for staged_reply<'_> {
             || request.edition_identity() != self.edition_identity
             || request.sequence() != 1
             || bytes.is_empty()
-            || validate_console_text(bytes).is_err()
+            || validate_renderer_text(bytes).is_err()
         {
             return Err(service_error::refused);
         }
@@ -489,7 +567,10 @@ impl preference_state_provider for preference_reader<'_> {
             return Err(service_error::refused);
         }
         let grant = self.grant.take().ok_or(service_error::refused)?;
-        #[cfg(feature = "native_renderer_persistence")]
+        #[cfg(all(
+            feature = "native_renderer_persistence",
+            not(feature = "native_renderer_baseline")
+        ))]
         if operation == program_conversation_update_operation {
             // Both effects consume the same transfer page. Preserve the first
             // input only for the duration of reconciliation in this task.
@@ -525,7 +606,10 @@ impl preference_state_provider for preference_reader<'_> {
     }
 }
 
-#[cfg(feature = "native_renderer_persistence")]
+#[cfg(all(
+    feature = "native_renderer_persistence",
+    not(feature = "native_renderer_baseline")
+))]
 impl preference_reader<'_> {
     fn read_update(
         &mut self,

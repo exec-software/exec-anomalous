@@ -148,7 +148,7 @@ fn byte_reads_and_lengths_do_not_consume_text_storage() {
             assert_eq!(arena.byte_at(item, 0), Ok(-1));
         }
         assert_eq!(arena.used, decoded.len());
-        assert_eq!(arena.storage.as_slice(), before);
+        assert_eq!(&arena.storage[..], before);
     });
 }
 
@@ -193,7 +193,7 @@ fn full_arena_keeps_aliases_and_refuses_before_publishing_more_bytes() {
             Some(error::text_limit)
         );
         assert_eq!(arena.used, maximum_text_bytes);
-        assert_eq!(arena.storage.as_slice(), before);
+        assert_eq!(&arena.storage[..], before);
         arena.clear();
         assert_eq!(arena.used, 0);
         assert!(arena.storage.iter().all(|byte| *byte == 0));

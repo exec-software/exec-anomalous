@@ -32,6 +32,12 @@ pub(super) fn validate_failure(value: &report<'_>, seen: &snapshot::observation)
         && match value.status() {
             status::returned => matches!(value.result(), Some(42 | 43)),
             status::execution_refused => match value.reason() {
+                #[cfg(feature = "native_renderer_baseline_test")]
+                reason::output_policy
+                | reason::nildata_limit
+                | reason::text_limit
+                | reason::array_limit
+                | reason::record_limit => (1..=conversation_fuel).contains(&value.instructions()),
                 reason::instruction_limit => value.instructions() == conversation_fuel,
                 reason::output_limit => (1..=conversation_fuel).contains(&value.instructions()),
                 _ => false,

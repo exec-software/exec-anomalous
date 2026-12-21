@@ -852,6 +852,7 @@ const all_kernel_features: &[&str] = &[
     native_setup_bridge_smoke::desktop::feature,
     native_setup_bridge_smoke::sidebar::feature,
     native_setup_bridge_smoke::conversation::feature,
+    native_setup_bridge_smoke::baseline::feature,
     native_setup_bridge_smoke::persistence::feature,
     native_program_smoke::feature,
     native_durable_smoke::feature,
@@ -2630,6 +2631,20 @@ fn run() -> Result<(), String> {
             reject_extra_arguments(arguments)?;
             setup_completion_proof::run()
         }
+        Some("native-renderer-baseline-inspect") => {
+            reject_extra_arguments(arguments)?;
+            let root = repository_root()?;
+            native_manifest_artifact::package_renderer_baseline_image(&root, &root.join("build"))
+                .map(|_| ())
+        }
+        Some("build-native-renderer-baseline") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::build().map(|_| ())
+        }
+        Some("smoke-native-renderer-baseline") => {
+            reject_extra_arguments(arguments)?;
+            native_setup_bridge_smoke::baseline::smoke()
+        }
         Some("native-renderer-persistence-inspect") => {
             reject_extra_arguments(arguments)?;
             let root = repository_root()?;
@@ -3679,6 +3694,11 @@ fn build_semantic_presentation_image(
 
 fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     let mut expanded = features.to_vec();
+    if expanded.contains(&native_setup_bridge_smoke::baseline::feature)
+        && !expanded.contains(&native_setup_bridge_smoke::persistence::feature)
+    {
+        expanded.push(native_setup_bridge_smoke::persistence::feature);
+    }
     if expanded.contains(&native_setup_bridge_smoke::persistence::feature)
         && !expanded.contains(&native_setup_bridge_smoke::conversation::feature)
     {
@@ -3908,7 +3928,13 @@ fn build_image_with_context(
         && kernel_features.contains(&native_setup_bridge_smoke::conversation::feature);
     let native_persistence_selected = native_conversation_selected
         && kernel_features.contains(&native_setup_bridge_smoke::persistence::feature);
-    let native_manifest_payload = if native_persistence_selected {
+    let native_baseline_selected = native_persistence_selected
+        && kernel_features.contains(&native_setup_bridge_smoke::baseline::feature);
+    let native_manifest_payload = if native_baseline_selected {
+        Some(native_manifest_artifact::package_renderer_baseline_image(
+            &root, &build,
+        )?)
+    } else if native_persistence_selected {
         Some(native_manifest_artifact::package_renderer_persistence_image(&root, &build)?)
     } else if native_conversation_selected {
         Some(native_manifest_artifact::package_renderer_conversation_image(&root, &build)?)
@@ -4296,6 +4322,8 @@ fn build_image_with_context(
         "elf-application-test.img"
     } else if native_document_smoke::selected(kernel_features) {
         "native-document-test.img"
+    } else if native_baseline_selected {
+        "native-renderer-baseline-test.img"
     } else if native_persistence_selected {
         "native-renderer-persistence-test.img"
     } else if native_conversation_selected {
@@ -16770,6 +16798,9 @@ Usage:\n\
   cargo xtask native-setup-completion-inspect inspect the measured setup completion vessel\n\
   cargo xtask build-native-setup-completion build the opt-in durable setup witness\n\
   cargo xtask smoke-native-setup-completion verify exact completion and cold reopen\n\
+  cargo xtask native-renderer-baseline-inspect inspect the baseline renderer vessel\n\
+  cargo xtask build-native-renderer-baseline build the opt-in baseline image\n\
+  cargo xtask smoke-native-renderer-baseline verify conversation save and cold reopen in a native session\n\
   cargo xtask native-renderer-persistence-inspect inspect the six-method renderer vessel\n\
   cargo xtask build-native-renderer-persistence build the opt-in persistence image\n\
   cargo xtask smoke-native-renderer-persistence verify conversation save and cold reopen in a native session\n\
@@ -20642,6 +20673,27 @@ mod tests {
     }
 
     #[test]
+    fn baseline_image_includes_earlier_routes_without_upgrading_their_images() {
+        let baseline = native_setup_bridge_smoke::baseline::feature;
+        let persistence = native_setup_bridge_smoke::persistence::feature;
+        let prior = build_feature_dependencies(&[persistence]);
+        assert!(!prior.contains(&baseline));
+        assert!(native_manifest_smoke::selected(&[baseline]));
+        assert!(!native_program_smoke::selected(&[
+            native_program_smoke::feature,
+            baseline
+        ]));
+        for requested in [vec![baseline], vec![persistence, baseline]] {
+            let features = build_feature_dependencies(&requested);
+            assert_eq!(features.len(), prior.len() + 1);
+            assert!(prior.iter().all(|feature| features.contains(feature)));
+            assert_eq!(build_feature_dependencies(&features), features);
+            assert!(native_manifest_smoke::selected(&features));
+            assert!(!native_program_smoke::selected(&features));
+        }
+    }
+
+    #[test]
     fn persistence_image_includes_earlier_routes_without_upgrading_their_images() {
         let persistence = native_setup_bridge_smoke::persistence::feature;
         let conversation = native_setup_bridge_smoke::conversation::feature;
@@ -20890,6 +20942,7 @@ mod tests {
             native_setup_bridge_smoke::desktop::feature,
             native_setup_bridge_smoke::sidebar::feature,
             native_setup_bridge_smoke::conversation::feature,
+            native_setup_bridge_smoke::baseline::feature,
             native_setup_bridge_smoke::persistence::feature,
             native_program_smoke::feature,
             native_durable_smoke::feature,

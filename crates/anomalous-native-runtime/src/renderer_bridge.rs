@@ -21,6 +21,19 @@ pub const conversation_arguments: &[u8] = b"fuel=4096\0reply=2048";
 /// Only version-4 loads and saves use the rest of the staging page.
 pub const maximum_persistence_body_bytes: usize = 3072;
 pub const persistence_arguments: &[u8] = b"fuel=4096\0reply=3072";
+/// Only an explicitly negotiated v5 session accepts the larger bound.
+pub const maximum_baseline_body_bytes: usize = 16 * 1024;
+pub const save_arguments: &[u8] = b"fuel=524288\0reply=16363";
+pub const baseline_arguments: &[u8] = b"fuel=4096\0reply=16384";
+#[cfg(feature = "native_renderer_baseline")]
+pub use {
+    baseline_arguments as selected_arguments, maximum_baseline_body_bytes as selected_body_bytes,
+};
+#[cfg(not(feature = "native_renderer_baseline"))]
+pub use {
+    maximum_persistence_body_bytes as selected_body_bytes,
+    persistence_arguments as selected_arguments,
+};
 pub const setup_get: u32 = 1;
 pub const appearance_get: u32 = 2;
 pub const desktop_get: u32 = 3;
@@ -40,6 +53,7 @@ const version: u16 = 1;
 const wide_version: u16 = 2;
 const extended_version: u16 = 3;
 const persistence_version: u16 = 4;
+const baseline_version: u16 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum error {
@@ -82,11 +96,19 @@ impl request {
     /// After v4 negotiation, consume the entire bounded frame even if its
     /// magic, version, method or ID is invalid. Only `decode_v4` accepts it.
     pub fn frame_length_v4(header: &[u8]) -> Result<usize, error> {
+        Self::framed_length(header, maximum_persistence_body_bytes)
+    }
+
+    pub fn frame_length_v5(header: &[u8]) -> Result<usize, error> {
+        Self::framed_length(header, maximum_baseline_body_bytes)
+    }
+
+    fn framed_length(header: &[u8], maximum: usize) -> Result<usize, error> {
         if header.len() != request_bytes {
             return Err(error::encoding);
         }
         let width = usize::from(u16::from_le_bytes(header[10..12].try_into().unwrap()));
-        if !(request_bytes..=request_bytes + maximum_persistence_body_bytes).contains(&width) {
+        if !(request_bytes..=request_bytes + maximum).contains(&width) {
             return Err(error::body);
         }
         Ok(width)
@@ -94,28 +116,37 @@ impl request {
 
     /// The proposal stays in the caller's buffer immediately after the header.
     pub fn decode_v4(bytes: &[u8]) -> Result<Self, error> {
+        Self::decode_proposal(bytes, persistence_version, maximum_persistence_body_bytes)
+    }
+
+    pub fn decode_v5(bytes: &[u8]) -> Result<Self, error> {
+        Self::decode_proposal(bytes, baseline_version, maximum_baseline_body_bytes)
+    }
+
+    fn decode_proposal(bytes: &[u8], protocol: u16, maximum: usize) -> Result<Self, error> {
         let header = bytes.get(..request_bytes).ok_or(error::encoding)?;
-        if Self::frame_length_v4(header)? != bytes.len()
+        if Self::framed_length(header, maximum)? != bytes.len()
             || &header[..8] != request_magic
-            || header[8..10] != persistence_version.to_le_bytes()
+            || header[8..10] != protocol.to_le_bytes()
         {
             return Err(error::encoding);
         }
         let request = Self::decode_fields(header)?;
-        request.validate_body_v4(bytes.len() - request_bytes)?;
+        request.validate_body(bytes.len() - request_bytes, maximum)?;
         Ok(request)
     }
 
-    fn validate_body_v4(self, length: usize) -> Result<(), error> {
-        if length > maximum_persistence_body_bytes
-            || (self.method == conversation_save) != (length != 0)
-        {
+    fn validate_body(self, length: usize, maximum: usize) -> Result<(), error> {
+        if length > maximum || (self.method == conversation_save) != (length != 0) {
             return Err(error::body);
         }
         Ok(())
     }
 
     fn decode_for(bytes: &[u8], expected_version: u16) -> Result<Self, error> {
+        if expected_version == baseline_version {
+            return Self::decode_v5(bytes);
+        }
         if expected_version == persistence_version {
             return Self::decode_v4(bytes);
         }
@@ -150,8 +181,25 @@ impl request {
     }
 
     pub fn encode_v4_header(self, body_len: usize) -> Result<[u8; request_bytes], error> {
-        self.validate_body_v4(body_len)?;
-        let mut header = self.encode_v4();
+        self.proposal_header(
+            body_len,
+            persistence_version,
+            maximum_persistence_body_bytes,
+        )
+    }
+
+    pub fn encode_v5_header(self, body_len: usize) -> Result<[u8; request_bytes], error> {
+        self.proposal_header(body_len, baseline_version, maximum_baseline_body_bytes)
+    }
+
+    fn proposal_header(
+        self,
+        body_len: usize,
+        protocol: u16,
+        maximum: usize,
+    ) -> Result<[u8; request_bytes], error> {
+        self.validate_body(body_len, maximum)?;
+        let mut header = self.encode_for(protocol);
         header[10..12].copy_from_slice(&((request_bytes + body_len) as u16).to_le_bytes());
         Ok(header)
     }
@@ -303,6 +351,13 @@ impl session {
         Some(session)
     }
 
+    #[cfg(feature = "native_renderer_baseline")]
+    pub fn open_baseline(request: request) -> Option<Self> {
+        let mut session = Self::open_conversation(request)?;
+        session.protocol = baseline_version;
+        Some(session)
+    }
+
     fn open_for(request: request, protocol: u16) -> Option<Self> {
         (request.method() == open_session).then_some(Self {
             protocol,
@@ -327,6 +382,10 @@ impl session {
 
     pub const fn is_v4(&self) -> bool {
         self.protocol == persistence_version
+    }
+
+    pub const fn is_v5(&self) -> bool {
+        self.protocol == baseline_version
     }
 
     pub const fn is_closed(&self) -> bool {
@@ -357,7 +416,7 @@ impl session {
         self.last_id = id;
         Some(match request.method() {
             setup_get => session_action::setup_get { id },
-            appearance_get if self.is_v2() || self.is_v3() || self.is_v4() => {
+            appearance_get if self.is_v2() || self.is_v3() || self.is_v4() || self.is_v5() => {
                 session_action::appearance_get { id }
             }
             #[cfg(feature = "native_renderer_desktop")]
@@ -367,7 +426,9 @@ impl session {
             #[cfg(feature = "native_renderer_conversation")]
             conversation_load if self.conversation => session_action::conversation_load { id },
             #[cfg(feature = "native_renderer_persistence")]
-            conversation_save if self.is_v4() => session_action::conversation_save { id },
+            conversation_save if self.is_v4() || self.is_v5() => {
+                session_action::conversation_save { id }
+            }
             close_session => {
                 self.remaining = 0;
                 session_action::reply {
@@ -460,6 +521,7 @@ fn validate_reply(id: u64, status: status, length: usize, limit: usize) -> Resul
 }
 
 pub type extended_reply<'a> = variable_reply<'a, extended_version>;
+pub type baseline_reply<'a> = variable_reply<'a, baseline_version>;
 pub type persistence_reply<'a> = variable_reply<'a, persistence_version>;
 
 /// Versions 3 and 4 borrow their complete, unpadded bodies. A transport can
@@ -476,6 +538,7 @@ impl<'a, const protocol: u16> variable_reply<'a, protocol> {
         match protocol {
             extended_version => Ok(maximum_extended_body_bytes),
             persistence_version => Ok(maximum_persistence_body_bytes),
+            baseline_version => Ok(maximum_baseline_body_bytes),
             _ => Err(error::encoding),
         }
     }
@@ -563,6 +626,39 @@ fn put_header(bytes: &mut [u8], magic: &[u8; 8], protocol: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn baseline_packets_are_bounded_and_distinct_from_version_four() {
+        let opening = request::try_new(1, open_session).unwrap();
+        let header = opening.encode_v5_header(0).unwrap();
+        assert_eq!(request::decode_v5(&header), Ok(opening));
+        assert!(request::decode_v4(&header).is_err());
+        assert!(request::decode_v5(&opening.encode_v4()).is_err());
+        let save = request::try_new(2, conversation_save).unwrap();
+        assert_eq!(save.encode_v5_header(0), Err(error::body));
+        assert_eq!(
+            save.encode_v5_header(maximum_baseline_body_bytes + 1),
+            Err(error::body)
+        );
+        assert_eq!(opening.encode_v5_header(1), Err(error::body));
+        let header = save.encode_v5_header(maximum_baseline_body_bytes).unwrap();
+        let mut packet = [b'x'; request_bytes + maximum_baseline_body_bytes];
+        packet[..request_bytes].copy_from_slice(&header);
+        assert_eq!(request::frame_length_v5(&header), Ok(packet.len()));
+        assert!(request::frame_length_v4(&header).is_err());
+        assert_eq!(request::decode_v5(&packet), Ok(save));
+        assert!(request::decode_v5(&packet[0..packet.len() - 1]).is_err());
+        let header = baseline_reply::try_new(2, status::ok, &packet[request_bytes..])
+            .unwrap()
+            .encode_header();
+        packet[..request_bytes].copy_from_slice(&header);
+        assert_eq!(
+            baseline_reply::decode(&packet).unwrap().body().len(),
+            maximum_baseline_body_bytes
+        );
+        assert!(persistence_reply::decode(&packet).is_err());
+        assert!(baseline_reply::try_new(2, status::service_failure, b"partial").is_err());
+    }
 
     #[test]
     fn sessions_bind_the_version_before_dispatch_and_ordering() {

@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "native_renderer_baseline_smoke.rs"]
+pub(super) mod baseline;
 #[path = "native_renderer_conversation_smoke.rs"]
 pub(super) mod conversation;
 #[path = "native_renderer_desktop_smoke.rs"]
@@ -105,6 +107,11 @@ pub(super) fn verify_absent(symbols: &str, bytes: &[u8]) -> Result<(), String> {
     for marker in [
         feature,
         conversation::feature,
+        baseline::feature,
+        "x86_64_native_renderer_baseline",
+        "ANMCVOL2",
+        "ANMCSLT2",
+        "opt/anomalous-renderer-save",
         persistence::feature,
         "x86_64_native_renderer_persistence",
         "ANMCVOL1",

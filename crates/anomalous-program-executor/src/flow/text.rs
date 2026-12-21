@@ -19,7 +19,35 @@ impl text_span {
     }
 }
 
+// Most profiles retain the 64 KiB logical arena even in a baseline build.
+// The larger physical storage is visible only during the scoped renderer run.
+#[cfg(feature = "native_renderer_baseline")]
+const renderer_text_bytes: usize = 512 * 1024;
+#[cfg(feature = "native_renderer_baseline")]
+pub(super) struct renderer_storage {
+    bytes: [u8; renderer_text_bytes],
+    limit: usize,
+}
+
+#[cfg(feature = "native_renderer_baseline")]
+impl core::ops::Deref for renderer_storage {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..self.limit]
+    }
+}
+
+#[cfg(feature = "native_renderer_baseline")]
+impl core::ops::DerefMut for renderer_storage {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes[..self.limit]
+    }
+}
+
 pub(super) struct text_arena {
+    #[cfg(feature = "native_renderer_baseline")]
+    pub(super) storage: renderer_storage,
+    #[cfg(not(feature = "native_renderer_baseline"))]
     pub(super) storage: [u8; maximum_text_bytes],
     pub(super) used: usize,
 }
@@ -27,13 +55,28 @@ pub(super) struct text_arena {
 impl text_arena {
     pub(super) const fn new() -> Self {
         Self {
+            #[cfg(feature = "native_renderer_baseline")]
+            storage: renderer_storage {
+                bytes: [0; renderer_text_bytes],
+                limit: maximum_text_bytes,
+            },
+            #[cfg(not(feature = "native_renderer_baseline"))]
             storage: [0; maximum_text_bytes],
             used: 0,
         }
     }
 
+    #[cfg(feature = "native_renderer_baseline")]
+    pub(super) fn enable_renderer_capacity(&mut self) {
+        self.storage.limit = renderer_text_bytes;
+    }
+
     pub(super) fn clear(&mut self) {
         self.storage.fill(0);
+        #[cfg(feature = "native_renderer_baseline")]
+        {
+            self.storage.limit = maximum_text_bytes;
+        }
         self.used = 0;
     }
 

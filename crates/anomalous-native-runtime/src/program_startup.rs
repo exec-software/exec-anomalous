@@ -652,7 +652,12 @@ fn validate_update(program: &program_descriptor, grants: u64) -> Result<(), prog
     ) {
         return Err(program_startup_error::services);
     }
-    if program.arguments() != crate::renderer_bridge::persistence_arguments {
+    let expected = if cfg!(feature = "native_renderer_baseline") {
+        crate::renderer_bridge::save_arguments
+    } else {
+        crate::renderer_bridge::persistence_arguments
+    };
+    if program.arguments() != expected {
         return Err(program_startup_error::arguments);
     }
     Ok(())
@@ -1010,7 +1015,11 @@ mod tests {
             )
             .unwrap()
         };
-        let program = descriptor(crate::renderer_bridge::persistence_arguments);
+        let program = descriptor(if cfg!(feature = "native_renderer_baseline") {
+            crate::renderer_bridge::save_arguments
+        } else {
+            crate::renderer_bridge::persistence_arguments
+        });
         let all = service::conversation_update_bridge;
         let handle = Some(11);
         let update = conversation_update_launch::try_new(program, handle, all).unwrap();

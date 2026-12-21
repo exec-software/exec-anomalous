@@ -43,6 +43,14 @@ mod text;
 mod typed_scalar;
 use text::{text_arena, text_span};
 
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_steps: usize =
+    anomalous_native_runtime::execution_report::save_fuel as usize;
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_patch_bytes: usize =
+    anomalous_native_runtime::renderer_bridge::selected_body_bytes;
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub const maximum_conversation_save_bytes: usize = maximum_conversation_save_patch_bytes - 21;
 pub const maximum_steps: usize = 65536;
 pub const maximum_frames: usize = 16;
 pub const maximum_values: usize = 256;
@@ -120,7 +128,11 @@ pub trait setup_completion_provider: setup_state_provider {
 
 /// Preference reads and renderer replies use independent fixed size bounds.
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
-pub const maximum_preference_state_bytes: usize = 4096;
+pub const maximum_preference_state_bytes: usize = if cfg!(feature = "native_renderer_baseline") {
+    anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes
+} else {
+    4096
+};
 #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
 pub const maximum_preference_output_bytes: usize = 512;
 /// Per-execution instruction ceiling for the read-only conversation query.
@@ -217,6 +229,8 @@ impl Default for limits {
 
 pub(crate) struct services<'a, S> {
     pub(crate) sink: &'a mut S,
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    conversation_inputs: Option<[&'a [u8]; 2]>,
     #[cfg(not(target_os = "none"))]
     clock: Option<&'a mut dyn monotonic_clock>,
     #[cfg(not(target_os = "none"))]
@@ -241,6 +255,8 @@ impl<'a, S> services<'a, S> {
     pub(crate) fn console(sink: &'a mut S) -> Self {
         Self {
             sink,
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            conversation_inputs: None,
             #[cfg(not(target_os = "none"))]
             clock: None,
             #[cfg(not(target_os = "none"))]
@@ -692,7 +708,17 @@ impl<'a> execution_workspace<'a> {
         budget: limits,
         services: services<'_, impl console_sink>,
     ) -> Result<i64, error> {
-        if budget.instructions > maximum_steps
+        let step_limit = maximum_steps;
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let step_limit = if services.conversation_inputs.is_some() {
+            self.nildata.enable_conversation_save();
+            self.records.enable_conversation_save();
+            self.arrays.enable_conversation_save();
+            maximum_conversation_save_steps
+        } else {
+            step_limit
+        };
+        if budget.instructions > step_limit
             || budget.frames > maximum_frames
             || budget.output_bytes > maximum_output_bytes
         {
@@ -730,6 +756,17 @@ impl<'a> execution_workspace<'a> {
         #[cfg(any(not(target_os = "none"), feature = "native_desktop_preferences"))]
         if services.extended_preference_arrays {
             self.arrays.use_preference_capacity();
+        }
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        let mut inputs = services.conversation_inputs.into_iter().flatten();
+        #[cfg(feature = "native_renderer_baseline")]
+        let renderer_output = services.conversation_inputs.is_some()
+            || (conversation
+                && services.preference_output_limit
+                    == anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes);
+        #[cfg(feature = "native_renderer_baseline")]
+        if renderer_output {
+            self.text.enable_renderer_capacity();
         }
         self.call(program, program.main(), 0, budget, None)?;
         let services {
@@ -1567,6 +1604,18 @@ impl<'a> execution_workspace<'a> {
                     let left = self.integer()?;
                     self.push(value::integer(binary(opcode, width, left, right)?))?;
                 }
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                operation::conversation_input => {
+                    let bytes = inputs.next().ok_or(error::service)?;
+                    let span = self.text.copy_bytes(bytes)?;
+                    self.push(value::computed_text(span))?;
+                }
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                operation::less_than_boolean => {
+                    let right = self.integer()?;
+                    let left = self.integer()?;
+                    self.push(value::boolean(left < right))?;
+                }
                 operation::compare(opcode) => {
                     let right = self.integer()?;
                     let left = self.integer()?;
@@ -1789,6 +1838,17 @@ impl<'a> execution_workspace<'a> {
                         }
                         #[cfg(not(target_os = "none"))]
                         value::memory(_) => return Err(error::invalid_state),
+                        #[cfg(feature = "native_renderer_baseline")]
+                        value::computed_text(span) if renderer_output && !newline => {
+                            super::publish_renderer_output(
+                                self.text.bytes(span)?,
+                                identity,
+                                granted,
+                                budget.output_bytes,
+                                &mut self.stats,
+                                sink,
+                            )?;
+                        }
                         value::computed_text(span) => publish_decoded_console(
                             self.text.bytes(span)?,
                             newline,
@@ -2081,7 +2141,56 @@ pub fn execute_with_extended_preference_state<'a>(
     )
 }
 
-/// Execute the profile-60 reader with the version-4 reply capacity. The
+/// Reconcile two caller-owned UTF-8 documents with the pinned Matrix edition.
+/// No ambient input or publication service is available. Exit 0 yields a
+/// candidate document, exit 42 a diagnostic. Only the caller may commit.
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+pub fn execute_conversation_save<'a>(
+    admitted: &admitted_program<'a, '_>,
+    budget: limits,
+    workspace: &mut execution_workspace<'a>,
+    sink: &mut impl console_sink,
+    current: Option<&[u8]>,
+    patch: &[u8],
+) -> execution {
+    let failure = |reason| execution {
+        outcome: Err(reason),
+        statistics: statistics::default(),
+        edition_identity: admitted.identity(),
+        line: 0,
+    };
+    if admitted.profile() != preference_response::conversation_save::derivation_profile
+        || admitted.granted_services() != authority::console_write
+    {
+        return failure(error::authority);
+    }
+    if current.is_some_and(|data| data.is_empty() || data.len() > maximum_conversation_save_bytes)
+        || patch.len() > maximum_conversation_save_patch_bytes
+        || budget.output_bytes > maximum_conversation_save_bytes
+    {
+        return failure(error::invalid_limits);
+    }
+    let inputs = [current.unwrap_or_default(), patch];
+    if inputs
+        .iter()
+        .any(|bytes| bytes.contains(&0) || core::str::from_utf8(bytes).is_err())
+    {
+        return failure(error::service);
+    }
+    execute_checked(
+        admitted.program(),
+        admitted.identity(),
+        admitted.granted_services(),
+        budget,
+        workspace,
+        services {
+            conversation_inputs: Some(inputs),
+            ..services::console(sink)
+        },
+    )
+}
+
+/// Execute the profile-60 reader with the negotiated reply capacity. The
 /// provider may return a reconciled proposal. NIL has no storage write grant.
 #[cfg(feature = "native_renderer_persistence")]
 pub fn execute_with_persistence_state<'a>(
@@ -2107,8 +2216,7 @@ pub fn execute_with_persistence_state<'a>(
         workspace,
         services {
             preference_state: Some(provider),
-            preference_output_limit:
-                anomalous_native_runtime::renderer_bridge::maximum_persistence_body_bytes,
+            preference_output_limit: anomalous_native_runtime::renderer_bridge::selected_body_bytes,
             ..services::console(sink)
         },
     )

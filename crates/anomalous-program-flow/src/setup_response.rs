@@ -12,7 +12,13 @@ pub use super::{maximum_edition_bytes, maximum_image_bytes};
 
 const option_alias: &str = "enum antimatter::main::Option_nil__std__nildata__Value_";
 const legacy_alias_slots: usize = 4;
-#[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
+#[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+const alias_slots: usize = super::preference_response::conversation_save::aliases;
+#[cfg(all(
+    target_os = "none",
+    feature = "native_sidebar_preferences",
+    not(feature = "native_conversation_save")
+))]
 const alias_slots: usize = super::preference_response::sidebar::aliases;
 #[cfg(all(target_os = "none", not(feature = "native_sidebar_preferences")))]
 const alias_slots: usize = legacy_alias_slots;
@@ -141,6 +147,8 @@ fn position(marker: line_marker) -> usize {
 
 #[derive(Clone, Copy)]
 pub(super) enum mode {
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    conversation_save,
     response,
     #[cfg(any(not(target_os = "none"), feature = "native_setup_state"))]
     state,
@@ -151,8 +159,23 @@ pub(super) enum mode {
 }
 
 impl mode {
+    #[cfg(any(
+        not(target_os = "none"),
+        feature = "native_sidebar_preferences",
+        feature = "native_conversation_preferences"
+    ))]
+    const fn save(self) -> bool {
+        match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::conversation_save => true,
+            _ => false,
+        }
+    }
+
     const fn accepts_setup_state(self) -> bool {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::conversation_save => false,
             #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
             Self::preference(_) => false,
             _ => true,
@@ -175,19 +198,25 @@ impl mode {
     }
 
     const fn aliases(self) -> usize {
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        if matches!(self, Self::conversation_save) {
+            return alias_slots;
+        }
         #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
         if self.conversation() {
             return super::preference_response::conversation::aliases;
         }
         #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
         if self.sidebar() {
-            return alias_slots;
+            return super::preference_response::sidebar::aliases;
         }
         legacy_alias_slots
     }
 
     const fn wrappers(self) -> usize {
         match self {
+            #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+            Self::conversation_save => super::preference_response::sidebar::wrapper_slots,
             Self::response => 2,
             #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
             Self::preference(super::preference_kind::conversation) => {
@@ -269,6 +298,16 @@ impl metadata {
                 continue;
             }
             let (slot, header, body) = match line {
+                #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+                super::preference_response::conversation_save::input_annotation
+                    if matches!(mode, mode::conversation_save) =>
+                {
+                    (
+                        2,
+                        super::preference_response::conversation_save::input_header,
+                        super::preference_response::conversation_save::input_body,
+                    )
+                }
                 data_annotation => (0, data_header, data_body),
                 console_annotation => (1, console_header, console_body),
                 state_annotation if wrappers >= 3 && mode.accepts_setup_state() => {
@@ -317,7 +356,7 @@ impl metadata {
                     super::preference_response::sidebar::state_body,
                 ),
                 #[cfg(any(not(target_os = "none"), feature = "native_sidebar_preferences"))]
-                _ if mode.sidebar() => {
+                _ if mode.sidebar() || mode.save() => {
                     let header = lines.clone().nth(1).ok_or(error::syntax)?.1.trim();
                     super::preference_response::sidebar::wrapper(line, header)
                         .ok_or(error::unsupported)?
@@ -356,7 +395,9 @@ impl metadata {
         }
 
         #[cfg(any(not(target_os = "none"), feature = "native_conversation_preferences"))]
-        if mode.conversation() && aliases[..mode.aliases()].iter().any(Option::is_none) {
+        if (mode.conversation() || mode.save())
+            && aliases[..mode.aliases()].iter().any(Option::is_none)
+        {
             return Err(error::syntax);
         }
         if intrinsics[..wrappers].iter().any(Option::is_none) {
@@ -453,11 +494,19 @@ pub(super) fn parse_response<'a>(
     } else {
         limit
     };
+    #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+    let limit = if mode.save() {
+        super::preference_response::conversation_save::maximum_edition_bytes
+    } else {
+        limit
+    };
     if edition.is_empty() || edition.len() > limit {
         return Err(error::edition);
     }
     let metadata = metadata::scan(edition, mode)?;
     let syntax = match mode {
+        #[cfg(any(not(target_os = "none"), feature = "native_conversation_save"))]
+        mode::conversation_save => edition_syntax::text_conversation_save(metadata),
         #[cfg(any(not(target_os = "none"), feature = "native_renderer_preferences"))]
         mode::preference(preference) => {
             edition_syntax::text_preference_response(metadata, preference)

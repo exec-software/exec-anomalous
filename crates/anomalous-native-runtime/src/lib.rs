@@ -22,6 +22,7 @@ mod startup;
 pub use allocation::{arena, arena_error};
 pub use console::{
     console_error, console_transport, console_writer, maximum_write_bytes, validate_console_text,
+    validate_renderer_text,
 };
 pub use edition::{
     edition_error, edition_reader, edition_receipt, edition_transport, maximum_read_bytes,

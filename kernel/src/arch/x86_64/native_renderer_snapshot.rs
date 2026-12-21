@@ -59,37 +59,68 @@ pub(super) fn read(
         route::save => &mut scope.seen.proposal,
         _ => return Err(program_status::invalid),
     };
-    if !allowed || frame.counter != 1 || frame.data != transfer_bytes as u64 || seen.attempts != 1 {
+    #[cfg(feature = "native_renderer_baseline_test")]
+    let transfer_length = if requested.reads_conversation() {
+        reply_capacity
+    } else {
+        transfer_bytes
+    };
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
+    let transfer_length = transfer_bytes;
+    if !allowed || frame.counter != 1 || frame.data != transfer_length as u64 || seen.attempts != 1
+    {
         return Err(program_status::invalid);
     }
     if frame.source_index != scope.sector_page {
         return Err(program_status::bad_address);
     }
-    state
-        .execution
-        .preflight_to_user(
-            &state.tasks,
-            &state.circles,
-            &state.scheduler,
-            state.identity,
-            scope.sector_page,
-            transfer_bytes,
-        )
-        .map_err(|_| program_status::bad_address)?;
+    for offset in (0..transfer_length).step_by(transfer_bytes) {
+        state
+            .execution
+            .preflight_to_user(
+                &state.tasks,
+                &state.circles,
+                &state.scheduler,
+                state.identity,
+                scope.sector_page + offset as u64,
+                transfer_bytes,
+            )
+            .map_err(|_| program_status::bad_address)?;
+    }
 
     // The package reader and this scoped read run serially through the
     // authenticated gate. Lend the existing kernel scratch only after
     // authorization and full-page destination preflight.
+    #[cfg(not(feature = "native_renderer_baseline_test"))]
     let scratch = &mut state.edition_scratch;
+    #[cfg(feature = "native_renderer_baseline_test")]
+    let scratch = {
+        static mut transfer: [u8; reply_capacity] = [0; reply_capacity];
+        // SAFETY: A single non-reentrant BSP gate owns this buffer from
+        // preflight through scrub. No borrowed bytes survive the call.
+        unsafe { &mut *ptr::addr_of_mut!(transfer) }
+    };
     if scratch.iter().any(|byte| *byte != 0) {
         fail("renderer_snapshot_scratch");
     }
+    fn first_page(bytes: &mut [u8]) -> &mut [u8; transfer_bytes] {
+        (&mut bytes[..transfer_bytes]).try_into().unwrap()
+    }
     let snapshot = match requested {
-        route::desktop => linux_loader_source::desktop_snapshot(scratch),
+        route::desktop => linux_loader_source::desktop_snapshot(first_page(scratch)),
         #[cfg(feature = "native_renderer_sidebar_test")]
-        route::sidebar => linux_loader_source::sidebar_snapshot(scratch),
+        route::sidebar => linux_loader_source::sidebar_snapshot(first_page(scratch)),
         #[cfg(feature = "native_renderer_persistence_test")]
         route::save => {
+            let length = core::mem::take(&mut scope.proposal_len);
+            scratch[..length].copy_from_slice(&scope.body[..length]);
+            scrub(&mut scope.body[..length]);
+            Ok(Some(length))
+        }
+        #[cfg(feature = "native_renderer_persistence_test")]
+        route::conversation if scope.route == route::conversation && scope.proposal_len != 0 => {
+            // In v5 this is the private, retired save candidate. The
+            // ordinary profile-60 task sees no update grant or disk data.
             let length = core::mem::take(&mut scope.proposal_len);
             scratch[..length].copy_from_slice(&scope.body[..length]);
             scrub(&mut scope.body[..length]);
@@ -101,29 +132,37 @@ pub(super) fn read(
             // authenticated task holds its sole device borrow until close.
             let disk = unsafe { scope.device.as_mut() }.ok_or(program_status::closed)?;
             let before = disk.counters().sectors_read;
-            let saved = super::super::super::super::native_conversation_store::load(disk, scratch)
-                .unwrap_or_else(|_| fail("conversation_recovery"));
+            #[cfg(not(feature = "native_renderer_baseline_test"))]
+            use super::super::super::super::native_conversation_store::load;
+            #[cfg(feature = "native_renderer_baseline_test")]
+            use super::super::super::super::native_conversation_store::load_baseline as load;
+            let saved = load(disk, scratch).unwrap_or_else(|_| fail("conversation_recovery"));
             scope.seen.volume_reads = disk.counters().sectors_read - before;
             match saved {
                 Some(length) => Ok(Some(length)),
-                None => linux_loader_source::conversation_snapshot(scratch),
+                None => linux_loader_source::conversation_snapshot(first_page(scratch)),
             }
         }
         #[cfg(feature = "native_renderer_conversation_test")]
-        route::conversation => linux_loader_source::conversation_snapshot(scratch),
+        route::conversation => linux_loader_source::conversation_snapshot(first_page(scratch)),
         _ => return Err(program_status::invalid),
     };
     let copied = if let Ok(Some(length)) = snapshot
         && length != 0
     {
-        state.execution.copy_to_user(
-            &state.tasks,
-            &state.circles,
-            &state.scheduler,
-            state.identity,
-            scope.sector_page,
-            &scratch[..length],
-        )
+        scratch[..length]
+            .chunks(transfer_bytes)
+            .enumerate()
+            .try_for_each(|(page, bytes)| {
+                state.execution.copy_to_user(
+                    &state.tasks,
+                    &state.circles,
+                    &state.scheduler,
+                    state.identity,
+                    scope.sector_page + (page * transfer_bytes) as u64,
+                    bytes,
+                )
+            })
     } else {
         Ok(())
     };

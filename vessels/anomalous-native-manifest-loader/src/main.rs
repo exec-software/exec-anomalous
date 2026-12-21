@@ -347,6 +347,10 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         native_setup_bridge::route::conversation => {
             anomalous_program_flow::preference_response::conversation::maximum_image_bytes
         }
+        #[cfg(feature = "native_renderer_baseline")]
+        native_setup_bridge::route::save => {
+            anomalous_program_flow::preference_response::conversation_save::maximum_image_bytes
+        }
         _ => maximum_image_bytes,
     };
     #[cfg(not(feature = "native_renderer_desktop"))]
@@ -365,10 +369,21 @@ extern "C" fn anomalous_native_manifest_loader_run(pointer: *const u8, length: u
         // the fresh-storage check observable before any service publication.
         assert_eq!(unsafe { ptr::read_volatile(byte) }, 0);
     }
-    let (report_page, package_storage) = storage.split_at_mut(wire::package_offset);
+    let package_offset = if cfg!(feature = "native_renderer_baseline") {
+        5 * 4096
+    } else {
+        wire::package_offset
+    };
+    let (report_page, package_storage) = storage.split_at_mut(package_offset);
+    #[cfg(feature = "native_setup_state")]
+    let transfer = if cfg!(feature = "native_renderer_baseline") {
+        anomalous_native_runtime::renderer_bridge::maximum_baseline_body_bytes
+    } else {
+        setup_state_read_bytes
+    };
     #[cfg(feature = "native_setup_state")]
     let (package_storage, state_scratch) =
-        package_storage.split_at_mut(package_storage.len() - setup_state_read_bytes);
+        package_storage.split_at_mut(package_storage.len() - transfer);
     let (report_storage, scratch) = report_page.split_at_mut(wire::console_scratch_offset);
     #[cfg(not(feature = "native_execution"))]
     let report = &mut report_storage[..wire::report_bytes];

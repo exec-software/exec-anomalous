@@ -21,8 +21,30 @@ impl serial_port {
 
     #[cfg(feature = "native_setup_bridge_test")]
     pub(crate) fn receive_raw(&mut self, destination: &mut [u8]) -> Result<(), &'static str> {
+        self.receive_frame(destination, false, || {})
+    }
+
+    /// Service local input only while waiting for the first byte of a frame.
+    /// An open interactive session can remain idle indefinitely. Once its
+    /// first byte arrives the usual finite transfer budget applies in full.
+    #[cfg(all(feature = "native_renderer_baseline_test", not(test)))]
+    pub(crate) fn receive_raw_with_idle(
+        &mut self,
+        destination: &mut [u8],
+        idle: impl FnMut(),
+    ) -> Result<(), &'static str> {
+        self.receive_frame(destination, true, idle)
+    }
+
+    #[cfg(feature = "native_setup_bridge_test")]
+    fn receive_frame(
+        &mut self,
+        destination: &mut [u8],
+        interactive: bool,
+        mut idle: impl FnMut(),
+    ) -> Result<(), &'static str> {
         let mut budget = 25_000_000u32;
-        for byte in destination {
+        for (index, byte) in destination.iter_mut().enumerate() {
             loop {
                 if budget == 0 {
                     return Err("setup_bridge_uart_receive_timeout");
@@ -35,6 +57,10 @@ impl serial_port {
                 if status & 1 != 0 {
                     *byte = self.read_register(0);
                     break;
+                }
+                if interactive && index == 0 && budget.is_multiple_of(256) {
+                    idle();
+                    budget = 25_000_000;
                 }
                 core::hint::spin_loop();
             }

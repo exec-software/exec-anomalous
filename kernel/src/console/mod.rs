@@ -8,6 +8,8 @@ pub use framebuffer::draw_memory_failure;
 pub use framebuffer::draw_memory_failure_surface;
 pub use framebuffer::draw_registered_interrupt_failure;
 pub use framebuffer::draw_text_fallback;
+#[cfg(feature = "native_renderer_baseline_test")]
+pub(crate) use framebuffer::glyph;
 pub use framebuffer::register_interrupt_failure_surface;
 #[cfg(all(feature = "desktop_dev", not(test)))]
 pub use framebuffer::restore_bootstrap_interrupt_failure_surface;
