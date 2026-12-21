@@ -76,7 +76,8 @@ pub(super) fn build(profile: program_profile) -> Result<built_image, String> {
     };
     let image = build_image_with_context(&[selected_feature], None)?;
     println!(
-        "Linux loader-entry image inspected: {}",
+        "Inspected {} image at {}",
+        profile.directory(),
         image.path.display()
     );
     Ok(image)
@@ -164,7 +165,7 @@ pub(super) fn smoke(profile: program_profile) -> Result<(), String> {
             "Verified loader replies through sequence 25 at 96/320 MiB. libc received fixed 64 KiB stack limits and the caller retired through exit_group(0) at sequence 26"
         ),
         program_profile::echo => println!(
-            "Verified echo startup at 96/320 MiB through the stack-limit reply. Call 26 remains pending."
+            "Verified echo startup at 96/320 MiB through two monotonic clock replies. Call 29, brk(0), is pending. No stdout or exit was observed."
         ),
     }
     Ok(())

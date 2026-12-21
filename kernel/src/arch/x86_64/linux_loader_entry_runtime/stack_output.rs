@@ -9,6 +9,7 @@ use crate::arch::x86_64::linux_loader_reply::{elapsed_nanoseconds, stack_output_
 
 pub(super) const sequence: u64 = relro::interpreter_sequence + 1;
 pub(super) const clock_sequence: u64 = sequence + 2;
+const repeated_sequence: u64 = clock_sequence + 1;
 const index: usize = sequence as usize - 1;
 const width: usize = 16;
 
@@ -16,13 +17,17 @@ const width: usize = 16;
 pub(super) enum target {
     limits,
     clock,
+    repeated_clock,
 }
 
 impl target {
+    const all: [Self; 3] = [Self::limits, Self::clock, Self::repeated_clock];
+
     pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
         match number {
             sequence if scenario >= stack_scenario => Some(Self::limits),
-            clock_sequence if echo_profile && scenario == 23 => Some(Self::clock),
+            clock_sequence if echo_profile && scenario >= 23 => Some(Self::clock),
+            repeated_sequence if echo_profile && scenario == 24 => Some(Self::repeated_clock),
             _ => None,
         }
     }
@@ -31,6 +36,7 @@ impl target {
         match self {
             Self::limits => sequence,
             Self::clock => clock_sequence,
+            Self::repeated_clock => repeated_sequence,
         }
     }
 
@@ -55,6 +61,8 @@ struct held_output {
 pub(super) struct journal {
     held: Option<held_output>,
     pub(super) early_rejections: u64,
+    sample: Option<clock_sample>,
+    clock_rejections: u64,
 }
 
 impl journal {
@@ -74,9 +82,7 @@ struct clock_sample {
 pub(super) struct observation {
     base: u64,
     bytes: u64,
-    outputs: [journal; 2],
-    sample: Option<clock_sample>,
-    clock_rejections: u64,
+    outputs: [journal; 3],
 }
 
 impl observation {
@@ -86,8 +92,6 @@ impl observation {
             base: stack.virtual_address,
             bytes: stack.page_count * paging::page_size,
             outputs: Default::default(),
-            sample: None,
-            clock_rejections: 0,
         }
     }
 
@@ -101,24 +105,28 @@ impl observation {
 }
 
 impl runtime {
-    // This proof grants one elapsed-time observation to the active veil.
+    // Grant one elapsed-time observation per authenticated invocation.
     // No argument permits a caller address or a change to the clock.
     #[inline(never)]
     pub(super) fn read_monotonic(&mut self, value: scheduler_frame) -> (u64, u64, u64) {
         let invalid = (native_status::invalid as u64, 0, 0);
-        if target::at(self.scenario, self.sequence) != Some(target::clock)
-            || !self.authenticated_request(clock_sequence)
-            || !self.startup_scalar_successor()
+        let Some(which @ (target::clock | target::repeated_clock)) =
+            target::at(self.scenario, self.sequence)
+        else {
+            return invalid;
+        };
+        if !self.authenticated_request(which.number())
+            || !self.clock_predecessor(which)
             || !self.copy.is_clear()
             || !self.scratch_is_clear()
             || self.waiting.is_some()
-            || self.stack_output.journal(target::clock).held.is_some()
-            || self.delivery_index != target::limits.delivery()
-            || !self.deliveries[target::clock.delivery()].is_pristine()
+            || self.stack_output.journal(which).held.is_some()
+            || self.delivery_index + 1 != which.delivery()
+            || !self.deliveries[which.delivery()].is_pristine()
         {
             return invalid;
         }
-        if self.stack_output.sample.is_some()
+        if self.stack_output.journal(which).sample.is_some()
             || [
                 value.destination_index,
                 value.source_index,
@@ -126,9 +134,9 @@ impl runtime {
                 value.register_10,
                 value.register_8,
                 value.register_9,
-            ] != [clock_sequence, 0, 0, 0, 0, 0]
+            ] != [which.number(), 0, 0, 0, 0, 0]
         {
-            self.stack_output.clock_rejections += 1;
+            self.stack_output.journal_mut(which).clock_rejections += 1;
             return invalid;
         }
         let mut report = [0; 80];
@@ -142,26 +150,48 @@ impl runtime {
         let Some(elapsed_ns) = elapsed_nanoseconds(instant) else {
             return invalid;
         };
-        if instant.tick() < self.last_tick {
+        if instant.tick() < self.last_tick
+            || (which == target::repeated_clock
+                && self
+                    .stack_output
+                    .journal(target::clock)
+                    .sample
+                    .as_ref()
+                    .is_none_or(|prior| {
+                        prior.tick > instant.tick() || prior.elapsed_ns > elapsed_ns
+                    }))
+        {
             return invalid;
         }
-        self.stack_output.sample = Some(clock_sample {
+        self.stack_output.journal_mut(which).sample = Some(clock_sample {
             tick: instant.tick(),
             elapsed_ns,
             correlation: self.pending.as_ref().unwrap().correlation_words(),
         });
-        (native_status::ok as u64, clock_sequence, elapsed_ns)
+        (native_status::ok as u64, which.number(), elapsed_ns)
+    }
+
+    fn clock_predecessor(&self, which: target) -> bool {
+        match which {
+            target::clock => self.startup_scalar_successor(),
+            target::repeated_clock => self.output_successor(target::clock),
+            target::limits => false,
+        }
+    }
+
+    fn sample_bound(&self, which: target) -> bool {
+        let journal = self.stack_output.journal(which);
+        journal.clock_rejections == 3
+            && journal.sample.as_ref().is_some_and(|sample| {
+                sample.correlation == self.reply_correlations[which.position()]
+            })
     }
 
     fn output_predecessor(&self, which: target) -> bool {
         match which {
             target::limits => self.readonly_successor(relro::target::interpreter),
-            target::clock => {
-                self.startup_scalar_successor()
-                    && self.stack_output.clock_rejections == 3
-                    && self.stack_output.sample.as_ref().is_some_and(|sample| {
-                        sample.correlation == self.reply_correlations[which.position()]
-                    })
+            target::clock | target::repeated_clock => {
+                self.clock_predecessor(which) && self.sample_bound(which)
             }
         }
     }
@@ -197,7 +227,7 @@ impl runtime {
         let frame = &self.boundaries[which.position()];
         let address = match which {
             target::limits => frame.arguments[3],
-            target::clock => frame.arguments[1],
+            target::clock | target::repeated_clock => frame.arguments[1],
         };
         if !stack_output_address(
             self.stack_output.base,
@@ -291,27 +321,22 @@ impl runtime {
     }
 
     pub(super) fn stack_output_qualified(&self) -> bool {
-        [target::limits, target::clock].into_iter().all(|which| {
+        target::all.into_iter().all(|which| {
+            let journal = self.stack_output.journal(which);
             if target::at(self.scenario, which.number()).is_some() {
                 self.output_committed(which)
+                    && (which == target::limits || self.sample_bound(which))
             } else {
-                let journal = self.stack_output.journal(which);
                 journal.held.is_none()
                     && journal.early_rejections == 0
+                    && journal.sample.is_none()
+                    && journal.clock_rejections == 0
                     && self
                         .deliveries
                         .get(which.delivery())
                         .is_none_or(delivery_observation::is_pristine)
             }
         }) && self.stage_bytes.iter().all(|byte| *byte == 0)
-            && if self.scenario == 23 {
-                self.stack_output.clock_rejections == 3
-                    && self.stack_output.sample.as_ref().is_some_and(|s| {
-                        s.correlation == self.reply_correlations[target::clock.position()]
-                    })
-            } else {
-                self.stack_output.clock_rejections == 0 && self.stack_output.sample.is_none()
-            }
     }
 
     fn output_successor(&self, which: target) -> bool {
@@ -323,20 +348,22 @@ impl runtime {
             && self.pending.as_ref().is_some_and(|authority| {
                 authority.correlation_words() == self.reply_correlations[which.position() + 1]
             })
-            && self.stage_bytes.iter().all(|byte| *byte == 0)
             && self.output_committed(which)
     }
 
     pub(super) fn stack_output_successor(&self) -> bool {
-        self.output_successor(target::limits)
+        self.output_successor(target::limits) && self.stage_bytes.iter().all(|byte| *byte == 0)
     }
 
     pub(super) fn clock_successor(&self) -> bool {
-        echo_profile
-            && self.scenario == 23
-            && self.output_successor(target::clock)
-            && self.stack_output_qualified()
+        target::at(self.scenario, self.last_committed).is_some_and(|which| {
+            which != target::limits
+                && self.output_successor(which)
+                && self.sample_bound(which)
+                && self.stage_bytes.iter().all(|byte| *byte == 0)
+        })
     }
+
     // An unavailable service may return a scalar error only to the same
     // suspended caller. There is no staged output or mapping transaction.
     pub(super) fn inspect_startup_scalar(&mut self, result: u64) -> bool {
@@ -376,7 +403,7 @@ impl runtime {
 }
 
 pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    for which in [target::limits, target::clock] {
+    for which in target::all {
         if target::at(state.scenario, which.number()).is_some() {
             emit_output(state, serial, which);
         }
@@ -397,7 +424,7 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"stack_base":{},"stack_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
         match which {
             target::limits => "stack_limit",
-            target::clock => "monotonic_clock",
+            target::clock | target::repeated_clock => "monotonic_clock",
         },
         state.scenario,
         which.number(),
@@ -412,15 +439,15 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         delivery.stage_rejections,
         delivery.completion_rejections
     );
-    if which == target::clock {
-        let sample = evidence
+    if which != target::limits {
+        let sample = journal
             .sample
             .as_ref()
             .unwrap_or_else(|| fail("loader_clock_sample"));
         let _ = write!(
             serial,
             r#","tick":{},"elapsed_ns":{},"clock_rejections":{}"#,
-            sample.tick, sample.elapsed_ns, evidence.clock_rejections
+            sample.tick, sample.elapsed_ns, journal.clock_rejections
         );
     }
     emit_field(serial, "before_hex", &held.before);

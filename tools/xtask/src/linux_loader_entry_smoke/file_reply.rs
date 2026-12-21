@@ -27,7 +27,7 @@ mod zero;
 
 const boundary_limit: usize = 32;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 23;
+const last_scenario: u64 = 24;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -376,7 +376,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (288 * 1024, 243),
+        program_profile::echo => (384 * 1024, 327),
     };
     check(
         transcript.len() <= bytes,
@@ -405,6 +405,8 @@ fn verify_for(
     )?;
     let mut cursor = 8;
     let mut incarnations = Vec::new();
+    // Clean service lifetimes in this transcript still share one boot clock.
+    let mut last_elapsed_ns = 0;
     for scenario in scenarios {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
         let incarnation = verify_ready(&ready, plan, file, profile, scenario)?;
@@ -427,7 +429,15 @@ fn verify_for(
         verify_mapping_cancel(&mapping, &flow, file, scenario)?;
         let mapping_lifetime = next(&records, &mut cursor, mapping_lifetime_event, scenario)?;
         verify_mapping_lifetime(&mapping_lifetime, &flow, file, scenario)?;
-        verify_mapping_extensions(&records, &mut cursor, scenario, &flow, file, plan)?;
+        verify_mapping_extensions(
+            &records,
+            &mut cursor,
+            scenario,
+            &flow,
+            file,
+            plan,
+            &mut last_elapsed_ns,
+        )?;
         let containment = next(&records, &mut cursor, containment_event, scenario)?;
         verify_containment(&containment, &flow, scenario, faults)?;
         let passed = next(&records, &mut cursor, events[18], scenario)?;
@@ -453,6 +463,7 @@ fn verify_mapping_extensions(
     flow: &flow,
     file: &[u8],
     plan: &[u64; plan_word_count],
+    last_elapsed_ns: &mut u64,
 ) -> Result<(), String> {
     let mut take = |name| next(records, cursor, name, scenario);
     if scenario < 8 {
@@ -535,8 +546,24 @@ fn verify_mapping_extensions(
             program_profile::echo => {
                 echo::verify_chain(flow, &limits, scenario)?;
                 if scenario >= 23 {
-                    let clock = take(echo::clock_event)?;
-                    echo::verify_clock(&clock, flow, plan, scenario)?;
+                    let first = take(echo::clock_event)?;
+                    let earlier = echo::verify_clock(&first, flow, plan, scenario, 27)?;
+                    check(
+                        earlier >= *last_elapsed_ns,
+                        "echo boot clock moved backwards across lifetimes",
+                    )?;
+                    *last_elapsed_ns = earlier;
+                    if scenario >= 24 {
+                        let second = take(echo::clock_event)?;
+                        let later = echo::verify_clock(&second, flow, plan, scenario, 28)?;
+                        check(later >= earlier, "echo monotonic clock moved backwards")?;
+                        *last_elapsed_ns = later;
+                        check(
+                            zero::words::<2>(&second, echo::clock_event, "before_hex")?
+                                == zero::words::<2>(&first, echo::clock_event, "after_hex")?,
+                            "echo repeated clock read lost the preceding stack output",
+                        )?;
+                    }
                 }
             }
         }
@@ -1479,7 +1506,7 @@ fn verify_passed(
         + u64::from(scenario >= 20)
         + u64::from(scenario >= stack_scenario)
         + u64::from(scenario >= 22)
-        + u64::from(scenario >= 23);
+        + scenario.saturating_sub(22);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1515,7 +1542,7 @@ fn verify_passed(
     // The stack-limit query adds its own recheck, one early refusal and a
     // nine-stage/four-refusal journal without another file delivery or read.
     // The scalar error adds only its recheck and ordinary request, completion
-    // and context gates. The clock adds four sample calls and a second
+    // and context gates. Each clock read adds four sample calls and a
     // 14-call output journal, again without another file delivery.
     let metadata_probes = 2 * flow
         .deliveries
@@ -1546,7 +1573,7 @@ fn verify_passed(
         + 5 * u64::from(scenario >= 19)
         + 5 * u64::from(scenario >= 20)
         + 14 * u64::from(scenario >= stack_scenario)
-        + 18 * u64::from(scenario >= 23);
+        + 18 * scenario.saturating_sub(22);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),
@@ -3305,6 +3332,7 @@ mod tests {
         assert!(verify_fixture(&changed, &changed_plan, &corrupt).is_err());
     }
 
+    mod clock_tests;
     mod close_tests;
     mod echo_tests;
     mod executable_relro_tests;
