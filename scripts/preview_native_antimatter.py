@@ -19,6 +19,7 @@ from copy import deepcopy
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import resource
@@ -61,6 +62,36 @@ empty = {"activeThreadId": None, "drafts": {}, "pinned": [], "revision": 0,
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def guest_reply(body):
+    """Decode a successful conversation reply without losing ambiguous fields."""
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), "Duplicate field in guest reply.")
+        return fields
+
+    def finite(text):
+        value = float(text)
+        require(math.isfinite(value), "Nonfinite number in guest reply.")
+        return value
+
+    envelope = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields,
+                          parse_constant=finite, parse_float=finite)
+    require(isinstance(envelope, dict) and envelope.keys() == {"ok", "result"}
+            and envelope["ok"] is True, "Invalid guest success envelope.")
+    state = envelope["result"]
+    require(isinstance(state, dict) and type(state.get("version")) is int and state["version"] == 1
+            and type(state.get("revision")) is int and state["revision"] >= 0
+            and isinstance(state.get("threads"), list) and isinstance(state.get("drafts"), dict)
+            and isinstance(state.get("pinned"), list), "Invalid guest conversation document.")
+    return envelope
+
+
+def same_json(actual, expected):
+    # Python equality treats True, 1 and 1.0 as equal, even in nested objects.
+    return (json.dumps(actual, sort_keys=True, allow_nan=False)
+            == json.dumps(expected, sort_keys=True, allow_nan=False))
 
 
 def sample():
@@ -219,14 +250,12 @@ def renamed(state, thread, title):
 
 def keyboard_change(previous, reply, method):
     """Match one complete guest publication before deciding whether to ask the model."""
-    envelope = json.loads(reply)
-    saved = envelope["result"]
-    require(envelope == {"ok": True, "result": saved}
-            and saved["revision"] == previous["revision"] + 1, "Unexpected keyboard save result.")
+    saved = guest_reply(reply)["result"]
+    require(saved["revision"] == previous["revision"] + 1, "Unexpected keyboard save result.")
     rows = saved["threads"]
-    if rows == previous["threads"]:
+    if same_json(rows, previous["threads"]):
         drafts = previous["drafts"]
-        changed = [key for key, draft in saved["drafts"].items() if draft != drafts.get(key)]
+        changed = [key for key, draft in saved["drafts"].items() if not same_json(draft, drafts.get(key))]
         require(len(changed) == 1 and any(row["id"] == changed[0] for row in rows),
                 "Expected a single draft update.")
         key = changed[0]
@@ -236,22 +265,22 @@ def keyboard_change(previous, reply, method):
         require(isinstance(text, str) and len(text) <= 1024 and text.isascii() and text.isprintable(),
                 "Invalid keyboard draft.")
         expected["drafts"].setdefault(key, {"attachments": []})["text"] = text
-        require(saved == expected, "Unexpected change alongside draft.")
+        require(same_json(saved, expected), "Unexpected change alongside draft.")
         return "draft"
     if method in management_methods and len(rows) == len(previous["threads"]) + 1:
-        require(saved == created(previous), "Unexpected new conversation.")
+        require(same_json(saved, created(previous)), "Unexpected new conversation.")
         return "create"
     thread = saved["activeThreadId"]
     row = next((r for r in rows if r["id"] == thread), None)
     old = next((r for r in previous["threads"] if r["id"] == thread), None)
     require(row and old, "Missing selected chat.")
-    if method in management_methods and row["messages"] == old["messages"]:
-        require(saved == renamed(previous, thread, row["title"]), "Unexpected rename result.")
+    if method in management_methods and same_json(row["messages"], old["messages"]):
+        require(same_json(saved, renamed(previous, thread, row["title"])), "Unexpected rename result.")
         return "rename"
     text = row["messages"][-1]["content"] if row["messages"] else None
     require(method != edit_draft and isinstance(text, str) and 0 < len(text) <= 1024
             and text.strip() == text and text.isascii() and text.isprintable()
-            and saved == appended(previous, thread, "user", text),
+            and same_json(saved, appended(previous, thread, "user", text)),
             "Unexpected message update.")
     return "post"
 
@@ -341,7 +370,7 @@ def model_context(previous, posted, provider, *, page=None):
     text = row["messages"][-1]["content"]
     require(isinstance(text, str) and 0 < len(text) <= 1024 and text == text.strip()
             and text.isascii() and text.isprintable()
-            and posted == appended(previous, thread, "user", text), "Unverified user turn.")
+            and same_json(posted, appended(previous, thread, "user", text)), "Unverified user turn.")
     context = recent_messages(row, posted["revision"], page, provider.max_messages, provider.max_prompt_bytes)
     require(context, "The new message did not fit the local model.")
     return context
@@ -494,15 +523,15 @@ class session:
             return None
         reply = exact(self.bridge, length)
         if reply and self.keyboard_method in page_methods:
+            result = guest_reply(reply)
+            state = result["result"]
             target = self.page + (page_steps[status] if moving else 0)
             if continuing:
                 # F9 can create a segment, never post or invoke the model.
                 require(self.current_reply, "Missing continuation source.")
-                previous = json.loads(self.current_reply)["result"]
-                result = json.loads(reply)
-                state = result.get("result") if isinstance(result, dict) else None
-                rows = state.get("threads") if isinstance(state, dict) else None
-                require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict),
+                previous = guest_reply(self.current_reply)["result"]
+                rows = state["threads"]
+                require(len(rows) == 1 and isinstance(rows[0], dict),
                         "Invalid continuation document.")
                 link = rows[0].get("anomalousContinuation")
                 require(isinstance(link, dict) and type(link.get("destination")) is int
@@ -510,26 +539,19 @@ class session:
                 target = link["destination"] - 1
                 predicted = continued(previous, link["threadId"], self.page, target)
                 require((target not in self.page_digests or target in self.empty_pages)
-                        and json.dumps(result, sort_keys=True) ==
-                        json.dumps({"ok": True, "result": predicted}, sort_keys=True),
+                        and same_json(state, predicted),
                         "Unexpected continuation publication.")
             require(0 <= target < history_pages, "History page out of range.")
             digest = sha256(reply).digest()
             if moving or method == load:
-                result = json.loads(reply)
-                state = result.get("result") if isinstance(result, dict) else None
-                require(isinstance(state, dict) and result == {"ok": True, "result": state}
-                        and result["ok"] is True and state.get("version") == 1
-                        and isinstance(state.get("threads"), list) and isinstance(state.get("drafts"), dict)
-                        and isinstance(state.get("pinned"), list) and type(state.get("revision")) is int
-                        and (state["revision"] > 0 or state == empty)
+                require((state["revision"] > 0 or same_json(state, empty))
                         and self.page_digests.get(target, digest) == digest,
                         "Unexpected history page or changed conversation data.")
             # Only fingerprints of other pages survive a switch. Page-local
             # revisions and thread identifiers can legitimately overlap.
             if self.keyboard_method == thread_chat:
                 self.current_reply = reply
-                if (moving or method == load) and state == empty:
+                if (moving or method == load) and same_json(state, empty):
                     self.empty_pages.add(target)
                 else:
                     self.empty_pages.discard(target)
@@ -568,19 +590,16 @@ class session:
         require(exact(self.bridge, 8) == b"ANMRDY01", "Missing native renderer bridge.")
         self.exchange(open_session)
         reply = self.exchange(load)
-        result = json.loads(reply)
-        state = result["result"]
-        require(result["ok"] is True and state["version"] == 1 and isinstance(state["threads"], list),
-                "Invalid conversation load.")
+        state = guest_reply(reply)["result"]
         if not pristine:
             require(not editing or state["threads"] or self.keyboard_method in management_methods,
                     "There are no chats with editable drafts.")
             # A history profile may have populated secondary pages while
             # its primary document is still absent. Never seed such a disk.
-            require(state["revision"] > 0 or (self.keyboard_method in page_methods and state == empty),
+            require(state["revision"] > 0 or (self.keyboard_method in page_methods and same_json(state, empty)),
                     "Refusing to seed a nonblank disk.")
             return reply
-        require(state == empty, "Expected an empty guest volume.")
+        require(same_json(state, empty), "Expected an empty guest volume.")
         proposal = sample()
         if self.keyboard_method in model_methods:
             proposal["threads"][0].update(title="New Conversation", messages=[])
@@ -596,7 +615,7 @@ class session:
         proposal["revision"] = 1
         for thread in proposal["threads"]:
             thread["revision"] = 1
-        require(json.loads(saved) == {"ok": True, "result": proposal},
+        require(same_json(guest_reply(saved)["result"], proposal),
                 "The saved sample differs from the proposed conversations.")
         require(self.exchange(load) == saved, "Reload did not reproduce the saved conversations.")
         return saved
@@ -642,7 +661,7 @@ class session:
 
     def complete_turn(self, previous, reply):
         """Dispatch once after publication. Never replay on failure or cold open."""
-        posted = json.loads(reply)["result"]
+        posted = guest_reply(reply)["result"]
         messages = model_context(previous, posted, self.provider,
                                  page=self.page if self.keyboard_method == thread_chat else None)
         if self.keyboard_method in (compose_stream, *management_methods):
@@ -669,9 +688,9 @@ class session:
         if not saved:
             print("No model reply saved. Your message is saved. No automatic retry.", flush=True)
             return reply
-        require(text and json.loads(saved) == {
-            "ok": True, "result": appended(posted, posted["activeThreadId"], "assistant", text)
-        }, "Unexpected assistant save result.")
+        require(text and same_json(guest_reply(saved)["result"],
+                                   appended(posted, posted["activeThreadId"], "assistant", text)),
+                "Unexpected assistant save result.")
         print(f"Reply saved at revision {posted['revision'] + 1}.", flush=True)
         return saved
 
@@ -734,7 +753,7 @@ class session:
                       self.keyboard_method != edit_draft else
                       "Draft not saved. Shorten it and press Enter, or press Esc to discard.", flush=True)
                 continue
-            previous = json.loads(current)["result"]
+            previous = guest_reply(current)["result"]
             change = keyboard_change(previous, reply, self.keyboard_method)
             verb = {"post": "Posted locally at", "draft": "Saved",
                     "create": "Created chat at", "rename": "Renamed chat at"}[change]
@@ -767,7 +786,7 @@ class session:
             key(chord)
             return repaint(before)
 
-        expected = json.loads(reply)
+        expected = guest_reply(reply)
         requests = []
 
         def arm():
@@ -795,7 +814,7 @@ class session:
             else:
                 state["revision"] += 1
                 state["drafts"][thread] = {"attachments": [], "text": text}
-            require(saved and json.loads(saved) == expected, "The edited conversation differs.")
+            require(saved and same_json(guest_reply(saved), expected), "The edited conversation differs.")
             return saved
 
         def move(chord, target):
@@ -804,7 +823,7 @@ class session:
             key(chord)
             page = self.receive(self.keyboard_method)
             require(page and self.page == target, "History navigation failed.")
-            expected = json.loads(page)
+            expected = guest_reply(page)
             self.test_moves.append((requests.pop()[0], target))
             return page
 
@@ -840,7 +859,7 @@ class session:
                 require(saved and keyboard_change(state, saved, self.keyboard_method)
                         == ("create" if title is None else "rename"), "Unexpected management action.")
                 expected["result"] = after
-                require(json.loads(saved) == expected, "Conversation management changed unrelated state.")
+                require(same_json(guest_reply(saved), expected), "Conversation management changed unrelated state.")
 
             if self.keyboard_method == thread_chat:
                 def keys_for(text):
@@ -852,7 +871,7 @@ class session:
                     posted = commit(frame, keys, previous["activeThreadId"], text, post=True)
                     saved = self.complete_turn(previous, posted)
                     requests.append((self.request_id, assistant_stream))
-                    expected = json.loads(saved)
+                    expected = guest_reply(saved)
                     last = expected["result"]["threads"][0]["messages"][-1]
                     require(self.preview_updates and last["role"] == "assistant"
                             and "paris" in last["content"].lower(), "Unexpected model answer.")
@@ -870,10 +889,10 @@ class session:
                 key("f9")
                 saved = self.receive(thread_chat)
                 require(self.continued and self.page == 2 and saved
-                        and json.loads(saved) == {"ok": True, "result": continued(
-                            expected["result"], "welcome", 0, 2)}, "Unexpected continuation.")
+                        and same_json(guest_reply(saved)["result"], continued(
+                            expected["result"], "welcome", 0, 2)), "Unexpected continuation.")
                 self.test_continuations.append((self.request_id, 0, 2))
-                expected = json.loads(saved)
+                expected = guest_reply(saved)
                 answer = ask(arm(), "f2", follow_up)
                 require(move("f7", 1) == other and move("f8", 2) == answer
                         and move("f7", 1) == other and move("f7", 0) == home
@@ -886,7 +905,7 @@ class session:
                 question = "name the capital of france"
                 for target, title, draft in [(1, "travel", question), (2, "work", "private")]:
                     move("f8", target)
-                    require(expected["result"] == empty, "A new page inherited conversation state.")
+                    require(same_json(expected["result"], empty), "A new page inherited conversation state.")
                     manage(arm())
                     thread = expected["result"]["activeThreadId"]
                     require(thread == "anomalous-chat-1", "New thread identity was not page-local.")
@@ -898,7 +917,7 @@ class session:
                 posted = commit(arm(), "f2", thread, question, post=True)
                 saved = self.complete_turn(previous, posted)
                 requests.append((self.request_id, assistant_stream))
-                answer = json.loads(saved)["result"]["threads"][0]["messages"][-1]["content"]
+                answer = guest_reply(saved)["result"]["threads"][0]["messages"][-1]["content"]
                 require(self.preview_updates and "paris" in answer.lower(), "Unexpected page-local answer.")
                 move("f8", 2)
                 require(move("f7", 1) == saved and move("f7", 0) == home and self.exchange(load) == home,
@@ -925,7 +944,7 @@ class session:
                 saved = self.complete_turn(previous, posted)
                 requests.append((self.request_id, assistant_stream))
                 require(saved != posted and self.preview_updates, "Expected a streamed answer.")
-                expected = json.loads(saved)
+                expected = guest_reply(saved)
                 if text == question:
                     answer = expected["result"]["threads"][1]["messages"][-1]["content"]
                     require("paris" in answer.lower(), "Unexpected local model answer.")
@@ -936,7 +955,7 @@ class session:
             # Use the same worker after cold reopen. Stop on a guest-visible
             # prefix, even if further deltas have already reached the host.
             posted = commit(first, "f2 m o r e", "welcome", "more", post=True)
-            messages = model_context(json.loads(reply)["result"], expected["result"], self.provider)
+            messages = model_context(guest_reply(reply)["result"], expected["result"], self.provider)
             self.send(assistant_stream)
             turn = reply_stream(self.bridge, self.request_id)
 
@@ -962,12 +981,12 @@ class session:
             keys = " ".join("spc" if c == " " else c for c in question)
             draft = commit(first, "f2 " + keys, "welcome", question)
             posted = commit(arm(), "f2", "welcome", question, post=True)
-            saved = self.complete_turn(json.loads(draft)["result"], posted)
+            saved = self.complete_turn(guest_reply(draft)["result"], posted)
             requests.append((self.request_id, model_methods[self.keyboard_method]))
             if self.keyboard_method == compose_stream:
                 require(self.preview_updates >= 2, "Expected separate streaming updates.")
             require(saved != posted and "paris" in
-                    json.loads(saved)["result"]["threads"][0]["messages"][-1]["content"].lower(),
+                    guest_reply(saved)["result"]["threads"][0]["messages"][-1]["content"].lower(),
                     "The pinned local model did not answer the guest question.")
         else:
             commit(first, "f2 shift+s a v t left delete e shift+1 home shift+apostrophe end "
