@@ -1,4 +1,4 @@
-//! One independently owned anonymous directory beside a published graft.
+//! Independently owned anonymous directories beside a published graft.
 //! Only the new caller PDPT edge changes. The private candidate root never runs.
 
 use super::*;
@@ -18,11 +18,15 @@ pub(in crate::arch::x86_64) struct owners<'a> {
     pub primary: &'a pdpt_graft,
     pub primary_mapping: &'a staged_mapping,
     pub anonymous: &'a staged_mapping,
+    pub older: Option<(&'a anonymous_graft, &'a staged_mapping)>,
 }
 
 impl owners<'_> {
     fn independent_root(self, memory: &impl mapping_memory) -> Result<(), graft_error> {
         require_inactive(self.caller, self.primary_mapping, memory)?;
+        if let Some((_, older)) = self.older {
+            require_inactive(self.caller, older, memory)?;
+        }
         require_inactive(self.caller, self.anonymous, memory)
     }
 
@@ -36,6 +40,14 @@ impl owners<'_> {
                 .map_err(graft_error::mapping)?;
         }
         require_disjoint(self.caller, self.anonymous)?;
+        if let Some((_, older)) = self.older {
+            older
+                .verify_ownership(allocator)
+                .map_err(graft_error::mapping)?;
+            require_disjoint(self.caller, older)?;
+            require_disjoint(self.primary_mapping, older)?;
+            require_disjoint(older, self.anonymous)?;
+        }
         require_disjoint(self.primary_mapping, self.anonymous)
     }
 }
@@ -45,11 +57,12 @@ pub(in crate::arch::x86_64) enum copy_origin {
     suspended_under(u64),
 }
 
-#[must_use = "retain both grafts and all owners until withdrawal and invalidation succeed"]
+#[must_use = "retain all grafts and owners until withdrawal and invalidation succeed"]
 pub(in crate::arch::x86_64) struct anonymous_graft {
     window: core::ops::Range<u64>,
     caller_tables: physical_range,
     primary_edge: u64,
+    older_edge: Option<u64>,
     tables: physical_range,
     data: physical_range,
     edge: directory_edge,
@@ -84,6 +97,7 @@ impl anonymous_graft {
                 .table_range()
                 .ok_or(graft_error::owner_mismatch)?,
             primary_edge: owners.primary.directory_entry,
+            older_edge: owners.older.map(|(older, _)| older.edge.entry),
             tables: owners
                 .anonymous
                 .table_range()
@@ -96,7 +110,7 @@ impl anonymous_graft {
             phase: graft_phase::prepared,
             admitted: false,
         };
-        // SAFETY: All three inactive retained mapping owners are authenticated.
+        // SAFETY: All inactive retained mapping owners are authenticated.
         unsafe { graft.verify_tables(owners, memory, false) }?;
         Ok(graft)
     }
@@ -123,6 +137,9 @@ impl anonymous_graft {
             || window.end > 1 << 39
             || window.start / directory_bytes != (window.end - 1) / directory_bytes
             || slot == parent_slot
+            || owners
+                .older
+                .is_some_and(|(older, _)| older.edge.slot == slot)
             || owners.caller.plan.regions().any(|region| {
                 window.start < region.extent().end() && region.extent().start() < window.end
             })
@@ -177,6 +194,22 @@ impl anonymous_graft {
         owners
             .primary
             .validate_identity(owners.caller, owners.primary_mapping)?;
+        if let Some((older, mapping)) = owners.older {
+            if older.phase != graft_phase::published || !older.admitted {
+                return Err(graft_error::invalid_state);
+            }
+            // The older graft must itself have been admitted directly beside
+            // this primary. No omitted or reordered predecessor is accepted.
+            older.verify_edge(owners {
+                anonymous: mapping,
+                older: None,
+                ..owners
+            })?;
+        }
+        self.verify_edge(owners)
+    }
+
+    fn verify_edge(&self, owners: owners<'_>) -> Result<directory_edge, graft_error> {
         let (window, edge) = Self::geometry(owners)?;
         if window != self.window
             || edge.table != self.edge.table
@@ -184,6 +217,7 @@ impl anonymous_graft {
             || edge.entry != self.edge.entry
             || owners.caller.table_range() != Some(self.caller_tables)
             || owners.primary.directory_entry != self.primary_edge
+            || owners.older.map(|(older, _)| older.edge.entry) != self.older_edge
             || owners.anonymous.table_range() != Some(self.tables)
             || owners.anonymous.data_range(0) != Some(self.data)
         {
@@ -203,13 +237,42 @@ impl anonymous_graft {
         // reduction of the primary's private write permissions. Selection and
         // copies must always see the complete, confirmed primary.
         let withdrawing = self.admitted && self.phase == graft_phase::uncertain;
-        // SAFETY: Both owned candidates remain held throughout this full walk.
+        // SAFETY: Every owned candidate remains held throughout this full walk.
         unsafe {
             owners
                 .primary
-                .verify_candidate(owners.primary_mapping, memory, withdrawing)
-        }?;
-        let candidate = owners.anonymous;
+                .verify_candidate(owners.primary_mapping, memory, withdrawing)?;
+            self.verify_anonymous_tables(owners.anonymous, memory)?;
+        }
+        let primary = owners.primary.external_edge();
+        let current = directory_edge {
+            permitted: if self.admitted { accessed } else { 0 },
+            ..edge
+        };
+        let installed = usize::from(installed);
+        if let Some((older, mapping)) = owners.older {
+            // SAFETY: The older edge was independently authenticated above.
+            // Its full resident subtree stays live even during withdrawal.
+            unsafe { older.verify_anonymous_tables(mapping, memory) }?;
+            let previous = directory_edge {
+                permitted: accessed,
+                ..older.edge
+            };
+            let edges = [primary, previous, current];
+            // SAFETY: Only the current edge may be absent in this composition.
+            unsafe { verify_caller_tree(owners.caller, memory, &edges[..2 + installed]) }
+        } else {
+            let edges = [primary, current];
+            // SAFETY: Both edge identities derive from the retained owners.
+            unsafe { verify_caller_tree(owners.caller, memory, &edges[..1 + installed]) }
+        }
+    }
+
+    unsafe fn verify_anonymous_tables(
+        &self,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+    ) -> Result<(), graft_error> {
         candidate
             .verify_lease_geometry()
             .map_err(graft_error::mapping)?;
@@ -236,15 +299,7 @@ impl anonymous_graft {
                 }
             }
         }
-        let edges = [
-            owners.primary.external_edge(),
-            directory_edge {
-                permitted: if self.admitted { accessed } else { 0 },
-                ..edge
-            },
-        ];
-        // SAFETY: Both edge identities were derived from the retained owners.
-        unsafe { verify_caller_tree(owners.caller, memory, &edges[..1 + usize::from(installed)]) }
+        Ok(())
     }
 
     /// # Safety
@@ -287,7 +342,7 @@ impl anonymous_graft {
         }
         owners.independent_root(memory)?;
         owners.verify_leases(allocator)?;
-        // SAFETY: Both candidates and the caller remain inactive and owned.
+        // SAFETY: Every candidate and the caller remain inactive and owned.
         let root = unsafe { self.verify_tables(owners, memory, true) }?;
         self.admitted = true;
         Ok(root)
@@ -352,32 +407,68 @@ impl anonymous_graft {
         if self.window.end - self.window.start != 2 * page_size {
             return Err(graft_error::invalid_geometry);
         }
+        // SAFETY: Both pages are endpoints of this exact two-page extent.
+        unsafe { self.observe_endpoints(owners, memory) }
+    }
+
+    /// # Safety
+    /// Retain the same owners and inactive roots as selection verification.
+    /// Thread state remains in the first anonymous allocation after a second
+    /// one is admitted. Only the newest composition may validate its paths.
+    pub(in crate::arch::x86_64) unsafe fn observe_thread_pages(
+        &self,
+        owners: owners<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 2], graft_error> {
+        let Some((older, mapping)) = owners.older else {
+            // SAFETY: Only the two thread pages have been attached.
+            return unsafe { self.observe_two_pages(owners, memory) };
+        };
+        if older.window.end - older.window.start != 2 * page_size {
+            return Err(graft_error::invalid_geometry);
+        }
+        // SAFETY: Verify both retained anonymous trees before reading either.
+        unsafe { self.verify_selection(owners, memory) }?;
+        // SAFETY: The authenticated older allocation owns both endpoints.
+        unsafe { older.read_endpoints(owners.caller, mapping, memory) }
+    }
+
+    /// # Safety
+    /// Retain the same owners and inactive roots as selection verification.
+    /// Endpoint observations follow a complete walk of every page.
+    pub(in crate::arch::x86_64) unsafe fn observe_endpoints(
+        &self,
+        owners: owners<'_>,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 2], graft_error> {
         // SAFETY: The same excluded owners remain live through path observation.
         unsafe { self.verify_selection(owners, memory) }?;
+        // SAFETY: The latest anonymous allocation owns these endpoints.
+        unsafe { self.read_endpoints(owners.caller, owners.anonymous, memory) }
+    }
+
+    unsafe fn read_endpoints(
+        &self,
+        caller: &staged_mapping,
+        candidate: &staged_mapping,
+        memory: &mut impl mapping_memory,
+    ) -> Result<[[u64; 4]; 2], graft_error> {
         let mut paths = [[0; 4]; 2];
-        for (page, path) in paths.iter_mut().enumerate() {
-            let address = self.window.start + page as u64 * page_size;
+        for (path, address) in paths
+            .iter_mut()
+            .zip([self.window.start, self.window.end - page_size])
+        {
             let indexes = paging::indexes(address);
             for (word, (mapping, level, prefix, slot)) in path.iter_mut().zip([
-                (owners.caller, table_level::root, 0, indexes.pml4),
+                (caller, table_level::root, 0, indexes.pml4),
+                (caller, table_level::directory_pointer, 0, self.edge.slot),
                 (
-                    owners.caller,
-                    table_level::directory_pointer,
-                    0,
-                    self.edge.slot,
-                ),
-                (
-                    owners.anonymous,
+                    candidate,
                     table_level::directory,
                     address >> 30,
                     indexes.directory,
                 ),
-                (
-                    owners.anonymous,
-                    table_level::leaf,
-                    address >> 21,
-                    indexes.table,
-                ),
+                (candidate, table_level::leaf, address >> 21, indexes.table),
             ]) {
                 let node = table_index(mapping, level, prefix)?;
                 let table = mapping.table_address(node).map_err(graft_error::mapping)?;
@@ -497,10 +588,21 @@ impl anonymous_graft {
         while cursor < end {
             let next = end.min((cursor & !(page_size - 1)) + page_size);
             let count = (next - cursor) as usize;
-            let range = if self.window.contains(&cursor) {
+            let anonymous = if self.window.contains(&cursor) {
+                Some(self)
+            } else {
+                owners
+                    .older
+                    .map(|(older, _)| older)
+                    .filter(|older| older.window.contains(&cursor))
+            };
+            let range = if let Some(graft) = anonymous {
                 // The independent full walk proved an exact, bounded RW/NX
                 // path to every planned private data page, with no other PTEs.
-                physical_range::new(self.data.base + (cursor - self.window.start), count as u64)
+                physical_range::new(
+                    graft.data.base + (cursor - graft.window.start),
+                    count as u64,
+                )
             } else if (window_base..owners.primary.virtual_end).contains(&cursor) {
                 // SAFETY: The same full preflight established the primary owner.
                 unsafe {

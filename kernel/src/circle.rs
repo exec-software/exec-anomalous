@@ -230,6 +230,19 @@ impl circle_table {
         }
     }
 
+    /// Nine launch mappings, the file graft, the first anonymous mapping
+    /// and a separate heap owner. Only the heap proof selects this capacity.
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    pub(crate) const fn new_loader_heap_runtime() -> Self {
+        Self {
+            records: [circle_record::empty(); circle_capacity],
+            mapping_capacity: 12,
+        }
+    }
+
     pub(crate) fn create(&mut self) -> Result<circle_id, circle_error> {
         let mut saw_inactive = false;
         let mut candidate = None;
@@ -780,6 +793,43 @@ mod tests {
         table
             .attach_children(replacement, circle_child_kind::mapping, 10)
             .unwrap();
+    }
+
+    #[cfg(all(
+        feature = "linux_loader_entry_test",
+        not(feature = "source_mapping_execute_test")
+    ))]
+    #[test]
+    fn heap_capacity_grants_exactly_one_extra_mapping_and_retains_its_owner() {
+        for (mut table, limit) in [
+            (circle_table::new_loader_runtime(), 10),
+            (circle_table::new_loader_anonymous_runtime(), 11),
+            (circle_table::new_loader_heap_runtime(), 12),
+        ] {
+            let caller = table.create().unwrap();
+            let kind = circle_child_kind::mapping;
+            table.attach_children(caller, kind, limit - 1).unwrap();
+            table.attach_child(caller, kind).unwrap();
+            let before = (table.snapshot(caller).unwrap(), table.accounting());
+            assert_eq!(before.0.children().mappings(), limit);
+            assert_eq!(
+                table.attach_child(caller, kind),
+                Err(circle_error::child_limit_exceeded)
+            );
+            assert_eq!(
+                table.detach_children(caller, kind, limit + 1),
+                Err(circle_error::child_count_underflow)
+            );
+            assert_eq!(
+                (table.snapshot(caller).unwrap(), table.accounting()),
+                before
+            );
+            table.detach_children(caller, kind, limit - 1).unwrap();
+            assert_eq!(table.destroy(caller), Err(circle_error::children_live));
+            table.detach_child(caller, kind).unwrap();
+            table.destroy(caller).unwrap();
+            assert_eq!(table.accounting(), circle_table::new().accounting());
+        }
     }
 
     #[test]

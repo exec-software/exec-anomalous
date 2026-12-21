@@ -38,26 +38,37 @@ unsafe fn prepare_anonymous(
     allocator: &mut frame_allocator<'_>,
     memory: &mut model_memory,
 ) -> runtime_mapping<()> {
+    // SAFETY: The caller owns all model RAM for the complete allocation.
+    unsafe { prepare_extent(caller, allocator, memory, anonymous_base, 2) }
+}
+
+unsafe fn prepare_extent(
+    caller: &staged_mapping,
+    allocator: &mut frame_allocator<'_>,
+    memory: &mut model_memory,
+    base: u64,
+    pages: u64,
+) -> runtime_mapping<()> {
     let plan = runtime_plan::place_anonymous(
         caller.plan(),
         &[],
-        anonymous_base..anonymous_base + (1 << 30),
-        2 * page_size,
+        base..base + (1 << 30),
+        pages * page_size,
         runtime_budget {
-            virtual_pages: 2,
-            data_pages: 2,
+            virtual_pages: pages,
+            data_pages: pages,
             table_frames: 4,
         },
     )
     .unwrap();
-    assert_eq!(plan.geometry().start(), anonymous_base);
+    assert_eq!(plan.geometry().start(), base);
     let mut detached = runtime_mapping::new(plan, ());
     // SAFETY: Exact model leases are isolated and the population check rereads
-    // every word of both DATA pages without changing any memory.
+    // every word of the DATA lease without changing any memory.
     unsafe {
         detached.prepare(allocator, memory, |mapping, _, memory| {
             let data = mapping.data_range(0).unwrap();
-            data.length == 2 * page_size
+            data.length == pages * page_size
                 && memory.words[(data.base / 8) as usize..(data.end().unwrap() / 8) as usize]
                     .iter()
                     .all(|word| *word == 0)
@@ -94,6 +105,19 @@ fn composed<'a>(
         primary,
         primary_mapping,
         anonymous,
+        older: None,
+    }
+}
+
+fn with_newer<'a>(
+    previous: owners<'a>,
+    older: &'a anonymous_graft,
+    newest: &'a staged_mapping,
+) -> owners<'a> {
+    owners {
+        older: Some((older, previous.anonymous)),
+        anonymous: newest,
+        ..previous
     }
 }
 
@@ -577,6 +601,245 @@ fn secondary_requires_an_empty_sibling_slot_and_exact_rw_nx_ownership() {
         assert_eq!(memory.writes, writes);
         detached.cleanup(&mut allocator, &mut memory).unwrap();
         assert_eq!(allocator.accounting(), checkpoint);
+        finish_primary(
+            &mut first,
+            &mut caller,
+            &mut primary,
+            &mut allocator,
+            &mut memory,
+        );
+        assert_eq!(allocator.accounting(), initial);
+    }
+}
+
+#[test]
+fn latest_graft_retains_thread_pages_until_the_heap_is_withdrawn() {
+    let mut ledger = vec![0; 384];
+    let mut memory = model_memory::with_frame_count(ledger.len());
+    let independent = memory.active;
+    let mut allocator = allocator(&mut ledger);
+    let initial = allocator.accounting();
+    let mut caller = owner(original_base, 1, read_only, 0);
+    let mut primary = owner(window_base, 2, read_only, 1);
+    let heap_base = 6 << 30;
+    let heap_pages = 256;
+    // SAFETY: The model retains every owner and simulates a stopped caller
+    // throughout publication, fault injection and reverse-order withdrawal.
+    unsafe {
+        build_pair(&mut caller, &mut primary, &mut allocator, &mut memory);
+        let mut first = publish_primary(&caller, &primary, &allocator, &mut memory);
+        let mut thread = prepare_anonymous(&caller, &mut allocator, &mut memory);
+        let mut older = anonymous_graft::prepare(
+            composed(&caller, &first, &primary, thread.mapping()),
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        thread
+            .publish(|mapping, _, _| {
+                older
+                    .publish(
+                        composed(&caller, &first, &primary, mapping),
+                        &allocator,
+                        &mut memory,
+                    )
+                    .unwrap();
+                publication_result::published
+            })
+            .unwrap();
+        let prior = composed(&caller, &first, &primary, thread.mapping());
+        let before_heap = allocator.accounting();
+        let mut heap = prepare_extent(&caller, &mut allocator, &mut memory, heap_base, heap_pages);
+        assert_eq!(
+            allocator.accounting().data_owned,
+            before_heap.data_owned + heap_pages as usize
+        );
+        assert_eq!(
+            allocator.accounting().table_owned,
+            before_heap.table_owned + 4
+        );
+        assert!(matches!(
+            anonymous_graft::prepare(
+                with_newer(prior, &older, heap.mapping()),
+                &allocator,
+                &mut memory
+            ),
+            Err(graft_error::invalid_state)
+        ));
+        older
+            .admit_hardware_use(prior, &allocator, &mut memory)
+            .unwrap();
+        let thread_paths = older.observe_thread_pages(prior, &mut memory).unwrap();
+        let parent = first.parent_table_address();
+        let thread_edge = memory.get(parent, anonymous_slot);
+        assert_eq!(memory.get(parent, 6), 0);
+
+        // An allocation in another part of the older directory still collides.
+        let mut collision = prepare_extent(
+            &caller,
+            &mut allocator,
+            &mut memory,
+            anonymous_base + 4 * page_size,
+            1,
+        );
+        for wrong in [thread.mapping(), collision.mapping()] {
+            assert!(matches!(
+                anonymous_graft::prepare(with_newer(prior, &older, wrong), &allocator, &mut memory),
+                Err(graft_error::invalid_geometry)
+            ));
+        }
+        collision.cleanup(&mut allocator, &mut memory).unwrap();
+
+        let mut latest = anonymous_graft::prepare(
+            with_newer(prior, &older, heap.mapping()),
+            &allocator,
+            &mut memory,
+        )
+        .unwrap();
+        heap.publish(|mapping, _, _| {
+            latest
+                .publish(with_newer(prior, &older, mapping), &allocator, &mut memory)
+                .unwrap();
+            publication_result::published
+        })
+        .unwrap();
+        let view = with_newer(prior, &older, heap.mapping());
+        assert!(latest.observe_thread_pages(view, &mut memory).is_err());
+        latest
+            .admit_hardware_use(view, &allocator, &mut memory)
+            .unwrap();
+        assert_eq!(
+            latest.observe_thread_pages(view, &mut memory),
+            Ok(thread_paths)
+        );
+        assert_eq!(
+            latest.observe_two_pages(view, &mut memory),
+            Err(graft_error::invalid_geometry)
+        );
+        assert!(older.verify_selection(prior, &mut memory).is_err());
+        assert!(
+            latest
+                .verify_selection(
+                    owners {
+                        older: None,
+                        ..view
+                    },
+                    &mut memory
+                )
+                .is_err()
+        );
+        assert!(
+            older
+                .verify_selection(with_newer(view, &latest, thread.mapping()), &mut memory)
+                .is_err()
+        );
+        memory.active = thread.mapping().root_address().unwrap();
+        assert_eq!(
+            latest.verify_selection(view, &mut memory),
+            Err(graft_error::active_root)
+        );
+        memory.active = independent;
+
+        let heap_data = heap.mapping().data_range(0).unwrap();
+        let heap_paths = latest.observe_endpoints(view, &mut memory).unwrap();
+        assert_eq!(paging::entry_address(heap_paths[0][3]), heap_data.base);
+        assert_eq!(
+            paging::entry_address(heap_paths[1][3]),
+            heap_data.end().unwrap() - page_size
+        );
+        let thread_data = thread.mapping().data_range(0).unwrap();
+        for (base, data, seam) in [
+            (anonymous_base, thread_data, page_size),
+            (heap_base, heap_data, 255 * page_size),
+        ] {
+            memory.active = caller.root_address().unwrap();
+            let copied = latest
+                .preflight_user_copy(
+                    view,
+                    &mut memory,
+                    copy_origin::current_caller,
+                    copy_direction::to_user,
+                    base + seam - 4,
+                    8,
+                )
+                .unwrap();
+            assert_eq!(
+                copied.ranges(),
+                &[
+                    physical_range::new(data.base + seam - 4, 4),
+                    physical_range::new(data.base + seam, 4),
+                ]
+            );
+            memory.active = independent;
+            assert_eq!(
+                latest
+                    .preflight_user_copy(
+                        view,
+                        &mut memory,
+                        copy_origin::suspended_under(independent),
+                        copy_direction::from_user,
+                        base + data.length - 4,
+                        8,
+                    )
+                    .err(),
+                Some(user_copy_error::unmapped)
+            );
+        }
+
+        // Even a copy of the caller's original mapping checks both siblings,
+        // including a middle heap leaf and the first absent leaf after it.
+        for (table, slot) in [
+            (paging::entry_address(thread_paths[0][2]), 1),
+            (paging::entry_address(heap_paths[0][2]), 127),
+            (paging::entry_address(heap_paths[0][2]), 256),
+            (parent, anonymous_slot),
+            (parent, 6),
+        ] {
+            let original = memory.get(table, slot);
+            memory.set(table, slot, original ^ writable);
+            assert!(latest.observe_thread_pages(view, &mut memory).is_err());
+            assert!(latest.observe_endpoints(view, &mut memory).is_err());
+            assert_eq!(
+                latest
+                    .preflight_user_copy(
+                        view,
+                        &mut memory,
+                        copy_origin::suspended_under(independent),
+                        copy_direction::from_user,
+                        original_base,
+                        8,
+                    )
+                    .err(),
+                Some(user_copy_error::translation_mismatch)
+            );
+            memory.set(table, slot, original);
+        }
+
+        memory.set(heap_data.base, 0, 0x55);
+        memory.set(thread_data.base, 0, 0xaa);
+        memory.fail_write_after_store = true;
+        assert_eq!(
+            latest.detach(view, &mut memory),
+            Err(graft_error::withdrawal_unknown)
+        );
+        assert_eq!(memory.get(parent, 6), 0);
+        assert_eq!(memory.get(parent, anonymous_slot), thread_edge);
+        assert!(latest.confirm_invalidation(view, &mut memory).is_err());
+        latest.detach(view, &mut memory).unwrap();
+        latest.confirm_invalidation(view, &mut memory).unwrap();
+        heap.confirm_withdrawal().unwrap();
+        heap.cleanup(&mut allocator, &mut memory).unwrap();
+        assert_eq!(allocator.accounting(), before_heap);
+        assert_eq!(memory.get(heap_data.base, 0), 0);
+        assert_eq!(memory.get(thread_data.base, 0), 0xaa);
+        assert_eq!(
+            older.observe_thread_pages(prior, &mut memory),
+            Ok(thread_paths)
+        );
+        older.detach(prior, &mut memory).unwrap();
+        older.confirm_invalidation(prior, &mut memory).unwrap();
+        thread.confirm_withdrawal().unwrap();
+        thread.cleanup(&mut allocator, &mut memory).unwrap();
         finish_primary(
             &mut first,
             &mut caller,

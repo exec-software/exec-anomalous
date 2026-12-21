@@ -147,11 +147,10 @@ impl owned_execution_group<3> {
         sample: readonly_sample<'_>,
     ) -> Result<loader_readonly_observation, native_status> {
         let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
-        let secondary = slot.anonymous.as_ref().ok_or(native_status::denied)?;
+        let secondary = slot.newest().ok_or(native_status::denied)?;
         let overlay = secondary.graft.as_ref().ok_or(native_status::denied)?;
         let caller = self.launches[slot.caller_index].as_ref().unwrap().mapping();
-        let view = composition(caller, slot, secondary.owner.mapping())
-            .map_err(|_| native_status::denied)?;
+        let view = composition(caller, slot).map_err(|_| native_status::denied)?;
         let (request, _) = slot
             .write
             .as_ref()

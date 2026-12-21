@@ -148,6 +148,7 @@ impl pdpt_graft {
                 primary,
                 primary_mapping: candidate,
                 anonymous,
+                older: None,
             };
             // SAFETY: All active and retained owner bindings stay fixed.
             unsafe { overlay.observe_private_write(view, allocator, memory, base) }

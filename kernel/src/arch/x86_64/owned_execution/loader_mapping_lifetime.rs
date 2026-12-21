@@ -70,6 +70,8 @@ pub(super) struct retained_mapping {
     retained_reply: Option<retained_reply::loader_retained_reply_record>,
     #[cfg(not(feature = "source_mapping_execute_test"))]
     anonymous: Option<anonymous::loader_anonymous_state>,
+    #[cfg(not(feature = "source_mapping_execute_test"))]
+    heap: Option<anonymous::loader_anonymous_state>,
     caller_index: usize,
     caller_root: u64,
     before: frame_accounting,
@@ -111,7 +113,11 @@ impl retained_mapping {
         if self
             .anonymous
             .as_ref()
-            .is_some_and(|anonymous| !anonymous.committed())
+            .is_some_and(|state| !state.committed())
+            || self
+                .heap
+                .as_ref()
+                .is_some_and(|state| self.anonymous.is_none() || !state.committed())
         {
             return false;
         }
@@ -288,6 +294,8 @@ impl owned_execution_group<3> {
             retained_reply: None,
             #[cfg(not(feature = "source_mapping_execute_test"))]
             anonymous: None,
+            #[cfg(not(feature = "source_mapping_execute_test"))]
+            heap: None,
             caller_index: caller,
             caller_root,
             before,
@@ -502,7 +510,7 @@ impl owned_execution_group<3> {
             .as_mut()
             .unwrap_or_else(|| fail("loader_release_missing"));
         #[cfg(not(feature = "source_mapping_execute_test"))]
-        if slot.anonymous.is_some() {
+        if slot.anonymous.is_some() || slot.heap.is_some() {
             fail("loader_release_anonymous_precedes_primary");
         }
         if source.is_some()
@@ -831,6 +839,7 @@ mod anonymous;
 pub(in crate::arch::x86_64) use anonymous::{
     loader_anonymous_base, loader_anonymous_context, loader_anonymous_observation,
     loader_anonymous_terminal_observation, loader_fs_observation, loader_head_observation,
-    loader_readonly_observation, loader_registration_observation, loader_word_observation,
-    readonly_restoration, readonly_sample, readonly_target,
+    loader_heap_base, loader_heap_bytes, loader_heap_sequence, loader_readonly_observation,
+    loader_registration_observation, loader_word_observation, readonly_restoration,
+    readonly_sample, readonly_target,
 };

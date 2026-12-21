@@ -34,7 +34,7 @@ const boundary_capacity: usize = 32;
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 26 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 27 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -236,6 +236,7 @@ struct runtime {
     mapping_zero: zero_observation,
     close: close_observation,
     anonymous: anonymous_observation,
+    heap: anonymous_observation,
     fs: fs_observation,
     tid: tid_observation,
     head: head_observation,
@@ -1388,6 +1389,9 @@ impl runtime {
         let anonymous_reply = value.data == 0
             && matches!(self.scenario, 13..=last_scenario)
             && self.sequence == anonymous_reply::sequence;
+        let heap_reply = value.data == 0
+            && anonymous_reply::heap_scenario(self.scenario)
+            && self.sequence == anonymous_reply::heap_sequence;
         let fs_reply = value.data == 0
             && matches!(self.scenario, 14..=last_scenario)
             && self.sequence == fs_reply::sequence;
@@ -1416,6 +1420,8 @@ impl runtime {
                 value.source_index == 0
                     || u32::try_from(value.source_index).is_err()
                     || !tid_observation::inspect(self)
+            } else if heap_reply {
+                staged || !self.inspect_heap_reply(value.source_index)
             } else if scalar_reply {
                 staged || !self.inspect_startup_scalar(value.source_index)
             } else if stack_reply {
@@ -1493,6 +1499,7 @@ impl runtime {
             && !zero_reply
             && !close_reply
             && !anonymous_reply
+            && !heap_reply
             && !fs_reply
             && !tid_reply
             && !head_reply
@@ -1571,7 +1578,10 @@ impl runtime {
                 fail("loader_close_terminal_report");
             }
             if matches!(self.scenario, 13..=last_scenario) {
-                self.capture_anonymous_copy();
+                self.capture_anonymous_copy(false);
+                if self.heap.committed {
+                    self.capture_anonymous_copy(true);
+                }
             }
             if matches!(self.scenario, 14..=last_scenario) {
                 self.capture_fs_terminal();
@@ -1615,6 +1625,7 @@ impl runtime {
             || prepared.transition().context() != scheduler_context::saved
             || (close_reply && !self.close.prepared_matches(prepared.authorization()))
             || (anonymous_reply && !self.anonymous.prepared_matches(prepared.authorization()))
+            || (heap_reply && !self.heap.prepared_matches(prepared.authorization()))
             || (fs_reply && !self.fs.prepared_matches(prepared.authorization()))
             || (tid_reply && !self.tid.prepared_matches(prepared.authorization()))
             || (head_reply && !self.head.prepared_matches(prepared.authorization()))
@@ -1701,7 +1712,7 @@ impl runtime {
                 self.incarnation,
                 &mut self.fs,
             );
-        } else if anonymous_reply {
+        } else if anonymous_reply || heap_reply {
             anonymous_reply::commit(
                 &mut self.execution,
                 &mut self.circles,
@@ -1710,7 +1721,11 @@ impl runtime {
                 self.incarnation,
                 &self.mapping_zero.ready,
                 (&mut self.copy_scratch, &mut self.mapping_readback),
-                &mut self.anonymous,
+                if heap_reply {
+                    &mut self.heap
+                } else {
+                    &mut self.anonymous
+                },
             );
         } else if zero_reply {
             let request = self.mapping_zero.request.unwrap();
@@ -1799,6 +1814,7 @@ impl runtime {
                     && !write_reply
                     && !zero_reply
                     && !anonymous_reply
+                    && !heap_reply
                     && !readonly_reply
                 {
                     (*caller_frame).accumulator = value.source_index;
@@ -1898,7 +1914,9 @@ fn initialize(
     // reference exists. Address-sensitive CPU/launch owners stay fixed after
     // activation; ready source ownership may move without any reader or alias.
     unsafe {
-        ptr::addr_of_mut!((*pointer).circles).write(if matches!(scenario, 13..=last_scenario) {
+        ptr::addr_of_mut!((*pointer).circles).write(if anonymous_reply::heap_scenario(scenario) {
+            circle_table::new_loader_heap_runtime()
+        } else if matches!(scenario, 13..=last_scenario) {
             circle_table::new_loader_anonymous_runtime()
         } else {
             circle_table::new_loader_runtime()
@@ -1930,6 +1948,7 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).mapping_zero).write(zero_observation::default());
         ptr::addr_of_mut!((*pointer).close).write(close_observation::default());
         ptr::addr_of_mut!((*pointer).anonymous).write(anonymous_observation::default());
+        ptr::addr_of_mut!((*pointer).heap).write(anonymous_observation::default());
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
@@ -2272,6 +2291,7 @@ fn enter_lifetime() -> bool {
         || !state.mapping_zero.qualified(scenario)
         || !state.close.qualified(state)
         || !state.anonymous.qualified(state)
+        || !state.heap.heap_qualified(state)
         || !state.fs.qualified(state)
         || !state.registrations_qualified()
         || !state.readonly_qualified()
@@ -2571,6 +2591,13 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
+        } else if state.heap.committed {
+            state
+                .heap
+                .observe_next(sequence, state.reply_correlations[sequence as usize - 1]);
+            if !state.heap_successor() {
+                fail("loader_heap_next");
+            }
         } else if stack_output::scalar::at(state.scenario, state.last_committed).is_some() {
             if !state.startup_scalar_successor() {
                 fail("loader_startup_scalar_next");
@@ -3362,6 +3389,7 @@ fn emit_observation(plan: &native_plan, qualified: bool) {
     registration::emit(state, &mut serial);
     relro::emit(state, &mut serial);
     stack_output::emit(state, &mut serial);
+    anonymous_reply::emit_heap(state, &mut serial);
     process_exit::emit(state, &mut serial);
     let _ = writeln!(
         serial,

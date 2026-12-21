@@ -1056,18 +1056,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 return Err(user_copy_error::owner_unavailable);
             }
             #[cfg(not(feature = "source_mapping_execute_test"))]
-            if slot.anonymous_attached() {
-                super::user_copy::validate_loader_anonymous_copy_binding(
-                    identity,
-                    launch.admission().bounds(),
-                    tasks,
-                    circles,
-                    scheduler,
-                    identity,
-                )?;
-                return self.verify_current_copy_root(index);
-            }
-            super::user_copy::validate_loader_mapping_copy_binding
+            let validate_loader = match (slot.anonymous_attached(), slot.heap_attached()) {
+                (false, false) => super::user_copy::validate_loader_mapping_copy_binding,
+                (true, false) => super::user_copy::validate_loader_anonymous_copy_binding,
+                (true, true) => super::user_copy::validate_loader_heap_copy_binding,
+                (false, true) => return Err(user_copy_error::owner_unavailable),
+            };
+            #[cfg(feature = "source_mapping_execute_test")]
+            let validate_loader = super::user_copy::validate_loader_mapping_copy_binding;
+            validate_loader
         } else {
             validate_binding
         };
@@ -1312,10 +1309,15 @@ impl<const task_count: usize> owned_execution_group<task_count> {
                 )
             }) {
                 #[cfg(not(feature = "source_mapping_execute_test"))]
-                let validate_binding = if slot.anonymous_attached() {
-                    super::user_copy::validate_loader_anonymous_suspended_copy_binding
-                } else {
-                    super::user_copy::validate_loader_mapping_suspended_copy_binding
+                let validate_binding = match (slot.anonymous_attached(), slot.heap_attached()) {
+                    (false, false) => {
+                        super::user_copy::validate_loader_mapping_suspended_copy_binding
+                    }
+                    (true, false) => {
+                        super::user_copy::validate_loader_anonymous_suspended_copy_binding
+                    }
+                    (true, true) => super::user_copy::validate_loader_heap_suspended_copy_binding,
+                    (false, true) => return Err(user_copy_error::owner_unavailable),
                 };
                 #[cfg(feature = "source_mapping_execute_test")]
                 let validate_binding = {
