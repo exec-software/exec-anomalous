@@ -407,6 +407,7 @@ impl runtime {
             17 => self.unavailable_successor(),
             18 => self.readonly_successor(relro::target::private),
             19 => self.readonly_successor(relro::target::executable),
+            20 => self.readonly_successor(relro::target::interpreter),
             _ => false,
         }
     }
@@ -423,6 +424,7 @@ impl runtime {
             17 => (unavailable_sequence, 939, 33),
             18 => (relro::sequence, 948, 35),
             19 => (relro::executable_sequence, 957, 37),
+            20 => (relro::interpreter_sequence, 966, 39),
             _ => return true,
         };
         self.raw_calls == last + 1

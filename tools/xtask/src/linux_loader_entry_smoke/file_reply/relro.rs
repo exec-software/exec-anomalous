@@ -3,7 +3,7 @@
 
 use super::*;
 use anomalous_veil_protocol::{
-    loader_relro_policy::{protect_executable, protect_readonly},
+    loader_relro_policy::{protect_executable, protect_interpreter, protect_readonly},
     request_size,
 };
 use zero::{physical_frame, words};
@@ -78,6 +78,7 @@ fn verify_paths(
 pub(super) enum protection {
     libc,
     executable,
+    interpreter,
 }
 
 struct geometry {
@@ -112,6 +113,14 @@ pub(super) fn verify_reply(
             base: executable_relro::base,
             protected_pages: 1,
             pages: 2,
+        },
+        protection::interpreter => geometry {
+            event: interpreter_relro::event,
+            sequence: interpreter_relro::sequence,
+            next_sequence: interpreter_relro::next_sequence,
+            base: interpreter_relro::base,
+            protected_pages: 2,
+            pages: 4,
         },
     };
     let mut numbers = vec![
@@ -148,6 +157,15 @@ pub(super) fn verify_reply(
     } else {
         flags.push("restored");
     }
+    // All four interpreter pages are compared across commit. The loader
+    // can write the last two after resume, so the three reported digests
+    // and the terminal comparison cover just the protected prefix.
+    if matches!(target, protection::interpreter) {
+        numbers.push((
+            "terminal_verified_bytes",
+            proof.protected_pages as u64 * memory_frame_size,
+        ));
+    }
     let fields = numbers
         .iter()
         .map(|(field, _)| *field)
@@ -165,7 +183,7 @@ pub(super) fn verify_reply(
             "paths_after_hex",
             "paths_terminal_hex",
         ])
-        .chain(matches!(target, protection::executable).then_some("paths_restored_hex"))
+        .chain((!matches!(target, protection::libc)).then_some("paths_restored_hex"))
         .collect::<Vec<_>>();
     require_control_header(record, proof.event, &fields)?;
     for (field, expected) in numbers {
@@ -189,6 +207,7 @@ pub(super) fn verify_reply(
         match target {
             protection::libc => protect_readonly(request, acknowledged),
             protection::executable => protect_executable(request, acknowledged),
+            protection::interpreter => protect_interpreter(request, acknowledged),
         } == Some(proof.base)
             && decode_hex(record, proof.event, "request_hex", request_size)? == request.encode(),
         "RELRO did not retain the exact acknowledged mprotect request",

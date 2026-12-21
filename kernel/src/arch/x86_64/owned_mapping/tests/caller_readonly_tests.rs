@@ -1,5 +1,7 @@
 use super::*;
 
+mod interpreter_tests;
+
 const base: u64 = 0x800000;
 const independent: u64 = frame_count as u64 * page_size;
 const accessed: u64 = 1 << 5;

@@ -345,9 +345,10 @@ impl prepared_launch {
     /// The caller must retain complete privileged residency and access, borrow
     /// this mapping through every active root/continuation, and restore and
     /// withdraw them before ending that borrow. It may validate or activate the
-    /// mapping. The loader may also reduce one caller leaf under an exclusive
-    /// held reply, restoring it only after irrevocable caller retirement. Both
-    /// changes require an independent active root, authenticated leases and
+    /// mapping. The loader may also reduce the executable and interpreter
+    /// prefixes under distinct exclusive replies. Restore them in reverse
+    /// order only after irrevocable caller retirement. Every change requires
+    /// an independent active root, authenticated leases and
     /// translation invalidation. No replacement, rebuild, cleanup or payload
     /// change is permitted through this borrow.
     pub(super) unsafe fn committed_mapping_mut(

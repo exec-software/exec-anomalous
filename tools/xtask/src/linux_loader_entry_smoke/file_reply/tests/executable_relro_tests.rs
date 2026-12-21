@@ -20,7 +20,7 @@ const path_fields: [&str; 4] = [
     "paths_restored_hex",
 ];
 
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Vec<structured_record>,
     [u64; plan_word_count],
     Vec<u8>,
@@ -122,8 +122,11 @@ fn fixture() -> (
     (records, plan, source, file)
 }
 
-fn history(rows: &[structured_record]) -> executable_relro::history<'_> {
-    let find = |event| &rows[position(rows, scenario, event, None)];
+pub(super) fn history(
+    rows: &[structured_record],
+    scenario_id: u64,
+) -> executable_relro::history<'_> {
+    let find = |event| &rows[position(rows, scenario_id, event, None)];
     executable_relro::history {
         write: find(write::event),
         zero: find(zero::event),
@@ -137,7 +140,7 @@ fn executable_relro_requires_the_twentieth_lifetime_and_one_more_reply() {
     let (mut rows, plan, source, file) = fixture();
     assert_eq!(rows.len(), 885);
     let verify = |rows: &[structured_record]| {
-        super::verify(&transcript(rows), &plan, &source, &file, faults)
+        verify_lifetimes(&transcript(rows), &plan, &source, &file, faults, 20)
     };
     verify(&rows).unwrap();
     assert!(verify(&rows[..815]).is_err());
@@ -164,7 +167,7 @@ fn executable_relro_requires_the_exact_reduction_and_restoration_on_both_pages()
     let (rows, plan, source, file) = fixture();
     let mut cursor = position(&rows, scenario, events[9], Some(1));
     let flow = verify_flow(&rows, &mut cursor, scenario, &plan, &source, &file).unwrap();
-    let prior = history(&rows);
+    let prior = history(&rows, scenario);
     let mut proof = rows[position(&rows, scenario, name, None)].clone();
     proof.remove("scenario");
     let verify = |row: &structured_record| prior.verify(row, &flow, &plan, scenario);
@@ -211,7 +214,7 @@ fn executable_relro_links_the_closed_report_to_the_held_libc_successor() {
     let (rows, mut plan, source, file) = fixture();
     let mut cursor = position(&rows, scenario, events[9], Some(1));
     let flow = verify_flow(&rows, &mut cursor, scenario, &plan, &source, &file).unwrap();
-    let mut prior = history(&rows);
+    let mut prior = history(&rows, scenario);
     let mut proof = rows[position(&rows, scenario, name, None)].clone();
     proof.remove("scenario");
     prior.verify(&proof, &flow, &plan, scenario).unwrap();
@@ -274,7 +277,7 @@ fn executable_relro_rejects_a_forged_scalar_result_or_pending_invocation() {
     string(&mut rows[reply], "frame_after_hex", &frame_hex(&frame));
     assert!(verify(&rows).err().unwrap().contains("result_bits"));
 
-    let prior = history(&rows);
+    let prior = history(&rows, scenario);
     let mut proof = rows[position(&rows, scenario, name, None)].clone();
     proof.remove("scenario");
     let pending = |flow: &flow| prior.verify(&proof, flow, &plan, scenario);

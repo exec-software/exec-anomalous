@@ -24,6 +24,7 @@ enum retirement {
     primary_uncertain,
     primary_only,
     protected_caller,
+    protected_interpreter,
 }
 
 fn with_overlay(
@@ -104,7 +105,31 @@ fn with_overlay(
             primary
                 .verify_hardware_use(caller, candidate, allocator, memory)
                 .unwrap();
-            if matches!(terminal, retirement::protected_caller) {
+            if matches!(terminal, retirement::protected_interpreter) {
+                let main = caller.observe_caller_readonly(caller_pair, memory).unwrap();
+                let mut paths = caller
+                    .observe_interpreter_readonly(interpreter, memory)
+                    .unwrap();
+                for path in &mut paths[..2] {
+                    assert_eq!(path[3] & writable, 0);
+                    path[3] |= writable;
+                }
+                assert_eq!(
+                    caller.withdraw_interpreter_readonly(interpreter, memory),
+                    Ok(paths)
+                );
+                assert_eq!(
+                    caller.observe_caller_readonly(caller_pair, memory),
+                    Ok(main)
+                );
+                primary
+                    .verify_hardware_use(caller, candidate, allocator, memory)
+                    .unwrap();
+            }
+            if matches!(
+                terminal,
+                retirement::protected_caller | retirement::protected_interpreter
+            ) {
                 // Mirror real retirement. Restore the caller after removing
                 // the anonymous edge and before detaching the primary.
                 let mut paths = caller.observe_caller_readonly(caller_pair, memory).unwrap();
@@ -516,6 +541,206 @@ fn caller_readonly_uncertain_store_blocks_even_unrelated_graft_access_until_with
                     }
                 },
             );
+        }
+    }
+}
+
+#[test]
+fn interpreter_readonly_preserves_the_previous_two_reductions_and_both_grafts() {
+    with_overlay(
+        retirement::protected_interpreter,
+        |caller, candidate, allocator, memory, primary, overlay, anon| {
+            // SAFETY: The whole composition stays owned by the isolated RAM fixture.
+            unsafe {
+                let private = primary
+                    .protect_readonly(caller, candidate, overlay, anon, allocator, memory, base)
+                    .unwrap();
+                let main = caller.protect_caller_readonly(caller_pair, memory).unwrap();
+                let before = caller
+                    .observe_interpreter_readonly(interpreter, memory)
+                    .unwrap();
+                let table = paging::entry_address(before[0][2]);
+                let first = paging::indexes(interpreter).table;
+                memory.set(table, first, before[0][3] | dirty | accessed);
+                let paths = caller
+                    .protect_interpreter_readonly(interpreter, memory)
+                    .unwrap();
+                assert_eq!(
+                    caller.observe_caller_readonly(caller_pair, memory),
+                    Ok(main)
+                );
+                let held = view(caller, primary, candidate, anon);
+                assert_eq!(
+                    overlay.observe_private_write(held, allocator, memory, base),
+                    Ok(private)
+                );
+                for (index, bits) in [
+                    (0, dirty),
+                    (1, dirty),
+                    (1, writable),
+                    (2, writable),
+                    (3, page_size),
+                ] {
+                    let entry = paths[index][3];
+                    memory.set(table, first + index, entry ^ bits);
+                    assert!(overlay.verify_selection(held, memory).is_err());
+                    assert!(
+                        overlay
+                            .preflight_user_copy(
+                                held,
+                                memory,
+                                copy_origin::suspended_under(independent_root),
+                                copy_direction::from_user,
+                                base,
+                                1
+                            )
+                            .is_err()
+                    );
+                    memory.set(table, first + index, entry);
+                }
+                for current in [false, true] {
+                    memory.active = if current {
+                        caller.root_address().unwrap()
+                    } else {
+                        independent_root
+                    };
+                    for (address, may_write) in [
+                        (caller_pair, false),
+                        (caller_pair + page_size, true),
+                        (interpreter, false),
+                        (interpreter + page_size, false),
+                        (interpreter + 2 * page_size - 1, false),
+                        (interpreter + 2 * page_size, true),
+                        (interpreter + 3 * page_size, true),
+                        (base, false),
+                        (base + 4 * page_size, true),
+                        (zero_base, true),
+                        (sibling, true),
+                    ] {
+                        for direction in [copy_direction::from_user, copy_direction::to_user] {
+                            let origin = if current {
+                                copy_origin::current_caller
+                            } else {
+                                copy_origin::suspended_under(independent_root)
+                            };
+                            let allowed = overlay
+                                .preflight_user_copy(held, memory, origin, direction, address, 2)
+                                .is_ok();
+                            assert_eq!(
+                                allowed,
+                                may_write || direction == copy_direction::from_user
+                            );
+                        }
+                    }
+                }
+                memory.active = independent_root;
+                overlay.verify_selection(held, memory).unwrap();
+            }
+        },
+    );
+}
+
+#[test]
+fn interpreter_readonly_store_failures_fence_every_owner_until_terminal_recovery() {
+    for restoring in [false, true] {
+        for store in 0..2 {
+            for failure in [
+                store_failure::before,
+                store_failure::after,
+                store_failure::readback,
+            ] {
+                with_overlay(
+                    retirement::protected_caller,
+                    |caller, candidate, allocator, memory, primary, overlay, anon| {
+                        // SAFETY: Fault injection is limited to simulated, inactive tables.
+                        unsafe {
+                            primary
+                                .protect_readonly(
+                                    caller, candidate, overlay, anon, allocator, memory, base,
+                                )
+                                .unwrap();
+                            let main = caller.protect_caller_readonly(caller_pair, memory).unwrap();
+                            let before = caller
+                                .observe_interpreter_readonly(interpreter, memory)
+                                .unwrap();
+                            if restoring {
+                                caller
+                                    .protect_interpreter_readonly(interpreter, memory)
+                                    .unwrap();
+                            }
+                            let index = memory.writes + store;
+                            let mut fault = fail_store {
+                                memory,
+                                index,
+                                failure,
+                            };
+                            let result = if restoring {
+                                caller.withdraw_interpreter_readonly(interpreter, &mut fault)
+                            } else {
+                                caller.protect_interpreter_readonly(interpreter, &mut fault)
+                            };
+                            assert!(result.is_err());
+                            assert_eq!(memory.writes, index + 1);
+                            let completed =
+                                store + usize::from(!matches!(failure, store_failure::before));
+                            let protected = if restoring { 2 - completed } else { completed };
+                            for (page, path) in before.iter().enumerate() {
+                                let word = memory.get(
+                                    paging::entry_address(path[2]),
+                                    paging::indexes(interpreter + page as u64 * page_size).table,
+                                );
+                                assert_eq!(
+                                    word,
+                                    if page < protected {
+                                        path[3] & !writable
+                                    } else {
+                                        path[3]
+                                    }
+                                );
+                            }
+                            assert!(
+                                caller
+                                    .withdraw_caller_readonly(caller_pair, memory)
+                                    .is_err()
+                            );
+                            let held = view(caller, primary, candidate, anon);
+                            assert!(overlay.verify_selection(held, memory).is_err());
+                            for address in [
+                                caller_pair,
+                                interpreter,
+                                original_base,
+                                base,
+                                zero_base,
+                                sibling,
+                            ] {
+                                assert!(
+                                    overlay
+                                        .preflight_user_copy(
+                                            held,
+                                            memory,
+                                            copy_origin::suspended_under(independent_root),
+                                            copy_direction::from_user,
+                                            address,
+                                            1
+                                        )
+                                        .is_err()
+                                );
+                            }
+                            assert_eq!(
+                                caller.withdraw_interpreter_readonly(interpreter, memory),
+                                Ok(before)
+                            );
+                            assert_eq!(
+                                caller.observe_caller_readonly(caller_pair, memory),
+                                Ok(main)
+                            );
+                            overlay
+                                .verify_selection(view(caller, primary, candidate, anon), memory)
+                                .unwrap();
+                        }
+                    },
+                );
+            }
         }
     }
 }

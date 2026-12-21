@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use core::{arch::asm, cell::UnsafeCell, fmt::Write, ptr};
 
 const boundary_capacity: usize = 32;
-const last_scenario: u64 = 19;
+const last_scenario: u64 = 20;
 const service_report_address: u64 = 0x8010d0;
 static next_service_incarnation: AtomicU64 = AtomicU64::new(1);
 const completion_status: u64 = 0x4c45;
@@ -1241,7 +1241,9 @@ impl runtime {
         let zero_replay = matches!(self.scenario, 12..=last_scenario)
             && self.sequence == 16
             && requested_sequence == 15;
-        if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
+        if self.scenario >= 20 && self.sequence >= relro::interpreter_sequence {
+            self.relro.interpreter.completion_rejections += 1;
+        } else if self.scenario >= 19 && self.sequence >= relro::executable_sequence {
             self.relro.executable.completion_rejections += 1;
         } else if self.scenario >= 18 && self.sequence >= relro::sequence {
             self.relro.private.completion_rejections += 1;
@@ -1532,6 +1534,9 @@ impl runtime {
             }
             if self.scenario >= 19 {
                 self.retire_readonly(relro::target::executable);
+            }
+            if self.scenario >= 20 {
+                self.retire_readonly(relro::target::interpreter);
             }
             if self.scenario >= 15 {
                 self.retire_registrations();
@@ -1867,8 +1872,10 @@ fn initialize(
         ptr::addr_of_mut!((*pointer).fs).write(fs_observation::default());
         ptr::addr_of_mut!((*pointer).tid).write(tid_observation::default());
         ptr::addr_of_mut!((*pointer).head).write(head_observation::default());
-        ptr::addr_of_mut!((*pointer).relro)
-            .write(relro::observations::new(plan.regions[3].virtual_address));
+        ptr::addr_of_mut!((*pointer).relro).write(relro::observations::new(
+            plan.regions[3].virtual_address,
+            plan.regions[7].virtual_address,
+        ));
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).readonly_images), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).execute_bytes), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*pointer).reply_correlations), 0, 1);
@@ -2265,7 +2272,7 @@ fn finish_lifetime(allocator: &mut frame_allocator<'_>, initial: frame_accountin
     state.inspect_execute_terminal(allocator);
     state.inspect_write_terminal(allocator);
     state.inspect_zero_terminal(allocator);
-    state.withdraw_executable_readonly(allocator);
+    state.withdraw_launch_readonly(allocator);
     // SAFETY: Bootstrap continuation proves all tasks and translations are
     // quiescent before runtime leases or the execution alias may be released.
     if state.execution.has_loader_mapping() {
@@ -2689,6 +2696,12 @@ unsafe extern "C" fn x86_64_native_application_gate_dispatch(
             if state.selected == 2 && state.started[2] =>
         {
             reply = state.readonly_stage(relro::target::executable, value);
+            frame
+        }
+        anomalous_veil_protocol::readonly_stage::caller_interpreter_readonly_stage_operation
+            if state.selected == 2 && state.started[2] =>
+        {
+            reply = state.readonly_stage(relro::target::interpreter, value);
             frame
         }
         5 if state.selected == 1 && state.started[1] && state.terminal[0] && state.terminal[2] => {

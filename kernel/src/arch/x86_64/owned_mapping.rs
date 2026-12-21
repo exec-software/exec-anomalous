@@ -118,7 +118,7 @@ pub(super) struct staged_mapping {
             not(feature = "source_mapping_execute_test")
         )
     ))]
-    caller_readonly: Option<caller_readonly::reduction>,
+    caller_readonly: caller_readonly::reductions,
 }
 
 /// Checked geometry borrowed from a live owner, still not a dereference grant.
@@ -186,7 +186,7 @@ impl staged_mapping {
                     not(feature = "source_mapping_execute_test")
                 )
             ))]
-            caller_readonly: None,
+            caller_readonly: caller_readonly::reductions::default(),
         }
     }
 
@@ -423,7 +423,7 @@ impl staged_mapping {
                 not(feature = "source_mapping_execute_test")
             )
         ))]
-        if self.caller_readonly.is_some_and(|state| state.uncertain) {
+        if !self.caller_readonly.ready() {
             return false;
         }
         self.stage == stage::ready
@@ -593,7 +593,7 @@ impl staged_mapping {
                 not(feature = "source_mapping_execute_test")
             )
         ))]
-        if self.caller_readonly.is_some() {
+        if !self.caller_readonly.is_none() {
             return Err(mapping_error::not_ready);
         }
         self.check_bindings(allocator)?;
@@ -856,11 +856,7 @@ impl staged_mapping {
                         not(feature = "source_mapping_execute_test")
                     )
                 ))]
-                if let Some(state) = self.caller_readonly
-                    && state.base == address
-                {
-                    return state.expected(planned);
-                }
+                let planned = self.caller_readonly.expected(address, planned)?;
                 return Ok(planned);
             }
         }

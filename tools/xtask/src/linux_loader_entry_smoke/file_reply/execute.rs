@@ -41,7 +41,7 @@ pub(super) fn verify_boundary(
     if (plan[72]..plan[73]).contains(&instruction) {
         return verify_boundary_hardware(record, plan, source);
     }
-    // This alternative is used only after the execute reply in scenarios 8/9/10.
+    // The interpreter may run code from libc after its execute reply.
     // Its execute event and sealed reply are mandatory in the exact transcript.
     let returned = required_number(record, events[9], "instruction_pointer")?;
     let stack = required_number(record, events[9], "stack_pointer")?;
