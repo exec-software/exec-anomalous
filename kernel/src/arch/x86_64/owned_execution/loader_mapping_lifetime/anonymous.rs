@@ -2,7 +2,9 @@
 
 use super::execute::execute_controls_valid;
 use super::*;
-use crate::arch::x86_64::linux_loader_reply::{frame_words, returned_frame};
+use crate::arch::x86_64::linux_loader_reply::{
+    echo_last_call, follows_mapping, frame_words, returned_frame,
+};
 use crate::arch::x86_64::owned_mapping::pdpt_graft::anonymous::{
     anonymous_graft, copy_origin, owners,
 };
@@ -26,12 +28,11 @@ const executable_sequence: u64 = protection_sequence + 1;
 const interpreter_sequence: u64 = executable_sequence + 1;
 const stack_output_sequence: u64 = interpreter_sequence + 1;
 // Keep each build's retained mapping window bounded by its final held call.
-const retirement_sequence: u64 = stack_output_sequence
-    + if cfg!(feature = "linux_loader_echo_test") {
-        7
-    } else {
-        1
-    };
+const retirement_sequence: u64 = if cfg!(feature = "linux_loader_echo_test") {
+    echo_last_call
+} else {
+    stack_output_sequence + 1
+};
 
 mod readonly;
 pub(in crate::arch::x86_64) use readonly::{
@@ -395,7 +396,6 @@ impl owned_execution_group<3> {
         let slot = self.loader_mapping.as_ref().ok_or(native_status::denied)?;
         let state = slot.anonymous.as_ref().ok_or(native_status::denied)?;
         let correlation = context.authorization.correlation_words();
-        let dispatch_delta = 2 * steps - 1;
         if !slot.attached_to(
             context.authorization.caller(),
             caller,
@@ -404,14 +404,17 @@ impl owned_execution_group<3> {
             || slot.binding != context.binding
             || slot.incarnation != context.incarnation
             || !slot.resume_committed()
-            || state.correlation[..2] != correlation[..2]
-            || state.correlation[3].checked_add(dispatch_delta) != Some(correlation[2])
-            || correlation[2].checked_add(1) != Some(correlation[3])
+            || !follows_mapping(state.correlation, correlation, steps)
             || allocator.accounting() != slot.newest().unwrap().live
-            || slot.heap.as_ref().is_some_and(|heap| {
-                context.sequence != loader_heap_sequence + 1
-                    || !ordered(heap.correlation, correlation)
-            })
+            || match &slot.heap {
+                Some(heap) => !context
+                    .sequence
+                    .checked_sub(loader_heap_sequence)
+                    .is_some_and(|distance| {
+                        follows_mapping(heap.correlation, correlation, distance)
+                    }),
+                None => context.sequence > loader_heap_sequence,
+            }
         {
             return Err(native_status::denied);
         }

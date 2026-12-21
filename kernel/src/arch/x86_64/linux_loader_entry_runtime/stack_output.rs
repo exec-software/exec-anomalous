@@ -1,4 +1,4 @@
-//! Delayed 16-byte outputs to the suspended caller's original stack.
+//! Delayed fixed-width outputs to the suspended caller's original stack.
 //! The veil supplies the Linux encoding. Every effect has its own sealed
 //! request, before-image and journal on the native copy path.
 
@@ -12,23 +12,43 @@ pub(super) const clock_sequence: u64 = sequence + 2;
 const repeated_sequence: u64 = clock_sequence + 1;
 pub(super) const repeat_initial_sequence: u64 = repeated_sequence + 1;
 pub(super) const unchanged_sequence: u64 = repeat_initial_sequence + 1;
-const width: usize = 16;
+pub(super) const stat_sequence: u64 = anonymous_reply::heap_sequence + 1;
+const max_width: usize = 144;
+pub(super) const delivery_count: usize = if echo_profile { target::all.len() } else { 1 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum target {
     limits,
     clock,
     repeated_clock,
+    stdout_stat,
 }
 
 impl target {
-    const all: [Self; 3] = [Self::limits, Self::clock, Self::repeated_clock];
+    const all: [Self; 4] = [
+        Self::limits,
+        Self::clock,
+        Self::repeated_clock,
+        Self::stdout_stat,
+    ];
+
+    const fn width(self) -> usize {
+        match self {
+            Self::limits | Self::clock | Self::repeated_clock => 16,
+            Self::stdout_stat => max_width,
+        }
+    }
+
+    const fn is_clock(self) -> bool {
+        matches!(self, Self::clock | Self::repeated_clock)
+    }
 
     pub(super) fn at(scenario: u64, number: u64) -> Option<Self> {
         match number {
             sequence if scenario >= stack_scenario => Some(Self::limits),
             clock_sequence if echo_profile && scenario >= 23 => Some(Self::clock),
             repeated_sequence if echo_profile && scenario >= 24 => Some(Self::repeated_clock),
+            stat_sequence if echo_profile && scenario >= 28 => Some(Self::stdout_stat),
             _ => None,
         }
     }
@@ -46,6 +66,7 @@ impl target {
             Self::limits => sequence,
             Self::clock => clock_sequence,
             Self::repeated_clock => repeated_sequence,
+            Self::stdout_stat => stat_sequence,
         }
     }
 
@@ -96,7 +117,7 @@ impl scalar {
 
 struct held_output {
     address: u64,
-    before: [u8; width],
+    before: [u8; max_width],
     request: [u8; 80],
     report: [u8; 80],
     correlation: [u64; 4],
@@ -127,7 +148,7 @@ struct clock_sample {
 pub(super) struct observation {
     base: u64,
     bytes: u64,
-    outputs: [journal; 3],
+    outputs: [journal; target::all.len()],
 }
 
 impl observation {
@@ -220,7 +241,7 @@ impl runtime {
         match which {
             target::clock => self.startup_scalar_successor(),
             target::repeated_clock => self.output_successor(target::clock),
-            target::limits => false,
+            target::limits | target::stdout_stat => false,
         }
     }
 
@@ -235,6 +256,7 @@ impl runtime {
     fn output_predecessor(&self, which: target) -> bool {
         match which {
             target::limits => self.readonly_successor(relro::target::interpreter),
+            target::stdout_stat => self.heap_successor(),
             target::clock | target::repeated_clock => {
                 self.clock_predecessor(which) && self.sample_bound(which)
             }
@@ -253,7 +275,8 @@ impl runtime {
                 held.request == self.request
                     && held.correlation == self.reply_correlations[which.position()]
                     && (self.deliveries[candidate].probe_length != 0
-                        || (value.data == held.address && value.register_10 == width as u64))
+                        || (value.data == held.address
+                            && value.register_10 == which.width() as u64))
             })
     }
 
@@ -269,10 +292,11 @@ impl runtime {
         {
             return false;
         }
+        let width = which.width();
         let frame = &self.boundaries[which.position()];
         let address = match which {
             target::limits => frame.arguments[3],
-            target::clock | target::repeated_clock => frame.arguments[1],
+            target::clock | target::repeated_clock | target::stdout_stat => frame.arguments[1],
         };
         if !stack_output_address(
             self.stack_output.base,
@@ -288,7 +312,7 @@ impl runtime {
         if !closed_report_valid(&report, self.scenario, self.sequence, self.last_committed) {
             return false;
         }
-        let mut before = [0; width];
+        let mut before = [0; max_width];
         if self
             .execution
             .copy_from_suspended_caller(
@@ -297,7 +321,7 @@ impl runtime {
                 &self.scheduler,
                 self.pending.as_ref().unwrap(),
                 address,
-                &mut before,
+                &mut before[..width],
             )
             .is_err()
         {
@@ -335,7 +359,7 @@ impl runtime {
             && delivery.sequence == which.number()
             && delivery.address == address
             && delivery.length == width
-            && delivery.before[..width] == before
+            && delivery.before[..width] == before[..width]
             && self.stage_bytes[..width] == delivery.bytes[..width]
             && delivery.stage_rejections == 8
             && delivery.completion_rejections == 4
@@ -343,6 +367,7 @@ impl runtime {
 
     fn output_committed(&self, which: target) -> bool {
         let position = which.position();
+        let width = which.width();
         let journal = self.stack_output.journal(which);
         let delivery = &self.deliveries[which.delivery()];
         let Some(held) = journal.held.as_ref() else {
@@ -356,7 +381,7 @@ impl runtime {
             && delivery.address == held.address
             && delivery.length == width
             && delivery.source_reads == 0
-            && delivery.before[..width] == held.before
+            && delivery.before[..width] == held.before[..width]
             && delivery.after[..width] == delivery.bytes[..width]
             && self.path_copies[position].is_clear()
             && self.boundaries[position].result_bits == 0
@@ -370,7 +395,11 @@ impl runtime {
             let journal = self.stack_output.journal(which);
             if target::at(self.scenario, which.number()).is_some() {
                 self.output_committed(which)
-                    && (which == target::limits || self.sample_bound(which))
+                    && if which.is_clock() {
+                        self.sample_bound(which)
+                    } else {
+                        journal.sample.is_none() && journal.clock_rejections == 0
+                    }
             } else {
                 journal.held.is_none()
                     && journal.early_rejections == 0
@@ -400,9 +429,16 @@ impl runtime {
         self.output_successor(target::limits) && self.stage_bytes.iter().all(|byte| *byte == 0)
     }
 
+    pub(super) fn stat_successor(&self) -> bool {
+        target::at(self.scenario, self.last_committed) == Some(target::stdout_stat)
+            && self.heap.committed
+            && self.output_successor(target::stdout_stat)
+            && self.stage_bytes.iter().all(|byte| *byte == 0)
+    }
+
     pub(super) fn clock_successor(&self) -> bool {
         target::at(self.scenario, self.last_committed).is_some_and(|which| {
-            which != target::limits
+            which.is_clock()
                 && self.output_successor(which)
                 && self.sample_bound(which)
                 && self.stage_bytes.iter().all(|byte| *byte == 0)
@@ -460,15 +496,22 @@ impl runtime {
     }
 }
 
-pub(super) fn emit(state: &runtime, serial: &mut serial_port) {
-    for which in target::all {
+pub(super) fn emit_startup(state: &runtime, serial: &mut serial_port) {
+    for which in [target::limits, target::clock, target::repeated_clock] {
         if target::at(state.scenario, which.number()).is_some() {
             emit_output(state, serial, which);
         }
     }
 }
 
+pub(super) fn emit_stat(state: &runtime, serial: &mut serial_port) {
+    if let Some(which) = target::at(state.scenario, stat_sequence) {
+        emit_output(state, serial, which);
+    }
+}
+
 fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
+    let width = which.width();
     let evidence = &state.stack_output;
     let position = which.position();
     let journal = evidence.journal(which);
@@ -482,6 +525,7 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         r#"{{"schema":1,"event":"kernel.linux_loader_entry_test.{}","level":"info","scenario":{},"sequence":{},"next_sequence":{},"address":{},"length":{},"stack_base":{},"stack_bytes":{},"stage_token":{},"result_bits":{},"early_rejections":{},"stage_rejections":{},"completion_rejections":{}"#,
         match which {
             target::limits => "stack_limit",
+            target::stdout_stat => "stdout_stat",
             target::clock | target::repeated_clock => "monotonic_clock",
         },
         state.scenario,
@@ -497,7 +541,7 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
         delivery.stage_rejections,
         delivery.completion_rejections
     );
-    if which != target::limits {
+    if which.is_clock() {
         let sample = journal
             .sample
             .as_ref()
@@ -508,7 +552,7 @@ fn emit_output(state: &runtime, serial: &mut serial_port, which: target) {
             sample.tick, sample.elapsed_ns, journal.clock_rejections
         );
     }
-    emit_field(serial, "before_hex", &held.before);
+    emit_field(serial, "before_hex", &held.before[..width]);
     emit_field(serial, "stage_bytes_hex", &delivery.bytes[..width]);
     emit_field(serial, "after_hex", &delivery.after[..width]);
     emit_field(serial, "request_hex", &held.request);

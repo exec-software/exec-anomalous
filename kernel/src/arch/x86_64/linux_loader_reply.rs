@@ -11,6 +11,23 @@ use crate::time::{boot_timebase, monotonic_instant};
 const max_synchronous_entries: u64 = 10_000;
 const max_consecutive_timer_entries: u64 = 10_000;
 
+/// Both the retained mapping and the observation array must cover the
+/// final held invocation, including transitions after the heap was granted.
+pub(super) const echo_last_call: u64 = 33;
+
+/// The scheduler advances one dispatch for each side of each sealed call.
+/// Account for intervening replies without relaxing identity or generation.
+pub(super) fn follows_mapping(previous: [u64; 4], next: [u64; 4], steps: u64) -> bool {
+    previous[..2] == next[..2]
+        && previous[2].checked_add(1) == Some(previous[3])
+        && steps
+            .checked_mul(2)
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|delta| previous[3].checked_add(delta))
+            == Some(next[2])
+        && next[2].checked_add(1) == Some(next[3])
+}
+
 /// Elapsed boot time at the resolution of the delivered PIT interrupts.
 /// Keep the fractional period until the final division to avoid cumulative drift.
 pub(super) fn elapsed_nanoseconds(instant: monotonic_instant) -> Option<u64> {
@@ -202,6 +219,49 @@ mod tests {
         assert!(!stack_output_address(base, bytes, base, base + 8, u64::MAX));
         assert!(!stack_output_address(base, u64::MAX, base, base + 8, 16));
         assert!(!stack_output_address(base, bytes, u64::MAX - 7, 0, 16));
+    }
+
+    #[test]
+    fn retained_mapping_tracks_the_exact_number_of_completed_calls() {
+        let mapping = [8, 0, 61, 62];
+        let next = [8, 0, 63, 64];
+        let later = [8, 0, 65, 66];
+        assert!(follows_mapping(mapping, next, 1));
+        assert!(follows_mapping(mapping, later, 2));
+        assert!(!follows_mapping(mapping, next, 2));
+        for steps in [0, 1, 3, u64::MAX] {
+            assert!(!follows_mapping(mapping, later, steps));
+        }
+        for index in 0..4 {
+            let mut changed = later;
+            changed[index] ^= 1;
+            assert!(!follows_mapping(mapping, changed, 2));
+            let mut changed = mapping;
+            changed[index] ^= 1;
+            assert!(!follows_mapping(changed, later, 2));
+        }
+        assert!(!follows_mapping(
+            [8, 0, u64::MAX - 1, u64::MAX],
+            [8, 0, 0, 1],
+            1
+        ));
+    }
+
+    #[test]
+    fn longer_stack_output_must_fit_in_full_above_the_return_address() {
+        let base = 0x7fff_0000_0000;
+        let bytes = 65536;
+        let last = base + bytes - 144;
+        let valid = |rsp, address| stack_output_address(base, bytes, rsp, address, 144);
+        assert!(valid(0x7fff_0000_fae8, 0x7fff_0000_faf0));
+        assert!(valid(base, base + 8));
+        assert!(valid(last - 8, last));
+        assert!(!valid(last - 7, last + 1));
+        assert!(!valid(last - 8, last - 8));
+        assert!(!valid(base - 8, base));
+        // The smaller time reply would fit in this tail.
+        assert!(stack_output_address(base, bytes, last, last + 8, 16));
+        assert!(!valid(last, last + 8));
     }
 
     #[test]
