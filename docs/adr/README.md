@@ -202,3 +202,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0196 — Renew native Antimatter sessions and manage chats](0196-renew-native-antimatter-sessions.md) — Keep a continuous guest window and verify keyboard creation and renaming through Matrix.
 - [0197 — Page native Antimatter conversation history](0197-page-native-antimatter-history.md) — Keep 25 independent conversation documents on one encrypted guest volume and select them from the guest keyboard.
 - [0198 — Continue a native Antimatter conversation across pages](0198-continue-native-antimatter-threads.md) — Carry a selected chat's recent messages and draft onto a fresh higher page while preserving the source.
+- [0199 — Stream the Threshold kernel through a fixed BIOS buffer](0199-stream-threshold-kernel.md) — Check destination RAM, reuse one 32 KiB buffer and verify the assembled image before handoff.
