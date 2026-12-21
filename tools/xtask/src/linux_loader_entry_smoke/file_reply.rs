@@ -19,6 +19,7 @@ mod retained_reply;
 mod robust_list;
 mod rseq;
 mod stack_limit;
+mod stack_output;
 mod tid;
 mod tls;
 mod write;
@@ -26,7 +27,7 @@ mod zero;
 
 const boundary_limit: usize = 32;
 const stack_scenario: u64 = 21;
-const last_scenario: u64 = 22;
+const last_scenario: u64 = 23;
 const line_limit: usize = 32768;
 const library_prefix: &[u8] = b"/lib/x86_64-linux-gnu";
 const library_path: &[u8] = b"/lib/x86_64-linux-gnu/libc.so.6";
@@ -375,7 +376,7 @@ fn verify_for(
 ) -> Result<run_evidence, String> {
     let (bytes, count) = match profile {
         program_profile::true_program => (transcript_byte_limit, 1040),
-        program_profile::echo => (192 * 1024, 162),
+        program_profile::echo => (288 * 1024, 243),
     };
     check(
         transcript.len() <= bytes,
@@ -531,7 +532,13 @@ fn verify_mapping_extensions(
                 let retirement = take(process_exit::event)?;
                 process_exit::verify(&retirement, &limits, flow)?;
             }
-            program_profile::echo => echo::verify_chain(flow, &limits, scenario)?,
+            program_profile::echo => {
+                echo::verify_chain(flow, &limits, scenario)?;
+                if scenario >= 23 {
+                    let clock = take(echo::clock_event)?;
+                    echo::verify_clock(&clock, flow, plan, scenario)?;
+                }
+            }
         }
     }
     Ok(())
@@ -1471,7 +1478,8 @@ fn verify_passed(
         + u64::from(scenario >= 19)
         + u64::from(scenario >= 20)
         + u64::from(scenario >= stack_scenario)
-        + u64::from(scenario >= 22);
+        + u64::from(scenario >= 22)
+        + u64::from(scenario >= 23);
     let requests = raw - u64::from(unknown_scenario(scenario));
     let completions = raw - u64::from(!matches!(scenario, 0 | 8..=last_scenario));
     // Three startup/peer gates; one op16 per fetched invocation; one op20 per
@@ -1506,8 +1514,9 @@ fn verify_passed(
     // Each RELRO reply adds a recheck, three stage calls and two refused completions.
     // The stack-limit query adds its own recheck, one early refusal and a
     // nine-stage/four-refusal journal without another file delivery or read.
-    // Each echo scalar adds a context recheck and the normal request,
-    // completion and context gates. It cannot add a delivery or a copy.
+    // The scalar error adds only its recheck and ordinary request, completion
+    // and context gates. The clock adds four sample calls and a second
+    // 14-call output journal, again without another file delivery.
     let metadata_probes = 2 * flow
         .deliveries
         .iter()
@@ -1536,7 +1545,8 @@ fn verify_passed(
         + 5 * u64::from(scenario >= 18)
         + 5 * u64::from(scenario >= 19)
         + 5 * u64::from(scenario >= 20)
-        + 14 * u64::from(scenario >= 21);
+        + 14 * u64::from(scenario >= stack_scenario)
+        + 18 * u64::from(scenario >= 23);
     let numbers = [
         ("raw_calls", raw),
         ("caller_returns", raw - 1),

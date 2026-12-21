@@ -6,7 +6,8 @@ use zero::words;
 const scenario: u64 = 21;
 const output: u64 = 0x7fff_0000_fa90;
 
-fn verify_first(
+fn verify_prefix(
+    last: u64,
     transcript: &str,
     plan: &[u64; plan_word_count],
     source: &[u8],
@@ -19,7 +20,7 @@ fn verify_first(
         file,
         faults,
         program_profile::echo,
-        scenario..scenario + 1,
+        scenario..last + 1,
     )
 }
 
@@ -141,7 +142,7 @@ fn fixture() -> (
 fn echo_requires_the_standalone_profile_and_a_held_getrandom() {
     let (rows, plan, source, file) = fixture();
     let verify =
-        |rows: &[structured_record]| verify_first(&transcript(rows), &plan, &source, &file);
+        |rows: &[structured_record]| verify_prefix(21, &transcript(rows), &plan, &source, &file);
     assert_eq!(rows.len(), 84);
     verify(&rows).unwrap();
     assert!(super::verify(&transcript(&rows), &plan, &source, &file, faults).is_err());
@@ -195,7 +196,7 @@ fn echo_rejects_coordinated_register_and_suspended_frame_edits() {
         if !key.is_empty() {
             number(&mut bad[at], key, frame[index]);
         }
-        let error = verify_first(&transcript(&bad), &plan, &source, &file)
+        let error = verify_prefix(21, &transcript(&bad), &plan, &source, &file)
             .err()
             .unwrap();
         assert!(
@@ -205,29 +206,40 @@ fn echo_rejects_coordinated_register_and_suspended_frame_edits() {
     }
 }
 
-fn clock_fixture() -> (
-    Vec<structured_record>,
-    [u64; plan_word_count],
-    Vec<u8>,
-    Vec<u8>,
-) {
-    let (mut rows, plan, source, file) = fixture();
-    let mut second = rseq_tests::extend_lane(&rows, 22, 27, 4, 43);
-    for row in &mut second {
+pub(super) fn extend_echo(
+    rows: &[structured_record],
+    next_lane: u64,
+    pending: u64,
+    calls: u64,
+    queries: u64,
+) -> Vec<structured_record> {
+    let mut lane = rseq_tests::extend_lane(rows, next_lane, pending, calls, queries);
+    for row in &mut lane {
         let name = event(row).unwrap().to_string();
         if name == stack_limit::event {
             let mut report = words::<10>(row, &name, "service_before_hex").unwrap();
-            report[1] = 22;
+            report[1] = next_lane;
             string(row, "service_before_hex", &word_hex(&report));
         }
         for (key, value) in row.iter_mut() {
             if key.ends_with("correlation_hex")
                 && let json_scalar::string(text) = value
             {
-                text.replace_range(..16, &word_hex(&[2]));
+                text.replace_range(..16, &word_hex(&[next_lane - 20]));
             }
         }
     }
+    lane
+}
+
+pub(super) fn clock_fixture() -> (
+    Vec<structured_record>,
+    [u64; plan_word_count],
+    Vec<u8>,
+    Vec<u8>,
+) {
+    let (mut rows, plan, source, file) = fixture();
+    let mut second = extend_echo(&rows, 22, 27, 4, 43);
     let at = position(&second, 22, events[9], Some(26));
     let mut end = Vec::new();
     operation(&mut end, 22, 26, 318, [0; 6], (-38i64) as u64, true, None);
@@ -280,7 +292,7 @@ fn clock_fixture() -> (
 fn echo_requires_a_committed_unavailable_result_before_the_monotonic_clock() {
     let (rows, plan, source, file) = clock_fixture();
     let verify =
-        |rows: &[structured_record]| verify_echo(&transcript(rows), &plan, &source, &file, faults);
+        |rows: &[structured_record]| verify_prefix(22, &transcript(rows), &plan, &source, &file);
     assert_eq!(rows.len(), 162);
     verify(&rows).unwrap();
     assert!(verify(&rows[..84]).is_err());
