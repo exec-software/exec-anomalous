@@ -217,10 +217,8 @@ impl anonymous_graft {
             let table = candidate
                 .table_address(index)
                 .map_err(graft_error::mapping)?;
-            for slot in 0..entries_per_table {
-                let expected = candidate
-                    .expected_entry(index, slot)
-                    .map_err(graft_error::mapping)?;
+            for (slot, baseline) in candidate.expected_table(index).enumerate() {
+                let expected = baseline.map_err(graft_error::mapping)?;
                 let allowed = if self.admitted && expected & present != 0 {
                     match node.level() {
                         table_level::directory => accessed,
