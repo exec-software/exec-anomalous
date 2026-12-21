@@ -8,26 +8,70 @@ pub(super) const plan_word_count: usize = 74;
 pub(super) const source_limit: usize = 512 * 1024;
 pub(super) const program_bias: u64 = 0x4000_0000;
 pub(super) const interpreter_bias: u64 = 0x6000_0000;
-/// Pages the two installed images and the stack map between them. This one
-/// moves when the host's packages do -- 7 for the main image, 58 for the
-/// loader and 16 for the stack as of the re-pin below -- so it is named here
-/// and used by both the live check and the synthetic fixture, rather than
-/// written twice and discovered to disagree by a failing test.
-pub(super) const mapped_page_total: u64 = 81;
+/// The original true fixture and its synthetic verification plans.
+#[cfg(test)]
+pub(super) const mapped_page_total: u64 = program_profile::true_program.page_total();
 pub(super) const stack_start: u64 = 0x7fff_0000_0000;
 pub(super) const stack_end: u64 = stack_start + 65536;
-// The two host binaries this proof reads, pinned so a changed input is
-// reviewed rather than absorbed. They are provisioning, not authority: the
-// proof is inert and executes neither file, and the hashes travel into the
-// recorded evidence so a reader can see exactly which bytes were planned
-// against.
-//
-// Re-pinned 2026-11-09 for Ubuntu's coreutils 9.4-3ubuntu6.3 and libc6
-// 2.39-0ubuntu8.9 on this build host, after `dpkg --verify` reported both
-// files identical to their package manifests. The previous pair dated from
-// before those packages were updated, and the fixture refused -- which is
-// what it is for.
-const program_hash: &str = "8a63c98320173f79e263115e10cefc170155e47d1fd4b5a70e4429d2699cae28";
+// Both coreutils 9.4-3ubuntu6.3 inputs match the Ubuntu package manifest.
+// The interpreter and libc remain at the reviewed 2.39-0ubuntu8.9 versions.
+// A configured path selects a retained copy, never a different guest profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum program_profile {
+    true_program,
+    echo,
+}
+
+struct program_facts {
+    path_variable: &'static str,
+    argv: &'static [&'static str],
+    filename: &'static str,
+    hash: &'static str,
+    veil_feature: &'static str,
+    entry: u64,
+    pages: u64,
+}
+
+impl program_profile {
+    const fn facts(self) -> program_facts {
+        match self {
+            Self::true_program => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_PROGRAM",
+                argv: &["/usr/bin/true"],
+                filename: "true.elf",
+                hash: "8a63c98320173f79e263115e10cefc170155e47d1fd4b5a70e4429d2699cae28",
+                veil_feature: "loader-entry",
+                entry: 0x4000_19f0,
+                pages: 7,
+            },
+            Self::echo => program_facts {
+                path_variable: "ANOMALOUS_LINUX_LOADER_ECHO",
+                argv: &["/usr/bin/echo", "Anomalous"],
+                filename: "echo.elf",
+                hash: "5c63567e30e1e9c99aabecc1b87a3780b3c134e3854de88c4ed48bedab736bf7",
+                veil_feature: "loader-echo",
+                entry: 0x4000_3010,
+                pages: 10,
+            },
+        }
+    }
+
+    fn accepts_hashes(self, program: &str, interpreter: &str) -> bool {
+        program == self.facts().hash && interpreter == interpreter_hash
+    }
+
+    pub(super) const fn page_total(self) -> u64 {
+        self.facts().pages + 58 + 16 // interpreter and fixed stack
+    }
+
+    pub(super) const fn directory(self) -> &'static str {
+        match self {
+            Self::true_program => "linux-loader-entry",
+            Self::echo => "linux-loader-echo",
+        }
+    }
+}
+
 const interpreter_hash: &str = "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da";
 pub(super) const file_source_limit: usize = 8 * 1024 * 1024;
 pub(super) const file_source_grant: u64 = 0x4c45_0002;
@@ -51,6 +95,7 @@ const budget: linux_image::limits = linux_image::limits {
 };
 
 pub(super) struct artifact {
+    profile: program_profile,
     pub(super) object: PathBuf,
     blobs: [Vec<u8>; 3],
     fault: u64,
@@ -78,8 +123,11 @@ fn file_fault_sites(symbols: &str, rx: &[u8]) -> Result<[u64; 2], String> {
     Ok(sites)
 }
 
-pub(super) fn retained_file_faults(root: &Path) -> Result<[u64; 2], String> {
-    let output = root.join("build/linux-loader-entry");
+pub(super) fn retained_file_faults_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<[u64; 2], String> {
+    let output = root.join("build").join(profile.directory());
     let path = output.join("native.elf");
     let native =
         elf_application_artifact::inspect_vessel(root, &path, "anomalous_linux_veil", true)?;
@@ -172,8 +220,11 @@ fn install_file_binding(data: &mut [u8], bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn retained_file_source(root: &Path) -> Result<Vec<u8>, String> {
-    let output = root.join("build/linux-loader-entry");
+pub(super) fn retained_file_source_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<Vec<u8>, String> {
+    let output = root.join("build").join(profile.directory());
     let file = held_bytes(&output.join("file-source.bin"), file_source_limit)?;
     if sha256(&file)? != file_source_hash {
         return Err("retained file source differs from its pinned SHA-256".into());
@@ -260,7 +311,55 @@ fn retained_random(output: &Path) -> Result<[u8; 16], String> {
     Ok(random)
 }
 
-fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<process_plan, String> {
+fn launch_stack(
+    facts: &program_facts,
+    image: linux_startup::image_facts,
+    random: &[u8; 16],
+) -> Result<(Vec<u8>, linux_startup::startup_layout), String> {
+    let auxiliary = [
+        (11, 1000),
+        (12, 1000),
+        (13, 1000),
+        (14, 1000),
+        (23, 0),
+        (17, 100),
+        (16, 0),
+        (26, 0),
+    ]
+    .map(|(kind, value)| linux_startup::auxiliary_entry {
+        kind,
+        value: linux_startup::auxiliary_value::scalar(value),
+    });
+    let argv = facts
+        .argv
+        .iter()
+        .map(|arg| arg.as_bytes())
+        .collect::<Vec<_>>();
+    let context = linux_startup::startup_context {
+        image,
+        stack: linux_startup::stack_range {
+            base: stack_start,
+            end: stack_end,
+        },
+        argv: &argv,
+        envp: &[],
+        auxiliary: &auxiliary,
+        random,
+        execfn: argv[0],
+    };
+    let mut stack = vec![0; (stack_end - stack_start) as usize];
+    let layout = linux_startup::build(&context, &mut stack)
+        .map_err(|error| format!("Linux startup template: {error:?}"))?;
+    Ok((stack, layout))
+}
+
+fn process(
+    profile: program_profile,
+    program: &[u8],
+    interpreter: &[u8],
+    random: &[u8; 16],
+) -> Result<process_plan, String> {
+    let facts = profile.facts();
     let main = linux_image::image::parse(program, budget)
         .and_then(|image| image.plan(program_bias, linux_image::image_role::executable))
         .map_err(|error| format!("main Linux image: {error:?}"))?;
@@ -282,22 +381,14 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     {
         return Err("installed inputs are not the two-image shape this plan assumes".into());
     }
-    // And the measurements, which do move when the host's packages do. The
-    // mismatch is reported with both numbers: a pin that only says "differs"
-    // makes the reviewer rediscover the installed values before they can
-    // judge whether the change is ordinary, which is the opposite of the
-    // explicit review it is asking for.
-    //
-    // Re-pinned 2026-11-09 with the hashes above, and cross-checked against
-    // `readelf` rather than taken from the parser alone: /usr/bin/true enters
-    // at 0x19f0 with 13 program headers and 4 LOADs, and the loader enters at
-    // 0x1f540 with 4 LOADs, both still position-independent.
+    // Independently reviewed with readelf. Keep the original and installed
+    // measurements together in any refusal so changed inputs can be audited.
     let measured: [(&str, u64, u64); 7] = [
         ("main loads", 4, main.loads().count() as u64),
         ("loader loads", 4, loader.loads().count() as u64),
-        ("main mapped pages", 7, main.mapped_pages()),
+        ("main mapped pages", facts.pages, main.mapped_pages()),
         ("loader mapped pages", 58, loader.mapped_pages()),
-        ("main entry", 0x4000_19f0, main.entry().unwrap_or_default()),
+        ("main entry", facts.entry, main.entry().unwrap_or_default()),
         (
             "loader entry",
             0x6001_f540,
@@ -324,36 +415,11 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
             main.phdr_address().unwrap_or_default()
         ));
     }
-    let auxiliary = [
-        (11, 1000),
-        (12, 1000),
-        (13, 1000),
-        (14, 1000),
-        (23, 0),
-        (17, 100),
-        (16, 0),
-        (26, 0),
-    ]
-    .map(|(kind, value)| linux_startup::auxiliary_entry {
-        kind,
-        value: linux_startup::auxiliary_value::scalar(value),
-    });
-    let argv: &[&[u8]] = &[b"/usr/bin/true"];
-    let context = linux_startup::startup_context {
-        image: linux_process::startup_image_facts(main, loader)?,
-        stack: linux_startup::stack_range {
-            base: stack_start,
-            end: stack_end,
-        },
-        argv,
-        envp: &[],
-        auxiliary: &auxiliary,
+    let (stack, layout) = launch_stack(
+        &facts,
+        linux_process::startup_image_facts(main, loader)?,
         random,
-        execfn: argv[0],
-    };
-    let mut stack = vec![0; (stack_end - stack_start) as usize];
-    let layout = linux_startup::build(&context, &mut stack)
-        .map_err(|error| format!("Linux startup template: {error:?}"))?;
+    )?;
     let initial_source_bytes = program
         .len()
         .checked_add(interpreter.len())
@@ -439,7 +505,7 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     for (slot, record) in words[70..74].chunks_exact_mut(2).zip(executable) {
         slot.copy_from_slice(&record);
     }
-    validate_plan(&words, &source)?;
+    validate_plan(&words, &source, profile)?;
     Ok(process_plan {
         words,
         source,
@@ -448,7 +514,11 @@ fn process(program: &[u8], interpreter: &[u8], random: &[u8; 16]) -> Result<proc
     })
 }
 
-fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), String> {
+fn validate_plan(
+    words: &[u64; plan_word_count],
+    source: &[u8],
+    profile: program_profile,
+) -> Result<(), String> {
     let fail = || "inert native plan failed exact bounds/permission validation".to_string();
     if words[0] != plan_magic
         || words[1] != 1
@@ -488,9 +558,10 @@ fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), St
     }
     // Unlike the structural checks around it, the total moves when the host's
     // packages do, so it reports both numbers rather than only refusing.
-    if pages != mapped_page_total {
+    let expected_pages = profile.page_total();
+    if pages != expected_pages {
         return Err(format!(
-            "inert native plan maps {pages} pages, not the pinned {mapped_page_total}; the \
+            "inert native plan maps {pages} pages, not the pinned {expected_pages}; the \
              installed images changed and the profile above needs reviewing with it"
         ));
     }
@@ -541,17 +612,20 @@ fn validate_plan(words: &[u64; plan_word_count], source: &[u8]) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<u8>), String> {
-    let output = root.join("build/linux-loader-entry");
-    let program = held_bytes(&output.join("true.elf"), source_limit)?;
+pub(super) fn retained_plan_for(
+    root: &Path,
+    profile: program_profile,
+) -> Result<([u64; plan_word_count], Vec<u8>), String> {
+    let output = root.join("build").join(profile.directory());
+    let program = held_bytes(&output.join(profile.facts().filename), source_limit)?;
     let interpreter = held_bytes(&output.join("interpreter.elf"), source_limit)?;
-    if sha256(&program)? != program_hash || sha256(&interpreter)? != interpreter_hash {
+    if !profile.accepts_hashes(&sha256(&program)?, &sha256(&interpreter)?) {
         return Err("retained loader input hashes changed".into());
     }
     let random: [u8; 16] = held_bytes(&output.join("random.bin"), 16)?
         .try_into()
         .map_err(|_| "retained random input is not16 bytes")?;
-    let expected = process(&program, &interpreter, &random)?;
+    let expected = process(profile, &program, &interpreter, &random)?;
     let source = held_bytes(&output.join("source.bin"), source_limit)?;
     let encoded = held_bytes(&output.join("plan.bin"), plan_word_count * 8)?;
     let expected_encoded = expected
@@ -579,23 +653,33 @@ pub(super) fn retained_plan(root: &Path) -> Result<([u64; plan_word_count], Vec<
 }
 
 pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, String> {
-    let output = build.join("linux-loader-entry");
+    package_for(root, build, program_profile::true_program)
+}
+
+pub(super) fn package_for(
+    root: &Path,
+    build: &Path,
+    profile: program_profile,
+) -> Result<artifact, String> {
+    let facts = profile.facts();
+    let output = build.join(profile.directory());
     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
     let output = fs::canonicalize(output).map_err(|e| e.to_string())?;
     // Explicit retained inputs keep the same proof reproducible after host
     // package upgrades. Selection never relaxes the reviewed byte identities.
-    let configured_program = env::var_os("ANOMALOUS_LINUX_LOADER_PROGRAM")
+    let configured_program = env::var_os(facts.path_variable)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/true"));
+        .unwrap_or_else(|| PathBuf::from(facts.argv[0]));
     let configured_interpreter = env::var_os("ANOMALOUS_LINUX_LOADER_INTERPRETER")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/lib64/ld-linux-x86-64.so.2"));
     let program = held_bytes(&configured_program, source_limit)?;
     let interpreter = held_bytes(&configured_interpreter, source_limit)?;
-    if sha256(&program)? != program_hash || sha256(&interpreter)? != interpreter_hash {
-        return Err(
-            "configured true/interpreter hashes changed; review new inputs explicitly".into(),
-        );
+    if !profile.accepts_hashes(&sha256(&program)?, &sha256(&interpreter)?) {
+        return Err(format!(
+            "configured {}/interpreter hashes changed; review new inputs explicitly",
+            facts.argv[0]
+        ));
     }
     let configured_file = env::var_os("ANOMALOUS_LINUX_LOADER_LIBC")
         .map(PathBuf::from)
@@ -605,14 +689,14 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         return Err("configured libc hash changed; review new input explicitly".into());
     }
     let random = retained_random(&output)?;
-    let process = process(&program, &interpreter, &random)?;
+    let process = process(profile, &program, &interpreter, &random)?;
     let plan = process
         .words
         .iter()
         .flat_map(|word| word.to_le_bytes())
         .collect::<Vec<_>>();
     for (name, bytes) in [
-        ("true.elf", &program),
+        (facts.filename, &program),
         ("interpreter.elf", &interpreter),
         ("source.bin", &process.source),
         ("stack.bin", &process.stack),
@@ -624,7 +708,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     elf_application_artifact::build_vessel(
         root,
         "anomalous-linux-veil",
-        Some("loader-entry"),
+        Some(facts.veil_feature),
         None,
     )?;
     let native_path = elf_application_artifact::retain_vessel(
@@ -665,6 +749,7 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
     )
     .map_err(|e| e.to_string())?;
     let artifact = artifact {
+        profile,
         object: output.join("payload.o"),
         blobs: [plan, native.rx, native.rw],
         fault: native.fault,
@@ -705,8 +790,10 @@ pub(super) fn package_image(root: &Path, build: &Path) -> Result<artifact, Strin
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    let program_hash = facts.hash;
+    let argv = facts.argv;
     let report = format!(
-        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL03\",\"policy_version\":3,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break and declared absent paths only; no heap or general filesystem authority\",\"policy_namespace_kind\":1,\"policy_absent_path\":\"/etc/ld.so.preload\",\"policy_path_bytes\":18,\"policy_cache_absent_path\":\"/etc/ld.so.cache\",\"policy_cache_path_bytes\":16,\"policy_read_budget\":256,\"initial_rdx\":0,\"argv\":[\"/usr/bin/true\"],\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
+        "{{\"scope\":\"host-generated-inert-native-loader-plan\",\"executed\":false,\"admitted\":false,\"plan_words\":[{numbers}],\"program_sha256\":\"{program_hash}\",\"interpreter_sha256\":\"{interpreter_hash}\",\"source_sha256\":\"{}\",\"plan_sha256\":\"{}\",\"random_sha256\":\"{}\",\"stack_used\":{},\"policy_magic\":\"ANLPOL03\",\"policy_version\":3,\"policy_bytes\":128,\"policy_initial_break\":{},\"policy_sha256\":\"{}\",\"policy_scope\":\"userspace initial break and declared absent paths only; no heap or general filesystem authority\",\"policy_namespace_kind\":1,\"policy_absent_path\":\"/etc/ld.so.preload\",\"policy_path_bytes\":18,\"policy_cache_absent_path\":\"/etc/ld.so.cache\",\"policy_cache_path_bytes\":16,\"policy_read_budget\":256,\"initial_rdx\":0,\"argv\":{argv:?},\"envp\":[],\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"secure\":0,\"clktck\":100,\"hwcap\":0,\"hwcap2\":0,\"identity_policy\":\"explicit unprivileged Linux personality IDs; no host credential inference\",\"clock_policy\":\"personality accounting unit100; no clock syscall supplied\",\"cpu_policy\":\"conservative auxv; guest gates OSXSAVE,FSGSBASE,CET,PKE,PKS off; no vDSO\",\"source_trust\":\"trusted host provisioning; FNV64 is integrity bookkeeping, not authentication\"}}\n",
         sha256(&process.source)?,
         sha256(&artifact.blobs[0])?,
         sha256(&random)?,
@@ -741,7 +828,7 @@ pub(super) fn inspect_image(root: &Path, path: &Path, artifact: &artifact) -> Re
             .ok_or("loader linked native data lacks its policy prefix")?,
         initial_break,
     )?;
-    let file_source = retained_file_source(root)?;
+    let file_source = retained_file_source_for(root, artifact.profile)?;
     if artifact.blobs[2].get(file_binding_offset..) != Some(file_binding(&file_source)?.as_slice())
     {
         return Err("linked file source binding differs from retained provisioning".into());
@@ -843,6 +930,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn program_profiles_cannot_substitute_each_others_images_or_plans() {
+        use program_profile::{echo, true_program};
+        let first = true_program.facts();
+        let second = echo.facts();
+        assert_ne!(true_program.directory(), echo.directory());
+        assert_ne!(first.filename, second.filename);
+        assert_ne!(first.path_variable, second.path_variable);
+        assert_ne!(first.veil_feature, second.veil_feature);
+        for (profile, other) in [(true_program, echo), (echo, true_program)] {
+            let digest = profile.facts().hash;
+            assert!(profile.accepts_hashes(digest, interpreter_hash));
+            assert!(!other.accepts_hashes(digest, interpreter_hash));
+            assert!(!profile.accepts_hashes(digest, file_source_hash));
+            assert!(!profile.accepts_hashes(interpreter_hash, digest));
+        }
+
+        let (mut plan, source) = fixture();
+        assert_eq!(true_program.page_total(), 81);
+        assert_eq!(echo.page_total(), 84);
+        validate_plan(&plan, &source, true_program).unwrap();
+        assert!(validate_plan(&plan, &source, echo).is_err());
+        // Increase the roomy synthetic RX region by three pages.
+        plan[16 + 5 * 3 + 1] += 3;
+        validate_plan(&plan, &source, echo).unwrap();
+        assert!(validate_plan(&plan, &source, true_program).is_err());
+    }
+
+    #[test]
+    fn startup_arguments_and_entry_are_specific_to_the_pinned_program() {
+        use program_profile::{echo, true_program};
+        let cases: [(_, u64, u64, &[&[u8]]); 2] = [
+            (
+                true_program,
+                0x4000_19f0,
+                0x7fff_0000_fea0,
+                &[b"/usr/bin/true"],
+            ),
+            (
+                echo,
+                0x4000_3010,
+                0x7fff_0000_fe90,
+                &[b"/usr/bin/echo", b"Anomalous"],
+            ),
+        ];
+        for (profile, entry, rsp, expected) in cases {
+            let facts = profile.facts();
+            let image = linux_startup::image_facts {
+                program_headers: 0x4000_0040,
+                program_header_entry_size: 56,
+                program_header_count: 13,
+                entry: facts.entry,
+                interpreter_base: Some(interpreter_bias),
+                page_size: 4096,
+            };
+            let (stack, layout) = launch_stack(&facts, image, &[0x35; 16]).unwrap();
+            assert_eq!(layout.stack_pointer, rsp);
+            let bytes = |address: u64| &stack[(address - stack_start) as usize..];
+            let word = |address| u64::from_le_bytes(bytes(address)[..8].try_into().unwrap());
+            let string = |address| bytes(address).split(|b| *b == 0).next().unwrap();
+            assert_eq!(word(rsp), expected.len() as u64);
+            for (i, argument) in expected.iter().enumerate() {
+                assert_eq!(string(word(rsp + 8 + 8 * i as u64)), *argument);
+            }
+            assert_eq!(word(layout.envp_address - 8), 0);
+            assert_eq!(word(layout.envp_address), 0);
+            let aux = layout.auxiliary_address;
+            assert_eq!((word(aux + 80), word(aux + 88)), (9, entry));
+            assert_eq!(word(aux + 112), 31);
+            assert_eq!(string(word(aux + 120)), expected[0]);
+            assert_eq!(bytes(layout.random_address), &[0x35; 16]);
+        }
+    }
+
+    #[test]
     fn file_faults_require_distinct_initialized_exact_ud2_symbols() {
         let symbols = "anomalous_linux_file_stage_fault T 400000 2\nanomalous_linux_file_unknown_fault T 400002 2\n";
         let bytes = [0x0f, 0x0b, 0x0f, 0x0b];
@@ -910,7 +1071,7 @@ mod tests {
     #[test]
     fn plan_rejects_overflow_aliases_permissions_and_uninitialized_entries() {
         let (valid, source) = fixture();
-        validate_plan(&valid, &source).unwrap();
+        validate_plan(&valid, &source, program_profile::true_program).unwrap();
         for (index, value) in [
             (0, 0),
             (1, 2),
@@ -936,13 +1097,13 @@ mod tests {
             let mut changed = valid;
             changed[index] = value;
             assert!(
-                validate_plan(&changed, &source).is_err(),
+                validate_plan(&changed, &source, program_profile::true_program).is_err(),
                 "accepted changed word{index}"
             );
         }
         let mut changed = source.clone();
         changed[0] ^= 1;
-        assert!(validate_plan(&valid, &changed).is_err());
+        assert!(validate_plan(&valid, &changed, program_profile::true_program).is_err());
     }
 
     #[test]

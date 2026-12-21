@@ -7,7 +7,13 @@ use zero::{physical_frame, verify_leases, words};
 pub(super) const event: &str = "kernel.linux_loader_entry_test.executable_relro";
 pub(super) const sequence: u64 = relro::next_sequence;
 pub(super) const next_sequence: u64 = sequence + 1;
-pub(super) const base: u64 = 0x4000_5000;
+pub(super) fn base(profile: program_profile) -> u64 {
+    match profile {
+        program_profile::true_program => 0x4000_5000,
+        program_profile::echo => 0x4000_8000,
+    }
+}
+
 const page: u64 = memory_frame_size;
 const writable: u64 = 1 << 1;
 const accessed: u64 = 1 << 5;
@@ -166,7 +172,7 @@ impl history<'_> {
             scenario,
         )?;
         check(
-            plan[25..28] == [base, 2, 3],
+            plan[25..28] == [base(flow.profile), 2, 3],
             "executable RELRO lies outside the initial two-page RW/NX segment",
         )?;
         check(

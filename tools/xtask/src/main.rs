@@ -870,6 +870,7 @@ const all_kernel_features: &[&str] = &[
     shared_veil_smoke::feature,
     linux_tls_smoke::feature,
     linux_loader_entry_smoke::feature,
+    linux_loader_entry_smoke::echo_feature,
     source_execute_smoke::feature,
     source_write_smoke::feature,
     source_zero_smoke::feature,
@@ -2915,11 +2916,16 @@ fn run() -> Result<(), String> {
         }
         Some("build-linux-loader-entry" | "linux-loader-entry-image") => {
             reject_extra_arguments(arguments)?;
-            linux_loader_entry_smoke::build().map(|_| ())
+            linux_loader_entry_smoke::build(
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
+            .map(|_| ())
         }
         Some("smoke-linux-loader-entry" | "linux-loader-entry-smoke") => {
             reject_extra_arguments(arguments)?;
-            linux_loader_entry_smoke::smoke()
+            linux_loader_entry_smoke::smoke(
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
         }
         Some("verify-linux-loader-entry-log" | "verify-linux-loader-entry-transcript") => {
             let path = arguments
@@ -2931,7 +2937,34 @@ fn run() -> Result<(), String> {
                 &path,
                 linux_loader_entry_smoke::transcript_byte_limit,
             )?;
-            linux_loader_entry_smoke::verify_transcript(&transcript)
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::true_program,
+            )
+        }
+        Some("build-linux-loader-echo" | "linux-loader-echo-image") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::build(linux_loader_entry_artifact::program_profile::echo)
+                .map(|_| ())
+        }
+        Some("smoke-linux-loader-echo" | "linux-loader-echo-smoke") => {
+            reject_extra_arguments(arguments)?;
+            linux_loader_entry_smoke::smoke(linux_loader_entry_artifact::program_profile::echo)
+        }
+        Some("verify-linux-loader-echo-transcript") => {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or("verify-linux-loader-echo-transcript requires one log path")?;
+            reject_extra_arguments(arguments)?;
+            let transcript = read_bounded_optional_utf8_file(
+                &path,
+                linux_loader_entry_smoke::transcript_byte_limit,
+            )?;
+            linux_loader_entry_smoke::verify_transcript(
+                &transcript,
+                linux_loader_entry_artifact::program_profile::echo,
+            )
         }
         Some("linux-tls-inspect") => {
             reject_extra_arguments(arguments)?;
@@ -3764,7 +3797,8 @@ fn build_feature_dependencies<'a>(features: &[&'a str]) -> Vec<&'a str> {
     // Cargo enables the retained-loader machinery for the controlled execute
     // proof. Give payload selectors the same dependency view so lower proof
     // payloads remain excluded even when only the new feature is requested.
-    if expanded.contains(&source_execute_smoke::feature)
+    if (expanded.contains(&source_execute_smoke::feature)
+        || expanded.contains(&linux_loader_entry_smoke::echo_feature))
         && !expanded.contains(&linux_loader_entry_smoke::feature)
     {
         expanded.push(linux_loader_entry_smoke::feature);
@@ -3853,7 +3887,11 @@ fn build_image_with_layout(
     let linux_loader_entry_payload = if source_execute_payload.is_none()
         && linux_loader_entry_smoke::selected(kernel_features)
     {
-        Some(linux_loader_entry_artifact::package_image(&root, &build)?)
+        Some(linux_loader_entry_artifact::package_for(
+            &root,
+            &build,
+            linux_loader_entry_smoke::profile_for(kernel_features),
+        )?)
     } else {
         None
     };
@@ -4315,7 +4353,12 @@ fn build_image_with_layout(
     } else if source_execute_smoke::selected(kernel_features) {
         "source-mapping-execute-test.img"
     } else if linux_loader_entry_smoke::selected(kernel_features) {
-        "linux-loader-entry-test.img"
+        match linux_loader_entry_smoke::profile_for(kernel_features) {
+            linux_loader_entry_artifact::program_profile::true_program => {
+                "linux-loader-entry-test.img"
+            }
+            linux_loader_entry_artifact::program_profile::echo => "linux-loader-echo-test.img",
+        }
     } else if linux_tls_smoke::selected(kernel_features) {
         "linux-tls-test.img"
     } else if shared_veil_smoke::selected(kernel_features) {
@@ -16963,6 +17006,9 @@ Usage:\n\
   cargo xtask source-mapping-execute-image build the controlled retained-source execute image\n\
   cargo xtask source-mapping-execute-smoke prove source RX fetch, write protection and NX neighbours\n\
   cargo xtask verify-source-mapping-execute-transcript LOG verify controlled execute evidence\n\
+  cargo xtask build-linux-loader-echo build the independent Linux echo image\n\
+  cargo xtask smoke-linux-loader-echo boot and verify the pinned echo startup at two RAM sizes\n\
+  cargo xtask verify-linux-loader-echo-transcript LOG verify echo against its retained artifacts\n\
   cargo xtask linux-loader-entry-inspect package the pinned unchanged Linux interpreter startup\n\
   cargo xtask build-linux-loader-entry build the first interpreter service-boundary image\n\
   cargo xtask smoke-linux-loader-entry prove the first unchanged interpreter SYSCALL and retirement\n\
@@ -21029,6 +21075,31 @@ mod tests {
     }
 
     #[test]
+    fn echo_uses_the_loader_without_changing_other_payloads() {
+        use linux_loader_entry_artifact::program_profile;
+        use linux_loader_entry_smoke::{echo_feature, feature, profile_for, selected};
+        let echo = build_feature_dependencies(&[echo_feature]);
+        assert_eq!(echo, [echo_feature, feature]);
+        assert!(selected(&echo));
+        assert_eq!(profile_for(&echo), program_profile::echo);
+        assert_eq!(profile_for(&[feature]), program_profile::true_program);
+        assert_eq!(build_feature_dependencies(&echo), echo);
+        assert!(!linux_tls_smoke::selected(&echo));
+        for higher in [
+            source_execute_smoke::feature,
+            source_write_smoke::feature,
+            source_zero_smoke::feature,
+            "desktop_dev",
+            "fault_test",
+        ] {
+            assert!(
+                !selected(&build_feature_dependencies(&[higher, echo_feature])),
+                "{higher}"
+            );
+        }
+    }
+
+    #[test]
     fn all_feature_link_sets_are_exact_cumulative_terminal_tiers() {
         const older_features: &[&str] = &[
             "smoke_test",
@@ -21102,6 +21173,7 @@ mod tests {
             shared_veil_smoke::feature,
             linux_tls_smoke::feature,
             linux_loader_entry_smoke::feature,
+            linux_loader_entry_smoke::echo_feature,
             source_execute_smoke::feature,
             source_write_smoke::feature,
             source_zero_smoke::feature,

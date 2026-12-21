@@ -3,7 +3,9 @@
 
 use super::*;
 use anomalous_veil_protocol::{
-    loader_relro_policy::{protect_executable, protect_interpreter, protect_readonly},
+    loader_relro_policy::{
+        protect_echo_executable, protect_executable, protect_interpreter, protect_readonly,
+    },
     request_size,
 };
 use zero::{physical_frame, words};
@@ -110,7 +112,7 @@ pub(super) fn verify_reply(
             event: executable_relro::event,
             sequence: executable_relro::sequence,
             next_sequence: executable_relro::next_sequence,
-            base: executable_relro::base,
+            base: executable_relro::base(flow.profile),
             protected_pages: 1,
             pages: 2,
         },
@@ -206,7 +208,10 @@ pub(super) fn verify_reply(
     check(
         match target {
             protection::libc => protect_readonly(request, acknowledged),
-            protection::executable => protect_executable(request, acknowledged),
+            protection::executable => match flow.profile {
+                program_profile::true_program => protect_executable(request, acknowledged),
+                program_profile::echo => protect_echo_executable(request, acknowledged),
+            },
             protection::interpreter => protect_interpreter(request, acknowledged),
         } == Some(proof.base)
             && decode_hex(record, proof.event, "request_hex", request_size)? == request.encode(),
@@ -265,7 +270,7 @@ pub(super) fn verify(
             && pending.number() == 10
             && pending.arguments()
                 == [
-                    0x4000_5000,
+                    executable_relro::base(flow.profile),
                     0x1000,
                     1,
                     0x6003_92e0,

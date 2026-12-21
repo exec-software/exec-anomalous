@@ -8,7 +8,13 @@ use zero::words;
 pub(super) const event: &str = "kernel.linux_loader_entry_test.stack_limit";
 pub(super) const sequence: u64 = interpreter_relro::next_sequence;
 pub(super) const next_sequence: u64 = sequence + 1;
-const address: u64 = 0x7fff_0000_faa0;
+pub(super) fn output_address(profile: program_profile) -> u64 {
+    match profile {
+        program_profile::true_program => 0x7fff_0000_faa0,
+        program_profile::echo => 0x7fff_0000_fa90,
+    }
+}
+
 const length: usize = 16;
 const stack_bytes: u64 = stack_end - stack_start;
 
@@ -16,6 +22,7 @@ fn verify_output(
     record: &structured_record,
     boundary: &structured_record,
     plan: &[u64; plan_word_count],
+    address: u64,
 ) -> Result<(), String> {
     let rsp = required_number(boundary, events[9], "stack_pointer")?;
     check(
@@ -55,6 +62,7 @@ pub(super) fn verify(
     plan: &[u64; plan_word_count],
     scenario: u64,
 ) -> Result<(), String> {
+    let address = output_address(flow.profile);
     let numbers = [
         ("sequence", sequence),
         ("next_sequence", next_sequence),
@@ -113,7 +121,7 @@ pub(super) fn verify(
             && decode_hex(record, event, "request_hex", request_size)? == request.encode(),
         "stack-limit staging packet differs from the captured prlimit64 query",
     )?;
-    verify_output(record, boundary, plan)?;
+    verify_output(record, boundary, plan, address)?;
     check(
         words::<10>(record, event, "service_before_hex")?
             == [

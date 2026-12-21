@@ -84,6 +84,13 @@ linux-loader-entry-image:
 linux-loader-entry-smoke:
 	cargo xtask smoke-linux-loader-entry
 
+.PHONY: linux-loader-echo-image linux-loader-echo-smoke
+linux-loader-echo-image:
+	cargo xtask build-linux-loader-echo
+
+linux-loader-echo-smoke:
+	cargo xtask smoke-linux-loader-echo
+
 .PHONY: linux-tls-inspect linux-tls-image linux-tls-smoke
 linux-tls-inspect:
 	cargo xtask linux-tls-inspect

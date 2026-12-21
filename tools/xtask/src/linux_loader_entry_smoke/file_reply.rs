@@ -1,11 +1,13 @@
-//! Independent physical oracle for twenty-two bounded loader lifetimes.
+//! Independent physical oracle for the original lifetimes and the echo launch.
 //! Path classification and descriptor arithmetic are derived here from the
 //! declared fixture, not from userspace's service implementation or counters.
 
 use super::*;
 use anomalous_veil_protocol::invocation;
+use linux_loader_entry_artifact::program_profile;
 
 mod close;
+mod echo;
 mod executable_relro;
 mod execute;
 mod interpreter_relro;
@@ -260,6 +262,7 @@ fn boundary_invocation(boundary: &structured_record) -> Result<invocation, Strin
 }
 
 struct flow {
+    profile: program_profile,
     replies: Vec<structured_record>,
     boundaries: Vec<structured_record>,
     open_sequence: u64,
@@ -318,6 +321,26 @@ pub(super) fn verify(
     verify_lifetimes(transcript, plan, source, file, faults, last_scenario + 1)
 }
 
+pub(super) fn verify_echo(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+) -> Result<run_evidence, String> {
+    // Select the standalone lifetime out of band. Neither a missing true
+    // prefix nor a transcript-provided flag can switch the program profile.
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::echo,
+        21..22,
+    )
+}
+
 fn verify_lifetimes(
     transcript: &str,
     plan: &[u64; plan_word_count],
@@ -326,14 +349,38 @@ fn verify_lifetimes(
     faults: [u64; 2],
     lifetime_count: u64,
 ) -> Result<run_evidence, String> {
+    verify_for(
+        transcript,
+        plan,
+        source,
+        file,
+        faults,
+        program_profile::true_program,
+        0..lifetime_count,
+    )
+}
+
+fn verify_for(
+    transcript: &str,
+    plan: &[u64; plan_word_count],
+    source: &[u8],
+    file: &[u8],
+    faults: [u64; 2],
+    profile: program_profile,
+    scenarios: std::ops::Range<u64>,
+) -> Result<run_evidence, String> {
+    let (bytes, count) = match profile {
+        program_profile::true_program => (transcript_byte_limit, 1040),
+        program_profile::echo => (128 * 1024, 84),
+    };
     check(
-        transcript.len() <= transcript_byte_limit,
-        "loader transcript exceeds 1128 KiB proof budget",
+        transcript.len() <= bytes,
+        "loader transcript exceeds program byte budget",
     )?;
     let mut records = Vec::new();
     for line in transcript.lines().filter(|line| !line.trim().is_empty()) {
         check(
-            line.len() <= line_limit && records.len() < 1040,
+            line.len() <= line_limit && records.len() < count,
             "file-reply record budget exhausted",
         )?;
         records.push(json_parser::new(line.trim()).parse_record()?);
@@ -353,15 +400,16 @@ fn verify_lifetimes(
     )?;
     let mut cursor = 8;
     let mut incarnations = Vec::new();
-    for scenario in 0..lifetime_count {
+    for scenario in scenarios {
         let ready = next(&records, &mut cursor, events[8], scenario)?;
-        let incarnation = verify_ready(&ready, plan, file)?;
+        let incarnation = verify_ready(&ready, plan, file, profile)?;
         check(
             !incarnations.contains(&incarnation),
             "service incarnation reused across clean lifetimes",
         )?;
         incarnations.push(incarnation);
-        let flow = verify_flow(&records, &mut cursor, scenario, plan, source, file)?;
+        let flow =
+            verify_program_flow(&records, &mut cursor, scenario, plan, source, file, profile)?;
         let full_source = next(&records, &mut cursor, events[17], scenario)?;
         let source_attempts = verify_file_source(&full_source, file)?;
         for delivered in &flow.deliveries {
@@ -474,8 +522,13 @@ fn verify_mapping_extensions(
     if scenario >= 21 {
         let limits = take(stack_limit::event)?;
         stack_limit::verify(&limits, &interpreter, flow, plan, scenario)?;
-        let retirement = take(process_exit::event)?;
-        process_exit::verify(&retirement, &limits, flow)?;
+        match flow.profile {
+            program_profile::true_program => {
+                let retirement = take(process_exit::event)?;
+                process_exit::verify(&retirement, &limits, flow)?;
+            }
+            program_profile::echo => echo::verify_chain(flow, &limits)?,
+        }
     }
     Ok(())
 }
@@ -484,11 +537,19 @@ fn verify_ready(
     record: &structured_record,
     plan: &[u64; plan_word_count],
     file: &[u8],
+    profile: program_profile,
 ) -> Result<u64, String> {
+    if profile == program_profile::echo {
+        check(
+            plan[5] == 0x7fff_0000_fe90 && plan[12] == 0x4000_3010 && plan[15] == 0x4000_a000,
+            "unexpected echo stack, entry or break in retained plan",
+        )?;
+        require_number(record, events[8], "incarnation", 22)?;
+    }
     let numbers = [
         ("tasks", 3),
         ("regions", 9),
-        ("user_pages", linux_loader_entry_artifact::mapped_page_total),
+        ("user_pages", profile.page_total()),
         ("source_bytes", plan[2]),
         ("source_fnv64", plan[3]),
         ("file_source_bytes", file.len() as u64),
@@ -586,15 +647,17 @@ fn verify_mapping_return(boundary: &structured_record) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_flow(
+fn verify_program_flow(
     records: &[structured_record],
     cursor: &mut usize,
     scenario: u64,
     plan: &[u64; plan_word_count],
     source: &[u8],
     file: &[u8],
+    profile: program_profile,
 ) -> Result<flow, String> {
     let mut flow = flow {
+        profile,
         replies: Vec::new(),
         boundaries: Vec::new(),
         open_sequence: 0,
@@ -606,7 +669,9 @@ fn verify_flow(
     for sequence in 1..=boundary_limit as u64 {
         let boundary = next(records, cursor, events[9], scenario)?;
         let returned = boolean(&boundary, events[9], "returned_to_caller")?;
-        let exited = scenario == 21 && sequence == stack_limit::next_sequence;
+        let exited = profile == program_profile::true_program
+            && scenario == 21
+            && sequence == stack_limit::next_sequence;
         require_bool(&boundary, events[9], "linux_exit_observed", exited)?;
         boundary_header(
             &boundary,
@@ -775,6 +840,9 @@ fn verify_flow(
                 before == after,
                 "terminal operation changed its suspended caller frame",
             )?;
+            if profile == program_profile::echo {
+                echo::verify_stop(&boundary, &before)?;
+            }
             if scenario >= 12 {
                 require_number(&terminal, events[16], "copy_bytes", 0)?;
             }
@@ -816,8 +884,6 @@ fn verify_flow(
                     copied.is_empty(),
                     "post-mapping observation processed a pathname before retirement",
                 )?;
-                // Earlier stops preserve the pending call. Only scenario 21
-                // consumes the final frame as an exit without returning to it.
             } else {
                 let delivered = flow
                     .deliveries
@@ -1496,6 +1562,25 @@ mod tests {
     const library_mmap_pages: u64 = super::library_mmap_length.div_ceil(4096);
 
     use super::*;
+
+    fn verify_flow(
+        records: &[structured_record],
+        cursor: &mut usize,
+        scenario: u64,
+        plan: &[u64; plan_word_count],
+        source: &[u8],
+        file: &[u8],
+    ) -> Result<flow, String> {
+        verify_program_flow(
+            records,
+            cursor,
+            scenario,
+            plan,
+            source,
+            file,
+            program_profile::true_program,
+        )
+    }
 
     const faults: [u64; 2] = [0x400500, 0x400502];
     // Keep the caller's own table arena separate from both grafts.
@@ -2544,6 +2629,7 @@ mod tests {
             .unwrap()
             .clone();
         let flow = flow {
+            profile: program_profile::true_program,
             replies: Vec::new(),
             boundaries: vec![terminal],
             open_sequence: 0,
