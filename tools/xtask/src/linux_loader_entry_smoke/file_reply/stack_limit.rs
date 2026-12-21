@@ -26,6 +26,7 @@ pub(super) fn verify(
         name: event,
         seq: sequence,
         address,
+        length: 16,
         additional: &[],
     }
     .verify(record, flow, plan, scenario)?;

@@ -216,7 +216,10 @@ pub(super) fn extend_echo(
     let mut lane = rseq_tests::extend_lane(rows, next_lane, pending, calls, queries);
     for row in &mut lane {
         let name = event(row).unwrap().to_string();
-        if name == stack_limit::event || name == echo::clock_event {
+        if matches!(
+            name.as_str(),
+            stack_limit::event | echo::clock_event | heap::event | stdout_stat::event
+        ) {
             let mut report = words::<10>(row, &name, "service_before_hex").unwrap();
             report[1] = next_lane;
             string(row, "service_before_hex", &word_hex(&report));

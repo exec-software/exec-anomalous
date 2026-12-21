@@ -40,8 +40,8 @@ fn verify_request(record: &structured_record, flow: &flow, scenario: u64) -> Res
             ],
         "echo heap did not preserve the closed file service state",
     )?;
-    // The echo chain already checks each live reply against the scheduler
-    // generation. The held successor has no reply to compare against.
+    // The echo chain checks every returned reply against its scheduler
+    // generation. Pin the next pair here even if fstat is still pending.
     check(
         words::<4>(record, event, "prior_correlation_hex")?
             == words::<4>(previous, events[10], "correlation_hex")?
