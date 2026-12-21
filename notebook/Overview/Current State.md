@@ -201,6 +201,16 @@ removed an unpinned empty chat in a separate comparison.
 [ADR 0196](../../docs/adr/0196-renew-native-antimatter-sessions.md) ·
 [Session log](../Development/2026-12-21%20Native%20Antimatter%20Sessions%20Log.md)
 
+Use `--history` for 25 independent pages on the same encrypted disk.
+F7 and F8 switch pages while idle. Page 1 keeps the old conversations
+and opens first. After saving on another page, keep using this mode.
+The guest saved and reopened 26,467 bytes across three pages. A
+separate read-only test loaded 25 full documents totaling 409,075 bytes.
+The Linux renderer matched two independent documents through load and
+autosave. A single chat still has to fit within one page.
+[ADR 0197](../../docs/adr/0197-page-native-antimatter-history.md) ·
+[History log](../Development/2026-12-21%20Native%20Antimatter%20History%20Log.md)
+
 The default-off native interpreter runs admitted profile-1 console and
 arithmetic editions in the guest. It verifies exact output and both
 zero and nonzero NIL results, checks fuel and ceiling failures, and

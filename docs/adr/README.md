@@ -200,3 +200,4 @@ Anomalous. [ADR 0000](0000-adr-process.md) defines the process and statuses.
 - [0194 — Correlate local model replies with native posts](0194-correlate-local-model-replies-with-native-posts.md) — Bind one host-model result to a verified guest post and publish the assistant response independently.
 - [0195 — Stream native assistant previews](0195-stream-native-assistant-previews.md) — Show cancellable guest previews, publish only a completed answer and reuse a local model worker.
 - [0196 — Renew native Antimatter sessions and manage chats](0196-renew-native-antimatter-sessions.md) — Keep a continuous guest window and verify keyboard creation and renaming through Matrix.
+- [0197 — Page native Antimatter conversation history](0197-page-native-antimatter-history.md) — Keep 25 independent conversation documents on one encrypted guest volume and select them from the guest keyboard.

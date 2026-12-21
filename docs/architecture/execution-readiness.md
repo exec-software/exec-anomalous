@@ -16,6 +16,23 @@ publishing a checked console reply. The
 [Native Antimatter Next Log](../../notebook/Development/2026-12-02%20Native%20Antimatter%20Next%20Log.md)
 records the separate Linux application reference and guest proof.
 
+## Paged Antimatter history (2026-12-21)
+
+Use `--history` for the session controls and 25 independent pages on one
+encrypted disk. At rest, press F7 or F8 to change pages and Ctrl+N to
+create a chat. The sidebar shows the current page and its saved size.
+Page 1 holds existing conversations and opens first on every boot.
+After a save on any other page, use the history launcher for that
+profile. Earlier modes reject the extended disk.
+
+Each page fits a single 16,363-byte application document. Structural
+limits may be reached earlier. Two guest histories with overlapping IDs
+and revisions retained different titles, drafts and model exchanges.
+Linux matched their load and autosave responses one page at a time.
+The read-only ELF comparison remains unchanged.
+[ADR 0197](../adr/0197-page-native-antimatter-history.md) ·
+[History tests](../../notebook/Development/2026-12-21%20Native%20Antimatter%20History%20Log.md)
+
 ## Continuous Antimatter sessions (2026-12-21)
 
 The interactive launcher keeps one QEMU window through repeated guest
