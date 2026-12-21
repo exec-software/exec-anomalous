@@ -34,7 +34,7 @@ const boundary_capacity: usize = 32;
 const echo_profile: bool = cfg!(feature = "linux_loader_echo_test");
 const stack_scenario: u64 = 21;
 const first_scenario: u64 = if echo_profile { stack_scenario } else { 0 };
-const last_scenario: u64 = if echo_profile { 23 } else { stack_scenario };
+const last_scenario: u64 = if echo_profile { 24 } else { stack_scenario };
 
 // Each image has its own terminal disposition. A supervised stop never
 // establishes a successful process exit, even with an identical call count.
@@ -258,7 +258,7 @@ struct runtime {
     mapping_observation: loader_mapping_observation,
     mapping_readback: [u8; 4096],
     // The final journal is reserved for a service output after descriptor close.
-    deliveries: [delivery_observation; file_deliveries + 1 + echo_profile as usize],
+    deliveries: [delivery_observation; file_deliveries + 1 + 2 * echo_profile as usize],
     stack_output: stack_output::observation,
     process_exit: Option<process_exit::receipt>,
     delivery_index: usize,
@@ -2289,7 +2289,7 @@ fn enter_lifetime() -> bool {
             } else if matches!(scenario, 5 | 6) {
                 2
             } else if scenario >= 23 {
-                file_deliveries + 1
+                file_deliveries + (scenario - 22) as usize
             } else if scenario >= 21 {
                 file_deliveries
             } else {
@@ -2576,7 +2576,7 @@ unsafe extern "C" fn x86_64_linux_syscall_dispatch(
         }
         if state.last_committed == state.mapping_sequence {
             state.mapping_lifetime.observe_next(sequence);
-        } else if state.last_committed == stack_output::clock_sequence {
+        } else if state.last_committed >= stack_output::clock_sequence {
             if !state.clock_successor() {
                 fail("loader_clock_next");
             }

@@ -1,6 +1,6 @@
 //! Echo first leaves the nonblocking entropy probe suspended. Its next
 //! lifetime returns an unavailable result and reaches CLOCK_MONOTONIC.
-//! A third lifetime supplies the elapsed time on the same caller stack.
+//! Later lifetimes commit one and then two samples on the caller stack.
 
 use super::*;
 use anomalous_veil_protocol::{
@@ -10,7 +10,8 @@ use zero::words;
 
 const getrandom: u64 = stack_limit::next_sequence;
 const clock: u64 = getrandom + 1;
-pub(super) const last_call: u64 = clock + 1;
+const second_clock: u64 = clock + 1;
+pub(super) const last_call: u64 = second_clock + 1;
 pub(super) const clock_event: &str = "kernel.linux_loader_entry_test.monotonic_clock";
 const clock_output: u64 = 0x7fff_0000_fba0;
 
@@ -30,14 +31,21 @@ pub(super) fn verify_invocation(
             0x7fff_0000_fba0,
             0x22,
         ),
-        clock | last_call => (
+        clock | second_clock => (
             228,
             [1, 0x7fff_0000_fba0, 1, 0x1_001a_7e80, 0, 0],
             0x1_000e_ca7d,
             0x7fff_0000_fb98,
             0x7fff_0000_fba0,
         ),
-        _ => return Err("echo resumed past the observed clock request".into()),
+        last_call => (
+            12,
+            [0, 0x1_0020_4b20, 0x1_0020_4b20, 1, 0x2_1000, 0],
+            0x1_0011_da49,
+            0x7fff_0000_fad8,
+            0x2_1000,
+        ),
+        _ => return Err("echo resumed past the observed brk query".into()),
     };
     let request = boundary_invocation(boundary)?;
     check(
@@ -47,7 +55,7 @@ pub(super) fn verify_invocation(
     if sequence == last_call {
         check(
             !returned,
-            "echo returned to the caller after the second clock request",
+            "echo returned to the caller after the held brk query",
         )?;
     }
     if returned && sequence == getrandom {
@@ -58,7 +66,7 @@ pub(super) fn verify_invocation(
             "echo getrandom must return the exact unavailable error",
         )?;
     }
-    if returned && sequence == clock {
+    if returned && matches!(sequence, clock | second_clock) {
         require_number(boundary, events[9], "result_bits", 0)?;
     }
     // The shared hardware check verifies 0f05 in the retained libc RX file
@@ -66,10 +74,25 @@ pub(super) fn verify_invocation(
     require_number(boundary, events[9], "syscall_instruction", instruction)?;
     require_number(boundary, events[9], "stack_pointer", rsp)?;
     require_number(boundary, events[9], "r11", 0x246)?;
+    if sequence == last_call {
+        return check(
+            [
+                frame[1], frame[4], frame[11], frame[12], frame[13], frame[14],
+            ] == [
+                rbx,
+                0x7fff_0000_fb00,
+                0,
+                0x1_0020_bd70,
+                0x1_0020_4b20,
+                0x1_0020_4ac0,
+            ],
+            "echo preserved registers differ from the suspended brk caller",
+        );
+    }
     // The same wrapper runs twice. Between samples libc shifts a live
     // value into the high half of R12. Its upper bits vary with time. The
     // full saved word must still be identical on both sides of suspension.
-    let r12_valid = if sequence == last_call {
+    let r12_valid = if sequence == second_clock {
         frame[11] as u32 == 0
     } else {
         frame[11] == 0x7fff_0000_fc88
@@ -122,16 +145,17 @@ pub(super) fn verify_clock(
     flow: &flow,
     plan: &[u64; plan_word_count],
     scenario: u64,
-) -> Result<(), String> {
+    seq: u64,
+) -> Result<u64, String> {
     let request = stack_output::journal {
         name: clock_event,
-        seq: clock,
+        seq,
         address: clock_output,
         additional: &["tick", "elapsed_ns", "clock_rejections"],
     }
     .verify(record, flow, plan, scenario)?;
     check(
-        monotonic_destination(request, getrandom) == Some(clock_output),
+        monotonic_destination(request, seq - 1) == Some(clock_output),
         "echo clock output is detached from the acknowledged monotonic request",
     )?;
     require_number(record, clock_event, "clock_rejections", 3)?;
@@ -146,7 +170,8 @@ pub(super) fn verify_clock(
     let generation = scenario - stack_scenario + 1;
     check(
         words::<4>(record, clock_event, "next_correlation_hex")?
-            == [generation, 0, clock * 2 + 1, clock * 2 + 2],
+            == [generation, 0, seq * 2 + 1, seq * 2 + 2],
         "echo clock sample is detached from its held successor",
-    )
+    )?;
+    Ok(ns)
 }

@@ -3,14 +3,14 @@
 
 use crate::{invocation, native_status};
 
-const sequence: u64 = 27;
 const nanoseconds_per_second: u64 = 1_000_000_000;
 
-/// Admit only the observed CLOCK_MONOTONIC query after the entropy probe.
+/// The two observed CLOCK_MONOTONIC calls share a destination. Each one
+/// requires the immediate predecessor to have committed.
 pub fn monotonic_destination(request: invocation, acknowledged: u64) -> Option<u64> {
     let [clock, destination, ..] = request.arguments();
-    (request.sequence() == sequence
-        && acknowledged == sequence - 1
+    (matches!(request.sequence(), 27 | 28)
+        && acknowledged == request.sequence() - 1
         && request.number() == 228
         && clock == 1
         && destination == 0x7fff_0000_fba0)
@@ -19,8 +19,16 @@ pub fn monotonic_destination(request: invocation, acknowledged: u64) -> Option<u
 
 /// Linux x86-64 uses two signed, little-endian 64-bit words. Split before
 /// converting so every native u64 duration fits, including the final second.
-pub fn timespec(status: u64, returned_sequence: u64, elapsed_ns: u64) -> Option<[u8; 16]> {
-    if status != native_status::ok as u64 || returned_sequence != sequence {
+pub fn timespec(
+    pending_sequence: u64,
+    status: u64,
+    returned_sequence: u64,
+    elapsed_ns: u64,
+) -> Option<[u8; 16]> {
+    if !matches!(pending_sequence, 27 | 28)
+        || status != native_status::ok as u64
+        || returned_sequence != pending_sequence
+    {
         return None;
     }
     let seconds = i64::try_from(elapsed_ns / nanoseconds_per_second).ok()?;
@@ -41,8 +49,10 @@ mod tests {
     fn accepts_only_the_echo_clock_and_destination_and_ignores_unused_registers() {
         assert_eq!(crate::caller_monotonic_operation, 41);
         for args in [pinned, [1, pinned[1], u64::MAX, 0, 5, 1]] {
-            let query = invocation::new(27, 228, args).unwrap();
-            assert_eq!(monotonic_destination(query, 26), Some(pinned[1]));
+            for call in [27, 28] {
+                let query = invocation::new(call, 228, args).unwrap();
+                assert_eq!(monotonic_destination(query, call - 1), Some(pinned[1]));
+            }
         }
         for (index, value) in [
             (0, 0),
@@ -56,18 +66,22 @@ mod tests {
         ] {
             let mut args = pinned;
             args[index] = value;
-            let query = invocation::new(27, 228, args).unwrap();
-            assert_eq!(monotonic_destination(query, 26), None);
+            for call in [27, 28] {
+                let query = invocation::new(call, 228, args).unwrap();
+                assert_eq!(monotonic_destination(query, call - 1), None);
+            }
         }
     }
 
     #[test]
-    fn requires_the_acknowledged_entropy_probe_and_exact_syscall() {
+    fn requires_the_acknowledged_predecessor_and_exact_syscall() {
         for (number, call, acknowledged) in [
             (227, 27, 26),
             ((1 << 32) | 228, 27, 26),
             (228, 26, 25),
-            (228, 28, 27),
+            (228, 28, 26),
+            (228, 28, 28),
+            (228, 29, 28),
             (228, (1 << 32) | 27, 26),
             (228, 27, 25),
             (228, 27, 27),
@@ -80,12 +94,23 @@ mod tests {
 
     #[test]
     fn only_a_successful_matching_sample_can_be_encoded() {
-        for status in [1, 2, 3, 4, 5, 6, 7, 1 << 32, u64::MAX] {
-            assert_eq!(timespec(status, 27, 123), None);
+        for call in [27, 28] {
+            for status in [1, 2, 3, 4, 5, 6, 7, 1 << 32, u64::MAX] {
+                assert_eq!(timespec(call, status, call, 123), None);
+            }
+            for other in [0, 26, 29, (1 << 32) | call] {
+                assert_eq!(timespec(call, 0, other, 123), None);
+                assert_eq!(timespec(other, 0, other, 123), None);
+            }
         }
-        for other in [0, 26, 28, (1 << 32) | 27] {
-            assert_eq!(timespec(0, other, 123), None);
-        }
+    }
+
+    #[test]
+    fn consecutive_reads_cannot_exchange_samples_even_when_the_tick_is_equal() {
+        let first = timespec(27, 0, 27, 123).unwrap();
+        assert_eq!(timespec(28, 0, 28, 123), Some(first));
+        assert_eq!(timespec(28, 0, 27, 123), None);
+        assert_eq!(timespec(27, 0, 28, 123), None);
     }
 
     #[test]
@@ -98,7 +123,7 @@ mod tests {
             (1_000_000_001, 1, 1),
             (u64::MAX, 18_446_744_073, 709_551_615),
         ] {
-            let bytes = timespec(0, 27, elapsed).unwrap();
+            let bytes = timespec(27, 0, 27, elapsed).unwrap();
             assert_eq!(bytes[..8], seconds.to_le_bytes());
             assert_eq!(bytes[8..], nanos.to_le_bytes());
         }

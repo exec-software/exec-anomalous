@@ -882,7 +882,8 @@ fn read_monotonic(sequence: u64) -> [u8; 16] {
     );
     let sample = call(caller_monotonic_operation, arguments);
     let bytes =
-        loader_clock_policy::timespec(sample.status, sample.value, sample.auxiliary).unwrap();
+        loader_clock_policy::timespec(sequence, sample.status, sample.value, sample.auxiliary)
+            .unwrap();
     expect_native_reply(caller_monotonic_operation, arguments, invalid);
     bytes
 }
@@ -944,7 +945,7 @@ fn complete_after_close(
             return acknowledge_closed_reply(sequence, result, 0, 0, context);
         }
         #[cfg(feature = "loader-echo")]
-        27 => {
+        27 | 28 => {
             let destination =
                 loader_clock_policy::monotonic_destination(current, acknowledged).unwrap();
             let bytes = read_monotonic(sequence);
