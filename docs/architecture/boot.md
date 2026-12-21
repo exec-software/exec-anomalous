@@ -63,11 +63,13 @@ for stable VM geometry.
 | Reusable kernel buffer | 32 KiB at 0x30000 through 0x37fff |
 | Kernel file | 1 byte through 4 MiB |
 | Kernel memory including BSS | File size through 64 MiB, starting at 0x100000 |
-| Native manifest profiles | Kernel and BSS must end at or below 0x200000 |
+| Native manifest profiles | Up to 3 MiB with BSS, ending at or below 0x400000 |
 
 The general file limit is independent of the size of the buffer and of
-each kernel profile's mapping budget. See
-[ADR 0199](../adr/0199-stream-threshold-kernel.md).
+each kernel profile's mapping budget.
+[ADR 0199](../adr/0199-stream-threshold-kernel.md) defines the BIOS limit.
+[ADR 0200](../adr/0200-expand-native-kernel-residency.md) defines the
+native launch limit. The first user page remains at 4 MiB.
 
 Stage_2 checks the destination up to the next 4 KiB boundary. Each frame
 needs a covering type-1 record with attributes exactly 1. An overlapping
